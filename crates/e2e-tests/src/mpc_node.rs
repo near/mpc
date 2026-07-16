@@ -6,8 +6,9 @@ use anyhow::Context;
 use ed25519_dalek::SigningKey;
 use launcher_interface::types::{TeeAuthorityConfig, TeeConfig};
 use mpc_node_config::{
-    BlockArgs, CKDConfig, ChainId, ConfigFile, IndexerConfig, KeygenConfig, LogConfig, LogFormat,
-    NearInitConfig, SecretsStartConfig, SignatureConfig, StartConfig, SyncMode, TripleConfig,
+    BlockArgs, CKDConfig, ChainId, ConfigFile, DEFAULT_MAX_LOG_FILES, IndexerConfig, KeygenConfig,
+    LogConfig, LogFormat, NearInitConfig, SecretsStartConfig, SignatureConfig, StartConfig,
+    SyncMode, TripleConfig,
 };
 use near_indexer_primitives::{CryptoHash, types::Finality};
 use near_kit::AccountId;
@@ -447,6 +448,8 @@ impl MpcNodeSetup {
             log: LogConfig {
                 format: LogFormat::Plain,
                 filter: Some("debug".to_string()),
+                max_log_files: DEFAULT_MAX_LOG_FILES,
+                server_bind_address: None,
             },
             near_init: Some(NearInitConfig {
                 chain_id: ChainId::Custom(self.chain_id.clone()),

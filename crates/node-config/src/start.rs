@@ -6,6 +6,7 @@ use launcher_interface::types::PccsEndpointConfig;
 use near_mpc_bounded_collections::NonEmptyVec;
 use serde::{Deserialize, Serialize};
 use std::net::SocketAddr;
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
 /// Configuration for starting the MPC node. This is the canonical type used
@@ -89,6 +90,17 @@ pub struct LogConfig {
     /// Examples: `"info"`, `"mpc_node=debug,info"`, `"mpc_node::indexer=trace,warn"`
     /// Falls back to the `RUST_LOG` env var when not set.
     pub filter: Option<String>,
+    /// Max log file
+    #[serde(default = "default_max_log_files")]
+    pub max_log_files: NonZeroUsize,
+    /// Log files over HTTP on this address, none is disabled
+    pub server_bind_address: Option<SocketAddr>,
+}
+
+pub const DEFAULT_MAX_LOG_FILES: NonZeroUsize = NonZeroUsize::new(336).unwrap_or(NonZeroUsize::MAX);
+
+fn default_max_log_files() -> NonZeroUsize {
+    DEFAULT_MAX_LOG_FILES
 }
 
 #[derive(Copy, Clone, Debug, ValueEnum, Serialize, Deserialize)]
