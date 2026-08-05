@@ -736,6 +736,12 @@ impl NetworkTaskChannelSender {
     /// original connection), in which case the sending would then fail (due to outdated connection
     /// version) immediately.
     ///
+    /// The wait for each participant is bounded by `PARTICIPANT_CONNECTION_WAIT_TIMEOUT`, which
+    /// is short and independent of the overall computation timeout. This is to prevent further
+    /// waiting on the full computation when say the leader is connected to participants,
+    /// but some participants are not connected to each other. This will produce a specific
+    /// error earlier on in the process.
+    ///
     /// This should be called at the beginning of the computation if:
     ///  - This is a leader-centric computation, and we are a follower.
     ///    (Rationale: the leader already determined that the participants are online. We wait
@@ -755,15 +761,35 @@ impl NetworkTaskChannelSender {
     ///    if a participant is disconnected, the leader will be able to abort when carrying out the
     ///    computation.
     async fn initialize_all_participants_connections(&self) -> anyhow::Result<()> {
+        let deadline = tokio::time::Instant::now()
+            .checked_add(mpc_node_config::PARTICIPANT_CONNECTION_WAIT_TIMEOUT)
+            .ok_or_else(|| anyhow::anyhow!("Participant connection deadline overflow"))?;
         for &participant in &self.participants {
             if participant == self.my_participant_id {
                 continue;
             }
             tracking::set_progress(&format!("Waiting for connection to {}", participant));
-            self.transport_sender
-                .connectivity(participant)
-                .wait_for_connection(self.connection_versions[&participant])
-                .await?;
+            let connectivity = self.transport_sender.connectivity(participant);
+            tokio::time::timeout_at(
+                deadline,
+                connectivity.wait_for_connection(self.connection_versions[&participant]),
+            )
+            .await
+            .map_err(|_| {
+                tracing::warn!(
+                    target: "network",
+                    "[{}] [Task {:?}] Not connected to participant {} \
+                     before connection initialization deadline, cannot continue",
+                    self.my_participant_id,
+                    self.task_id,
+                    participant,
+                );
+                anyhow::anyhow!(
+                    "Not connected to participant {} before connection initialization deadline, \
+                 cannot continue",
+                    participant,
+                )
+            })??;
         }
         tracking::set_progress("All participants connected");
         Ok(())
@@ -1010,12 +1036,15 @@ pub mod testing {
         /// Peers reported as not bidirectionally connected; every other peer is.
         pub(super) disconnected: HashSet<ParticipantId>,
         pub(super) packets_sent: std::sync::Mutex<Vec<(ParticipantId, Packet)>>,
+        // Used to simulate a network partition
+        pub(super) blocked_pairs: HashSet<(ParticipantId, ParticipantId)>,
     }
 
     impl TestMeshTransport {
         pub fn all_connected(
             participant_ids: Vec<ParticipantId>,
             protocol_versions: HashMap<ParticipantId, NetworkProtocolVersion>,
+            blocked_pairs: HashSet<(ParticipantId, ParticipantId)>,
         ) -> Self {
             let (senders, receivers) = participant_ids
                 .iter()
@@ -1031,7 +1060,12 @@ pub mod testing {
                 protocol_versions,
                 disconnected: HashSet::new(),
                 packets_sent: std::sync::Mutex::new(Vec::new()),
+                blocked_pairs,
             }
+        }
+
+        fn is_blocked(&self, a: ParticipantId, b: ParticipantId) -> bool {
+            self.blocked_pairs.contains(&(a, b)) || self.blocked_pairs.contains(&(b, a))
         }
     }
 
@@ -1074,15 +1108,19 @@ pub mod testing {
             &self,
             _connection_version: ConnectionVersion,
         ) -> anyhow::Result<()> {
-            Ok(())
-        }
-
-        fn was_connection_interrupted(&self, _connection_version: ConnectionVersion) -> bool {
-            false
+            if self.connected {
+                Ok(())
+            } else {
+                std::future::pending().await
+            }
         }
 
         fn connection_version(&self) -> ConnectionVersion {
             ConnectionVersion::default()
+        }
+
+        fn was_connection_interrupted(&self, _connection_version: ConnectionVersion) -> bool {
+            false
         }
     }
 
@@ -1101,7 +1139,10 @@ pub mod testing {
             participant_id: ParticipantId,
         ) -> Arc<dyn NodeConnectivityInterface> {
             Arc::new(TestConnectivityInterface {
-                connected: !self.transport.disconnected.contains(&participant_id),
+                connected: !self.transport.disconnected.contains(&participant_id)
+                    && !self
+                        .transport
+                        .is_blocked(self.my_participant_id, participant_id),
                 protocol_version: self
                     .transport
                     .protocol_versions
@@ -1116,6 +1157,12 @@ pub mod testing {
             packet: Packet,
             _connection_version: Option<ConnectionVersion>,
         ) -> Result<(), SendError> {
+            if self
+                .transport
+                .is_blocked(self.my_participant_id, recipient_id)
+            {
+                return Err(SendError::PeerNotConnected(recipient_id));
+            }
             let sender = self
                 .transport
                 .senders
@@ -1176,6 +1223,13 @@ pub mod testing {
     pub fn new_test_transports(
         participants: Vec<ParticipantId>,
     ) -> Vec<(Arc<TestMeshTransportSender>, Box<TestMeshTransportReceiver>)> {
+        new_test_transports_with_partition(participants, &[])
+    }
+
+    pub fn new_test_transports_with_partition(
+        participants: Vec<ParticipantId>,
+        blocked_pairs: &[(ParticipantId, ParticipantId)],
+    ) -> Vec<(Arc<TestMeshTransportSender>, Box<TestMeshTransportReceiver>)> {
         let mut sender_by_participant_id = HashMap::new();
         let mut senders = Vec::new();
         let mut receivers = Vec::new();
@@ -1185,14 +1239,14 @@ pub mod testing {
             senders.push(sender);
             receivers.push(receiver);
         }
-
         let mut transport = TestMeshTransport::all_connected(
             participants.clone(),
             current_protocol_versions(&participants),
+            blocked_pairs.iter().copied().collect(),
         );
+
         transport.senders = sender_by_participant_id;
         let transport = Arc::new(transport);
-
         let mut transports = Vec::new();
         for (i, receiver) in receivers.into_iter().enumerate() {
             let participant_id = participants[i];
@@ -1224,7 +1278,8 @@ pub mod testing {
         my_participant_id: ParticipantId,
         protocol_versions: HashMap<ParticipantId, NetworkProtocolVersion>,
     ) -> (Arc<super::MeshNetworkClient>, Arc<TestMeshTransportSender>) {
-        let transport = TestMeshTransport::all_connected(participants, protocol_versions);
+        let transport =
+            TestMeshTransport::all_connected(participants, protocol_versions, HashSet::new());
         new_test_client_over(transport, my_participant_id)
     }
 
@@ -1261,6 +1316,7 @@ pub mod testing {
         let transport = Arc::new(TestMeshTransport::all_connected(
             participants.clone(),
             current_protocol_versions(&participants),
+            HashSet::new(),
         ));
         let transport_sender = Arc::new(TestMeshTransportSender {
             transport,
@@ -1293,13 +1349,22 @@ pub mod testing {
         client_runner: F,
     ) -> anyhow::Result<Vec<T>>
     where
-        F: Fn(
-            Arc<super::MeshNetworkClient>,
-            tokio::sync::mpsc::UnboundedReceiver<super::NetworkTaskChannel>,
-        ) -> FR,
-        FR: std::future::Future<Output = anyhow::Result<T>> + Send + 'static,
+        F: Fn(Arc<super::MeshNetworkClient>, mpsc::UnboundedReceiver<NetworkTaskChannel>) -> FR,
+        FR: Future<Output = anyhow::Result<T>> + Send + 'static,
     {
-        let transports = new_test_transports(participants.clone());
+        run_test_clients_with_partition(participants, &[], client_runner).await
+    }
+
+    pub async fn run_test_clients_with_partition<T: 'static + Send, F, FR>(
+        participants: Vec<ParticipantId>,
+        blocked_pairs: &[(ParticipantId, ParticipantId)],
+        client_runner: F,
+    ) -> anyhow::Result<Vec<T>>
+    where
+        F: Fn(Arc<super::MeshNetworkClient>, mpsc::UnboundedReceiver<NetworkTaskChannel>) -> FR,
+        FR: Future<Output = anyhow::Result<T>> + Send + 'static,
+    {
+        let transports = new_test_transports_with_partition(participants.clone(), blocked_pairs);
         let join_handles = transports
             .into_iter()
             .enumerate()
@@ -1316,8 +1381,7 @@ pub mod testing {
         futures::future::join_all(join_handles)
             .await
             .into_iter()
-            .collect::<Result<_, _>>()
-            .unwrap()
+            .collect::<Result<_, _>>()?
     }
 }
 
@@ -1328,16 +1392,19 @@ mod tests {
     use super::conn::ConnectionVersion;
     use super::{
         InvalidChannelId, InvalidStartMessage, MeshNetworkClient, MeshNetworkTransportReceiver,
-        MeshNetworkTransportSender, NetworkTaskChannel, NetworkTaskChannelManager,
+        MeshNetworkTransportSender, NetworkTaskChannel, NetworkTaskChannelManager, SendError,
     };
     use crate::metrics::{self, networking_metrics};
     use crate::network;
     use crate::network::indexer_heights::IndexerHeightTracker;
     use crate::network::liveness::{ReadAllAliveParticipants, ReadFirstHandIndexerHeights};
-    use crate::network::testing::{TestMeshTransport, TestMeshTransportSender};
+    use crate::network::testing::{
+        TestMeshTransport, TestMeshTransportSender, new_test_transports_with_partition,
+    };
     use crate::network::wire_format::{EcdsaTaskId, MpcMessageKind, MpcTaskId, Packet};
     use crate::primitives::{
-        ChannelId, ConnectedPeersInfo, MpcMessage, MpcStartMessage, ParticipantId, UniqueId,
+        ChannelId, ConnectedPeersInfo, IndexerHeightMessage, MpcMessage, MpcStartMessage,
+        ParticipantId, PeerIndexerHeightMessage, PeerMessage, UniqueId,
     };
     use crate::protocol_version::NetworkProtocolVersion;
     use crate::tests;
@@ -1463,6 +1530,7 @@ mod tests {
         let mut transport = TestMeshTransport::all_connected(
             participants.clone(),
             network::testing::current_protocol_versions(&participants),
+            HashSet::new(),
         );
         transport.disconnected = HashSet::from([disconnected]);
         let (client, transport) = network::testing::new_test_client_over(transport, me);
@@ -1509,6 +1577,38 @@ mod tests {
 
         // Then
         assert_eq!(alive, participants.into_iter().collect());
+    }
+
+    #[tokio::test]
+    async fn new_test_transports_with_partition__should_ensure_blocked_pairs_isolation() {
+        // Given
+        let [a, b, c] = [0, 1, 2].map(ParticipantId::from_raw);
+
+        // When
+        let mut transports = new_test_transports_with_partition(vec![a, b, c], &[(a, b)]);
+
+        // Then
+        let (sender_a, sender_b) = (&transports[0].0, &transports[1].0);
+        assert!(!sender_a.connectivity(b).is_bidirectionally_connected());
+        assert!(!sender_b.connectivity(a).is_bidirectionally_connected());
+        assert!(sender_a.connectivity(c).is_bidirectionally_connected());
+        assert!(matches!(
+            sender_a.send(b, Packet::Ping, None),
+            Err(SendError::PeerNotConnected(peer)) if peer == b
+        ));
+        assert!(matches!(
+            sender_b.send(a, Packet::Ping, None),
+            Err(SendError::PeerNotConnected(peer)) if peer == a
+        ));
+        let packet = Packet::IndexerHeight(IndexerHeightMessage { height: 1 });
+        sender_a.send(c, packet, None).unwrap();
+        assert!(matches!(
+            transports[2].1.receive().await.unwrap(),
+            PeerMessage::IndexerHeight(PeerIndexerHeightMessage {
+                from,
+                message: IndexerHeightMessage { height: 1 },
+            }) if from == a
+        ));
     }
 
     #[tokio::test]
@@ -2221,5 +2321,123 @@ mod fault_handling_tests {
                 FaultTestCase::SlowNoWaitSuccess(_, _)
             )
         }
+    }
+}
+
+#[cfg(test)]
+mod partition_fault_handling_tests {
+    use super::computation::MpcLeaderCentricComputation;
+    use super::{MeshNetworkClient, NetworkTaskChannel};
+    use crate::network::testing::run_test_clients_with_partition;
+    use crate::network::wire_format::EcdsaTaskId;
+    use crate::primitives::UniqueId;
+    use crate::tests::into_participant_ids;
+    use crate::tracking::testing::start_root_task_with_periodic_dump;
+    use std::sync::Arc;
+    use std::time::Duration;
+    use threshold_signatures::test_utils::generate_participants;
+    use tokio::sync::mpsc;
+
+    const COMPUTATION_TIMEOUT: Duration = Duration::from_secs(10);
+    const FAST_FAILURE_BOUND: Duration = Duration::from_secs(6);
+
+    struct NoOpLeader;
+    struct NoOpFollower;
+
+    #[async_trait::async_trait]
+    impl MpcLeaderCentricComputation<()> for NoOpLeader {
+        async fn compute(self, channel: &mut NetworkTaskChannel) -> anyhow::Result<()> {
+            channel.receive().await?;
+            Ok(())
+        }
+        fn leader_waits_for_success(&self) -> bool {
+            false
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl MpcLeaderCentricComputation<()> for NoOpFollower {
+        async fn compute(self, _channel: &mut NetworkTaskChannel) -> anyhow::Result<()> {
+            unreachable!("follower should reject before reaching compute()")
+        }
+        fn leader_waits_for_success(&self) -> bool {
+            false
+        }
+    }
+
+    async fn run_partition_test_client(
+        client: Arc<MeshNetworkClient>,
+        mut channel_receiver: mpsc::UnboundedReceiver<NetworkTaskChannel>,
+    ) -> anyhow::Result<()> {
+        let me = client.my_participant_id();
+        let is_leader = me.raw() == 0;
+        let channel = if is_leader {
+            client.new_channel_for_task(
+                EcdsaTaskId::ManyTriples {
+                    start: UniqueId::new(me, 0, 0),
+                    count: 1,
+                },
+                client.all_participant_ids(),
+            )?
+        } else {
+            channel_receiver.recv().await.unwrap()
+        };
+        let start = tokio::time::Instant::now();
+        let result = if is_leader {
+            NoOpLeader
+                .perform_leader_centric_computation(channel, COMPUTATION_TIMEOUT)
+                .await
+        } else {
+            NoOpFollower
+                .perform_leader_centric_computation(channel, COMPUTATION_TIMEOUT)
+                .await
+        };
+        let elapsed = start.elapsed();
+        assert!(
+            elapsed < FAST_FAILURE_BOUND,
+            "[{}] took {:?} to fail, expected failure within {:?} (computation timeout: {:?})",
+            me,
+            elapsed,
+            FAST_FAILURE_BOUND,
+            COMPUTATION_TIMEOUT,
+        );
+        let err_string = result.unwrap_err().to_string();
+        if is_leader {
+            assert!(
+                err_string.contains("Aborted by participant"),
+                "[{}] expected to receive failure, got: {}",
+                me,
+                err_string
+            );
+        } else {
+            let other_follower = client
+                .all_participant_ids()
+                .into_iter()
+                .find(|&p| p != me && p.raw() != 0)
+                .unwrap();
+            assert!(
+                err_string.contains("Not connected to participant")
+                    && err_string.contains(&other_follower.to_string()),
+                "[{}] expected error naming unreachable peer {}, got: {}",
+                me,
+                other_follower,
+                err_string
+            );
+        }
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn leader_learns_quickly_when_two_followers_cannot_reach_each_other() {
+        let participants = into_participant_ids(&generate_participants(3));
+        let a = *participants.iter().find(|p| p.raw() == 1).unwrap();
+        let b = *participants.iter().find(|p| p.raw() == 2).unwrap();
+        start_root_task_with_periodic_dump(async move {
+            // Assertions are evaluated within the task
+            run_test_clients_with_partition(participants, &[(a, b)], run_partition_test_client)
+                .await
+                .unwrap();
+        })
+        .await;
     }
 }

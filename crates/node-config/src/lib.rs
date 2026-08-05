@@ -13,14 +13,20 @@ use anyhow::Context;
 use near_account_id::AccountId;
 use near_indexer_primitives::{CryptoHash, types::Finality};
 use serde::{Deserialize, Serialize};
-use std::net::{Ipv4Addr, SocketAddr, ToSocketAddrs};
-
+use std::{
+    net::{Ipv4Addr, SocketAddr, ToSocketAddrs},
+    time::Duration,
+};
 const DEFAULT_PPROF_PORT: u16 = 34001;
 
 /// The maximum block-height difference between two nodes before one is
 /// considered offline / lagging. Used by the mesh network to filter out
 /// participants that are too far behind in the indexer height.
 pub const MAX_INDEXER_HEIGHT_DIFF: u64 = 50;
+
+/// How long a follower will wait, at the start of computation, for a
+/// connection to each other participant in the round to be established before giving up.
+pub const PARTICIPANT_CONNECTION_WAIT_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TripleConfig {
