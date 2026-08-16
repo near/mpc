@@ -149,8 +149,8 @@ impl TestContext {
     pub fn populate(&self, participants: &[ParticipantId], rng: &mut impl rand::CryptoRng) {
         // Mirror cleanup's view of triples: per-`t` TripleV2 column.
         let store = self.new_store::<PairedTriple>(DBCol::TripleV2, self.triple_prefix());
-        let id = store.generate_and_reserve_id();
-        store.add_owned(id, make_triple(participants, rng));
+        let id = store.generate_and_reserve_id().unwrap();
+        store.add_owned(id, make_triple(participants, rng)).unwrap();
     }
 
     pub fn assert_owned(&self, expected: usize) {

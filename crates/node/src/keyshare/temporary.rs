@@ -144,7 +144,7 @@ impl PendingKeyshareStorageHandle {
             keyshare.key_id
         );
         let data = super::to_json_zeroizing(&keyshare)?;
-        let encrypted = db::encrypt(&self.cipher, &data);
+        let encrypted = db::encrypt(&self.cipher, &data)?;
 
         let mut file = tokio::fs::File::create_new(&self.path).await?;
         file.write_all(&encrypted).await?;

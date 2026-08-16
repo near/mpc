@@ -40,7 +40,7 @@ impl PermanentKeyStorageBackend for LocalPermanentKeyStorageBackend {
     }
 
     async fn store(&self, data: &[u8], identifier: StorageIdentifier) -> anyhow::Result<()> {
-        let encrypted = db::encrypt(&self.cipher, data);
+        let encrypted = db::encrypt(&self.cipher, data)?;
         // Write the new permanent keyshare to a separate file, and then point `key` at it, so
         // that `key` always holds either the old or the new keyshare.
         let keyfile_for_epoch = self.permanent_key_dir.join(identifier.to_string());

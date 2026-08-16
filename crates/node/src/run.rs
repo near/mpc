@@ -363,6 +363,8 @@ where
         &secrets.local_storage_aes_key,
     )?;
 
+    let write_failed = secret_db.write_failed();
+
     let key_storage_config = KeyStorageConfig {
         home_dir: home_dir.clone(),
         local_encryption_key: secrets.local_storage_aes_key.clone(),
@@ -406,5 +408,8 @@ where
         currently_running_job_name: Arc::new(Mutex::new(String::new())),
         debug_request_sender,
     };
-    coordinator.run().await
+    tokio::select! {
+        result = coordinator.run() => result,
+        _ = write_failed.cancelled() => Err(anyhow!("database write failed")),
+    }
 }

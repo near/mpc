@@ -8,11 +8,16 @@ use crate::db::{DBCol, SecretDB, SecretDBUpdate};
 use crate::primitives::{ParticipantId, UniqueId};
 use crate::providers::HasParticipants;
 use borsh::BorshDeserialize;
+use flume::SendError;
 use near_time::Clock;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::collections::{HashSet, VecDeque};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// The cold queue contains a collection of assets and a condition function.
 /// The queue is divided into three sections by two barriers:
@@ -101,7 +106,15 @@ impl<T, CondVal: Default + Eq> ColdQueue<T, CondVal> {
         if self.cold_available == 0 {
             return ColdQueueTakeResult::NotTakenAndNoneAvailable;
         }
-        let (id, value) = self.cold_queue.pop_front().unwrap(); // can't fail
+        let Some((id, value)) = self.cold_queue.pop_front() else {
+            tracing::error!(
+                cold_available = self.cold_available,
+                "cold queue barrier points past an empty queue; resetting"
+            );
+            self.cold_available = 0;
+            self.cold_ready = 0;
+            return ColdQueueTakeResult::NotTakenAndNoneAvailable;
+        };
         self.cold_available -= 1;
         if self.cold_ready > 0 {
             self.cold_ready -= 1;
@@ -121,7 +134,15 @@ impl<T, CondVal: Default + Eq> ColdQueue<T, CondVal> {
         if self.cold_ready == self.cold_queue.len() {
             return ColdQueueDiscardResult::NotDiscardedAndNoneAvailable;
         }
-        let (id, value) = self.cold_queue.pop_back().unwrap(); // can't fail
+        let Some((id, value)) = self.cold_queue.pop_back() else {
+            tracing::error!(
+                cold_ready = self.cold_ready,
+                "cold queue ready count points past an empty queue; resetting"
+            );
+            self.cold_ready = 0;
+            self.cold_available = 0;
+            return ColdQueueDiscardResult::NotDiscardedAndNoneAvailable;
+        };
         let condition_satisfied = if self.cold_available > self.cold_queue.len() {
             self.cold_available -= 1;
             (self.condition)(&self.last_condition_value, &value)
@@ -260,23 +281,23 @@ where
         }
     }
 
-    pub fn add_owned(&self, id: UniqueId, value: T) {
-        self.hot_sender.send((id, value)).unwrap()
+    pub fn add_owned(&self, id: UniqueId, value: T) -> Result<(), SendError<(UniqueId, T)>> {
+        self.hot_sender.send((id, value))
     }
 
-    pub async fn take_owned(&self) -> (UniqueId, T) {
+    pub async fn take_owned(&self) -> anyhow::Result<(UniqueId, T)> {
         // Always query the new condition value before taking an element.
         // This is to prevent the case where the condition has been updated,
         // but we're not yet aware of it, and the caller calls this in a loop and
         // we keep yielding undesired elements, but the caller keeps throwing them
         // away and we quickly exhaust the available assets.
-        self.cold_queue.lock().unwrap().update_condition_value();
+        lock(&self.cold_queue).update_condition_value();
         loop {
             let cold_queue_new_elements = self.cold_queue_new_elements.notified();
-            let taken = self.cold_queue.lock().unwrap().take();
+            let taken = lock(&self.cold_queue).take();
             match taken {
                 ColdQueueTakeResult::Taken(result) => {
-                    return result;
+                    return Ok(result);
                 }
                 ColdQueueTakeResult::NotTakenButSomeMayBeAvailable => {
                     continue;
@@ -296,10 +317,10 @@ where
                             continue;
                         }
                         received = self.hot_receiver.recv_async() => {
-                            let (id, value) = received.expect("should never fail because self keeps a sender");
-                            match self.cold_queue.lock().unwrap().add_if_condition_not_satisfied(id, value) {
+                            let (id, value) = received?;
+                            match lock(&self.cold_queue).add_if_condition_not_satisfied(id, value) {
                                 ColdQueueAddIfNotSatisfiedResult::ConditionSatisfied(value) => {
-                                    return (id, value);
+                                    return Ok((id, value));
                                 }
                                 // Element failed the queue condition (aliveness)
                                 // so it would not be suitable for any taker. Hence, no notify.
@@ -314,11 +335,11 @@ where
         }
     }
 
-    pub async fn take_owned_matching(&self, cond_val: CondVal) -> (UniqueId, T) {
+    pub async fn take_owned_matching(&self, cond_val: CondVal) -> anyhow::Result<(UniqueId, T)> {
         loop {
             let cold_queue_new_elements = self.cold_queue_new_elements.notified();
             let (taken, ingested) = {
-                let mut cold = self.cold_queue.lock().unwrap();
+                let mut cold = lock(&self.cold_queue);
                 // Refresh before selecting: an element that satisfies a stale condition value
                 // would be handed out and then fail downstream.
                 cold.update_condition_value();
@@ -342,7 +363,7 @@ where
                 self.cold_queue_new_elements.notify_waiters();
             }
             if let Some(taken) = taken {
-                return taken;
+                return Ok(taken);
             }
 
             // If the cold queue is exhausted, wait for a new element.
@@ -354,8 +375,8 @@ where
                     continue;
                 }
                 received = self.hot_receiver.recv_async() => {
-                    let (id, value) = received.expect("should never fail because self keeps a sender");
-                    self.cold_queue.lock().unwrap().ingest(id, value);
+                    let (id, value) = received?;
+                    lock(&self.cold_queue).ingest(id, value);
                     self.cold_queue_new_elements.notify_waiters();
                 }
             }
@@ -365,13 +386,13 @@ where
     /// Process `num_elements_to_process`, removing any that doesn't satisfy condition.
     /// Return ids, that were removed from cold storage.
     pub async fn maybe_discard_owned(&self, mut num_elements_to_process: usize) -> Vec<UniqueId> {
-        self.cold_queue.lock().unwrap().update_condition_value();
+        lock(&self.cold_queue).update_condition_value();
 
         let mut removed_from_cold_queue: Vec<UniqueId> = vec![];
 
         // First process elements in the cold queue
         while num_elements_to_process > 0 {
-            let discarded = self.cold_queue.lock().unwrap().discard();
+            let discarded = lock(&self.cold_queue).discard();
             match discarded {
                 ColdQueueDiscardResult::Discarded((id, _)) => {
                     removed_from_cold_queue.push(id);
@@ -393,25 +414,21 @@ where
             && let Ok((id, value)) = self.hot_receiver.try_recv()
         {
             num_elements_to_process -= 1;
-            let _ = self
-                .cold_queue
-                .lock()
-                .unwrap()
-                .add_if_condition_satisfied(id, value);
+            let _ = lock(&self.cold_queue).add_if_condition_satisfied(id, value);
         }
 
         removed_from_cold_queue
     }
 
     pub fn available(&self) -> usize {
-        self.hot_receiver.len() + self.cold_queue.lock().unwrap().cold_available
+        self.hot_receiver.len() + lock(&self.cold_queue).cold_available
     }
 
     /// Owned counts under a single lock, so they describe the same moment:
     /// `online + unknown == available`, and `offline` is the rest.
     pub fn counts(&self) -> OwnedAssetCounts {
         let hot = self.hot_receiver.len();
-        let cold_queue = self.cold_queue.lock().unwrap();
+        let cold_queue = lock(&self.cold_queue);
         OwnedAssetCounts {
             available: hot + cold_queue.cold_available,
             online: cold_queue.cold_ready,
@@ -467,12 +484,12 @@ where
     T: Serialize + DeserializeOwned + Send + 'static + HasParticipants,
 {
     let (start, end): (Vec<u8>, Vec<u8>) =
-        DistributedAssetStorage::<T>::make_prefix_range(my_participant_id, prefix);
+        DistributedAssetStorage::<T>::make_prefix_range(my_participant_id, prefix)?;
     for item in db.iter_range(db_col, &start, &end) {
         let (key, value) = item?;
         let value: T = serde_json::from_slice(&value)?;
         if !value.is_subset_of_active_participants(persistent_participants) {
-            update_writer.delete(db_col, &key);
+            update_writer.delete(db_col, &key)?;
         }
     }
     Ok(())
@@ -497,12 +514,14 @@ where
         // but it's the simplest way to implement a multi-consumer, multi-producer queue that
         // supports asynchronous blocking when an asset isn't available.
         let mut last_id = None;
-        let (start, end) = Self::make_prefix_range(my_participant_id, &prefix);
+        let (start, end) = Self::make_prefix_range(my_participant_id, &prefix)?;
         for item in db.iter_range(col, &start, &end) {
             let (key, value) = item?;
             let id = Self::decode_key(&key, prefix.len())?;
             let value = serde_json::from_slice(&value)?;
-            owned_queue.add_owned(id, value);
+            owned_queue
+                .add_owned(id, value)
+                .map_err(|_| anyhow::anyhow!("owned asset queue closed for {id:?}"))?;
             last_id = Some(id);
         }
 
@@ -517,20 +536,25 @@ where
         })
     }
 
-    fn make_prefix_range(participant_id: ParticipantId, prefix: &[u8]) -> (Vec<u8>, Vec<u8>) {
+    fn make_prefix_range(
+        participant_id: ParticipantId,
+        prefix: &[u8],
+    ) -> anyhow::Result<(Vec<u8>, Vec<u8>)> {
         let mut start = prefix.to_vec();
         let mut end = prefix.to_vec();
         start.extend_from_slice(&UniqueId::prefix_for_participant_id(participant_id));
         end.extend_from_slice(&UniqueId::prefix_for_participant_id(
-            ParticipantId::from_raw(participant_id.raw().checked_add(1).unwrap()),
+            ParticipantId::from_raw(participant_id.raw().checked_add(1).ok_or_else(|| {
+                anyhow::anyhow!("no participant id after {}", participant_id.raw())
+            })?),
         ));
-        (start, end)
+        Ok((start, end))
     }
 
-    fn make_key(&self, id: UniqueId) -> Vec<u8> {
+    fn make_key(&self, id: UniqueId) -> anyhow::Result<Vec<u8>> {
         let mut key = self.prefix.clone();
-        key.extend_from_slice(&borsh::to_vec(&id).unwrap());
-        key
+        key.extend_from_slice(&borsh::to_vec(&id)?);
+        Ok(key)
     }
 
     fn decode_key(key: &[u8], prefix_len: usize) -> anyhow::Result<UniqueId> {
@@ -539,7 +563,7 @@ where
 
     /// Same as [`Self::generate_and_reserve_id_range`], for a single ID.
     #[cfg(test)]
-    pub fn generate_and_reserve_id(&self) -> UniqueId {
+    pub fn generate_and_reserve_id(&self) -> anyhow::Result<UniqueId> {
         self.generate_and_reserve_id_range(1)
     }
 
@@ -550,16 +574,18 @@ where
     /// TODO(#10): This reservation does not persist across restarts, leading to
     /// the assumption that the clock moves forward at least a second across
     /// restarts.
-    pub fn generate_and_reserve_id_range(&self, count: u32) -> UniqueId {
-        assert!(count > 0);
-        let mut last_id = self.last_id.lock().unwrap();
+    pub fn generate_and_reserve_id_range(&self, count: u32) -> anyhow::Result<UniqueId> {
+        let last_offset = count
+            .checked_sub(1)
+            .ok_or_else(|| anyhow::anyhow!("id range invalid"))?;
+        let mut last_id = lock(&self.last_id);
         let start = match *last_id {
             Some(last_id) => last_id.pick_new_after(),
             None => UniqueId::generate(self.my_participant_id),
         };
-        let end = start.add_to_counter(count - 1).unwrap();
+        let end = start.add_to_counter(last_offset)?;
         *last_id = Some(end);
-        start
+        Ok(start)
     }
 
     /// Returns the current number of owned assets in the database.
@@ -574,33 +600,30 @@ where
         self.owned_queue.counts()
     }
 
-    pub async fn take_owned(&self) -> (UniqueId, T) {
-        let (id, asset) = self.owned_queue.take_owned().await;
+    pub async fn take_owned(&self) -> anyhow::Result<(UniqueId, T)> {
+        let (id, asset) = self.owned_queue.take_owned().await?;
         let mut update = self.db.update();
-        update.delete(self.col, &self.make_key(id));
-        update
-            .commit()
-            .expect("Unrecoverable error writing to database");
-        (id, asset)
+        update.delete(self.col, &self.make_key(id)?)?;
+        update.commit()?;
+        Ok((id, asset))
     }
 
     /// Adds an owned asset to the storage.
-    pub fn add_owned(&self, id: UniqueId, value: T) {
-        let key = self.make_key(id);
-        let value_ser = serde_json::to_vec(&value).unwrap();
+    pub fn add_owned(&self, id: UniqueId, value: T) -> anyhow::Result<()> {
+        let key = self.make_key(id)?;
+        let value_ser = serde_json::to_vec(&value)?;
         let mut update = self.db.update();
-        update.put(self.col, &key, &value_ser);
-        update
-            .commit()
-            .expect("Unrecoverable error writing to database");
-        // Can't fail, because we keep a receiver alive.
-        self.owned_queue.add_owned(id, value);
+        update.put(self.col, &key, &value_ser)?;
+        update.commit()?;
+        self.owned_queue
+            .add_owned(id, value)
+            .map_err(|_| anyhow::anyhow!("channel closed while sending item"))
     }
 
     /// Examines up to `num_assets_to_process` elements in the storage.
     /// If any are found not to satisfy the current condition, they are discarded.
     /// Otherwise, they are kept aside as ready for immediate use.
-    pub async fn maybe_discard_owned(&self, num_assets_to_process: usize) {
+    pub async fn maybe_discard_owned(&self, num_assets_to_process: usize) -> anyhow::Result<()> {
         let removed_cold_ids = self
             .owned_queue
             .maybe_discard_owned(num_assets_to_process)
@@ -608,23 +631,21 @@ where
         if !removed_cold_ids.is_empty() {
             let mut update = self.db.update();
             for id in removed_cold_ids {
-                update.delete(self.col, &self.make_key(id));
+                update.delete(self.col, &self.make_key(id)?)?;
             }
-            update
-                .commit()
-                .expect("Unrecoverable error writing to database");
+            update.commit()?;
         }
+        Ok(())
     }
 
     /// Adds an unowned asset to the storage.
-    pub fn add_unowned(&self, id: UniqueId, value: T) {
-        let key = self.make_key(id);
-        let value_ser = serde_json::to_vec(&value).unwrap();
+    pub fn add_unowned(&self, id: UniqueId, value: T) -> anyhow::Result<()> {
+        let key = self.make_key(id)?;
+        let value_ser = serde_json::to_vec(&value)?;
         let mut update = self.db.update();
-        update.put(self.col, &key, &value_ser);
-        update
-            .commit()
-            .expect("Unrecoverable error writing to database");
+        update.put(self.col, &key, &value_ser)?;
+        update.commit()?;
+        Ok(())
     }
 
     /// Removes an unowned asset from the storage and returns it. Returns
@@ -634,7 +655,7 @@ where
         // Prevent two concurrent callers from both reading the same asset
         // before either commits the delete (read-then-delete race).
         {
-            let mut in_flight = self.unowned_in_flight.lock().unwrap();
+            let mut in_flight = lock(&self.unowned_in_flight);
             if !in_flight.insert(id) {
                 anyhow::bail!(
                     "Unowned {} is already being taken by another task: {:?}",
@@ -645,7 +666,7 @@ where
         }
         let result = self.take_unowned_inner(id);
         // Always remove from in-flight, whether the take succeeded or not.
-        self.unowned_in_flight.lock().unwrap().remove(&id);
+        lock(&self.unowned_in_flight).remove(&id);
         result
     }
 
@@ -653,28 +674,25 @@ where
     /// the supplied `eligible` set. Blocks indefinitely if none becomes
     /// available.
     /// Callers are expected to enforce their own timeout.
-    pub async fn take_owned_matching(&self, eligible: Vec<ParticipantId>) -> (UniqueId, T) {
-        let (id, val) = self.owned_queue.take_owned_matching(eligible).await;
+    pub async fn take_owned_matching(
+        &self,
+        eligible: Vec<ParticipantId>,
+    ) -> anyhow::Result<(UniqueId, T)> {
+        let (id, val) = self.owned_queue.take_owned_matching(eligible).await?;
         let mut update = self.db.update();
-        update.delete(self.col, &self.make_key(id));
-        update
-            .commit()
-            // TODO(#4090): propagate err instead in here and rest of the functions
-            // in this file.
-            .expect("Unrecoverable error writing to database");
-        (id, val)
+        update.delete(self.col, &self.make_key(id)?)?;
+        update.commit()?;
+        Ok((id, val))
     }
 
     fn take_unowned_inner(&self, id: UniqueId) -> anyhow::Result<T> {
-        let key = self.make_key(id);
+        let key = self.make_key(id)?;
         let value_ser = self.db.get(self.col, &key)?.ok_or_else(|| {
             anyhow::anyhow!("Unowned {} not found in the database: {:?}", self.col, id)
         })?;
         let mut update = self.db.update();
-        update.delete(self.col, &key);
-        update
-            .commit()
-            .expect("Unrecoverable error writing to database");
+        update.delete(self.col, &key)?;
+        update.commit()?;
         Ok(serde_json::from_slice(&value_ser)?)
     }
 }
@@ -822,27 +840,33 @@ mod tests {
         let id2 = id1.add_to_counter(1).unwrap();
         let id3 = id1.add_to_counter(2).unwrap();
         let id4 = id1.add_to_counter(3).unwrap();
-        queue.add_owned(id1, 1);
-        queue.add_owned(id2, 2);
-        queue.add_owned(id3, 3);
+        queue.add_owned(id1, 1).unwrap();
+        queue.add_owned(id2, 2).unwrap();
+        queue.add_owned(id3, 3).unwrap();
         assert_eq!(queue.available(), 3);
 
         queue.maybe_discard_owned(1).now_or_never().unwrap();
         assert_eq!(queue.available(), 2);
 
-        assert_eq!(queue.take_owned().now_or_never().unwrap(), (id2, 2));
+        assert_eq!(
+            queue.take_owned().now_or_never().unwrap().unwrap(),
+            (id2, 2)
+        );
         assert_eq!(queue.available(), 1);
 
         queue.maybe_discard_owned(1).now_or_never().unwrap();
         assert_eq!(queue.available(), 0);
 
-        queue.add_owned(id4, 4);
+        queue.add_owned(id4, 4).unwrap();
         assert_eq!(queue.available(), 1);
 
         queue.maybe_discard_owned(1).now_or_never().unwrap();
         assert_eq!(queue.available(), 1);
 
-        assert_eq!(queue.take_owned().now_or_never().unwrap(), (id4, 4));
+        assert_eq!(
+            queue.take_owned().now_or_never().unwrap().unwrap(),
+            (id4, 4)
+        );
         assert_eq!(queue.available(), 0);
     }
 
@@ -864,13 +888,16 @@ mod tests {
         let id2 = id1.add_to_counter(1).unwrap();
         let id3 = id1.add_to_counter(2).unwrap();
         let id4 = id1.add_to_counter(3).unwrap();
-        queue.add_owned(id1, 1);
-        queue.add_owned(id2, 3);
-        queue.add_owned(id3, 5);
+        queue.add_owned(id1, 1).unwrap();
+        queue.add_owned(id2, 3).unwrap();
+        queue.add_owned(id3, 5).unwrap();
 
         // Make condition "% 2 == 1".
         cond_value.store(1, Ordering::Relaxed);
-        assert_eq!(queue.take_owned().now_or_never().unwrap(), (id1, 1));
+        assert_eq!(
+            queue.take_owned().now_or_never().unwrap().unwrap(),
+            (id1, 1)
+        );
         assert_eq!(cond_value_query_count.load(Ordering::Relaxed), 1);
 
         // Make condition "% 2 == 0" and start taking an element.
@@ -891,7 +918,7 @@ mod tests {
 
         // Advance the clock so that the waiting task notices the condition change.
         clock.advance(near_time::Duration::seconds(1));
-        assert_eq!(fut.now_or_never().unwrap(), (id2, 3));
+        assert_eq!(fut.now_or_never().unwrap().unwrap(), (id2, 3));
         assert_eq!(cond_value_query_count.load(Ordering::Relaxed), 3);
 
         // This time change the condition before starting to take an element.
@@ -909,15 +936,18 @@ mod tests {
             panic!("should not be able to take value even when cond value changed");
         };
         assert_eq!(cond_value_query_count.load(Ordering::Relaxed), 4);
-        queue.add_owned(id4, 4);
+        queue.add_owned(id4, 4).unwrap();
         // Even though the condition changed, we may get an element returned that satisfied a
         // stale condition (there's no point to prevent that because there can always be
         // races).
-        assert_eq!(fut.now_or_never().unwrap(), (id4, 4));
+        assert_eq!(fut.now_or_never().unwrap().unwrap(), (id4, 4));
         assert_eq!(cond_value_query_count.load(Ordering::Relaxed), 4);
 
         // However, if we take_owned() again, we'll use the correct condition.
-        assert_eq!(queue.take_owned().now_or_never().unwrap(), (id3, 5));
+        assert_eq!(
+            queue.take_owned().now_or_never().unwrap().unwrap(),
+            (id3, 5)
+        );
         assert_eq!(cond_value_query_count.load(Ordering::Relaxed), 5);
     }
 
@@ -958,25 +988,31 @@ mod tests {
         .unwrap();
         assert_eq!(store.num_owned(), 0);
 
-        let id1 = store.generate_and_reserve_id();
-        let id2 = store.generate_and_reserve_id();
-        let id3 = store.generate_and_reserve_id();
-        let id4 = store.generate_and_reserve_id();
-        let id5 = store.generate_and_reserve_id();
-        store.add_owned(id1, ParticipantsWithI32(all_participants.clone(), 123));
+        let id1 = store.generate_and_reserve_id().unwrap();
+        let id2 = store.generate_and_reserve_id().unwrap();
+        let id3 = store.generate_and_reserve_id().unwrap();
+        let id4 = store.generate_and_reserve_id().unwrap();
+        let id5 = store.generate_and_reserve_id().unwrap();
+        store
+            .add_owned(id1, ParticipantsWithI32(all_participants.clone(), 123))
+            .unwrap();
         assert_eq!(store.num_owned(), 1);
-        store.add_owned(id2, ParticipantsWithI32(all_participants.clone(), 456));
+        store
+            .add_owned(id2, ParticipantsWithI32(all_participants.clone(), 456))
+            .unwrap();
         assert_eq!(store.num_owned(), 2);
-        let asset1 = store.take_owned().now_or_never().unwrap();
+        let asset1 = store.take_owned().now_or_never().unwrap().unwrap();
         assert_eq!(
             asset1,
             (id1, ParticipantsWithI32(all_participants.clone(), 123))
         );
         assert_eq!(store.num_owned(), 1);
-        store.add_owned(
-            id3,
-            ParticipantsWithI32(second_participants_subset.clone(), 789),
-        );
+        store
+            .add_owned(
+                id3,
+                ParticipantsWithI32(second_participants_subset.clone(), 789),
+            )
+            .unwrap();
         assert_eq!(store.num_owned(), 2);
 
         *alive_participants.lock().unwrap() = first_participants_subset.clone();
@@ -986,12 +1022,14 @@ mod tests {
             panic!("Cannot take value since set of participants has changed");
         };
 
-        store.add_owned(
-            id4,
-            ParticipantsWithI32(first_participants_subset.clone(), 101112),
-        );
+        store
+            .add_owned(
+                id4,
+                ParticipantsWithI32(first_participants_subset.clone(), 101112),
+            )
+            .unwrap();
 
-        let asset3 = store.take_owned().now_or_never().unwrap();
+        let asset3 = store.take_owned().now_or_never().unwrap().unwrap();
         assert_eq!(
             asset3,
             (
@@ -1004,12 +1042,14 @@ mod tests {
             panic!("Cannot take value since set of participants has changed");
         };
 
-        store.add_owned(
-            id4,
-            ParticipantsWithI32(first_participants_subset.clone(), 131415),
-        );
+        store
+            .add_owned(
+                id4,
+                ParticipantsWithI32(first_participants_subset.clone(), 131415),
+            )
+            .unwrap();
         assert_eq!(
-            asset_fut.now_or_never().unwrap(),
+            asset_fut.now_or_never().unwrap().unwrap(),
             (
                 id4,
                 ParticipantsWithI32(first_participants_subset.clone(), 131415)
@@ -1019,18 +1059,20 @@ mod tests {
 
         // Now go back to all participants being available.
         *alive_participants.lock().unwrap() = all_participants.clone();
-        store.add_owned(id5, ParticipantsWithI32(all_participants.clone(), 161718));
+        store
+            .add_owned(id5, ParticipantsWithI32(all_participants.clone(), 161718))
+            .unwrap();
         assert_eq!(store.num_owned(), 1);
 
         // Previously ineligible assets (456, 789, and 161718) should now be available.
         assert_eq!(
-            store.take_owned().now_or_never().unwrap(),
+            store.take_owned().now_or_never().unwrap().unwrap(),
             (id2, ParticipantsWithI32(all_participants.clone(), 456))
         );
         assert_eq!(store.num_owned(), 2);
 
         assert_eq!(
-            store.take_owned().now_or_never().unwrap(),
+            store.take_owned().now_or_never().unwrap().unwrap(),
             (
                 id3,
                 ParticipantsWithI32(second_participants_subset.clone(), 789)
@@ -1039,7 +1081,7 @@ mod tests {
         assert_eq!(store.num_owned(), 1);
 
         assert_eq!(
-            store.take_owned().now_or_never().unwrap(),
+            store.take_owned().now_or_never().unwrap().unwrap(),
             (id5, ParticipantsWithI32(all_participants.clone(), 161718))
         );
         assert_eq!(store.num_owned(), 0);
@@ -1082,17 +1124,17 @@ mod tests {
         assert_eq!(store.num_owned(), 0);
 
         // Put in two assets, then dequeue them.
-        let id1 = store.generate_and_reserve_id();
-        let id2 = store.generate_and_reserve_id_range(2);
+        let id1 = store.generate_and_reserve_id().unwrap();
+        let id2 = store.generate_and_reserve_id_range(2).unwrap();
         assert!(id2 > id1);
-        store.add_owned(id1, 123);
+        store.add_owned(id1, 123).unwrap();
         assert_eq!(store.num_owned(), 1);
-        store.add_owned(id2, 456);
+        store.add_owned(id2, 456).unwrap();
         assert_eq!(store.num_owned(), 2);
-        let asset1 = store.take_owned().now_or_never().unwrap();
+        let asset1 = store.take_owned().now_or_never().unwrap().unwrap();
         assert_eq!(asset1, (id1, 123));
         assert_eq!(store.num_owned(), 1);
-        let asset2 = store.take_owned().now_or_never().unwrap();
+        let asset2 = store.take_owned().now_or_never().unwrap().unwrap();
         assert_eq!(asset2, (id2, 456));
         assert_eq!(store.num_owned(), 0);
 
@@ -1103,12 +1145,12 @@ mod tests {
         };
 
         let id3 = id2.add_to_counter(1).unwrap();
-        store.add_owned(id3, 789);
-        let asset3 = asset3_fut.now_or_never().unwrap();
+        store.add_owned(id3, 789).unwrap();
+        let asset3 = asset3_fut.now_or_never().unwrap().unwrap();
         assert_eq!(asset3, (id3, 789));
 
         // Sanity check that generated IDs are monotonically increasing.
-        let id4 = store.generate_and_reserve_id();
+        let id4 = store.generate_and_reserve_id().unwrap();
         assert!(id4 > id3);
     }
 
@@ -1120,7 +1162,7 @@ mod tests {
 
         // Adding assets in a different order from when the IDs are generated
         // is fine. They are dequeued in the order that they are queued.
-        let id1 = store.generate_and_reserve_id_range(3);
+        let id1 = store.generate_and_reserve_id_range(3).unwrap();
         let id2 = id1.add_to_counter(1).unwrap();
         let id3 = id1.add_to_counter(2).unwrap();
 
@@ -1133,33 +1175,42 @@ mod tests {
             panic!("nothing should not be ready");
         };
 
-        store.add_owned(id3, 3);
-        store.add_owned(id2, 2);
+        store.add_owned(id3, 3).unwrap();
+        store.add_owned(id2, 2).unwrap();
 
-        assert_eq!(asset1_fut.now_or_never().unwrap(), (id3, 3));
-        assert_eq!(asset2_fut.now_or_never().unwrap(), (id2, 2));
+        assert_eq!(asset1_fut.now_or_never().unwrap().unwrap(), (id3, 3));
+        assert_eq!(asset2_fut.now_or_never().unwrap().unwrap(), (id2, 2));
 
-        store.add_owned(id1, 1);
-        assert_eq!(store.take_owned().now_or_never().unwrap(), (id1, 1));
+        store.add_owned(id1, 1).unwrap();
+        assert_eq!(
+            store.take_owned().now_or_never().unwrap().unwrap(),
+            (id1, 1)
+        );
 
         // Make sure that ID generation does not depend on the order of adding
         // them.
-        let id4 = store.generate_and_reserve_id();
+        let id4 = store.generate_and_reserve_id().unwrap();
         assert!(id4 > id3);
 
-        let id5 = store.generate_and_reserve_id();
-        let id6 = store.generate_and_reserve_id();
+        let id5 = store.generate_and_reserve_id().unwrap();
+        let id6 = store.generate_and_reserve_id().unwrap();
 
-        store.add_owned(id6, 6);
-        store.add_owned(id5, 5);
+        store.add_owned(id6, 6).unwrap();
+        store.add_owned(id5, 5).unwrap();
 
         // If we reload the store from the db, then the order of the queue would
         // be based on the key. It doesn't have to be this way, but we test it
         // here just to clarify the current behavior.
         drop(store);
         let store = new_test_store::<u32>(&db, None);
-        assert_eq!(store.take_owned().now_or_never().unwrap(), (id5, 5));
-        assert_eq!(store.take_owned().now_or_never().unwrap(), (id6, 6));
+        assert_eq!(
+            store.take_owned().now_or_never().unwrap().unwrap(),
+            (id5, 5)
+        );
+        assert_eq!(
+            store.take_owned().now_or_never().unwrap().unwrap(),
+            (id6, 6)
+        );
     }
 
     #[test]
@@ -1172,8 +1223,8 @@ mod tests {
         let id1 = UniqueId::new(other, 1, 0);
         let id2 = UniqueId::new(other, 2, 0);
         let id3 = UniqueId::new(other, 3, 0);
-        store.add_unowned(id1, 123);
-        store.add_unowned(id2, 234);
+        store.add_unowned(id1, 123).unwrap();
+        store.add_unowned(id2, 234).unwrap();
         assert_eq!(store.num_owned(), 0); // does not affect owned
 
         assert_eq!(store.take_unowned(id1).unwrap(), 123);
@@ -1199,32 +1250,35 @@ mod tests {
         let db = crate::db::SecretDB::new_for_test(dir.path());
         let store = new_test_store::<u32>(&db, None);
 
-        let id1 = store.generate_and_reserve_id_range(4);
-        store.add_owned(id1, 1);
-        store.add_owned(id1.add_to_counter(1).unwrap(), 2);
-        store.add_owned(id1.add_to_counter(2).unwrap(), 3);
-        store.add_owned(id1.add_to_counter(3).unwrap(), 4);
+        let id1 = store.generate_and_reserve_id_range(4).unwrap();
+        store.add_owned(id1, 1).unwrap();
+        store.add_owned(id1.add_to_counter(1).unwrap(), 2).unwrap();
+        store.add_owned(id1.add_to_counter(2).unwrap(), 3).unwrap();
+        store.add_owned(id1.add_to_counter(3).unwrap(), 4).unwrap();
 
         let other = ParticipantId::from_raw(43);
-        store.add_unowned(UniqueId::new(other, 1, 0), 5);
-        store.add_unowned(UniqueId::new(other, 2, 0), 6);
-        store.add_unowned(UniqueId::new(other, 3, 0), 7);
-        store.add_unowned(UniqueId::new(other, 4, 0), 8);
+        store.add_unowned(UniqueId::new(other, 1, 0), 5).unwrap();
+        store.add_unowned(UniqueId::new(other, 2, 0), 6).unwrap();
+        store.add_unowned(UniqueId::new(other, 3, 0), 7).unwrap();
+        store.add_unowned(UniqueId::new(other, 4, 0), 8).unwrap();
 
         drop(store);
         let store = new_test_store::<u32>(&db, None);
         assert_eq!(store.num_owned(), 4);
-        assert_eq!(store.take_owned().now_or_never().unwrap(), (id1, 1));
         assert_eq!(
-            store.take_owned().now_or_never().unwrap(),
+            store.take_owned().now_or_never().unwrap().unwrap(),
+            (id1, 1)
+        );
+        assert_eq!(
+            store.take_owned().now_or_never().unwrap().unwrap(),
             (id1.add_to_counter(1).unwrap(), 2)
         );
         assert_eq!(
-            store.take_owned().now_or_never().unwrap(),
+            store.take_owned().now_or_never().unwrap().unwrap(),
             (id1.add_to_counter(2).unwrap(), 3)
         );
         assert_eq!(
-            store.take_owned().now_or_never().unwrap(),
+            store.take_owned().now_or_never().unwrap().unwrap(),
             (id1.add_to_counter(3).unwrap(), 4)
         );
 
@@ -1248,13 +1302,17 @@ mod tests {
         .unwrap();
 
         // Push asset to the cold queue
-        let id1 = store.generate_and_reserve_id_range(2);
-        store.add_owned(id1, 1);
-        store.add_owned(id1.add_to_counter(1).unwrap(), 2);
-        assert_eq!(store.take_owned().now_or_never().unwrap().1, 2);
+        let id1 = store.generate_and_reserve_id_range(2).unwrap();
+        store.add_owned(id1, 1).unwrap();
+        store.add_owned(id1.add_to_counter(1).unwrap(), 2).unwrap();
+        assert_eq!(store.take_owned().now_or_never().unwrap().unwrap().1, 2);
         assert_eq!(store.owned_asset_counts().offline, 1);
 
-        store.maybe_discard_owned(1).now_or_never().unwrap();
+        store
+            .maybe_discard_owned(1)
+            .now_or_never()
+            .unwrap()
+            .unwrap();
 
         drop(store);
         let store = new_test_store::<u32>(&db, None);
@@ -1273,12 +1331,16 @@ mod tests {
             let store = new_test_store::<u64>(&db, Some(DomainId(i)));
 
             for j in 0..10 {
-                store.add_owned(UniqueId::new(myself, j, 0), 10000 + i * 100 + j);
-                store.add_unowned(UniqueId::new(other, j, 0), 20000 + i * 100 + j);
+                store
+                    .add_owned(UniqueId::new(myself, j, 0), 10000 + i * 100 + j)
+                    .unwrap();
+                store
+                    .add_unowned(UniqueId::new(other, j, 0), 20000 + i * 100 + j)
+                    .unwrap();
             }
             for j in 0..10 {
                 assert_eq!(
-                    store.take_owned().now_or_never().unwrap().1,
+                    store.take_owned().now_or_never().unwrap().unwrap().1,
                     10000 + i * 100 + j
                 );
                 assert_eq!(
@@ -1287,8 +1349,12 @@ mod tests {
                 );
             }
             for j in 0..10 {
-                store.add_owned(UniqueId::new(myself, 100 + j, 0), 30000 + i * 100 + j);
-                store.add_unowned(UniqueId::new(other, 100 + j, 0), 40000 + i * 100 + j);
+                store
+                    .add_owned(UniqueId::new(myself, 100 + j, 0), 30000 + i * 100 + j)
+                    .unwrap();
+                store
+                    .add_unowned(UniqueId::new(other, 100 + j, 0), 40000 + i * 100 + j)
+                    .unwrap();
             }
         }
 
@@ -1297,7 +1363,7 @@ mod tests {
 
             for j in 0..10 {
                 assert_eq!(
-                    store.take_owned().now_or_never().unwrap().1,
+                    store.take_owned().now_or_never().unwrap().unwrap().1,
                     30000 + i * 100 + j
                 );
                 assert_eq!(
@@ -1365,8 +1431,10 @@ mod tests {
         for domain_id in [domain_id, other_domain_id] {
             let store = new_cleanup_test_store(&db, domain_id);
             for participants in [&[0, 1, 2, 3][..], &[0, 1, 2], &[1, 2, 3], &[1, 2]] {
-                let id = store.generate_and_reserve_id();
-                store.add_owned(id, ParticipantsWithI32(participant_ids(participants), 0));
+                let id = store.generate_and_reserve_id().unwrap();
+                store
+                    .add_owned(id, ParticipantsWithI32(participant_ids(participants), 0))
+                    .unwrap();
             }
         }
 
@@ -1408,15 +1476,19 @@ mod tests {
         let id1 = UniqueId::new(ParticipantId::from_raw(42), 123, 456);
         let id2 = id1.add_to_counter(1).unwrap();
         let id3 = id1.add_to_counter(2).unwrap();
-        queue.add_owned(id1, 2);
-        queue.add_owned(id2, 3);
-        queue.add_owned(id3, 4);
+        queue.add_owned(id1, 2).unwrap();
+        queue.add_owned(id2, 3).unwrap();
+        queue.add_owned(id3, 4).unwrap();
 
         // When
-        let taken = queue.take_owned_matching(vec![3, 4]).now_or_never();
+        let taken = queue
+            .take_owned_matching(vec![3, 4])
+            .now_or_never()
+            .unwrap()
+            .unwrap();
 
         // Then
-        assert_eq!(taken, Some((id2, 3)));
+        assert_eq!(taken, (id2, 3));
         assert_eq!(queue.available(), 2);
         assert_eq!(queue.counts().offline, 0);
     }
@@ -1449,16 +1521,22 @@ mod tests {
         *condition_value.lock().unwrap() = vec![online_participant.clone()];
         let id_stale = UniqueId::new(ParticipantId::from_raw(42), 123, 456);
         let id_fresh = id_stale.add_to_counter(1).unwrap();
-        queue.add_owned(id_stale, offline_participant.clone());
-        queue.add_owned(id_fresh, online_participant.clone());
+        queue
+            .add_owned(id_stale, offline_participant.clone())
+            .unwrap();
+        queue
+            .add_owned(id_fresh, online_participant.clone())
+            .unwrap();
 
         // When: the caller's own value still accepts both
         let taken = queue
             .take_owned_matching(vec![offline_participant, online_participant.clone()])
-            .now_or_never();
+            .now_or_never()
+            .unwrap()
+            .unwrap();
 
         // Then: the one the stale value would have allowed is skipped
-        assert_eq!(taken, Some((id_fresh, online_participant)));
+        assert_eq!(taken, (id_fresh, online_participant));
         // and it is parked rather than dropped, so it becomes usable again on reconnect
         assert_eq!(queue.counts().offline, 1);
         assert_eq!(queue.available(), 0);
@@ -1478,7 +1556,7 @@ mod tests {
         );
         let id1 = UniqueId::new(ParticipantId::from_raw(42), 123, 456);
         let id2 = id1.add_to_counter(1).unwrap();
-        queue.add_owned(id1, 2);
+        queue.add_owned(id1, 2).unwrap();
 
         // When
         let fut = queue.take_owned_matching(vec![3]);
@@ -1487,8 +1565,8 @@ mod tests {
         };
 
         // Then
-        queue.add_owned(id2, 3);
-        assert_eq!(fut.now_or_never().unwrap(), (id2, 3));
+        queue.add_owned(id2, 3).unwrap();
+        assert_eq!(fut.now_or_never().unwrap().unwrap(), (id2, 3));
         assert_eq!(queue.available(), 1);
     }
 
@@ -1582,15 +1660,16 @@ mod tests {
             .unwrap()
         };
         let store = new_store(db.clone());
-        let id1 = store.generate_and_reserve_id();
-        let id2 = store.generate_and_reserve_id();
-        store.add_owned(id1, 123);
-        store.add_owned(id2, 456);
+        let id1 = store.generate_and_reserve_id().unwrap();
+        let id2 = store.generate_and_reserve_id().unwrap();
+        store.add_owned(id1, 123).unwrap();
+        store.add_owned(id2, 456).unwrap();
 
         // When
         let taken = store
             .take_owned_matching(vec![ParticipantId::from_raw(456)])
-            .await;
+            .await
+            .unwrap();
         drop(store);
         let reopened = new_store(db);
 
@@ -1600,7 +1679,8 @@ mod tests {
         assert_eq!(
             reopened
                 .take_owned_matching(vec![ParticipantId::from_raw(123)])
-                .await,
+                .await
+                .unwrap(),
             (id1, 123)
         );
     }
@@ -1620,7 +1700,7 @@ mod tests {
             panic!("take_owned should park on an empty queue");
         };
         let id = UniqueId::new(ParticipantId::from_raw(42), 123, 456);
-        queue.add_owned(id, 2);
+        queue.add_owned(id, 2).unwrap();
 
         // When
         let MaybeReady::Future(_take_matching) =
@@ -1630,7 +1710,7 @@ mod tests {
         };
 
         // Then
-        assert_eq!(take_owned.now_or_never().unwrap(), (id, 2));
+        assert_eq!(take_owned.now_or_never().unwrap().unwrap(), (id, 2));
     }
 
     /// Same as above, but the asset arrives while the matching taker is
@@ -1655,13 +1735,13 @@ mod tests {
 
         // When
         let id = UniqueId::new(ParticipantId::from_raw(42), 123, 456);
-        queue.add_owned(id, 2);
+        queue.add_owned(id, 2).unwrap();
         let MaybeReady::Future(_take_matching) = async_testing::run_future_once(take_matching)
         else {
             panic!("the asset must not satisfy the matching taker's condition");
         };
 
         // Then
-        assert_eq!(take_owned.now_or_never().unwrap(), (id, 2));
+        assert_eq!(take_owned.now_or_never().unwrap().unwrap(), (id, 2));
     }
 }

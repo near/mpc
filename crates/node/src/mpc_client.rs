@@ -34,7 +34,7 @@ use near_mpc_contract_interface::types::CKDResponse;
 use near_time::Clock;
 use std::collections::HashMap;
 use std::future::Future;
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio::time;
@@ -162,7 +162,9 @@ impl MpcClient {
             async move {
                 let _clear_on_drop = ClearOwnedAssetGaugesOnDrop;
                 loop {
-                    ecdsa.report_asset_metrics();
+                    if let Err(err) = ecdsa.report_asset_metrics() {
+                        tracing::error!(?err, "failed to report asset metrics");
+                    }
                     tokio::time::sleep(ASSET_METRICS_REPORTING_INTERVAL).await;
                 }
             }
@@ -174,7 +176,6 @@ impl MpcClient {
                 MpcClient::monitor_passive_channels_inner(channel_receiver, self.clone()),
             )
         };
-
         let monitor_chain = {
             let chain_txn_sender = chain_txn_sender.clone();
             tracking::spawn(
@@ -292,13 +293,19 @@ impl MpcClient {
                     for request in &requests_update.requests {
                         match request {
                             Request::Signature(request) => {
-                                self.sign_request_store.add(request);
+                                if let Err(err) = self.sign_request_store.add(request) {
+                                    tracing::error!(?err, id = ?request.id, "failed to store request");
+                                }
                             }
                             Request::CKD(request) => {
-                                self.ckd_request_store.add(request);
+                                if let Err(err) = self.ckd_request_store.add(request) {
+                                    tracing::error!(?err, id = ?request.id, "failed to store request");
+                                }
                             }
                             Request::VerifyForeignTx(request) => {
-                                self.verify_foreign_tx_request_store.add(request);
+                                if let Err(err) = self.verify_foreign_tx_request_store.add(request) {
+                                    tracing::error!(?err, id = ?request.id, "failed to store request");
+                                }
                             }
                         }
                     }
@@ -332,7 +339,7 @@ impl MpcClient {
                         let existing_response = attempt
                             .computation_progress
                             .lock()
-                            .unwrap()
+                            .unwrap_or_else(PoisonError::into_inner)
                             .computed_response
                             .clone();
                         let response = match existing_response {
@@ -342,7 +349,7 @@ impl MpcClient {
                                 attempt
                                     .computation_progress
                                     .lock()
-                                    .unwrap()
+                                    .unwrap_or_else(PoisonError::into_inner)
                                     .computed_response = Some(response.clone());
                                 response
                             }
@@ -352,7 +359,7 @@ impl MpcClient {
                         attempt
                             .computation_progress
                             .lock()
-                            .unwrap()
+                            .unwrap_or_else(PoisonError::into_inner)
                             .last_response_submission = Some(Clock::real().now());
 
                         anyhow::Ok(())
