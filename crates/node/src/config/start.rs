@@ -2,7 +2,7 @@ use crate::durable_fs::write_file_durably;
 use crate::home_paths::near_config_file;
 use anyhow::Context;
 use launcher_interface::types::{PccsEndpointConfig, TeeAuthorityConfig, TeeConfig};
-use mpc_node_config::{ConfigFile, DownloadConfigType, NearInitConfig, StartConfig};
+use mpc_node_config::{ChainId, ConfigFile, DownloadConfigType, NearInitConfig, StartConfig};
 use near_mpc_bounded_collections::NonEmptyVec;
 use std::path::Path;
 use tee_authority::tee_authority::{
@@ -76,7 +76,7 @@ fn run_near_init(config: &NearInitConfig, home_dir: &Path) -> anyhow::Result<()>
     let genesis_arg = config.genesis_path.as_deref().and_then(Path::to_str);
     let chain_id_arg = config.chain_id.to_init_arg();
     let boot_nodes = config.boot_nodes.as_deref();
-    let download_config = config.download_config.clone().map(convert_download_config);
+    let download_config = download_config_type(config)?;
 
     near_indexer::init_configs(
         home_dir,
@@ -87,10 +87,10 @@ fn run_near_init(config: &NearInitConfig, home_dir: &Path) -> anyhow::Result<()>
         false,
         genesis_arg,
         config.download_genesis,
-        config.download_genesis_url.as_deref(),
-        config.download_genesis_records_url.as_deref(),
+        None,
+        None,
         download_config,
-        config.download_config_url.as_deref(),
+        None,
         boot_nodes,
         None,
     )
@@ -116,6 +116,22 @@ fn run_near_init(config: &NearInitConfig, home_dir: &Path) -> anyhow::Result<()>
     }
 
     Ok(())
+}
+
+/// nearcore builds the URL it downloads the config from out of the chain id, and publishes a
+/// config only for mainnet and testnet.
+fn download_config_type(
+    config: &NearInitConfig,
+) -> anyhow::Result<Option<near_config_utils::DownloadConfigType>> {
+    let Some(download_config) = config.download_config.clone() else {
+        return Ok(None);
+    };
+    anyhow::ensure!(
+        matches!(config.chain_id, ChainId::Mainnet | ChainId::Testnet),
+        "download_config is only available for mainnet and testnet, not for {}",
+        config.chain_id
+    );
+    Ok(Some(convert_download_config(download_config)))
 }
 
 fn convert_download_config(dt: DownloadConfigType) -> near_config_utils::DownloadConfigType {
@@ -322,7 +338,6 @@ fn apply_near_config_patches(
 #[expect(non_snake_case)] // tests follow `<system_under_test>__should_<assertion>` convention
 mod tests {
     use super::*;
-    use mpc_node_config::ChainId;
     use rstest::rstest;
 
     fn near_init(chain_id: ChainId) -> NearInitConfig {
@@ -331,10 +346,7 @@ mod tests {
             boot_nodes: None,
             genesis_path: None,
             download_config: None,
-            download_config_url: None,
             download_genesis: false,
-            download_genesis_url: None,
-            download_genesis_records_url: None,
             rpc_addr: None,
             network_addr: None,
             tier3_public_addr: None,
@@ -583,6 +595,27 @@ mod tests {
                 .get("tier3_public_addr")
                 .is_none()
         );
+    }
+
+    #[rstest]
+    #[case::mainnet(ChainId::Mainnet, true)]
+    #[case::testnet(ChainId::Testnet, true)]
+    #[case::localnet(ChainId::Localnet, false)]
+    #[case::sandbox(ChainId::Sandbox, false)]
+    #[case::custom(ChainId::Custom("my-chain".to_string()), false)]
+    fn download_config_type__should_download_a_config_for_mainnet_and_testnet_only(
+        #[case] chain_id: ChainId,
+        #[case] downloads: bool,
+    ) {
+        // Given
+        let mut init = near_init(chain_id);
+        init.download_config = Some(DownloadConfigType::RPC);
+
+        // When
+        let result = download_config_type(&init);
+
+        // Then
+        assert_eq!(result.is_ok(), downloads);
     }
 
     #[test]

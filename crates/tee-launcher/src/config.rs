@@ -4,11 +4,20 @@ use near_account_id::AccountId;
 
 use crate::{constants::MPC_HOME_DIR, error::LauncherError};
 
+/// `near_init` keys that older MPC images read download URLs from.
+const DOWNLOAD_URL_KEYS: [&str; 3] = [
+    "download_config_url",
+    "download_genesis_url",
+    "download_genesis_records_url",
+];
+
 /// Inject the launcher-controlled keys into the user-provided MPC node config: the `tee`
-/// section, the contract id and its chain's genesis hash measured into the launcher compose, and
-/// the home directory, so that the node always starts from the chain data already on the disk.
-/// Fails if the user config sets any of them to a different value. Equal values are accepted so
-/// that a user config written for an older launcher keeps working.
+/// section, the contract id and its chain's genesis hash measured into the launcher compose, the
+/// chain id if that genesis hash is mainnet's or testnet's, and the home directory, so that the
+/// node always starts from the chain data already on the disk.
+/// Fails if the user config sets any of them to a different value, or sets a URL for the node's
+/// first start to download from. Equal values are accepted so that a user config written for an
+/// older launcher keeps working.
 pub fn intercept_node_config(
     mut node_config: toml::Table,
     tee_config: &TeeConfig,
@@ -34,8 +43,31 @@ pub fn intercept_node_config(
         "genesis_hash",
         genesis_hash.to_string().into(),
     )?;
+    if let Some(chain_id) = chain_id(genesis_hash) {
+        insert_reserved(
+            &mut node_config,
+            &["near_init"],
+            "chain_id",
+            chain_id.into(),
+        )?;
+    }
+    let near_init = node_config.get("near_init");
+    for key in DOWNLOAD_URL_KEYS {
+        if near_init.is_some_and(|near_init| near_init.get(key).is_some()) {
+            return Err(LauncherError::ReservedConfigKey(format!("near_init.{key}")));
+        }
+    }
 
     Ok(node_config)
+}
+
+/// The genesis hash tells the chain id only for mainnet and testnet.
+fn chain_id(genesis_hash: &GenesisHash) -> Option<&'static str> {
+    match *genesis_hash {
+        GenesisHash::MAINNET => Some("mainnet"),
+        GenesisHash::TESTNET => Some("testnet"),
+        _ => None,
+    }
 }
 
 fn insert_reserved(
@@ -133,12 +165,24 @@ mod tests {
         config: toml::Table,
         tee_config: &TeeConfig,
     ) -> Result<toml::Table, LauncherError> {
+        intercept_on_chain(config, tee_config, &GenesisHash::MAINNET)
+    }
+
+    fn intercept_on_chain(
+        config: toml::Table,
+        tee_config: &TeeConfig,
+        genesis_hash: &GenesisHash,
+    ) -> Result<toml::Table, LauncherError> {
         intercept_node_config(
             config,
             tee_config,
             &"v1.signer".parse().unwrap(),
-            &GenesisHash::MAINNET,
+            genesis_hash,
         )
+    }
+
+    fn other_chain() -> GenesisHash {
+        [0; 32].into()
     }
 
     #[test]
@@ -163,6 +207,7 @@ mod tests {
             node.indexer.sync_mode = "Latest"
             node.indexer.mpc_contract_id = "v1.signer"
             node.indexer.genesis_hash = "{}"
+            near_init.chain_id = "mainnet"
             "#,
             GenesisHash::MAINNET
         ))
@@ -184,6 +229,8 @@ mod tests {
     )]
     #[case::genesis_hash(r#"node.indexer.genesis_hash = "other""#, "node.indexer.genesis_hash")]
     #[case::non_table_parent(r#"node.indexer = "sneaky""#, "node.indexer.mpc_contract_id")]
+    #[case::chain_id(r#"near_init.chain_id = "testnet""#, "near_init.chain_id")]
+    #[case::non_table_near_init(r#"near_init = "sneaky""#, "near_init.chain_id")]
     fn intercept_node_config__should_reject_a_user_config_that_sets_a_reserved_key(
         #[case] user_config: &str,
         #[case] reserved_key: &str,
@@ -201,6 +248,7 @@ mod tests {
     #[rstest]
     #[case::home_dir(r#"home_dir = "/data""#)]
     #[case::contract_id(r#"node.indexer.mpc_contract_id = "v1.signer""#)]
+    #[case::chain_id(r#"near_init.chain_id = "mainnet""#)]
     fn intercept_node_config__should_accept_a_reserved_key_set_to_the_launcher_value(
         #[case] user_config: &str,
     ) {
@@ -214,6 +262,58 @@ mod tests {
         // Then
         let without_the_key = intercept(toml::Table::new(), &tee_config).unwrap();
         assert_eq!(result, without_the_key);
+    }
+
+    #[rstest]
+    fn intercept_node_config__should_reject_a_user_config_that_sets_a_download_url(
+        #[values(
+            "download_config_url",
+            "download_genesis_url",
+            "download_genesis_records_url"
+        )]
+        download_url: &str,
+    ) {
+        // Given
+        let reserved_key = format!("near_init.{download_url}");
+        let config: toml::Table =
+            toml::from_str(&format!(r#"{reserved_key} = "https://example.com""#)).unwrap();
+
+        // When
+        let result = intercept(config, &sample_tee_config());
+
+        // Then
+        assert_matches!(result, Err(LauncherError::ReservedConfigKey(key)) if key == reserved_key);
+    }
+
+    #[rstest]
+    #[case::mainnet(GenesisHash::MAINNET, Some("mainnet"))]
+    #[case::testnet(GenesisHash::TESTNET, Some("testnet"))]
+    #[case::other_chain(other_chain(), None)]
+    fn intercept_node_config__should_set_the_chain_id_of_mainnet_and_testnet_only(
+        #[case] genesis_hash: GenesisHash,
+        #[case] expected: Option<&str>,
+    ) {
+        // Given
+        let config = toml::Table::new();
+
+        // When
+        let result = intercept_on_chain(config, &sample_tee_config(), &genesis_hash).unwrap();
+
+        // Then
+        let near_init = expected.map(|expected| toml::toml! { chain_id = expected }.into());
+        assert_eq!(result.get("near_init"), near_init.as_ref());
+    }
+
+    #[test]
+    fn intercept_node_config__should_keep_the_chain_id_of_another_chain() {
+        // Given
+        let config: toml::Table = toml::from_str(r#"near_init.chain_id = "my-chain""#).unwrap();
+
+        // When
+        let result = intercept_on_chain(config.clone(), &sample_tee_config(), &other_chain());
+
+        // Then
+        assert_eq!(result.unwrap()["near_init"], config["near_init"]);
     }
 
     #[test]

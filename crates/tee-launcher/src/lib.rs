@@ -1,4 +1,5 @@
 use std::io::Write;
+use std::os::unix::fs::{chown, fchown};
 use std::path::Path;
 use std::process::Command;
 
@@ -12,7 +13,7 @@ use compose::launch_mpc_container;
 use config::{intercept_node_config, validate_image_reference};
 use constants::{
     DSTACK_UNIX_SOCKET, DSTACK_USER_CONFIG_FILE, DSTACK_UTIL_PATH, IMAGE_DIGEST_FILE,
-    MPC_CONFIG_SHARED_PATH,
+    MPC_CONFIG_SHARED_PATH, MPC_UID,
 };
 use error::LauncherError;
 use selection::select_image_hash;
@@ -189,6 +190,13 @@ fn write_config_atomically(mpc_node_config: &toml::Table) -> Result<(), Launcher
     let mut tmp =
         tempfile::NamedTempFile::new_in(config_dir).map_err(LauncherError::TempFileCreate)?;
     tmp.write_all(mpc_config_toml.as_bytes())
+        .map_err(|source| LauncherError::FileWrite {
+            path: dest.display().to_string(),
+            source,
+        })?;
+    // The MPC container reads the config, and writes its approved hashes next to it
+    fchown(&tmp, Some(MPC_UID), Some(MPC_UID))
+        .and_then(|()| chown(config_dir, Some(MPC_UID), Some(MPC_UID)))
         .map_err(|source| LauncherError::FileWrite {
             path: dest.display().to_string(),
             source,

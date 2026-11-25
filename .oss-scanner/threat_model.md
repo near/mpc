@@ -68,9 +68,10 @@ Trusted: the NEAR blockchain's consensus, Intel TDX hardware and its attestation
 roots, and, on non-TEE nodes, the operator's own local configuration and secrets
 files. On TEE nodes, everything the host passes through the launcher, including
 the `[mpc_node_config]` table it passes to the node, is attacker input. The
-launcher injects `tee`, `home_dir`, `node.indexer.mpc_contract_id` and
-`node.indexer.genesis_hash` itself and rejects host configs that set them to
-other values; a bypass of that check is in scope.
+launcher injects `tee`, `home_dir`, `node.indexer.mpc_contract_id`,
+`node.indexer.genesis_hash` and, on mainnet and testnet, `near_init.chain_id`
+itself and rejects host configs that set them to other values, or that set a
+`near_init` download URL; a bypass of that check is in scope.
 
 ## What to look for
 

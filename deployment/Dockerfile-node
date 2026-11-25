@@ -12,6 +12,10 @@ RUN \
     : "Clean up for improving reproducibility" && \
     rm -rf /var/log/* /var/cache/ldconfig/aux-cache /root/.cache
 
+# A new data volume takes its permissions from this directory, and in a TEE the node does not
+# run as root
+RUN mkdir -m 1777 /data
+
 ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
 WORKDIR /app
 COPY target/reproducible/mpc-node mpc-node

@@ -110,18 +110,12 @@ pub struct NearInitConfig {
     /// Path to a local genesis file. When set the genesis is copied from this
     /// path instead of being downloaded. Typically used for localnet.
     pub genesis_path: Option<PathBuf>,
-    /// Whether to download the NEAR config file. Defaults to `true` for
-    /// non-localnet chains when not specified.
+    /// The NEAR config file to download. nearcore publishes one only for mainnet and testnet, so
+    /// this cannot be set for any other chain.
     pub download_config: Option<DownloadConfigType>,
-    /// Custom URL to download the NEAR config file from.
-    pub download_config_url: Option<String>,
     /// Whether to download the NEAR genesis file. Defaults to `true` for
     /// non-localnet chains when not specified.
     pub download_genesis: bool,
-    /// Custom URL to download the genesis file from.
-    pub download_genesis_url: Option<String>,
-    /// Custom URL to download the genesis records from.
-    pub download_genesis_records_url: Option<String>,
     /// Override the NEAR node RPC listen address (e.g. "0.0.0.0:3031").
     /// Useful when running multiple nodes on the same machine.
     pub rpc_addr: Option<SocketAddr>,
