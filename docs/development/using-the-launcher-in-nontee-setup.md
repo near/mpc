@@ -84,7 +84,7 @@ You should see:
 - `Launcher platform: NONTEE`
 - Image hash selection and validation
 - `PLATFORM=NONTEE → skipping RTMR3 extension`
-- The MPC container being launched via `docker compose up -d`
+- The MPC container being launched via `docker compose up -d --force-recreate`
 
 ---
 

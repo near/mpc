@@ -113,8 +113,7 @@ pub struct NearInitConfig {
     /// The NEAR config file to download. nearcore publishes one only for mainnet and testnet, so
     /// this cannot be set for any other chain.
     pub download_config: Option<DownloadConfigType>,
-    /// Whether to download the NEAR genesis file. Defaults to `true` for
-    /// non-localnet chains when not specified.
+    /// Whether to download the NEAR genesis file.
     pub download_genesis: bool,
     /// Override the NEAR node RPC listen address (e.g. "0.0.0.0:3031").
     /// Useful when running multiple nodes on the same machine.

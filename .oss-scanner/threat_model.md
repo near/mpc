@@ -69,9 +69,11 @@ roots, and, on non-TEE nodes, the operator's own local configuration and secrets
 files. On TEE nodes, everything the host passes through the launcher, including
 the `[mpc_node_config]` table it passes to the node, is attacker input. The
 launcher injects `tee`, `home_dir`, `node.indexer.mpc_contract_id`,
-`node.indexer.genesis_hash` and, on mainnet and testnet, `near_init.chain_id`
-itself and rejects host configs that set them to other values, or that set a
-`near_init` download URL; a bypass of that check is in scope.
+`node.indexer.genesis_hash` and, on mainnet and testnet, the `chain_id` of the
+`near_init` section if the host config has one. It rejects host configs that
+set any of them to other values, that set a `near_init` download URL, that set
+`near_init.download_config` on any other chain, or whose `near_init` is not a
+table; a bypass of that check is in scope.
 
 ## What to look for
 

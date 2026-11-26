@@ -339,6 +339,7 @@ fn apply_near_config_patches(
 mod tests {
     use super::*;
     use rstest::rstest;
+    use std::assert_matches;
 
     fn near_init(chain_id: ChainId) -> NearInitConfig {
         NearInitConfig {
@@ -615,7 +616,10 @@ mod tests {
         let result = download_config_type(&init);
 
         // Then
-        assert_eq!(result.is_ok(), downloads);
+        assert_matches!(
+            (result, downloads),
+            (Ok(Some(near_config_utils::DownloadConfigType::RPC)), true) | (Err(_), false)
+        );
     }
 
     #[test]

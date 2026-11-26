@@ -44,9 +44,11 @@ port_mappings = [
 
 # MPC node configuration. The launcher passes these fields through and adds
 # `tee`, `home_dir`, `node.indexer.mpc_contract_id`,
-# `node.indexer.genesis_hash` and, on mainnet and testnet, `near_init.chain_id`,
-# rejecting a config that sets any of them to a different value, or that sets a
-# `near_init` download URL. The result is re-serialized to TOML and written to
+# `node.indexer.genesis_hash` and, on mainnet and testnet, `chain_id` in the
+# `near_init` section if there is one, rejecting a config that sets any of them
+# to a different value, that sets a `near_init` download URL, that sets
+# `near_init.download_config` on any other chain, or whose `near_init` is not a
+# table. The result is re-serialized to TOML and written to
 # /mnt/shared/mpc-config.toml, on a volume shared with the MPC container, for
 # the MPC binary to consume via `start-with-config-file`.
 [mpc_node_config]
@@ -63,7 +65,7 @@ port_mappings = [
 
 ### `[mpc_node_config]`
 
-Arbitrary TOML table passed through to the MPC node. The launcher adds the `tee` section, `home_dir`, `node.indexer.mpc_contract_id`, `node.indexer.genesis_hash` and, when the genesis hash is that of mainnet or testnet, `near_init.chain_id`, then writes the result to `/mnt/shared/mpc-config.toml`, which the container reads on startup. A user config that sets any of them to a different value is rejected, and so is one that sets `near_init.download_config_url`, `near_init.download_genesis_url` or `near_init.download_genesis_records_url`.
+Arbitrary TOML table passed through to the MPC node. The launcher adds the `tee` section, `home_dir`, `node.indexer.mpc_contract_id`, `node.indexer.genesis_hash` and, when the config has a `near_init` section and the genesis hash is that of mainnet or testnet, `near_init.chain_id`, then writes the result to `/mnt/shared/mpc-config.toml`, which the container reads on startup. A user config that sets any of them to a different value is rejected, and so is one that sets `near_init.download_config_url`, `near_init.download_genesis_url` or `near_init.download_genesis_records_url`, that sets `near_init.download_config` when the genesis hash is neither mainnet's nor testnet's, or whose `near_init` is not a table.
 
 ## Supported Registries
 
