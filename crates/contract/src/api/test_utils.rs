@@ -11,6 +11,7 @@ use crate::primitives::test_utils::NUM_PROTOCOLS;
 use crate::primitives::thresholds::{
     GovernanceThreshold, GovernanceThresholdParameters, ProposedGovernanceThresholdParameters,
 };
+use crate::primitives::time::Timestamp;
 use crate::state::ProtocolContractState;
 use crate::state::test_utils;
 use crate::storage_keys::StorageKey;
@@ -447,6 +448,7 @@ impl MpcContract {
             parameters_votes: Default::default(),
             genesis_hash: Some(primitives::test_utils::bogus_genesis_hash()),
             add_domains_votes: Default::default(),
+            last_reshared_at: Timestamp::now(),
         }
     }
 }
