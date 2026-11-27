@@ -60,10 +60,12 @@ pub fn launch_mpc_container(
     let compose_file = render_compose_file(platform, port_mappings, image_name, manifest_digest)?;
     let compose_path = compose_file.path().display().to_string();
 
-    // Every launch gets a new container, so nothing a previous boot's container held carries over
+    // The compose file pins a stable top-level project `name`, so the
+    // container is reused across restarts rather than recreated, preserving its
+    // logs. Compose recreates it only when the rendered config (e.g. image
+    // digest) changes.
     let run_output = Command::new("docker")
         .args(["compose", "-f", &compose_path, "up", "-d"])
-        .arg("--force-recreate")
         .output()
         .map_err(|inner| LauncherError::DockerRunFailed {
             image_hash: manifest_digest.clone(),

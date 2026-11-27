@@ -190,7 +190,7 @@ fn write_config_atomically(mpc_node_config: &toml::Table) -> Result<(), Launcher
     let mut tmp =
         tempfile::NamedTempFile::new_in(config_dir).map_err(LauncherError::TempFileCreate)?;
     tmp.write_all(mpc_config_toml.as_bytes())
-        // The MPC container reads the config, and writes its approved hashes next to it
+        // The MPC container reads the config and writes its approved hashes next to it
         .and_then(|()| fchown(&tmp, Some(MPC_UID), Some(MPC_UID)))
         .and_then(|()| chown(config_dir, Some(MPC_UID), Some(MPC_UID)))
         .map_err(|source| LauncherError::FileWrite {

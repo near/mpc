@@ -12,8 +12,8 @@ This is the production launcher.
 4. In TEE mode: extends RTMR3 with the manifest digest by running the guest's `dstack-util extend`
    (dstack 0.6 removed `EmitEvent`)
 5. Writes the MPC node config to a shared volume
-6. Launches a new MPC container via `docker compose up -d --force-recreate`; in TEE mode it runs
-   as a non-root user on a read-only root filesystem
+6. Launches the MPC container via `docker compose up -d`; in TEE mode it runs as a non-root user
+   on a read-only root filesystem
 
 ## CLI Arguments
 
@@ -41,8 +41,12 @@ port_mappings = [
   { host = 2200, container = 2200 },
 ]
 
-# MPC node configuration, which the launcher changes as described under
-# `[mpc_node_config]` below and writes to /mnt/shared/mpc-config.toml.
+# MPC node configuration. The launcher passes these fields through and adds
+# `tee`, `home_dir`, `node.indexer.mpc_contract_id` and
+# `node.indexer.genesis_hash`, rejecting a config that sets any of them to a
+# different value. The result is re-serialized to TOML and written to
+# /mnt/shared/mpc-config.toml, on a volume shared with the MPC container, for
+# the MPC binary to consume via `start-with-config-file`.
 [mpc_node_config]
 # ... any fields the MPC node expects
 ```
@@ -57,7 +61,7 @@ port_mappings = [
 
 ### `[mpc_node_config]`
 
-Arbitrary TOML table passed through to the MPC node. The launcher adds the `tee` section, `home_dir`, `node.indexer.mpc_contract_id`, `node.indexer.genesis_hash` and, when the config has a `near_init` section and the genesis hash is that of mainnet or testnet, `near_init.chain_id`, then writes the result to `/mnt/shared/mpc-config.toml`, which the container reads on startup. A user config that sets any of them to a different value is rejected, and so is one that sets `near_init.download_config_url`, `near_init.download_genesis_url` or `near_init.download_genesis_records_url`, that sets `near_init.download_config` when the genesis hash is neither mainnet's nor testnet's, or whose `near_init` is not a table.
+Arbitrary TOML table passed through to the MPC node. The launcher adds the `tee` section, `home_dir`, `node.indexer.mpc_contract_id` and `node.indexer.genesis_hash`, then writes the result to `/mnt/shared/mpc-config.toml`, which the container reads on startup. A user config that sets any of them to a different value is rejected.
 
 ## Supported Registries
 

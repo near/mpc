@@ -1831,9 +1831,11 @@ More details can be found in [Phala's guide](https://github.com/Dstack-TEE/dstac
 
 The guest agent serves the container list and logs without a token only with the `guest:containers` and `guest:logs` scopes in `vmm.toml` (see [Dstack Setup](#2-dstack-setup-and-configuration), step 3). Without them it returns `401`.
 
-> **Log retention:** the launcher recreates the MPC container on every
-> **restart**, which clears its logs. Launchers 3.14.0 to 3.19.x reuse it
-> across restarts, so its logs last until an **upgrade** (new image).
+> **Log retention:** from launcher 3.14.0, the MPC container is reused across
+> **restarts**, so its logs are preserved and remain viewable here after a
+> restart. An **upgrade** (new image) recreates the container, which clears its
+> logs. Launchers before 3.14.0 recreate the container on every restart, so they
+> clear its logs each time.
 
 ---
 

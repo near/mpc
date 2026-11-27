@@ -2,7 +2,7 @@ use crate::durable_fs::write_file_durably;
 use crate::home_paths::near_config_file;
 use anyhow::Context;
 use launcher_interface::types::{PccsEndpointConfig, TeeAuthorityConfig, TeeConfig};
-use mpc_node_config::{ChainId, ConfigFile, DownloadConfigType, NearInitConfig, StartConfig};
+use mpc_node_config::{ConfigFile, DownloadConfigType, NearInitConfig, StartConfig};
 use near_mpc_bounded_collections::NonEmptyVec;
 use std::path::Path;
 use tee_authority::tee_authority::{
@@ -74,9 +74,9 @@ impl StartConfigExt for StartConfig {
 fn run_near_init(config: &NearInitConfig, home_dir: &Path) -> anyhow::Result<()> {
     let is_localnet = config.chain_id.is_localnet();
     let genesis_arg = config.genesis_path.as_deref().and_then(Path::to_str);
-    let chain_id_arg = config.chain_id.to_init_arg();
+    let chain_id_arg = Some(config.chain_id.to_init_arg()?);
     let boot_nodes = config.boot_nodes.as_deref();
-    let download_config = download_config_type(config)?;
+    let download_config = config.download_config.clone().map(convert_download_config);
 
     near_indexer::init_configs(
         home_dir,
@@ -116,19 +116,6 @@ fn run_near_init(config: &NearInitConfig, home_dir: &Path) -> anyhow::Result<()>
     }
 
     Ok(())
-}
-
-/// nearcore publishes a config only for mainnet and testnet, at a URL built out of the chain id.
-fn download_config_type(
-    config: &NearInitConfig,
-) -> anyhow::Result<Option<near_config_utils::DownloadConfigType>> {
-    anyhow::ensure!(
-        config.download_config.is_none()
-            || matches!(config.chain_id, ChainId::Mainnet | ChainId::Testnet),
-        "download_config is only available for mainnet and testnet, not for {}",
-        config.chain_id
-    );
-    Ok(config.download_config.clone().map(convert_download_config))
 }
 
 fn convert_download_config(dt: DownloadConfigType) -> near_config_utils::DownloadConfigType {
@@ -335,8 +322,8 @@ fn apply_near_config_patches(
 #[expect(non_snake_case)] // tests follow `<system_under_test>__should_<assertion>` convention
 mod tests {
     use super::*;
+    use mpc_node_config::ChainId;
     use rstest::rstest;
-    use std::assert_matches;
 
     fn near_init(chain_id: ChainId) -> NearInitConfig {
         NearInitConfig {
@@ -592,30 +579,6 @@ mod tests {
             config["network"]["experimental"]
                 .get("tier3_public_addr")
                 .is_none()
-        );
-    }
-
-    #[rstest]
-    #[case::mainnet(ChainId::Mainnet, true)]
-    #[case::testnet(ChainId::Testnet, true)]
-    #[case::localnet(ChainId::Localnet, false)]
-    #[case::sandbox(ChainId::Sandbox, false)]
-    #[case::custom(ChainId::Custom("my-chain".to_string()), false)]
-    fn download_config_type__should_download_a_config_for_mainnet_and_testnet_only(
-        #[case] chain_id: ChainId,
-        #[case] downloads: bool,
-    ) {
-        // Given
-        let mut init = near_init(chain_id);
-        init.download_config = Some(DownloadConfigType::RPC);
-
-        // When
-        let result = download_config_type(&init);
-
-        // Then
-        assert_matches!(
-            (result, downloads),
-            (Ok(Some(near_config_utils::DownloadConfigType::RPC)), true) | (Err(_), false)
         );
     }
 

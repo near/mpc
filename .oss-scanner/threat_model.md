@@ -70,9 +70,7 @@ files. On TEE nodes, everything the host passes through the launcher, including
 the `[mpc_node_config]` table it passes to the node, is attacker input. The
 launcher injects `tee`, `home_dir`, `node.indexer.mpc_contract_id` and
 `node.indexer.genesis_hash` itself and rejects host configs that set them to
-other values. It does the same for `near_init.chain_id` on mainnet and testnet,
-and rejects a `near_init` that is not a table, sets a download URL or, on other
-chains, sets `download_config`. A bypass of these checks is in scope.
+other values; a bypass of that check is in scope.
 
 ## What to look for
 
