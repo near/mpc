@@ -654,11 +654,9 @@ mod tests {
         );
     }
 
-    /// Drives a 3-participant Running contract with one domain and governance threshold 2 into
-    /// Resharing: a threshold of participants votes `proposal`, which keeps the participants and
-    /// sets `new_threshold`.
+    /// Drives a 3-participant Running contract with one domain into Resharing: a threshold of
+    /// participants votes `proposal`, a key refresh keeping participants and threshold.
     fn resharing_contract_with_domain(
-        new_threshold: GovernanceThreshold,
         rng: &mut impl rand::Rng,
     ) -> (
         MpcContract,
@@ -673,7 +671,8 @@ mod tests {
             rng,
         );
         let proposal = ProposedGovernanceThresholdParameters::new(
-            GovernanceThresholdParameters::new(participants.clone(), new_threshold).unwrap(),
+            GovernanceThresholdParameters::new(participants.clone(), GovernanceThreshold::new(2))
+                .unwrap(),
             BTreeMap::new(),
         );
         api::test_utils::vote_into_resharing(&mut contract, &proposal);
@@ -723,8 +722,7 @@ mod tests {
     fn parameters_votes__should_report_re_proposal_votes_while_resharing() {
         // Given
         let mut rng = StdRng::seed_from_u64(42);
-        let (mut contract, participants, _, proposal) =
-            resharing_contract_with_domain(GovernanceThreshold::new(2), &mut rng);
+        let (mut contract, participants, _, proposal) = resharing_contract_with_domain(&mut rng);
         let (voter, _, _) = &participants.participants()[0];
         Environment::new(Some(0), Some(voter.clone()), None, &mut rng);
 
@@ -831,8 +829,7 @@ mod tests {
     fn vote_new_parameters__should_record_a_re_proposal_vote_while_resharing() {
         // Given
         let mut rng = StdRng::seed_from_u64(42);
-        let (mut contract, participants, _, proposal) =
-            resharing_contract_with_domain(GovernanceThreshold::new(2), &mut rng);
+        let (mut contract, participants, _, proposal) = resharing_contract_with_domain(&mut rng);
         let (voter, _, _) = &participants.participants()[0];
         Environment::new(Some(0), Some(voter.clone()), None, &mut rng);
 
@@ -850,16 +847,35 @@ mod tests {
     }
 
     #[rstest]
-    #[case::parameters_unchanged(GovernanceThreshold::new(2), false)]
-    #[case::parameters_changed(GovernanceThreshold::new(3), true)]
-    fn vote_reshared__should_clear_pending_parameter_votes_only_when_parameters_change(
-        #[case] new_threshold: GovernanceThreshold,
+    #[case::nothing_changes(2, 2, None, false)]
+    #[case::governance_threshold_changes(2, 3, None, true)]
+    #[case::reconstruction_threshold_changes(3, 3, Some(3), true)]
+    fn vote_reshared__should_clear_pending_parameter_votes_only_when_a_threshold_changes(
+        #[case] governance_threshold: u64,
+        #[case] new_governance_threshold: u64,
+        #[case] new_reconstruction_threshold: Option<u64>,
         #[case] expect_votes_cleared: bool,
     ) {
         // Given: a Resharing contract holding a pending re-proposal vote
         let mut rng = StdRng::seed_from_u64(42);
-        let (mut contract, participants, domain_id, proposal) =
-            resharing_contract_with_domain(new_threshold, &mut rng);
+        let (mut contract, participants, _, domain_id) = setup_running_contract_with_domain(
+            3,
+            GovernanceThreshold::new(governance_threshold),
+            ReconstructionThreshold::new(2),
+            &mut rng,
+        );
+        let proposal = ProposedGovernanceThresholdParameters::new(
+            GovernanceThresholdParameters::new(
+                participants.clone(),
+                GovernanceThreshold::new(new_governance_threshold),
+            )
+            .unwrap(),
+            new_reconstruction_threshold
+                .map(|threshold| (domain_id, ReconstructionThreshold::new(threshold)))
+                .into_iter()
+                .collect(),
+        );
+        api::test_utils::vote_into_resharing(&mut contract, &proposal);
         let voter =
             test_utils::authenticate_account_as(&participants.participants()[0].0, &participants);
         contract.parameters_votes.vote(
