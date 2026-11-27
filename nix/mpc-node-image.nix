@@ -32,8 +32,7 @@ dockerTools.buildLayeredImage {
     ln -s ${lib.getExe mpc-node} app/mpc-node
     install -m 755 ${../deployment/start.sh} app/start.sh
     install -m 644 ${../deployment/localnet/genesis.json} app/localnet-genesis.json
-    # A new data volume takes its permissions from this directory, and in a TEE the node does
-    # not run as root
+    # A new data volume takes its permissions from this directory, and a TEE node is not root
     mkdir -m 1777 data
   '';
 

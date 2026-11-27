@@ -118,20 +118,17 @@ fn run_near_init(config: &NearInitConfig, home_dir: &Path) -> anyhow::Result<()>
     Ok(())
 }
 
-/// nearcore builds the URL it downloads the config from out of the chain id, and publishes a
-/// config only for mainnet and testnet.
+/// nearcore publishes a config only for mainnet and testnet, at a URL built out of the chain id.
 fn download_config_type(
     config: &NearInitConfig,
 ) -> anyhow::Result<Option<near_config_utils::DownloadConfigType>> {
-    let Some(download_config) = config.download_config.clone() else {
-        return Ok(None);
-    };
     anyhow::ensure!(
-        matches!(config.chain_id, ChainId::Mainnet | ChainId::Testnet),
+        config.download_config.is_none()
+            || matches!(config.chain_id, ChainId::Mainnet | ChainId::Testnet),
         "download_config is only available for mainnet and testnet, not for {}",
         config.chain_id
     );
-    Ok(Some(convert_download_config(download_config)))
+    Ok(config.download_config.clone().map(convert_download_config))
 }
 
 fn convert_download_config(dt: DownloadConfigType) -> near_config_utils::DownloadConfigType {

@@ -14,12 +14,10 @@ const DOWNLOAD_URL_KEYS: [&str; 3] = [
 /// Inject the launcher-controlled keys into the user-provided MPC node config: the `tee`
 /// section, the contract id and its chain's genesis hash measured into the launcher compose, and
 /// the home directory, so that the node always starts from the chain data already on the disk.
-/// A `near_init` section, if the user config has one, also gets the chain id when that genesis
-/// hash is mainnet's or testnet's.
-/// Fails if the user config sets any of them to a different value, sets a URL for the node's
-/// first start to download from, asks for a config download on any other chain, or gives
-/// `near_init` as anything but a table. Equal values are accepted so that a user config written
-/// for an older launcher keeps working.
+/// Fails if the user config sets any of them to a different value. Equal values are accepted so
+/// that a user config written for an older launcher keeps working.
+/// The same goes for the chain id of a `near_init` section on mainnet and testnet. That section
+/// must be a table, without download URLs and, on other chains, without a config download.
 pub fn intercept_node_config(
     mut node_config: toml::Table,
     tee_config: &TeeConfig,
@@ -48,35 +46,24 @@ pub fn intercept_node_config(
     // Without `near_init` the node never runs nearcore's init. The node also reads it from an
     // array of its values, which names no key to check, so anything but a table is refused
     if let Some(near_init) = node_config.get("near_init").map(toml::Value::as_table) {
-        let chain_id = chain_id_of(genesis_hash);
-        // nearcore builds the URL it downloads the config from out of the chain id, which is the
-        // user's unless the launcher sets it
+        let chain_id = match *genesis_hash {
+            GenesisHash::MAINNET => Some("mainnet"),
+            GenesisHash::TESTNET => Some("testnet"),
+            _ => None,
+        };
+        // nearcore builds the config download URL out of the chain id, the user's on other chains
         let config_download = chain_id.is_none().then_some("download_config");
         for key in DOWNLOAD_URL_KEYS.into_iter().chain(config_download) {
-            if near_init.is_none_or(|near_init| near_init.contains_key(key)) {
+            if near_init.is_none_or(|table| table.contains_key(key)) {
                 return Err(LauncherError::ReservedConfigKey(format!("near_init.{key}")));
             }
         }
-        if let Some(chain_id) = chain_id {
-            insert_reserved(
-                &mut node_config,
-                &["near_init"],
-                "chain_id",
-                chain_id.into(),
-            )?;
+        if let Some(id) = chain_id {
+            insert_reserved(&mut node_config, &["near_init"], "chain_id", id.into())?;
         }
     }
 
     Ok(node_config)
-}
-
-/// The genesis hash tells the chain id only for mainnet and testnet.
-fn chain_id_of(genesis_hash: &GenesisHash) -> Option<&'static str> {
-    match *genesis_hash {
-        GenesisHash::MAINNET => Some("mainnet"),
-        GenesisHash::TESTNET => Some("testnet"),
-        _ => None,
-    }
 }
 
 fn insert_reserved(
@@ -173,13 +160,6 @@ mod tests {
     fn intercept(
         config: toml::Table,
         tee_config: &TeeConfig,
-    ) -> Result<toml::Table, LauncherError> {
-        intercept_on_chain(config, tee_config, &GenesisHash::MAINNET)
-    }
-
-    fn intercept_on_chain(
-        config: toml::Table,
-        tee_config: &TeeConfig,
         genesis_hash: &GenesisHash,
     ) -> Result<toml::Table, LauncherError> {
         intercept_node_config(
@@ -219,7 +199,7 @@ mod tests {
         let config: toml::Table = toml::from_str(&user_config).unwrap();
 
         // When
-        let result = intercept_on_chain(config, &sample_tee_config(), &genesis_hash).unwrap();
+        let result = intercept(config, &sample_tee_config(), &genesis_hash).unwrap();
 
         // Then
         let mut expected: toml::Table = toml::from_str(&format!(
@@ -258,7 +238,7 @@ mod tests {
         let config: toml::Table = toml::from_str(user_config).unwrap();
 
         // When
-        let result = intercept(config, &sample_tee_config());
+        let result = intercept(config, &sample_tee_config(), &GenesisHash::MAINNET);
 
         // Then
         assert_matches!(result, Err(LauncherError::ReservedConfigKey(key)) if key == reserved_key);
@@ -275,48 +255,35 @@ mod tests {
         let tee_config = sample_tee_config();
 
         // When
-        let result = intercept(config, &tee_config).unwrap();
+        let result = intercept(config, &tee_config, &GenesisHash::MAINNET).unwrap();
 
         // Then
-        let without_the_key = intercept(toml::Table::new(), &tee_config).unwrap();
+        let without_the_key =
+            intercept(toml::Table::new(), &tee_config, &GenesisHash::MAINNET).unwrap();
         assert_eq!(result, without_the_key);
     }
 
     #[rstest]
-    fn intercept_node_config__should_reject_a_user_config_that_sets_a_download_url(
-        #[values(
-            "download_config_url",
-            "download_genesis_url",
-            "download_genesis_records_url"
-        )]
-        download_url: &str,
-        #[values(GenesisHash::MAINNET, other_chain())] genesis_hash: GenesisHash,
+    #[case::config_url(GenesisHash::MAINNET, "download_config_url")]
+    #[case::genesis_url(GenesisHash::MAINNET, "download_genesis_url")]
+    #[case::records_url(GenesisHash::MAINNET, "download_genesis_records_url")]
+    #[case::config_url_on_another_chain(other_chain(), "download_config_url")]
+    #[case::genesis_url_on_another_chain(other_chain(), "download_genesis_url")]
+    #[case::records_url_on_another_chain(other_chain(), "download_genesis_records_url")]
+    #[case::config_on_another_chain(other_chain(), "download_config")]
+    fn intercept_node_config__should_reject_a_download_from_a_url_the_user_config_picks(
+        #[case] genesis_hash: GenesisHash,
+        #[case] download_key: &str,
     ) {
         // Given
-        let reserved_key = format!("near_init.{download_url}");
-        let config: toml::Table =
-            toml::from_str(&format!(r#"{reserved_key} = "https://example.com""#)).unwrap();
+        let reserved_key = format!("near_init.{download_key}");
+        let config: toml::Table = toml::from_str(&format!(r#"{reserved_key} = """#)).unwrap();
 
         // When
-        let result = intercept_on_chain(config, &sample_tee_config(), &genesis_hash);
+        let result = intercept(config, &sample_tee_config(), &genesis_hash);
 
         // Then
         assert_matches!(result, Err(LauncherError::ReservedConfigKey(key)) if key == reserved_key);
-    }
-
-    #[test]
-    fn intercept_node_config__should_reject_a_config_download_on_another_chain() {
-        // Given
-        let config: toml::Table = toml::from_str(RPC_CONFIG).unwrap();
-
-        // When
-        let result = intercept_on_chain(config, &sample_tee_config(), &other_chain());
-
-        // Then
-        assert_matches!(
-            result,
-            Err(LauncherError::ReservedConfigKey(key)) if key == "near_init.download_config"
-        );
     }
 
     #[rstest]
@@ -328,7 +295,7 @@ mod tests {
         let config: toml::Table = toml::from_str(&format!("near_init = {near_init}")).unwrap();
 
         // When
-        let result = intercept_on_chain(config, &sample_tee_config(), &genesis_hash);
+        let result = intercept(config, &sample_tee_config(), &genesis_hash);
 
         // Then
         assert_matches!(
@@ -350,7 +317,7 @@ mod tests {
         };
 
         // when
-        let result = intercept(config, &tee).unwrap();
+        let result = intercept(config, &tee, &GenesisHash::MAINNET).unwrap();
 
         // then
         let tee_table = result["tee"].as_table().unwrap();
@@ -369,7 +336,7 @@ mod tests {
         };
 
         // when
-        let result = intercept(config, &tee).unwrap();
+        let result = intercept(config, &tee, &GenesisHash::MAINNET).unwrap();
 
         // then — Local variant is a unit variant; just verify the key exists
         assert!(result.contains_key("tee"));
@@ -391,7 +358,7 @@ mod tests {
         };
 
         // when
-        let result = intercept(config, &tee).unwrap();
+        let result = intercept(config, &tee, &GenesisHash::MAINNET).unwrap();
 
         // then
         let tee_table = result["tee"].as_table().unwrap();
@@ -408,7 +375,7 @@ mod tests {
         let config: toml::Table = toml::from_str("port = 8080").unwrap();
 
         // when
-        let result = intercept(config, &sample_tee_config()).unwrap();
+        let result = intercept(config, &sample_tee_config(), &GenesisHash::MAINNET).unwrap();
         let toml_str = toml::to_string(&result).unwrap();
 
         // then — the output can be parsed back

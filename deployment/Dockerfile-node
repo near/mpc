@@ -9,12 +9,10 @@ RUN \
     repro-sources-list.sh && \
     apt-get update && \
     apt-get install -y --no-install-recommends ca-certificates openssl python3 && \
+    : "A new data volume takes its permissions from /data, and a TEE node is not root" && \
+    mkdir -m 1777 /data && \
     : "Clean up for improving reproducibility" && \
     rm -rf /var/log/* /var/cache/ldconfig/aux-cache /root/.cache
-
-# A new data volume takes its permissions from this directory, and in a TEE the node does not
-# run as root
-RUN mkdir -m 1777 /data
 
 ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
 WORKDIR /app

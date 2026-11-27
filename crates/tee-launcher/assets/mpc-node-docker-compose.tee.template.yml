@@ -6,8 +6,7 @@ services:
     container_name: "{{CONTAINER_NAME}}"
     user: "{{UID}}:{{UID}}"
     read_only: true
-    tmpfs:
-      - /tmp
+    tmpfs: /tmp
     restart: on-failure
     security_opt:
       - no-new-privileges:true

@@ -12,9 +12,8 @@ This is the production launcher.
 4. In TEE mode: extends RTMR3 with the manifest digest by running the guest's `dstack-util extend`
    (dstack 0.6 removed `EmitEvent`)
 5. Writes the MPC node config to a shared volume
-6. Launches the MPC container via `docker compose up -d --force-recreate`, so every launch
-   starts a new container. In TEE mode the container runs as a non-root user on a read-only
-   root filesystem
+6. Launches a new MPC container via `docker compose up -d --force-recreate`; in TEE mode it runs
+   as a non-root user on a read-only root filesystem
 
 ## CLI Arguments
 
@@ -42,15 +41,8 @@ port_mappings = [
   { host = 2200, container = 2200 },
 ]
 
-# MPC node configuration. The launcher passes these fields through and adds
-# `tee`, `home_dir`, `node.indexer.mpc_contract_id`,
-# `node.indexer.genesis_hash` and, on mainnet and testnet, `chain_id` in the
-# `near_init` section if there is one, rejecting a config that sets any of them
-# to a different value, that sets a `near_init` download URL, that sets
-# `near_init.download_config` on any other chain, or whose `near_init` is not a
-# table. The result is re-serialized to TOML and written to
-# /mnt/shared/mpc-config.toml, on a volume shared with the MPC container, for
-# the MPC binary to consume via `start-with-config-file`.
+# MPC node configuration, which the launcher changes as described under
+# `[mpc_node_config]` below and writes to /mnt/shared/mpc-config.toml.
 [mpc_node_config]
 # ... any fields the MPC node expects
 ```

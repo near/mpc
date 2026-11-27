@@ -60,11 +60,10 @@ pub fn launch_mpc_container(
     let compose_file = render_compose_file(platform, port_mappings, image_name, manifest_digest)?;
     let compose_path = compose_file.path().display().to_string();
 
-    // Every launch gets a new container, so nothing a previous boot's container held carries
-    // over. Compose finds that container through the stable top-level project `name`
+    // Every launch gets a new container, so nothing a previous boot's container held carries over
     let run_output = Command::new("docker")
-        .args(["compose", "-f", &compose_path])
-        .args(["up", "-d", "--force-recreate"])
+        .args(["compose", "-f", &compose_path, "up", "-d"])
+        .arg("--force-recreate")
         .output()
         .map_err(|inner| LauncherError::DockerRunFailed {
             image_hash: manifest_digest.clone(),
@@ -149,8 +148,7 @@ services:
     container_name: "{MPC_CONTAINER_NAME}"
     user: "{MPC_UID}:{MPC_UID}"
     read_only: true
-    tmpfs:
-      - /tmp
+    tmpfs: /tmp
     restart: on-failure
     security_opt:
       - no-new-privileges:true
