@@ -654,9 +654,11 @@ mod tests {
         );
     }
 
-    /// Drives a 3-participant Running contract with one domain into Resharing: a threshold of
-    /// participants votes `proposal`, a key refresh keeping participants and threshold.
+    /// Drives a 3-participant Running contract with one domain and governance threshold 2 into
+    /// Resharing: a threshold of participants votes `proposal`, which keeps the participants and
+    /// sets `new_threshold`.
     fn resharing_contract_with_domain(
+        new_threshold: GovernanceThreshold,
         rng: &mut impl rand::Rng,
     ) -> (
         MpcContract,
@@ -671,8 +673,7 @@ mod tests {
             rng,
         );
         let proposal = ProposedGovernanceThresholdParameters::new(
-            GovernanceThresholdParameters::new(participants.clone(), GovernanceThreshold::new(2))
-                .unwrap(),
+            GovernanceThresholdParameters::new(participants.clone(), new_threshold).unwrap(),
             BTreeMap::new(),
         );
         api::test_utils::vote_into_resharing(&mut contract, &proposal);
@@ -722,7 +723,8 @@ mod tests {
     fn parameters_votes__should_report_re_proposal_votes_while_resharing() {
         // Given
         let mut rng = StdRng::seed_from_u64(42);
-        let (mut contract, participants, _, proposal) = resharing_contract_with_domain(&mut rng);
+        let (mut contract, participants, _, proposal) =
+            resharing_contract_with_domain(GovernanceThreshold::new(2), &mut rng);
         let (voter, _, _) = &participants.participants()[0];
         Environment::new(Some(0), Some(voter.clone()), None, &mut rng);
 
@@ -829,7 +831,8 @@ mod tests {
     fn vote_new_parameters__should_record_a_re_proposal_vote_while_resharing() {
         // Given
         let mut rng = StdRng::seed_from_u64(42);
-        let (mut contract, participants, _, proposal) = resharing_contract_with_domain(&mut rng);
+        let (mut contract, participants, _, proposal) =
+            resharing_contract_with_domain(GovernanceThreshold::new(2), &mut rng);
         let (voter, _, _) = &participants.participants()[0];
         Environment::new(Some(0), Some(voter.clone()), None, &mut rng);
 
@@ -846,12 +849,17 @@ mod tests {
         assert!(!contract.parameters_votes.is_empty());
     }
 
-    #[test]
-    fn vote_reshared__should_clear_pending_parameter_votes_on_transition() {
+    #[rstest]
+    #[case::parameters_unchanged(GovernanceThreshold::new(2), false)]
+    #[case::parameters_changed(GovernanceThreshold::new(3), true)]
+    fn vote_reshared__should_clear_pending_parameter_votes_only_when_parameters_change(
+        #[case] new_threshold: GovernanceThreshold,
+        #[case] expect_votes_cleared: bool,
+    ) {
         // Given: a Resharing contract holding a pending re-proposal vote
         let mut rng = StdRng::seed_from_u64(42);
         let (mut contract, participants, domain_id, proposal) =
-            resharing_contract_with_domain(&mut rng);
+            resharing_contract_with_domain(new_threshold, &mut rng);
         let voter =
             test_utils::authenticate_account_as(&participants.participants()[0].0, &participants);
         contract.parameters_votes.vote(
@@ -880,7 +888,7 @@ mod tests {
 
         // Then
         assert_matches!(&contract.protocol_state, ProtocolContractState::Running(_));
-        assert!(contract.parameters_votes.is_empty());
+        assert_eq!(contract.parameters_votes.is_empty(), expect_votes_cleared);
     }
 
     #[test]
