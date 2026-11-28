@@ -98,7 +98,7 @@ pub struct LogConfig {
 }
 
 pub fn default_max_log_files() -> NonZeroUsize {
-    NonZeroUsize::new(336).unwrap_or_else(|| NonZeroUsize::MIN)
+    NonZeroUsize::new(336).unwrap_or(NonZeroUsize::MIN)
 }
 
 #[derive(Copy, Clone, Debug, ValueEnum, Serialize, Deserialize)]
