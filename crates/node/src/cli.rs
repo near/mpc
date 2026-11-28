@@ -4,9 +4,10 @@ use crate::{
 };
 use clap::{Args, Parser, Subcommand};
 use launcher_interface::types::{TeeAuthorityConfig, TeeConfig};
+use mpc_node_config::start::default_max_log_files;
 use mpc_node_config::{
-    ChainId, ConfigFile, DEFAULT_MAX_LOG_FILES, DownloadConfigType, LogConfig, LogFormat,
-    NearInitConfig, SecretsStartConfig, StartConfig,
+    ChainId, ConfigFile, DownloadConfigType, LogConfig, LogFormat, NearInitConfig,
+    SecretsStartConfig, StartConfig,
 };
 use mpc_primitives::hash::NodeImageHash;
 use std::path::PathBuf;
@@ -94,7 +95,7 @@ impl StartCmd {
             log: LogConfig {
                 format: log_format,
                 filter: std::env::var("RUST_LOG").ok(),
-                max_log_files: DEFAULT_MAX_LOG_FILES,
+                max_log_files: default_max_log_files(),
                 server_bind_address: None,
             },
             pccs_endpoints: mpc_node_config::default_pccs_endpoints(),

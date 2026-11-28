@@ -97,10 +97,8 @@ pub struct LogConfig {
     pub server_bind_address: Option<SocketAddr>,
 }
 
-pub const DEFAULT_MAX_LOG_FILES: NonZeroUsize = NonZeroUsize::new(336).unwrap_or(NonZeroUsize::MAX);
-
-fn default_max_log_files() -> NonZeroUsize {
-    DEFAULT_MAX_LOG_FILES
+pub fn default_max_log_files() -> NonZeroUsize {
+    NonZeroUsize::new(336).unwrap_or_else(|| NonZeroUsize::MIN)
 }
 
 #[derive(Copy, Clone, Debug, ValueEnum, Serialize, Deserialize)]

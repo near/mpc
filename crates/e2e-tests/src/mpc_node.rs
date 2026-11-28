@@ -5,17 +5,16 @@ use std::process::{Child, Command, Stdio};
 use anyhow::Context;
 use ed25519_dalek::SigningKey;
 use launcher_interface::types::{TeeAuthorityConfig, TeeConfig};
+use mpc_node_config::start::default_max_log_files;
 use mpc_node_config::{
-    BlockArgs, CKDConfig, ChainId, ConfigFile, DEFAULT_MAX_LOG_FILES, IndexerConfig, KeygenConfig,
-    LogConfig, LogFormat, NearInitConfig, SecretsStartConfig, SignatureConfig, StartConfig,
-    SyncMode, TripleConfig,
+    BlockArgs, CKDConfig, ChainId, ConfigFile, IndexerConfig, KeygenConfig, LogConfig, LogFormat,
+    NearInitConfig, SecretsStartConfig, SignatureConfig, StartConfig, SyncMode, TripleConfig,
 };
 use near_indexer_primitives::{CryptoHash, types::Finality};
 use near_kit::AccountId;
 use near_mpc_contract_interface::types::ParticipantUrl;
 use near_mpc_crypto_types::Ed25519PublicKey;
 use serde_json::json;
-
 use test_port_allocator::{E2eTestPorts, TestPorts};
 
 const DUMMY_IMAGE_HASH: &str =
@@ -448,7 +447,7 @@ impl MpcNodeSetup {
             log: LogConfig {
                 format: LogFormat::Plain,
                 filter: Some("debug".to_string()),
-                max_log_files: DEFAULT_MAX_LOG_FILES,
+                max_log_files: default_max_log_files(),
                 server_bind_address: None,
             },
             near_init: Some(NearInitConfig {

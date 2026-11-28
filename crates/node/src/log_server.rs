@@ -128,7 +128,7 @@ pub(crate) async fn start_log_server(
 mod tests {
     use super::*;
     use crate::tracing::rolling_appender;
-    use mpc_node_config::DEFAULT_MAX_LOG_FILES;
+    use mpc_node_config::start::default_max_log_files;
     use rstest::rstest;
     use std::io::Write as _;
 
@@ -136,7 +136,7 @@ mod tests {
     fn log_file_name_parse__should_accept_files_written_by_the_appender() {
         // Given
         let dir = tempfile::tempdir().unwrap();
-        let mut appender = rolling_appender(dir.path(), DEFAULT_MAX_LOG_FILES).unwrap();
+        let mut appender = rolling_appender(dir.path(), default_max_log_files()).unwrap();
         appender.write_all(b"line\n").unwrap();
 
         // When
