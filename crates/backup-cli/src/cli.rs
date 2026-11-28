@@ -22,6 +22,12 @@ pub enum NodeAddressParseError {
     EmptyHostname(String),
     #[error("invalid port in '{0}'")]
     InvalidPort(String),
+    #[error(
+        "unexpected URL scheme in '{0}': omit the scheme and pass host:port, e.g. node.example.com:8079"
+    )]
+    UrlScheme(String),
+    #[error("unexpected path in '{0}': pass host:port only, e.g. node.example.com:8079")]
+    Path(String),
 }
 
 impl FromStr for NodeAddress {
@@ -30,6 +36,12 @@ impl FromStr for NodeAddress {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         if let Ok(addr) = s.parse::<SocketAddr>() {
             return Ok(NodeAddress::Ip(addr));
+        }
+        if s.contains("://") {
+            return Err(NodeAddressParseError::UrlScheme(s.to_string()));
+        }
+        if s.contains('/') {
+            return Err(NodeAddressParseError::Path(s.to_string()));
         }
         let (host, port_str) = s
             .rsplit_once(':')
@@ -187,11 +199,33 @@ mod tests {
     #[case::missing_port("hostname-only", NodeAddressParseError::MissingPort("hostname-only".to_string()))]
     #[case::empty_hostname(":8081", NodeAddressParseError::EmptyHostname(":8081".to_string()))]
     #[case::invalid_port("host:notaport", NodeAddressParseError::InvalidPort("host:notaport".to_string()))]
+    #[case::url_scheme("http://node.example.com:8079", NodeAddressParseError::UrlScheme("http://node.example.com:8079".to_string()))]
+    #[case::url_scheme_on_ip("https://127.0.0.1:8079", NodeAddressParseError::UrlScheme("https://127.0.0.1:8079".to_string()))]
+    #[case::path_after_port("node.example.com:8079/backup", NodeAddressParseError::Path("node.example.com:8079/backup".to_string()))]
+    #[case::trailing_slash("node.example.com:8079/", NodeAddressParseError::Path("node.example.com:8079/".to_string()))]
     fn test_parse_errors(#[case] input: &str, #[case] want_err: NodeAddressParseError) {
         let err = input
             .parse::<NodeAddress>()
             .expect_err(&format!("expected error for: {input}"));
         assert_eq!(err, want_err);
+    }
+
+    #[test]
+    fn node_address_parse_error__should_ask_to_omit_the_url_scheme() {
+        // Given
+        let input = "http://node.example.com:8079";
+
+        // When
+        let err = input
+            .parse::<NodeAddress>()
+            .expect_err("an address with a URL scheme should be rejected");
+
+        // Then
+        assert_eq!(
+            err.to_string(),
+            "unexpected URL scheme in 'http://node.example.com:8079': \
+             omit the scheme and pass host:port, e.g. node.example.com:8079"
+        );
     }
 
     #[rstest]
