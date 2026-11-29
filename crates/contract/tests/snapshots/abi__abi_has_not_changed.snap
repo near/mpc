@@ -880,6 +880,12 @@ expression: abi
               }
             }
           ]
+        },
+        "result": {
+          "serialization_type": "json",
+          "type_schema": {
+            "type": "null"
+          }
         }
       },
       {

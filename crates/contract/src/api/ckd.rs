@@ -6,7 +6,7 @@ use crate::primitives;
 use crate::{MpcContract, MpcContractExt, pending_requests};
 use near_mpc_contract_interface::method_names;
 use near_mpc_contract_interface::types as dtos;
-use near_sdk::{CryptoHash, Gas, NearToken, PromiseError, PromiseOrValue, env, log, near, require};
+use near_sdk::{CryptoHash, Gas, NearToken, PromiseError, PromiseOrValue, env, log, near};
 
 #[near]
 impl MpcContract {
@@ -30,7 +30,7 @@ impl MpcContract {
     /// where the derived key is intentionally public (no encryption).
     #[handle_result]
     #[payable]
-    pub fn request_app_private_key(&mut self, request: dtos::CKDRequestArgs) {
+    pub fn request_app_private_key(&mut self, request: dtos::CKDRequestArgs) -> Result<(), Error> {
         log!(
             "request_app_private_key: predecessor={:?}, request={:?}",
             env::predecessor_account_id(),
@@ -47,12 +47,7 @@ impl MpcContract {
 
         match &request.app_public_key {
             dtos::CKDAppPublicKey::AppPublicKey(_) => {}
-            dtos::CKDAppPublicKey::AppPublicKeyPV(pk) => {
-                require!(
-                    primitives::ckd::app_public_key_check(pk),
-                    "app public key check failed"
-                );
-            }
+            dtos::CKDAppPublicKey::AppPublicKeyPV(pk) => primitives::ckd::app_public_key_check(pk)?,
         }
 
         let request = dtos::CKDRequest::new(
@@ -74,6 +69,7 @@ impl MpcContract {
             callback_gas,
             move |this, id| this.add_ckd_request(request, id),
         );
+        Ok(())
     }
 
     #[handle_result]
@@ -104,15 +100,7 @@ impl MpcContract {
         match &request.app_public_key {
             dtos::CKDAppPublicKey::AppPublicKey(_) => {}
             dtos::CKDAppPublicKey::AppPublicKeyPV(app_pk) => {
-                require!(
-                    primitives::ckd::ckd_output_check(
-                        &request.app_id,
-                        &response,
-                        app_pk,
-                        &public_key
-                    ),
-                    "CKD output check failed"
-                );
+                primitives::ckd::ckd_output_check(&request.app_id, &response, app_pk, &public_key)?
             }
         }
 
@@ -175,6 +163,7 @@ mod tests {
     use super::*;
     use crate::api;
     use crate::api::test_utils::SharedSecretKey;
+    use crate::errors::CkdError;
     use crate::primitives::test_utils;
     use crate::state::ProtocolContractState;
     use dtos::{
@@ -244,7 +233,7 @@ mod tests {
             &context.predecessor_account_id,
             &request.derivation_path,
         );
-        contract.request_app_private_key(request);
+        contract.request_app_private_key(request).unwrap();
         contract.get_pending_ckd_request(&ckd_request).unwrap();
 
         let response = CKDResponse {
@@ -288,7 +277,7 @@ mod tests {
             &context.predecessor_account_id,
             &request.derivation_path,
         );
-        contract.request_app_private_key(request);
+        contract.request_app_private_key(request).unwrap();
         contract.get_pending_ckd_request(&ckd_request).unwrap();
 
         let response = compute_ckd_pv_response(&secret_key, &ckd_request, &mut rng);
@@ -308,7 +297,6 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "app public key check failed")]
     fn request_ckd_pv__should_reject_mismatched_app_public_key() {
         let mut rng = rand::rngs::StdRng::from_seed([42u8; 32]);
         let (_context, mut contract, _secret_key) =
@@ -325,11 +313,12 @@ mod tests {
             app_public_key: CKDAppPublicKey::AppPublicKeyPV(dtos::CKDAppPublicKeyPV { pk1, pk2 }),
             domain_id: dtos::DomainId::default(),
         };
-        contract.request_app_private_key(request);
+        let result = contract.request_app_private_key(request);
+
+        assert_eq!(result, Err(CkdError::AppPublicKeyCheckFailed.into()));
     }
 
     #[test]
-    #[should_panic(expected = "CKD output check failed")]
     fn respond_ckd_pv__should_reject_invalid_response() {
         let mut rng = rand::rngs::StdRng::from_seed([42u8; 32]);
         let (context, mut contract, secret_key) =
@@ -351,7 +340,7 @@ mod tests {
             &context.predecessor_account_id,
             &request.derivation_path,
         );
-        contract.request_app_private_key(request);
+        contract.request_app_private_key(request).unwrap();
 
         // Compute a valid response then tamper with big_c
         let mut response = compute_ckd_pv_response(&secret_key, &ckd_request, &mut rng);
@@ -360,7 +349,10 @@ mod tests {
         );
 
         api::test_utils::with_active_participant_and_attested_context(&contract);
-        let _ = contract.respond_ckd(ckd_request, response);
+        let result = contract.respond_ckd(ckd_request.clone(), response);
+
+        assert_eq!(result, Err(CkdError::OutputCheckFailed.into()));
+        assert!(contract.get_pending_ckd_request(&ckd_request).is_some());
     }
 
     #[test]
@@ -383,7 +375,7 @@ mod tests {
             &context.predecessor_account_id,
             &request.derivation_path,
         );
-        contract.request_app_private_key(request);
+        contract.request_app_private_key(request).unwrap();
         // assert_matches! requires Debug, which PromiseOrValue doesn't implement
         assert!(matches!(
             contract.return_ck_and_clean_state_on_success(
@@ -406,7 +398,7 @@ mod tests {
             api::test_utils::basic_setup_with_protocol(Protocol::CaitSith, purpose, &mut rng);
 
         // When
-        contract.request_app_private_key(CKDRequestArgs {
+        let _ = contract.request_app_private_key(CKDRequestArgs {
             domain_id: dtos::DomainId::default(),
             derivation_path: "test".to_string(),
             app_public_key: CKDAppPublicKey::AppPublicKey(dtos::Bls12381G1PublicKey::from(
@@ -456,7 +448,7 @@ mod tests {
                 .attached_deposit(NearToken::from_near(1))
                 .build()
         );
-        contract.request_app_private_key(request);
+        contract.request_app_private_key(request).unwrap();
         assert!(contract.get_pending_ckd_request(&ckd_request).is_some());
 
         // --- Step 3: Attested outsider (not a participant) joins ---

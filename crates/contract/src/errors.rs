@@ -88,6 +88,16 @@ pub enum RespondError {
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, thiserror::Error)]
+pub enum CkdError {
+    #[error("Malformed BLS12-381 point in `{field}`.")]
+    MalformedBls12381Point { field: &'static str },
+    #[error("The app public key check failed.")]
+    AppPublicKeyCheckFailed,
+    #[error("The CKD output check failed.")]
+    OutputCheckFailed,
+}
+
+#[derive(Debug, PartialEq, Eq, Clone, thiserror::Error)]
 pub enum PublicKeyError {
     #[error("The provided domain was not found.")]
     DomainNotFound,
@@ -337,6 +347,9 @@ pub enum Error {
     // Tee attestation submission errors
     #[error(transparent)]
     AttestationSubmission(#[from] AttestationSubmissionError),
+    // Confidential key derivation errors
+    #[error(transparent)]
+    Ckd(#[from] CkdError),
 }
 
 impl From<TweakNotOnCurve> for PublicKeyError {
