@@ -84,8 +84,8 @@ pub async fn batch_random_ot_sender(
 
     // `try_join_all` grows its output by reallocating.
     // Keys derived inside it would leave unwiped copies behind.
-    let mut big_k0 = Zeroizing::new(Vec::with_capacity(SECURITY_PARAMETER));
-    let mut big_k1 = Zeroizing::new(Vec::with_capacity(SECURITY_PARAMETER));
+    let mut big_k0 = BitMatrix::with_capacity(SECURITY_PARAMETER);
+    let mut big_k1 = BitMatrix::with_capacity(SECURITY_PARAMETER);
     for (i, ser_big_x_i) in big_x.iter().enumerate() {
         let y_big_x_i = ser_big_x_i.value() * y;
         big_k0.push(hash(
@@ -101,9 +101,6 @@ pub async fn batch_random_ot_sender(
             &CoefficientCommitment::new(y_big_x_i - big_z),
         )?);
     }
-
-    let big_k0: BitMatrix = big_k0.iter().copied().collect();
-    let big_k1: BitMatrix = big_k1.iter().copied().collect();
 
     let big_k0 = big_k0
         .try_into()
@@ -138,7 +135,7 @@ pub async fn batch_random_ot_receiver(
     let big_y = big_y_verkey.value();
     // let delta = BitVector::random(&mut rng);
 
-    let mut out = Zeroizing::new(Vec::with_capacity(SEC_PARAM_64 * 64));
+    let mut big_k = BitMatrix::with_capacity(SEC_PARAM_64 * 64);
     for (i, (d_i, &x_i)) in delta.bits().zip(x.iter()).enumerate() {
         let mut sub_chan =
             chan.child(u64::try_from(i).map_err(|_| ProtocolError::IntegerOverflow)?);
@@ -151,7 +148,7 @@ pub async fn batch_random_ot_receiver(
         sub_chan.send(wait0, &big_x_i_verkey)?;
 
         // Step 5
-        out.push(hash(
+        big_k.push(hash(
             i,
             &big_x_i_verkey,
             &big_y_verkey,
@@ -160,7 +157,6 @@ pub async fn batch_random_ot_receiver(
 
         chan.yield_point().await;
     }
-    let big_k: BitMatrix = out.iter().copied().collect();
     big_k
         .try_into()
         .map_err(|err| ProtocolError::AssertionFailed(format!("{err:?}")))

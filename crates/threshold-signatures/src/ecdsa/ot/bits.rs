@@ -213,6 +213,16 @@ impl_secret_debug!(
 );
 
 impl BitMatrix {
+    /// Creates an empty matrix that holds `height` rows without reallocating.
+    pub fn with_capacity(height: usize) -> Self {
+        Self(Vec::with_capacity(height))
+    }
+
+    /// Appends a row to this matrix.
+    pub fn push(&mut self, row: BitVector) {
+        self.0.push(row);
+    }
+
     /// Return the number of rows in this matrix.
     pub fn height(&self) -> usize {
         self.0.len()
