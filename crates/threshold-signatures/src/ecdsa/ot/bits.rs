@@ -312,6 +312,7 @@ impl SquareBitMatrix {
             )));
         }
 
+        // TODO(#5370): Wipe the hasher state on drop.
         let mut hasher = Shake256::default();
         hasher.update(NEAR_PRG_CTX);
         hasher.update(b"sid");
