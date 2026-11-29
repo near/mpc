@@ -1,6 +1,6 @@
 use elliptic_curve::bigint::U512;
 use rand_core::{CryptoRngCore, RngCore};
-use sha2::{Digest, Sha256};
+use sha2_zeroize::{Digest, Sha256};
 use subtle::{Choice, ConditionallySelectable, ConstantTimeEq};
 
 use crate::{
@@ -25,7 +25,6 @@ use crate::crypto::constants::NEAR_RANDOM_OT_EXTENSION_HASH_CTX;
 const YIELD_EVERY: usize = 64;
 
 fn hash_to_scalar(i: usize, v: &BitVector) -> Scalar {
-    // TODO(#5370): Wipe the hasher state on drop.
     let mut hasher = Sha256::new();
     let i64 = u64::try_from(i).expect("failed to convert usize to u64");
 

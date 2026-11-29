@@ -42,7 +42,8 @@ serde.workspace = true
 serde_json.workspace = true
 serde_with.workspace = true
 sha2.workspace = true
-sha3.workspace = true
+sha2-zeroize.workspace = true
+sha3-zeroize.workspace = true
 statrs = { workspace = true, optional = true }
 subtle.workspace = true
 thiserror.workspace = true

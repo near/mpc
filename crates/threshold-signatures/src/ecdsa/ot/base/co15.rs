@@ -1,6 +1,6 @@
 use k256::Scalar;
 use rand_core::CryptoRngCore;
-use sha2::{Digest, Sha256};
+use sha2_zeroize::{Digest, Sha256};
 use subtle::ConditionallySelectable;
 use zeroize::Zeroizing;
 
@@ -22,7 +22,6 @@ fn hash(
     big_y: &CoefficientCommitment,
     p: &CoefficientCommitment,
 ) -> Result<BitVector, ProtocolError> {
-    // TODO(#5370): Wipe the hasher state on drop.
     let mut hasher = Sha256::new();
     hasher.update(NEAR_BATCH_RANDOM_OT_HASH);
     hasher.update((i as u64).to_le_bytes());
