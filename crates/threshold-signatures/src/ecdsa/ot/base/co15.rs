@@ -82,7 +82,8 @@ pub async fn batch_random_ot_sender(
     });
     let big_x = futures::future::try_join_all(tasks).await?;
 
-    // `try_join_all` grows its output by reallocating. The keys are derived here instead.
+    // `try_join_all` grows its output by reallocating.
+    // Keys derived inside it would leave unwiped copies behind.
     let mut big_k0 = Zeroizing::new(Vec::with_capacity(SECURITY_PARAMETER));
     let mut big_k1 = Zeroizing::new(Vec::with_capacity(SECURITY_PARAMETER));
     for (i, ser_big_x_i) in big_x.iter().enumerate() {
