@@ -12,7 +12,7 @@ use tokio::io::AsyncWriteExt;
 pub struct LocalPermanentKeyStorageBackend {
     home_dir: PathBuf,
     permanent_key_dir: PathBuf,
-    encryption_key: AesKey128,
+    cipher: Aes128Gcm,
 }
 
 impl LocalPermanentKeyStorageBackend {
@@ -22,7 +22,7 @@ impl LocalPermanentKeyStorageBackend {
         Ok(Self {
             home_dir,
             permanent_key_dir,
-            encryption_key: key,
+            cipher: Aes128Gcm::new(key.as_bytes().into()),
         })
     }
 }
@@ -37,14 +37,12 @@ impl PermanentKeyStorageBackend for LocalPermanentKeyStorageBackend {
         let data = tokio::fs::read(&keyfile)
             .await
             .context("Failed to read key file")?;
-        let cipher = Aes128Gcm::new(self.encryption_key.as_bytes().into());
-        let decrypted = db::decrypt(&cipher, &data).context("Failed to decrypt key file")?;
+        let decrypted = db::decrypt(&self.cipher, &data).context("Failed to decrypt key file")?;
         Ok(Some(decrypted))
     }
 
     async fn store(&self, data: &[u8], identifier: &str) -> anyhow::Result<()> {
-        let cipher = Aes128Gcm::new(self.encryption_key.as_bytes().into());
-        let encrypted = db::encrypt(&cipher, data);
+        let encrypted = db::encrypt(&self.cipher, data);
         // Write the new permanent keyshare to a separate file, and then point `key` at it, so
         // that `key` always holds either the old or the new keyshare.
         let keyfile_for_epoch = self.permanent_key_dir.join(identifier);

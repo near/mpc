@@ -16,7 +16,7 @@ use zeroize::Zeroizing;
 /// we are sure to have persisted them in temporary key storage.
 pub struct TemporaryKeyStorage {
     storage_dir: PathBuf,
-    local_encryption_key: AesKey128,
+    cipher: Aes128Gcm,
 }
 
 impl TemporaryKeyStorage {
@@ -26,7 +26,7 @@ impl TemporaryKeyStorage {
         sync_parent_dir(&storage_dir)?;
         Ok(Self {
             storage_dir,
-            local_encryption_key,
+            cipher: Aes128Gcm::new(local_encryption_key.as_bytes().into()),
         })
     }
 
@@ -65,7 +65,7 @@ impl TemporaryKeyStorage {
         Ok(PendingKeyshareStorageHandle {
             path,
             key_id,
-            local_encryption_key: self.local_encryption_key.clone(),
+            cipher: self.cipher.clone(),
         })
     }
 
@@ -78,8 +78,7 @@ impl TemporaryKeyStorage {
         }
 
         let data = tokio::fs::read(&path).await?;
-        let cipher = Aes128Gcm::new(self.local_encryption_key.as_bytes().into());
-        let decrypted = Zeroizing::new(decrypt(&cipher, &data)?);
+        let decrypted = Zeroizing::new(decrypt(&self.cipher, &data)?);
         let keyshare: Keyshare = serde_json::from_slice(&decrypted)?;
         if keyshare.key_id != key_id {
             anyhow::bail!(
@@ -130,7 +129,7 @@ impl TemporaryKeyStorage {
 pub struct PendingKeyshareStorageHandle {
     pub path: PathBuf,
     key_id: KeyEventId,
-    local_encryption_key: AesKey128,
+    cipher: Aes128Gcm,
 }
 
 impl PendingKeyshareStorageHandle {
@@ -144,8 +143,7 @@ impl PendingKeyshareStorageHandle {
             keyshare.key_id
         );
         let data = to_json_zeroizing(&keyshare)?;
-        let cipher = Aes128Gcm::new(self.local_encryption_key.as_bytes().into());
-        let encrypted = encrypt(&cipher, &data);
+        let encrypted = encrypt(&self.cipher, &data);
 
         let mut file = tokio::fs::File::create_new(&self.path).await?;
         file.write_all(&encrypted).await?;
