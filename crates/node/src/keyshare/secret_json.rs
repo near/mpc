@@ -3,7 +3,7 @@ use std::io;
 use zeroize::ZeroizeOnDrop;
 
 /// Plaintext JSON of a secret, wiped on drop.
-#[derive(ZeroizeOnDrop)]
+#[derive(ZeroizeOnDrop, derive_more::From)]
 pub struct SecretJson(Vec<u8>);
 
 impl SecretJson {
@@ -16,18 +16,12 @@ impl SecretJson {
         Ok(json)
     }
 
-    pub(crate) fn deserialize<T: DeserializeOwned>(&self) -> serde_json::Result<T> {
+    pub(crate) fn deserialize<T: DeserializeOwned>(self) -> serde_json::Result<T> {
         serde_json::from_slice(&self.0)
     }
 
     pub fn as_bytes(&self) -> &[u8] {
         &self.0
-    }
-}
-
-impl From<Vec<u8>> for SecretJson {
-    fn from(plaintext: Vec<u8>) -> Self {
-        Self(plaintext)
     }
 }
 

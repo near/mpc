@@ -521,7 +521,7 @@ pub mod tests {
     use crate::keyshare::permanent::{PermanentKeyStorageBackend, storage_identifier};
     use crate::keyshare::test_utils::list_permanent_key_files;
     use crate::keyshare::{
-        Keyshare,
+        Keyshare, SecretJson,
         test_utils::{KeysetBuilder, generate_dummy_keyshare, generate_dummy_keyshares},
     };
 
@@ -1299,7 +1299,7 @@ pub mod tests {
             let data = keyset.permanent_key_data();
             let identifier = storage_identifier(data.epoch_id(), data.keyshares().len());
             backend
-                .store(&serde_json::to_vec(&data).unwrap(), &identifier)
+                .store(&SecretJson::serialize(&data).unwrap(), &identifier)
                 .await
                 .unwrap();
         }

@@ -108,7 +108,7 @@ pub trait PermanentKeyStorageBackend: Send + Sync {
     async fn load(&self) -> anyhow::Result<Option<SecretJson>>;
     /// Stores the data, making it the latest. The local backend writes the data to a file named
     /// after `identifier` and then points the main file at it.
-    async fn store(&self, data: &[u8], identifier: &str) -> anyhow::Result<()>;
+    async fn store(&self, data: &SecretJson, identifier: &str) -> anyhow::Result<()>;
     /// Deletes the data stored under any identifier other than `identifier`. Never changes what
     /// [`Self::load`] returns.
     async fn delete_all_except(&self, identifier: &str) -> anyhow::Result<()>;
@@ -137,7 +137,7 @@ impl PermanentKeyStorage {
 
     pub async fn load(&self) -> anyhow::Result<Option<PermanentKeyshareData>> {
         let data = self.backend.load().await?;
-        Ok(data.map(|data| data.deserialize()).transpose()?)
+        Ok(data.map(SecretJson::deserialize).transpose()?)
     }
 
     /// Deletes the keysets that the stored keyset replaced. Deletes nothing when no keyset is
@@ -236,10 +236,7 @@ impl PermanentKeyStorage {
         }
         let identifier = keyshare_data.storage_identifier();
         self.backend
-            .store(
-                SecretJson::serialize(keyshare_data)?.as_bytes(),
-                &identifier,
-            )
+            .store(&SecretJson::serialize(keyshare_data)?, &identifier)
             .await?;
         // The new keyset is stored either way, so a failed deletion does not fail the store.
         if let Err(err) = self.backend.delete_all_except(&identifier).await {
@@ -255,6 +252,7 @@ mod tests {
     use super::PermanentKeyshareData;
     use crate::home_paths::permanent_key_link;
     use crate::keyshare::Keyshare;
+    use crate::keyshare::SecretJson;
     use crate::keyshare::local::LocalPermanentKeyStorageBackend;
     use crate::keyshare::permanent::{PermanentKeyStorage, PermanentKeyStorageBackend};
     use crate::keyshare::test_utils::{
@@ -355,7 +353,7 @@ mod tests {
             "public_key": AffinePoint::GENERATOR,
         });
         backend
-            .store(&serde_json::to_vec(&legacy_keyshare).unwrap(), "legacy")
+            .store(&SecretJson::serialize(&legacy_keyshare).unwrap(), "legacy")
             .await
             .unwrap();
 
@@ -430,7 +428,7 @@ mod tests {
         for keyset in [&older, &latest] {
             backend
                 .store(
-                    &serde_json::to_vec(keyset).unwrap(),
+                    &SecretJson::serialize(keyset).unwrap(),
                     &keyset.storage_identifier(),
                 )
                 .await
@@ -460,7 +458,7 @@ mod tests {
         let keyset = KeysetBuilder::new_populated(0, 1, &mut rng).permanent_key_data();
         backend
             .store(
-                &serde_json::to_vec(&keyset).unwrap(),
+                &SecretJson::serialize(&keyset).unwrap(),
                 &keyset.storage_identifier(),
             )
             .await

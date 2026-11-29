@@ -77,8 +77,7 @@ impl TemporaryKeyStorage {
 
         let data = tokio::fs::read(&path).await?;
         let cipher = Aes128Gcm::new(&self.local_encryption_key.into());
-        let decrypted = SecretJson::from(decrypt(&cipher, &data)?);
-        let keyshare: Keyshare = decrypted.deserialize()?;
+        let keyshare: Keyshare = SecretJson::from(decrypt(&cipher, &data)?).deserialize()?;
         if keyshare.key_id != key_id {
             anyhow::bail!(
                 "Keyshare loaded from {:?} has unexpected key ID {:?}",
@@ -141,9 +140,8 @@ impl PendingKeyshareStorageHandle {
             "Keyshare has unexpected key ID {:?}",
             keyshare.key_id
         );
-        let data = SecretJson::serialize(&keyshare)?;
         let cipher = Aes128Gcm::new(&self.local_encryption_key.into());
-        let encrypted = encrypt(&cipher, data.as_bytes());
+        let encrypted = encrypt(&cipher, SecretJson::serialize(&keyshare)?.as_bytes());
 
         let mut file = tokio::fs::File::create_new(&self.path).await?;
         file.write_all(&encrypted).await?;

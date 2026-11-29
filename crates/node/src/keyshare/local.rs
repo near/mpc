@@ -42,9 +42,9 @@ impl PermanentKeyStorageBackend for LocalPermanentKeyStorageBackend {
         Ok(Some(decrypted.into()))
     }
 
-    async fn store(&self, data: &[u8], identifier: &str) -> anyhow::Result<()> {
+    async fn store(&self, data: &SecretJson, identifier: &str) -> anyhow::Result<()> {
         let cipher = Aes128Gcm::new(&self.encryption_key.into());
-        let encrypted = db::encrypt(&cipher, data);
+        let encrypted = db::encrypt(&cipher, data.as_bytes());
         // Write the new permanent keyshare to a separate file, and then point `key` at it, so
         // that `key` always holds either the old or the new keyshare.
         let keyfile_for_epoch = self.permanent_key_dir.join(identifier);
@@ -116,9 +116,9 @@ mod tests {
                 .await
                 .unwrap();
         assert!(storage.load().await.unwrap().is_none());
-        storage.store(b"123", "id1").await.unwrap();
+        storage.store(&b"123".to_vec().into(), "id1").await.unwrap();
         assert_eq!(storage.load().await.unwrap().unwrap().as_bytes(), b"123");
-        storage.store(b"456", "id2").await.unwrap();
+        storage.store(&b"456".to_vec().into(), "id2").await.unwrap();
         assert_eq!(storage.load().await.unwrap().unwrap().as_bytes(), b"456");
         assert!(std::fs::exists(dir.path().join("permanent_keys/id1")).unwrap());
     }
@@ -130,11 +130,11 @@ mod tests {
         let storage = LocalPermanentKeyStorageBackend::new(dir.path().to_path_buf(), [1; 16])
             .await
             .unwrap();
-        storage.store(b"123", "id1").await.unwrap();
+        storage.store(&b"123".to_vec().into(), "id1").await.unwrap();
         std::fs::write(dir.path().join("key.tmp"), b"stale").unwrap();
 
         // When
-        storage.store(b"456", "id2").await.unwrap();
+        storage.store(&b"456".to_vec().into(), "id2").await.unwrap();
 
         // Then
         assert_eq!(storage.load().await.unwrap().unwrap().as_bytes(), b"456");
@@ -154,8 +154,8 @@ mod tests {
         let storage = LocalPermanentKeyStorageBackend::new(dir.path().to_path_buf(), [1; 16])
             .await
             .unwrap();
-        storage.store(b"123", "id1").await.unwrap();
-        storage.store(b"456", "id2").await.unwrap();
+        storage.store(&b"123".to_vec().into(), "id1").await.unwrap();
+        storage.store(&b"456".to_vec().into(), "id2").await.unwrap();
 
         // When
         storage.delete_all_except(identifier).await.unwrap();
