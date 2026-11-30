@@ -224,19 +224,23 @@ pub enum SelectParticipantsError {
 }
 ```
 
-`can_run` requires every participant to be alive and every required pair to be usable for the duration:
+A computation can run if every participant is alive, and no connection that is unusable for the duration lies between two of its participants. For a star, only the connections of the leader count.
 
 ```rust
 fn can_run(&self, computation, leader, participants) -> bool {
-    let unusable = &self.unusable_connections[computation.duration];
-    let required_pairs = match computation.topology {
-        Topology::Mesh => all pairs of participants,
-        Topology::Star => (leader, follower) for every other participant,
+    let blocks = |pair: &NodePair| {
+        pair.both_in(participants)
+            && match computation.topology {
+                Topology::Mesh => true,
+                Topology::Star => pair.contains(leader),
+            }
     };
     participants.all(|node| self.alive.contains(node))
-        && required_pairs.all(|pair| !unusable.contains(pair))
+        && !self.unusable_connections[computation.duration].any(blocks)
 }
 ```
+
+The check goes over the unusable connections, of which a healthy cluster has none, and not over the pairs of participants.
 
 `select_participants` depends on the topology:
 
