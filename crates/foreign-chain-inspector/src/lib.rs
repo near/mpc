@@ -144,8 +144,8 @@ pub trait NetworkFingerprintInspector {
 /// stalls the extraction: it waits for every inspector, and at its deadline it fails with
 /// [`ForeignChainInspectionError::Timeout`]. When no inspector reached a verdict,
 /// [`FanOut::extract_with_quorum`] returns the first error, or
-/// [`ForeignChainInspectionError::SubQuorum`] when no call returns. It logs and skips a panicking
-/// task.
+/// [`ForeignChainInspectionError::SubQuorum`] when every task panics. It logs and skips a
+/// panicking task.
 ///
 /// With a recorder set through [`FanOut::measuring`], every provider call is observed once the
 /// provider returns. Aborting a started call or unwinding its task destroys its timer, and the
