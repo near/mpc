@@ -11,6 +11,7 @@ To ensure consistent high quality code, every PR must conform to the following p
 - [Write helpful code comments](#write-helpful-code-comments)
 - [Declare referencing types first](#declare-referencing-types-first)
 - [Separate wire format, storage and internal types](#separate-wire-format-storage-and-internal-types)
+- [Qualify calls to top-level functions](#qualify-calls-to-top-level-functions)
 
 Beyond our engineering standards,
 The Rust library team maintains a set of [API guidelines](https://rust-lang.github.io/api-guidelines/about.html).
@@ -421,3 +422,23 @@ In practice:
   review.
 - Don't embed wire format types in storage types or vice versa.
 
+## Qualify calls to top-level functions
+Import the module, not the function, and call the function through at least one level of module path. A bare call `foo()` then always refers to a function defined in the current module. This follows the [Google Rust style guide](https://google.github.io/styleguide/rustguide.html#qualify-calls-to-top-level-functions-with-a-module-name).
+
+```rust
+// Don't
+use std::mem::take;
+use near_mpc_crypto_types::kdf::derive_tweak;
+
+let pending = take(&mut self.pending);
+let tweak = derive_tweak(&predecessor_id, &request.path);
+
+// Do
+use std::mem;
+use near_mpc_crypto_types::kdf;
+
+let pending = mem::take(&mut self.pending);
+let tweak = kdf::derive_tweak(&predecessor_id, &request.path);
+```
+
+This applies to small std functions such as `mem::take`, `cmp::max` and `iter::once` too. It does not apply to macros, `pub use` re-exports, `use super::*` in test modules, or generated code.
