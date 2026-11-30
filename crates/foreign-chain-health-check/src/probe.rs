@@ -551,9 +551,7 @@ mod tests {
         let devnet = SOLANA_DEVNET;
         let server = httpmock::MockServer::start_async().await;
         mock_jsonrpc(&server, JsonRpcAnswer::Fingerprint(devnet)).await;
-        let mut config = ForeignChainsConfig::default();
-        put_chain(
-            &mut config,
+        let config = single_chain(
             ForeignChain::Solana,
             chain_config(
                 Some(mainnet),
@@ -580,9 +578,7 @@ mod tests {
         // Given
         let server = httpmock::MockServer::start_async().await;
         mock_jsonrpc(&server, JsonRpcAnswer::Fingerprint("0x14a34")).await;
-        let mut config = ForeignChainsConfig::default();
-        put_chain(
-            &mut config,
+        let config = single_chain(
             ForeignChain::Base,
             chain_config(Some("8453"), one_provider("publicnode", &server.base_url())),
         );
@@ -654,13 +650,13 @@ mod tests {
         // Given
         let server = httpmock::MockServer::start_async().await;
         mock_ledger_info(&server, APTOS_MAINNET).await;
-        let config = ForeignChainsConfig {
-            aptos: Some(chain_config(
+        let config = single_chain(
+            ForeignChain::Aptos,
+            chain_config(
                 Some(&APTOS_MAINNET.to_string()),
                 one_provider(PROVIDER_NAME, &server.base_url()),
-            )),
-            ..Default::default()
-        };
+            ),
+        );
 
         // When
         let report = probe_all_providers(&config, &InspectorFactory).await;
@@ -677,13 +673,13 @@ mod tests {
         // Given
         let server = httpmock::MockServer::start_async().await;
         mock_ledger_info(&server, APTOS_TESTNET).await;
-        let config = ForeignChainsConfig {
-            aptos: Some(chain_config(
+        let config = single_chain(
+            ForeignChain::Aptos,
+            chain_config(
                 Some(&APTOS_MAINNET.to_string()),
                 one_provider(PROVIDER_NAME, &server.base_url()),
-            )),
-            ..Default::default()
-        };
+            ),
+        );
 
         // When
         let report = probe_all_providers(&config, &InspectorFactory).await;
