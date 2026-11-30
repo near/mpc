@@ -2991,10 +2991,11 @@ gramine_sealing_key_provider::server: connection error ...: DCAP error
 Before releasing the sealing key the key provider **verifies the CVM's quote**,
 and `DCAP error` is a catch-all for that verification failing. Two causes:
 
-- **Collateral fetch** — the PCCS (reached via the `aesmd` qcnl) doesn't serve
-  the **TDX** collateral (TCB info / QE identity) for the platform's FMSPC. Point
-  the PCCS at Intel so it caches it; see
-  [Self-hosting a local PCCS](#appendix-self-hosting-a-local-pccs).
+- **Collateral fetch** — the **TDX** collateral (TCB info / QE identity) for the
+  platform's FMSPC could not be fetched. The key provider verifies quotes against
+  Intel PCS, so check that the key provider host can reach it. The `aesmd` qcnl
+  (PCCS) only covers the PCK certificate fetch; see
+  [Self-hosting a local PCCS](#appendix-self-hosting-a-local-pccs) for that part.
 - **TCB check** — the platform's TCB is below what Intel's current TCB info
   accepts ("No matching TCB level"). The **TDX module (SEAM) SVN is evaluated
   separately from CPU microcode**, so current microcode does *not* imply a
