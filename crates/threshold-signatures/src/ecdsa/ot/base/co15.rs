@@ -1,6 +1,6 @@
 use k256::Scalar;
 use rand_core::CryptoRngCore;
-use sha2::{Digest, Sha256};
+use sha2_zeroize::{Digest, Sha256};
 use subtle::ConditionallySelectable;
 use zeroize::Zeroizing;
 

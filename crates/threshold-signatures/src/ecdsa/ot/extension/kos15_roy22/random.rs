@@ -1,6 +1,6 @@
 use elliptic_curve::bigint::U512;
 use rand_core::{CryptoRngCore, RngCore};
-use sha2::{Digest, Sha256};
+use sha2_zeroize::{Digest, Sha256};
 use subtle::{Choice, ConditionallySelectable, ConstantTimeEq};
 
 use crate::{
