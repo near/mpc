@@ -71,6 +71,18 @@ the `[mpc_node_config]` table it passes to the node, is attacker input. The
 launcher injects `tee` and `node.indexer.mpc_contract_id` itself and rejects
 host configs that set them; a bypass of that check is in scope.
 
+### Key lifetime and resharing
+
+Evaluate participant corruption against each domain's reconstruction threshold
+and the relevant epoch, including exposure of historical shares and backups.
+Raising the threshold through resharing does not undo prior compromise: enough
+shares from an earlier epoch can still reconstruct the same private key. Do not
+assume security against an attacker who compromises different participants over
+time without explicit share-erasure and corruption assumptions. The precise
+bounds before, during, and after threshold-changing reshares remain an open
+security-model question; see TOB-NEARDKG-4 (p. 18) in the
+[PedPop+ audit](../audits/2025-05-15-trail-of-bits-pedpop-plus.pdf).
+
 ## What to look for
 
 - Leakage of key shares, triples or secret nonces (including nonce reuse,
