@@ -1,3 +1,4 @@
+use crate::config::AesKey128;
 use aes_gcm::aead::{Aead, Generate, Nonce};
 use aes_gcm::{Aes128Gcm, AesGcm, KeyInit};
 use rocksdb::IteratorMode;
@@ -85,8 +86,8 @@ pub fn decrypt(cipher: &Aes128Gcm, ciphertext: &[u8]) -> anyhow::Result<Vec<u8>>
 }
 
 impl SecretDB {
-    pub fn new(path: &Path, encryption_key: [u8; 16]) -> anyhow::Result<Arc<Self>> {
-        let cipher = AesGcm::new(&encryption_key.into());
+    pub fn new(path: &Path, encryption_key: &AesKey128) -> anyhow::Result<Arc<Self>> {
+        let cipher = AesGcm::new(encryption_key.as_bytes().into());
         let mut options = rocksdb::Options::default();
         options.create_if_missing(true);
         options.create_missing_column_families(true);
@@ -213,7 +214,7 @@ impl SecretDBUpdate {
 #[cfg(test)]
 pub fn new_test_db() -> (Arc<SecretDB>, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
-    let db = SecretDB::new(dir.path(), crate::config::TEST_LOCAL_STORAGE_AES_KEY).unwrap();
+    let db = SecretDB::new(dir.path(), &crate::config::TEST_LOCAL_STORAGE_AES_KEY).unwrap();
     (db, dir)
 }
 
@@ -309,7 +310,7 @@ mod tests {
         }
 
         // When
-        let result = SecretDB::new(dir.path(), TEST_LOCAL_STORAGE_AES_KEY);
+        let result = SecretDB::new(dir.path(), &TEST_LOCAL_STORAGE_AES_KEY);
 
         // Then
         assert_matches!(result, Ok(_));

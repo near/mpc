@@ -1,3 +1,4 @@
+use mpc_node::config::AesKey128;
 use mpc_node::keyshare::{
     Keyshare, local::LocalPermanentKeyStorageBackend, permanent::PermanentKeyStorage,
     permanent::PermanentKeyshareData,
@@ -15,7 +16,7 @@ pub struct KeyshareStorageAdapter {
 }
 
 impl KeyshareStorageAdapter {
-    pub async fn new(home_dir: PathBuf, encryption_key: [u8; 16]) -> anyhow::Result<Self> {
+    pub async fn new(home_dir: PathBuf, encryption_key: AesKey128) -> anyhow::Result<Self> {
         let backend = LocalPermanentKeyStorageBackend::new(home_dir, encryption_key).await?;
         let storage = PermanentKeyStorage::new(Box::new(backend)).await?;
 
