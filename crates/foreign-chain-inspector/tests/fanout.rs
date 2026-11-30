@@ -128,6 +128,10 @@ fn err(make: impl Fn() -> ForeignChainInspectionError + Send + Sync + 'static) -
     Arc::new(move || Err(make()))
 }
 
+fn panicking() -> ResponseFn {
+    Arc::new(|| panic!("inspector task panics"))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CallEnd {
     Observed(Option<ProviderFailure>),
@@ -262,6 +266,41 @@ mod measurement {
             .await
             .expect("the abandoned call must be observed");
         assert_matches!(call, Some((_, CallEnd::Dropped)));
+    }
+
+    #[tokio::test]
+    async fn fan_out_extract__should_report_a_dropped_call_when_the_provider_task_panics() {
+        // Given
+        let (fan_out, mut observed) = measured_fan_out_of(vec![
+            mock_returning(ok(vec![1])),
+            mock_returning(panicking()),
+        ]);
+
+        // When
+        fan_out
+            .extract_with_quorum(
+                &any_single_provider(&fan_out),
+                INSPECTION_TIMEOUT,
+                (),
+                (),
+                vec![],
+            )
+            .await
+            .unwrap();
+
+        // Then
+        let calls = reported_by_provider(&mut observed);
+        let calls: Vec<(&str, CallEnd)> = calls
+            .iter()
+            .map(|(provider, end)| (provider.0.as_str(), *end))
+            .collect();
+        assert_eq!(
+            calls,
+            [
+                ("provider-0", CallEnd::Observed(None)),
+                ("provider-1", CallEnd::Dropped),
+            ]
+        );
     }
 }
 
@@ -523,10 +562,6 @@ mod quorum {
 
     fn transient() -> ResponseFn {
         err(|| ForeignChainInspectionError::RpcRequestFailed("connection refused".to_string()))
-    }
-
-    fn panicking() -> ResponseFn {
-        Arc::new(|| panic!("inspector task panics"))
     }
 
     #[rstest]
