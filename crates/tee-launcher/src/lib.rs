@@ -81,7 +81,7 @@ pub async fn run() -> Result<(), LauncherError> {
         &config.launcher_config.port_mappings,
     )?;
 
-    Ok(())
+    compose::keep_mpc_container_running()
 }
 
 fn load_config() -> Result<Config, LauncherError> {

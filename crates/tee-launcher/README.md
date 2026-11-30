@@ -13,6 +13,10 @@ This is the production launcher.
    (dstack 0.6 removed `EmitEvent`)
 5. Writes the MPC node config to a shared volume
 6. Launches the MPC container via `docker compose up -d`
+7. Keeps running and restarts the MPC container whenever it fails
+
+The MPC container has no Docker restart policy, so Docker never starts it on its own, not even at
+boot.
 
 ## CLI Arguments
 

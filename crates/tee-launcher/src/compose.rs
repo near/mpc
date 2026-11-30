@@ -1,5 +1,6 @@
 use std::io::Write;
 use std::process::Command;
+use std::time::Duration;
 
 use launcher_interface::types::DockerSha256Digest;
 
@@ -10,6 +11,7 @@ use crate::types::{Platform, PortMapping};
 const COMPOSE_TEMPLATE: &str = include_str!("../assets/mpc-node-docker-compose.template.yml");
 const COMPOSE_TEE_TEMPLATE: &str =
     include_str!("../assets/mpc-node-docker-compose.tee.template.yml");
+const MPC_RESTART_DELAY: Duration = Duration::from_secs(10);
 
 pub fn render_compose_file(
     platform: Platform,
@@ -63,33 +65,45 @@ pub fn launch_mpc_container(
     // container is reused across restarts rather than recreated, preserving its
     // logs. Compose recreates it only when the rendered config (e.g. image
     // digest) changes.
-    let run_output = Command::new("docker")
-        .args(["compose", "-f", &compose_path, "up", "-d"])
-        .output()
-        .map_err(|inner| LauncherError::DockerRunFailed {
-            image_hash: manifest_digest.clone(),
-            inner,
-        })?;
-
-    if !run_output.status.success() {
-        let stderr = String::from_utf8_lossy(&run_output.stderr);
-        let stdout = String::from_utf8_lossy(&run_output.stdout);
-        tracing::error!(%stderr, %stdout, "docker compose up failed");
-        return Err(LauncherError::DockerRunFailedExitStatus {
-            image_hash: manifest_digest.clone(),
-            output: stderr.into_owned(),
-        });
-    }
+    docker(&["compose", "-f", &compose_path, "up", "-d"])?;
 
     tracing::info!("MPC launched successfully.");
     Ok(())
 }
 
+/// Restarts the MPC container whenever it fails. It has no Docker restart policy, so nothing but the
+/// launcher of the current boot ever starts it.
+pub fn keep_mpc_container_running() -> Result<(), LauncherError> {
+    loop {
+        let exit_code = docker(&["wait", MPC_CONTAINER_NAME])?;
+        let exit_code = exit_code.trim();
+        if exit_code == "0" {
+            return Ok(());
+        }
+        tracing::warn!(exit_code, "MPC node failed, restarting it");
+        std::thread::sleep(MPC_RESTART_DELAY);
+        docker(&["start", MPC_CONTAINER_NAME])?;
+    }
+}
+
+fn docker(args: &[&str]) -> Result<String, LauncherError> {
+    let output = Command::new("docker")
+        .args(args)
+        .output()
+        .map_err(LauncherError::DockerSpawn)?;
+    if !output.status.success() {
+        return Err(LauncherError::DockerFailed(output));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
 #[cfg(test)]
+#[expect(non_snake_case)]
 mod tests {
     use std::num::NonZeroU16;
 
     use launcher_interface::types::DockerSha256Digest;
+    use rstest::rstest;
 
     use super::*;
 
@@ -173,30 +187,21 @@ mod tests {
         assert!(rendered.contains(&format!("container_name: \"{MPC_CONTAINER_NAME}\"")));
     }
 
-    #[test]
-    fn tee_mode_includes_restart_on_failure() {
-        // given
+    #[rstest]
+    #[case::tee(Platform::Tee)]
+    #[case::nontee(Platform::NonTee)]
+    fn render_compose_file__should_leave_restarting_the_node_to_the_launcher(
+        #[case] platform: Platform,
+    ) {
+        // Given
         let port_mappings = empty_port_mappings();
         let digest = sample_digest();
 
-        // when
-        let rendered = render(Platform::Tee, &port_mappings, &digest);
+        // When
+        let rendered = render(platform, &port_mappings, &digest);
 
-        // then
-        assert!(rendered.contains("restart: on-failure"));
-    }
-
-    #[test]
-    fn nontee_mode_includes_restart_on_failure() {
-        // given
-        let port_mappings = empty_port_mappings();
-        let digest = sample_digest();
-
-        // when
-        let rendered = render(Platform::NonTee, &port_mappings, &digest);
-
-        // then
-        assert!(rendered.contains("restart: on-failure"));
+        // Then
+        assert!(rendered.contains(r#"restart: "no""#));
     }
 
     #[test]
