@@ -181,9 +181,10 @@ impl<Inspector, Recorder> FanOut<Inspector, Recorder> {
 
 /// Times calls to foreign chain RPC providers.
 ///
-/// [`Self::start_timer`] begins one call and [`Self::observe`] records its outcome when the call
-/// returns. Both run inside the task of that call. The destructor of [`Self::Timer`] runs when
-/// the call is aborted or its task panics. None of the three may block or panic.
+/// [`Self::start_timer`] begins one call and [`Self::observe`] records its outcome on return.
+/// Both run inside the task of that call. Aborting a started call or unwinding its task destroys
+/// [`Self::Timer`] without [`Self::observe`]. [`Self::start_timer`], [`Self::observe`] and the
+/// destructor of [`Self::Timer`] must not block or panic.
 pub trait TimeProviderCall: Send + Sync {
     /// Guard for one call in flight. A timer destroyed without [`Self::observe`] belongs to a
     /// dropped call, and its destructor must record that call.

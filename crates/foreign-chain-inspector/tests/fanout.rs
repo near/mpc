@@ -584,15 +584,15 @@ mod all_err {
 mod quorum {
     use super::*;
 
+    #[rstest]
+    #[case::whitelisted_provider_fails(vec![ok(vec![1]), ok(vec![1]), transient()])]
+    #[case::whitelisted_provider_panics(vec![panicking(), ok(vec![1]), ok(vec![1])])]
     #[tokio::test]
-    async fn fan_out__should_accept_the_verdict_when_exactly_the_quorum_of_whitelisted_providers_agree()
-     {
+    async fn fan_out__should_accept_the_verdict_when_exactly_the_quorum_of_whitelisted_providers_agree(
+        #[case] responses: Vec<ResponseFn>,
+    ) {
         // Given
-        let fan_out = fan_out_of(vec![
-            mock_returning(ok(vec![1])),
-            mock_returning(ok(vec![1])),
-            mock_returning(transient()),
-        ]);
+        let fan_out = fan_out_of(responses.into_iter().map(mock_returning).collect());
 
         // When
         let result = fan_out
