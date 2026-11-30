@@ -179,8 +179,11 @@ pub struct ClusterView {
     alive: BTreeSet<NodeId>,
     /// For each duration, the pairs of nodes whose connection is not expected to hold that long.
     /// In a healthy cluster these sets are empty.
-    unusable_connections: BTreeMap<ComputationDuration, BTreeSet<UndirectedEdge>>,
+    unusable_connections: BTreeMap<ComputationDuration, BTreeSet<NodePair>>,
 }
+
+/// Two distinct nodes, in no particular order. Identifies the connection between them.
+pub struct NodePair { .. }
 ```
 
 The two outputs are separate because they change at different rates.
@@ -275,12 +278,18 @@ pub struct Observations {
     /// The latest report of each node, and when we received it.
     latest_reports: BTreeMap<NodeId, ReceivedReport>,
     /// What we measured on each directed link `from --> to`.
-    links: BTreeMap<DirectedEdge, LinkHistory>,
+    links: BTreeMap<Link, LinkHistory>,
 }
 
 struct ReceivedReport {
     report: IndexerHeightReport,
     received_at: Instant,
+}
+
+/// One direction between two distinct nodes.
+pub struct Link {
+    from: NodeId,
+    to: NodeId,
 }
 
 pub struct LinkHistory {
@@ -348,7 +357,7 @@ fn unusable_connections(
     observations: &Observations,
     duration: ComputationDuration,
     now: Instant,
-) -> BTreeSet<UndirectedEdge>;
+) -> BTreeSet<NodePair>;
 ```
 
 `unusable_connections` is the estimator: the one place that decides whether a connection is good enough.

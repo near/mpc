@@ -8,7 +8,7 @@ fn unusable_connections(
     observations: &Observations,
     duration: ComputationDuration,
     now: Instant,
-) -> BTreeSet<UndirectedEdge>;
+) -> BTreeSet<NodePair>;
 ```
 
 It is kept apart from the main design because it is the part most likely to change. Nothing outside this function depends on how it decides.
