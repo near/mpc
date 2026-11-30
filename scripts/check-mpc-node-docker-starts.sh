@@ -39,7 +39,8 @@ if $USE_RUST_LAUNCHER; then
     echo "$launcher_logs"
     exit 1
   fi
-  # Only a node the launcher has just started may run, so a relaunch must restart it
+  # Run the launcher again while the node is running, as after a boot in which Docker restarted the
+  # previous node by itself. The launcher must restart the node instead of leaving it running
   docker wait "$RUST_LAUNCHER_IMAGE_NAME"
   node_started_at=$(docker inspect --format '{{.State.StartedAt}}' mpc-node)
   docker start --attach "$RUST_LAUNCHER_IMAGE_NAME"
@@ -89,8 +90,9 @@ fi
 echo "✅ Container started successfully"
 
 if $USE_RUST_LAUNCHER; then
-  # A launcher that rejects the node config must leave the node stopped and measure nothing. The
-  # image has no measuring tool, so in TEE mode a launcher that measures first fails on that instead
+  # Run the launcher once more, in TEE mode so that it tries to record the image in RTMR3, with a
+  # config it must reject because it sets the reserved key `tee`. The node must end up stopped, and
+  # the log must show the rejection
   {
     cat ci-config.toml
     printf '[mpc_node_config.tee]\nrejected = true\n'

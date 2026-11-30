@@ -15,8 +15,8 @@ This is the production launcher.
    (dstack 0.6 removed `EmitEvent`)
 7. Launches the MPC container via `docker compose up -d`
 
-The container is stopped first and measured last, so the only MPC node that runs is one the launcher
-has checked and measured in this boot.
+The container is stopped first and measured last, so once the launcher has run, the only MPC node
+running is one it has checked and measured in this boot.
 
 ## CLI Arguments
 
