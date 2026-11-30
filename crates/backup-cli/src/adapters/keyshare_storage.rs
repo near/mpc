@@ -52,12 +52,12 @@ impl KeyShareRepository for KeyshareStorageAdapter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mpc_node::keyshare::{generate_key_storage_config, test_utils::generate_dummy_keyshare};
+    use mpc_node::keyshare::{self, test_utils::generate_dummy_keyshare};
     use rand::SeedableRng;
     use tempfile::TempDir;
 
     async fn new_storage() -> (KeyshareStorageAdapter, TempDir) {
-        let (config, temp_dir) = generate_key_storage_config();
+        let (config, temp_dir) = keyshare::generate_key_storage_config();
         let storage = KeyshareStorageAdapter::new(config.home_dir, config.local_encryption_key)
             .await
             .unwrap();
