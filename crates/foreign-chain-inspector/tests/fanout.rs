@@ -616,6 +616,7 @@ mod quorum {
         0,
     )]
     #[case::whitelisted_provider_panics(vec![ok(vec![1]), panicking()], quorum(2, &[0, 1]), 1)]
+    #[case::every_provider_panics(vec![panicking(), panicking()], quorum(1, &[0, 1]), 0)]
     #[tokio::test]
     async fn fan_out__should_return_sub_quorum_when_too_few_whitelisted_providers_agree(
         #[case] responses: Vec<ResponseFn>,
