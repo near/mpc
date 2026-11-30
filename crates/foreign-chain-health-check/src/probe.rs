@@ -1,7 +1,9 @@
 //! Asks every configured RPC provider which network it serves and compares the answer against the
 //! operator's `expected_network_fingerprint`.
 
-use std::collections::BTreeMap;
+mod report;
+#[cfg(test)]
+mod test_utils;
 
 use foreign_chain_inspector::{
     BuildInspectors, FanOut, ForeignChainInspectionError, NetworkFingerprint, ProviderFailure,
@@ -10,92 +12,7 @@ use mpc_node_config::{ForeignChainConfig, ForeignChainProviderConfig, ForeignCha
 use near_mpc_bounded_collections::NonEmptyVec;
 use near_mpc_contract_interface::types::{ForeignChain, ProviderId};
 
-/// One provider's verdict. Anything other than [`ProviderStatus::Healthy`] is unhealthy.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ProviderStatus {
-    Healthy,
-    WrongNetwork {
-        expected: NetworkFingerprint,
-        observed: NetworkFingerprint,
-    },
-    /// DNS, TLS, connection refused, 5xx, or rate limiting.
-    Unreachable,
-    /// The provider answered and refused: credentials invalid, or not enabled for this chain.
-    RequestRejected,
-    MalformedResponse,
-    TimedOut,
-    AuthTokenUnresolved,
-    ClientSetupFailed,
-    /// The chain is configured without an `expected_network_fingerprint`, so its providers cannot
-    /// be checked.
-    MissingExpectedFingerprint,
-    ProbeNotImplemented,
-}
-
-impl ProviderStatus {
-    pub fn is_healthy(&self) -> bool {
-        matches!(self, Self::Healthy)
-    }
-
-    pub fn was_probed(&self) -> bool {
-        !matches!(self, Self::ProbeNotImplemented)
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ProviderHealth {
-    pub chain: ForeignChain,
-    pub provider: ProviderId,
-    pub status: ProviderStatus,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct ProviderCounts {
-    pub configured: usize,
-    pub healthy: usize,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ProbeReport {
-    rows: Vec<ProviderHealth>,
-}
-
-impl From<Vec<ProviderHealth>> for ProbeReport {
-    fn from(rows: Vec<ProviderHealth>) -> Self {
-        Self { rows }
-    }
-}
-
-impl ProbeReport {
-    pub fn rows(&self) -> &[ProviderHealth] {
-        &self.rows
-    }
-
-    /// The rows of `chain` whose provider was checked against the chain's expected network
-    /// fingerprint.
-    pub fn probed_rows(&self, chain: ForeignChain) -> Vec<&ProviderHealth> {
-        self.rows
-            .iter()
-            .filter(|row| {
-                row.chain == chain
-                    && row.status.was_probed()
-                    && row.status != ProviderStatus::MissingExpectedFingerprint
-            })
-            .collect()
-    }
-
-    pub fn counts_per_chain(&self) -> BTreeMap<ForeignChain, ProviderCounts> {
-        let mut counts: BTreeMap<ForeignChain, ProviderCounts> = BTreeMap::new();
-        for row in &self.rows {
-            let entry = counts.entry(row.chain).or_default();
-            entry.configured += 1;
-            if row.status.is_healthy() {
-                entry.healthy += 1;
-            }
-        }
-        counts
-    }
-}
+pub use report::{ProbeReport, ProviderCounts, ProviderHealth, ProviderStatus};
 
 /// Probe every configured provider concurrently.
 ///
@@ -224,292 +141,16 @@ fn classify(
 #[cfg(test)]
 #[expect(non_snake_case)]
 mod tests {
-    use foreign_chain_inspector::mock::{MockInspector, MockReply};
-
-    /// Hands the probe a mock inspector per provider URL.
-    struct MockInspectors(std::collections::BTreeMap<String, MockInspector>);
-
-    impl MockInspectors {
-        fn new<'a>(inspectors: impl IntoIterator<Item = (&'a str, MockInspector)>) -> Self {
-            Self(
-                inspectors
-                    .into_iter()
-                    .map(|(url, inspector)| (url.to_string(), inspector))
-                    .collect(),
-            )
-        }
-    }
-
-    /// Stands in for a chain the probe cannot build an inspector for. Every chain an operator
-    /// can configure now has one, so this path is unreachable from a real config.
-    struct NoInspectors;
-
-    impl BuildInspectors for NoInspectors {
-        type Inspector = MockInspector;
-
-        fn build(
-            &self,
-            _chain: ForeignChain,
-            _provider: &ForeignChainProviderConfig,
-            _timeout: std::time::Duration,
-        ) -> anyhow::Result<Option<MockInspector>> {
-            Ok(None)
-        }
-    }
-
-    impl BuildInspectors for MockInspectors {
-        type Inspector = MockInspector;
-
-        fn build(
-            &self,
-            _chain: ForeignChain,
-            provider: &ForeignChainProviderConfig,
-            _timeout: std::time::Duration,
-        ) -> anyhow::Result<Option<MockInspector>> {
-            let inspector = self
-                .0
-                .get(&provider.rpc_url)
-                .unwrap_or_else(|| panic!("no mock inspector for `{}`", provider.rpc_url));
-            Ok(Some(inspector.clone()))
-        }
-    }
+    use super::test_utils::*;
     use super::*;
-    use foreign_chain_inspector::{
-        abstract_chain, adi, aptos, arbitrum, avalanche, base, bitcoin, bnb, ethereum, hyperevm,
-        polygon, starknet, sui, svm,
-    };
+    use foreign_chain_inspector::mock::{MockInspector, MockReply};
     use foreign_chain_rpc_factory::inspectors::InspectorFactory;
     use foreign_chain_rpc_interfaces::sui::Status;
-    use foreign_chain_rpc_interfaces::sui::proto::ledger_service_server::{
-        LedgerService, LedgerServiceServer,
-    };
-    use foreign_chain_rpc_interfaces::sui::proto::{GetServiceInfoRequest, GetServiceInfoResponse};
+    use foreign_chain_rpc_interfaces::sui::proto::GetServiceInfoResponse;
     use mpc_node_config::{AuthConfig, TokenConfig};
     use near_mpc_bounded_collections::NonEmptyBTreeMap;
     use rstest::rstest;
-    use std::{assert_matches, num::NonZeroU64};
-
-    const MAINNET: &str = starknet::MAINNET_CHAIN_ID;
-    const SEPOLIA: &str = starknet::SEPOLIA_CHAIN_ID;
-    const PADDED_UPPERCASE_MAINNET: &str = "0x00534E5F4D41494E";
-    /// Reserved as "discard", so nothing listens there.
-    const CLOSED_PORT_URL: &str = "http://127.0.0.1:9";
-    /// For a chain with no probe: the value is never read, only whether it is set at all.
-    const ANY_FINGERPRINT: &str = "any-fingerprint";
-    const SUI_MAINNET: &str = sui::MAINNET_GENESIS_CHECKPOINT_DIGEST;
-    const SUI_TESTNET: &str = sui::TESTNET_GENESIS_CHECKPOINT_DIGEST;
-    /// Aptos providers reports its chain id as a bare JSON number (`uint8`). The configured fingerprint is
-    /// the same number as text.
-    const APTOS_MAINNET: u64 = aptos::MAINNET_CHAIN_ID;
-    const APTOS_TESTNET: u64 = aptos::TESTNET_CHAIN_ID;
-    const PROVIDER_NAME: &str = "publicnode";
-    const BITCOIN_MAINNET: &str = bitcoin::MAINNET_GENESIS_BLOCK_HASH;
-    const BITCOIN_TESTNET3: &str = bitcoin::TESTNET3_GENESIS_BLOCK_HASH;
-    const SOLANA_MAINNET: &str = svm::SOLANA_MAINNET_GENESIS_HASH;
-    const SOLANA_DEVNET: &str = svm::SOLANA_DEVNET_GENESIS_HASH;
-    const FOGO_MAINNET: &str = svm::FOGO_MAINNET_GENESIS_HASH;
-
-    struct EvmMainnet {
-        chain: ForeignChain,
-        chain_id: u64,
-    }
-
-    impl EvmMainnet {
-        /// The form an operator configures.
-        fn expected(&self) -> String {
-            self.chain_id.to_string()
-        }
-
-        /// The `0xXXX` hex quantity an RPC provider answers to an `eth_chainId` request.
-        fn answered(&self) -> String {
-            format!("{:#x}", self.chain_id)
-        }
-    }
-
-    /// Every EVM chain the probe covers, with its mainnet chain id.
-    const EVM_MAINNETS: [EvmMainnet; 9] = [
-        EvmMainnet {
-            chain: ForeignChain::Abstract,
-            chain_id: abstract_chain::MAINNET_CHAIN_ID,
-        },
-        EvmMainnet {
-            chain: ForeignChain::Adi,
-            chain_id: adi::MAINNET_CHAIN_ID,
-        },
-        EvmMainnet {
-            chain: ForeignChain::Arbitrum,
-            chain_id: arbitrum::MAINNET_CHAIN_ID,
-        },
-        EvmMainnet {
-            chain: ForeignChain::Avalanche,
-            chain_id: avalanche::MAINNET_CHAIN_ID,
-        },
-        EvmMainnet {
-            chain: ForeignChain::Base,
-            chain_id: base::MAINNET_CHAIN_ID,
-        },
-        EvmMainnet {
-            chain: ForeignChain::Bnb,
-            chain_id: bnb::MAINNET_CHAIN_ID,
-        },
-        EvmMainnet {
-            chain: ForeignChain::Ethereum,
-            chain_id: ethereum::MAINNET_CHAIN_ID,
-        },
-        EvmMainnet {
-            chain: ForeignChain::HyperEvm,
-            chain_id: hyperevm::MAINNET_CHAIN_ID,
-        },
-        EvmMainnet {
-            chain: ForeignChain::Polygon,
-            chain_id: polygon::MAINNET_CHAIN_ID,
-        },
-    ];
-
-    fn provider(rpc_url: &str) -> ForeignChainProviderConfig {
-        ForeignChainProviderConfig {
-            rpc_url: rpc_url.to_string(),
-            auth: AuthConfig::None,
-        }
-    }
-
-    fn chain_config(
-        expected: Option<&str>,
-        providers: NonEmptyBTreeMap<
-            mpc_node_config::foreign_chains::RpcProviderName,
-            ForeignChainProviderConfig,
-        >,
-    ) -> ForeignChainConfig {
-        ForeignChainConfig {
-            timeout_sec: NonZeroU64::new(1).unwrap(),
-            max_retries: NonZeroU64::new(1).unwrap(),
-            expected_network_fingerprint: expected.map(str::to_string),
-            providers,
-        }
-    }
-
-    fn with_retries(config: ForeignChainConfig, max_retries: u64) -> ForeignChainConfig {
-        ForeignChainConfig {
-            max_retries: NonZeroU64::new(max_retries).unwrap(),
-            ..config
-        }
-    }
-
-    fn one_provider(
-        name: &str,
-        rpc_url: &str,
-    ) -> NonEmptyBTreeMap<
-        mpc_node_config::foreign_chains::RpcProviderName,
-        ForeignChainProviderConfig,
-    > {
-        NonEmptyBTreeMap::new(name.to_string().into(), provider(rpc_url))
-    }
-
-    fn starknet_only(config: ForeignChainConfig) -> ForeignChainsConfig {
-        ForeignChainsConfig {
-            starknet: Some(config),
-            ..Default::default()
-        }
-    }
-
-    fn sui_only(config: ForeignChainConfig) -> ForeignChainsConfig {
-        ForeignChainsConfig {
-            sui: Some(config),
-            ..Default::default()
-        }
-    }
-
-    fn bitcoin_only(config: ForeignChainConfig) -> ForeignChainsConfig {
-        ForeignChainsConfig {
-            bitcoin: Some(config),
-            ..Default::default()
-        }
-    }
-
-    fn put_chain(
-        chains: &mut ForeignChainsConfig,
-        chain: ForeignChain,
-        config: ForeignChainConfig,
-    ) {
-        let slot = match chain {
-            ForeignChain::Abstract => &mut chains.abstract_chain,
-            ForeignChain::Adi => &mut chains.adi,
-            ForeignChain::Arbitrum => &mut chains.arbitrum,
-            ForeignChain::Avalanche => &mut chains.avalanche,
-            ForeignChain::Base => &mut chains.base,
-            ForeignChain::Bnb => &mut chains.bnb,
-            ForeignChain::Ethereum => &mut chains.ethereum,
-            ForeignChain::HyperEvm => &mut chains.hyper_evm,
-            ForeignChain::Polygon => &mut chains.polygon,
-            ForeignChain::Solana => &mut chains.solana,
-            ForeignChain::Fogo => &mut chains.fogo,
-            other => panic!("no config slot wired for `{other:?}`"),
-        };
-        *slot = Some(config);
-    }
-
-    async fn mock_fingerprint<'a>(
-        server: &'a httpmock::MockServer,
-        fingerprint: &str,
-    ) -> httpmock::Mock<'a> {
-        let body = serde_json::json!({"jsonrpc": "2.0", "result": fingerprint, "id": 0});
-        server
-            .mock_async(|when, then| {
-                when.method(httpmock::Method::POST);
-                then.status(200).json_body(body);
-            })
-            .await
-    }
-
-    async fn mock_error_object<'a>(
-        server: &'a httpmock::MockServer,
-        status: u16,
-        code: i32,
-        message: &str,
-    ) -> httpmock::Mock<'a> {
-        let body = serde_json::json!({
-            "jsonrpc": "2.0",
-            "id": 0,
-            "error": {"code": code, "message": message},
-        });
-        server
-            .mock_async(|when, then| {
-                when.method(httpmock::Method::POST);
-                then.status(status).json_body(body);
-            })
-            .await
-    }
-
-    async fn mock_unsupported_method(server: &httpmock::MockServer) -> httpmock::Mock<'_> {
-        mock_error_object(server, 200, -32601, "Method not found").await
-    }
-
-    async fn mock_non_jsonrpc_body(server: &httpmock::MockServer) -> httpmock::Mock<'_> {
-        server
-            .mock_async(|when, then| {
-                when.method(httpmock::Method::POST);
-                then.status(200).body("<html>gateway</html>");
-            })
-            .await
-    }
-
-    fn answering(fingerprint: &str) -> MockReply {
-        MockReply::Answer {
-            delay: std::time::Duration::ZERO,
-            fingerprint: fingerprint.to_string(),
-        }
-    }
-
-    /// Keyed by chain too: provider names repeat across chains in real configs.
-    fn status_of(report: &ProbeReport, chain: ForeignChain, provider: &str) -> ProviderStatus {
-        report
-            .rows()
-            .iter()
-            .find(|row| row.chain == chain && row.provider.0 == provider)
-            .unwrap_or_else(|| panic!("missing row for `{chain:?}` provider `{provider}`"))
-            .status
-            .clone()
-    }
+    use std::assert_matches;
 
     #[tokio::test]
     async fn probe_all_providers__should_report_a_provider_on_the_expected_network_as_healthy() {
@@ -1008,19 +649,6 @@ mod tests {
         );
     }
 
-    async fn mock_ledger_info<'a>(
-        server: &'a httpmock::MockServer,
-        chain_id: u64,
-    ) -> httpmock::Mock<'a> {
-        let body = serde_json::json!({"chain_id": chain_id, "ledger_version": "1"});
-        server
-            .mock_async(|when, then| {
-                when.method(httpmock::Method::GET);
-                then.status(200).json_body(body);
-            })
-            .await
-    }
-
     #[tokio::test]
     async fn probe_all_providers__should_report_aptos_on_its_expected_chain_id_as_healthy() {
         // Given
@@ -1068,44 +696,6 @@ mod tests {
                 observed: NetworkFingerprint::new(APTOS_TESTNET.to_string()),
             }
         );
-    }
-
-    /// A gRPC ledger service answering whatever a test arms.
-    struct FakeSuiLedger(Result<GetServiceInfoResponse, Status>);
-
-    #[tonic::async_trait]
-    impl LedgerService for FakeSuiLedger {
-        async fn get_service_info(
-            &self,
-            _request: tonic::Request<GetServiceInfoRequest>,
-        ) -> Result<tonic::Response<GetServiceInfoResponse>, Status> {
-            self.0.clone().map(tonic::Response::new)
-        }
-    }
-
-    /// Serves a [`FakeSuiLedger`] on a loopback port until dropped.
-    struct FakeSuiServer {
-        url: String,
-        task: tokio::task::JoinHandle<()>,
-    }
-
-    impl Drop for FakeSuiServer {
-        fn drop(&mut self) {
-            self.task.abort();
-        }
-    }
-
-    async fn sui_answering(answer: Result<GetServiceInfoResponse, Status>) -> FakeSuiServer {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}", listener.local_addr().unwrap());
-        let task = tokio::spawn(async move {
-            tonic::transport::Server::builder()
-                .add_service(LedgerServiceServer::new(FakeSuiLedger(answer)))
-                .serve_with_incoming(tonic::transport::server::TcpIncoming::from(listener))
-                .await
-                .expect("the fake Sui ledger should keep serving until the test drops it");
-        });
-        FakeSuiServer { url, task }
     }
 
     #[rstest]
@@ -1284,40 +874,5 @@ mod tests {
         let rendered = format!("{report:?}");
         assert!(!rendered.contains("super-secret"), "{rendered}");
         assert!(!rendered.contains("127.0.0.1"), "{rendered}");
-    }
-
-    #[test]
-    fn probed_rows__should_keep_only_the_rows_of_the_chain_checked_against_a_fingerprint() {
-        // Given
-        let row = |chain, provider: &str, status| ProviderHealth {
-            chain,
-            provider: ProviderId(provider.to_owned()),
-            status,
-        };
-        let report = ProbeReport::from(vec![
-            row(ForeignChain::Ethereum, "healthy", ProviderStatus::Healthy),
-            row(ForeignChain::Ethereum, "down", ProviderStatus::Unreachable),
-            row(
-                ForeignChain::Ethereum,
-                "unchecked",
-                ProviderStatus::MissingExpectedFingerprint,
-            ),
-            row(
-                ForeignChain::Ethereum,
-                "no_inspector",
-                ProviderStatus::ProbeNotImplemented,
-            ),
-            row(ForeignChain::Base, "other_chain", ProviderStatus::Healthy),
-        ]);
-
-        // When
-        let probed: Vec<&str> = report
-            .probed_rows(ForeignChain::Ethereum)
-            .into_iter()
-            .map(|row| row.provider.0.as_str())
-            .collect();
-
-        // Then
-        assert_eq!(probed, ["healthy", "down"]);
     }
 }
