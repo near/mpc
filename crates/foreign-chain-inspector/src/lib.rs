@@ -310,7 +310,18 @@ where
             }
         }
 
-        judge(verdicts, first_error, quorum)
+        let Ok(verdicts) = NonEmptyVec::try_from(verdicts) else {
+            if let Some(err) = first_error {
+                return Err(err);
+            }
+            tracing::warn!(required = quorum.required, "fan-out: no provider answered");
+            return Err(ForeignChainInspectionError::SubQuorum {
+                agreeing: 0,
+                required: quorum.required,
+            });
+        };
+
+        judge(verdicts, quorum)
     }
 }
 
@@ -322,20 +333,10 @@ type ProviderAnswer<Value> = (
 );
 
 fn judge<Value: Clone + PartialEq + std::fmt::Debug>(
-    verdicts: Vec<(ProviderId, Verdict<Value>)>,
-    first_error: Option<ForeignChainInspectionError>,
+    verdicts: NonEmptyVec<(ProviderId, Verdict<Value>)>,
     quorum: &RpcQuorum,
 ) -> Result<Verdict<Value>, ForeignChainInspectionError> {
-    let Some(verdict) = verdicts.first().map(|(_, verdict)| verdict.clone()) else {
-        if let Some(err) = first_error {
-            return Err(err);
-        }
-        tracing::warn!(required = quorum.required, "fan-out: no provider answered");
-        return Err(ForeignChainInspectionError::SubQuorum {
-            agreeing: 0,
-            required: quorum.required,
-        });
-    };
+    let verdict = verdicts.first().1.clone();
 
     let (agreeing, disagreeing): (Vec<_>, Vec<_>) = verdicts
         .into_iter()
