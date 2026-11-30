@@ -525,6 +525,10 @@ mod quorum {
         err(|| ForeignChainInspectionError::RpcRequestFailed("connection refused".to_string()))
     }
 
+    fn panicking() -> ResponseFn {
+        Arc::new(|| panic!("inspector task panics"))
+    }
+
     #[tokio::test]
     async fn fan_out__should_accept_the_verdict_when_exactly_the_quorum_of_whitelisted_providers_agree()
      {
@@ -556,6 +560,8 @@ mod quorum {
         quorum(1, &[1]),
         0,
     )]
+    #[case::whitelisted_provider_panics(vec![ok(vec![1]), panicking()], quorum(2, &[0, 1]), 1)]
+    #[case::every_provider_panics(vec![panicking(), panicking()], quorum(1, &[0, 1]), 0)]
     #[tokio::test]
     async fn fan_out__should_return_sub_quorum_when_too_few_whitelisted_providers_agree(
         #[case] responses: Vec<ResponseFn>,

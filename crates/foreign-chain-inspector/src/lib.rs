@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::hash::Hash;
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::time::Duration;
@@ -143,7 +143,8 @@ pub trait NetworkFingerprintInspector {
 /// or different values will cause a mismatch and fail the whole extraction. A hanging one still
 /// stalls the extraction: it waits for every inspector, and at its deadline it fails with
 /// [`ForeignChainInspectionError::Timeout`]. When no inspector reached a verdict, the first error
-/// is propagated.
+/// is propagated, or [`ForeignChainInspectionError::SubQuorum`] when no task returned one. A
+/// panicking inspector task is logged and ignored.
 ///
 /// With a recorder set through [`FanOut::measuring`], every provider call is observed once the
 /// provider returns, or by dropping its timer if the future is dropped first.
@@ -227,14 +228,15 @@ where
         extractors: Vec<Inspector::Extractor>,
     ) -> Result<Verdict<Inspector::ExtractedValue>, ForeignChainInspectionError> {
         let mut join_set = tokio::task::JoinSet::new();
-        for (provider, inspector) in self.inspectors.iter() {
+        let mut provider_by_task: BTreeMap<tokio::task::Id, &ProviderId> = BTreeMap::new();
+        for (provider_id, inspector) in self.inspectors.iter() {
             let tx_id = tx_id.clone();
             let finality = finality.clone();
             let extractors = extractors.clone();
             let inspector = inspector.clone();
-            let provider = provider.clone();
+            let provider = provider_id.clone();
             let recorder = self.recorder.clone();
-            join_set.spawn(async move {
+            let task = join_set.spawn(async move {
                 // Started inside the task so the clock excludes scheduling delay. A task aborted
                 // before its first poll makes no call and reports nothing.
                 let timer = recorder.start_timer(&provider);
@@ -243,17 +245,14 @@ where
                 recorder.observe(timer, &provider, failure);
                 (provider, result)
             });
+            provider_by_task.insert(task.id(), provider_id);
         }
 
         let mut verdicts: Vec<(ProviderId, Verdict<Inspector::ExtractedValue>)> = Vec::new();
         let mut first_error: Option<ForeignChainInspectionError> = None;
 
-        // On elapse the timeout drops the join set, and that aborts the pending calls.
-        let Ok(answers) = tokio::time::timeout(timeout, join_set.join_all()).await else {
-            return Err(ForeignChainInspectionError::Timeout);
-        };
-        for (provider, result) in answers {
-            match result {
+        let mut account_for = |joined: JoinedCall<Inspector::ExtractedValue>| match joined {
+            Ok((_, (provider, result))) => match result {
                 Ok(verdict) => verdicts.push((provider, verdict)),
                 Err(err) => {
                     if err.provider_failure() == Some(ProviderFailure::Malformed) {
@@ -271,12 +270,39 @@ where
                     }
                     first_error.get_or_insert(err);
                 }
+            },
+            Err(join_error) => {
+                let provider = provider_by_task
+                    .get(&join_error.id())
+                    .map(tracing::field::display);
+                tracing::error!(
+                    provider,
+                    error = %join_error,
+                    "fan-out inspector task failed",
+                );
             }
+        };
+
+        let all_returned = async {
+            while let Some(joined) = join_set.join_next_with_id().await {
+                account_for(joined);
+            }
+        };
+        if tokio::time::timeout(timeout, all_returned).await.is_err() {
+            // The return drops the join set, and that aborts the pending calls.
+            return Err(ForeignChainInspectionError::Timeout);
         }
 
         judge(verdicts, first_error, quorum)
     }
 }
+
+type JoinedCall<Value> = Result<(tokio::task::Id, ProviderAnswer<Value>), tokio::task::JoinError>;
+
+type ProviderAnswer<Value> = (
+    ProviderId,
+    Result<Verdict<Value>, ForeignChainInspectionError>,
+);
 
 fn judge<Value: Clone + PartialEq + std::fmt::Debug>(
     verdicts: Vec<(ProviderId, Verdict<Value>)>,
@@ -284,10 +310,14 @@ fn judge<Value: Clone + PartialEq + std::fmt::Debug>(
     quorum: &RpcQuorum,
 ) -> Result<Verdict<Value>, ForeignChainInspectionError> {
     let Some(verdict) = verdicts.first().map(|(_, verdict)| verdict.clone()) else {
-        return Err(first_error.expect(
-            "inspectors is a `NonEmptyVec`, so with no verdicts at least one error must \
-             have been recorded",
-        ));
+        if let Some(err) = first_error {
+            return Err(err);
+        }
+        tracing::warn!(required = quorum.required, "fan-out: no provider answered");
+        return Err(ForeignChainInspectionError::SubQuorum {
+            agreeing: 0,
+            required: quorum.required,
+        });
     };
 
     let (agreeing, disagreeing): (Vec<_>, Vec<_>) = verdicts
@@ -459,7 +489,8 @@ pub enum ForeignChainInspectionError {
     },
     #[error("inspector clients returned mismatching verdicts")]
     InspectorResponseMismatch,
-    /// The verdict was unanimous but too few whitelisted providers reached it.
+    /// Fewer than [`RpcQuorum::required`] whitelisted providers return the unanimous [`Verdict`],
+    /// or no call returns a [`Verdict`] or an error.
     #[error(
         "quorum not met: {agreeing} whitelisted providers reached the verdict, {required} required"
     )]
