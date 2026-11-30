@@ -633,9 +633,8 @@ pub static MPC_FOREIGN_CHAIN_PROVIDER_INSPECTION_SECONDS: LazyLock<prometheus::H
     LazyLock::new(|| {
         prometheus::register_histogram_vec!(
             "mpc_foreign_chain_provider_inspection_seconds",
-            "Time one foreign chain RPC provider took to return on a verify request, whether it \
-             answered or failed. Calls the node abandoned are in \
-             mpc_foreign_chain_provider_dropped_seconds",
+            "Time one foreign chain RPC provider took to return on a verify request, by outcome: \
+             answered or failed. Dropped calls are in mpc_foreign_chain_provider_dropped_seconds",
             &["chain", "provider", "outcome"],
             foreign_chain_provider_call_buckets(),
         )
@@ -646,8 +645,8 @@ pub static MPC_FOREIGN_CHAIN_PROVIDER_DROPPED_SECONDS: LazyLock<prometheus::Hist
     LazyLock::new(|| {
         prometheus::register_histogram_vec!(
             "mpc_foreign_chain_provider_dropped_seconds",
-            "Time the node waited on a foreign chain RPC provider before abandoning the call, at \
-             its deadline or at shutdown. Whether the provider answered is unknown",
+            "Run time of dropped calls to a foreign chain RPC provider. The node drops a call at its \
+             deadline, at shutdown, or on a crash. The provider answer is unknown",
             &["chain", "provider"],
             foreign_chain_provider_call_buckets(),
         )

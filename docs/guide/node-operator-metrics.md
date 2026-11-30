@@ -73,7 +73,7 @@ are `p0`, `p1`, and so on, assigned alphabetically and case sensitively
 | Metric | What it tracks |
 | --- | --- |
 | `mpc_foreign_chain_provider_inspection_seconds` | how long one provider took to return on one check, by `outcome`: `answered` or `failed` |
-| `mpc_foreign_chain_provider_dropped_seconds` | checks the node stopped waiting for before the provider returned, and how long it had waited |
+| `mpc_foreign_chain_provider_dropped_seconds` | run time of the checks that end without a result: at the deadline, at shutdown, or on a crash |
 | `mpc_foreign_chain_provider_errors_total` | checks a provider failed to answer, counted by `kind` |
 
 `kind` is one of:
@@ -86,14 +86,13 @@ are `p0`, `p1`, and so on, assigned alphabetically and case sensitively
   Needs a human.
 * `timed_out`: the provider's RPC client gave up waiting for the answer.
 
-A dropped check is different from an error: the check ended without a result,
-because the node stopped waiting at its deadline or at shutdown, or because the
-check crashed. Whether the provider ever answered is unknown. Such checks are
-timed in `mpc_foreign_chain_provider_dropped_seconds` and do not appear under
-any `kind`. At its deadline the node judges the answers
-that arrived and drops the checks still running, so a dropped check fails the
-whole check for that chain only when the whitelisted providers that agree fall
-short of the quorum.
+A dropped check is different from an error. The check ends without a result at
+the deadline, at shutdown, or on a crash, and the provider answer is unknown.
+`mpc_foreign_chain_provider_dropped_seconds` times dropped checks, and no
+`kind` counts them. At the deadline the node drops the checks still running,
+then judges every answer that returned. A dropped check fails the verification
+for that chain only when the agreeing whitelisted providers fall short of the
+quorum.
 
 Reading the numbers:
 
@@ -110,9 +109,8 @@ Reading the numbers:
 * `outcome="failed"` times the checks that ended in an error, so a provider
   that fails slowly is visible. Keep it out of latency percentiles.
 * For dropped checks, `rate(..._dropped_seconds_sum[5m]) /
-  rate(..._dropped_seconds_count[5m])` is the average time the node waited
-  before giving up. It sits near the deadline unless checks are dropped at
-  shutdown or crash.
+  rate(..._dropped_seconds_count[5m])` is the average time a dropped check
+  ran. It sits near the deadline unless shutdown or a crash ends checks early.
 * An answer is never an error, even when it ends the check: a transaction that
   is not final yet, has too few confirmations, was reverted, is missing, or
   sits on a block outside the canonical chain is an answer. Only failure to
@@ -267,10 +265,9 @@ increase(mpc_foreign_chain_provider_errors_total{kind=~"rejected|malformed"}[5m]
 # chain answer. The node tolerates this; the 15m hold rides out a short burst.
 increase(mpc_foreign_chain_provider_errors_total{kind="unreachable"}[5m]) > 0  for 15m
 
-# Page: a provider stops answering, either its RPC client timed out or the node
-# gave up waiting at its deadline. Unlike an unreachable provider, it holds up
-# every verify request on that chain until the deadline, even when the other
-# providers reach the quorum.
+# Page: a provider stops answering. Its RPC client times out, or the node drops
+# the check at the deadline. Unlike an unreachable provider, it holds up every
+# verify request on its chain, even when the other providers reach the quorum.
 (increase(mpc_foreign_chain_provider_dropped_seconds_count[5m]) > 0
   or increase(mpc_foreign_chain_provider_errors_total{kind="timed_out"}[5m]) > 0)  for 5m
 

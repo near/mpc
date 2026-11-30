@@ -16,7 +16,7 @@ use std::{
     time::Duration,
 };
 
-use crate::common::{INSPECTION_TIMEOUT, any_single_provider, fan_out_of};
+use crate::common::{INSPECTION_TIMEOUT, any_single_provider, fan_out_of, provider_id};
 use foreign_chain_inspector::{
     FanOut, ForeignChainInspectionError, ForeignChainInspector, HexBytes, ProviderFailure,
     RpcQuorum, TimeProviderCall, Verdict,
@@ -192,10 +192,6 @@ fn measured_fan_out_of(
     (fan_out, observed)
 }
 
-fn provider_id(index: usize) -> ProviderId {
-    ProviderId(format!("provider-{index}"))
-}
-
 fn reported_by_provider(observed: &mut mpsc::UnboundedReceiver<ReportedCall>) -> Vec<ReportedCall> {
     let mut calls = Vec::new();
     while let Ok(call) = observed.try_recv() {
@@ -205,7 +201,6 @@ fn reported_by_provider(observed: &mut mpsc::UnboundedReceiver<ReportedCall>) ->
     calls
 }
 
-/// `required` of the providers named by `whitelisted` (indices into the fan-out).
 fn quorum(required: usize, whitelisted: &[usize]) -> RpcQuorum {
     RpcQuorum {
         required: NonZeroUsize::new(required).unwrap(),
@@ -238,9 +233,8 @@ fn mock_hanging() -> MockInspector {
     mock_awaiting(Arc::new(|| Box::pin(std::future::pending())))
 }
 
-/// Builds a provider whose `extract` blocks its worker thread until `released` disconnects, so
-/// the task cannot be cancelled meanwhile, and then answers with `response()`. It signals
-/// `entered` once it blocks.
+/// Signals `entered`, then blocks its worker thread until `released` disconnects. The block has
+/// no await point, so the abort cannot cancel the task before it answers with `response()`.
 fn mock_blocking_until_released(
     entered: std::sync::mpsc::Sender<()>,
     released: std::sync::mpsc::Receiver<()>,
@@ -259,8 +253,8 @@ fn mock_blocking_until_released(
     }))
 }
 
-/// Builds a provider that never answers. The fan-out cannot clone it, and so cannot start its
-/// deadline, before `other_entered` signals. Its task holds `release_other` until it is dropped.
+/// Blocks in `clone` until `other_entered` signals, so the deadline starts after that signal.
+/// Its task holds `release_other` until the abort ends the task.
 fn mock_hanging_after(
     other_entered: std::sync::mpsc::Receiver<()>,
     release_other: std::sync::mpsc::Sender<()>,
@@ -340,7 +334,7 @@ mod measurement {
         // Then
         let call = tokio::time::timeout(Duration::from_secs(5), observed.recv())
             .await
-            .expect("the abandoned call must be observed");
+            .expect("the dropped call must be reported");
         assert_matches!(call, Some((_, CallEnd::Dropped)));
     }
 }

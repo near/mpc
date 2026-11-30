@@ -1633,8 +1633,8 @@ and serves a chain only while enough of them conform to reach the quorum:
   itself is not compared. A matched provider that differs does not count, and the log reports it
   each probe round, hourly and on every whitelist change, until it is fixed.
 * Two local providers behind one voted host count once.
-* A provider whose host is not voted is still queried, and its answer can veto a verdict when it
-  arrives before the inspection deadline, but it never counts toward the quorum.
+* The node still queries a provider with an unvoted host. That provider never counts toward the
+  quorum, and its answer can veto a verdict unless the inspection deadline drops the check.
 
 The presets use the voted URLs. With a full `foreign_chains` block, keep every `rpc_url` as given
 in the examples and add providers only when the vote lists them: an extra provider can only fail a

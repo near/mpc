@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::hash::Hash;
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::time::Duration;
@@ -134,27 +134,22 @@ pub trait NetworkFingerprintInspector {
     fn canonical_fingerprint(&self, fingerprint: &str) -> NetworkFingerprint;
 }
 
-/// Combines the inspectors of one chain into one, and queries them concurrently.
+/// Queries the inspectors of one chain concurrently.
 ///
-/// [`FanOut::extract_with_quorum`] judges the answers that arrive before its deadline. Errors and
-/// late providers are tolerated while the [`RpcQuorum`] is met, so one unavailable or hanging RPC
-/// does not take the node out of signing. Any [`Verdict`] that differs, values included, fails
-/// the extraction with [`ForeignChainInspectionError::InspectorResponseMismatch`]. Without a
-/// verdict, the first error is returned, or [`ForeignChainInspectionError::SubQuorum`] when no
-/// provider answered.
-///
-/// With a recorder set through [`FanOut::measuring`], each provider call is passed to
-/// [`TimeProviderCall::observe`] when it returns, or recorded by its timer's destructor when the
-/// deadline expires, the future is dropped, or the task panics.
+/// [`FanOut::extract_with_quorum`] returns the [`Verdict`] that an [`RpcQuorum`] of providers
+/// agrees on, so one unavailable or hanging provider does not fail the extraction.
+/// [`FanOut::network_fingerprints`] returns the answer of each provider. [`FanOut::measuring`]
+/// sets the [`TimeProviderCall`] recorder of [`FanOut::extract_with_quorum`].
 #[derive(Clone)]
 pub struct FanOut<Inspector, Recorder = ()> {
     inspectors: NonEmptyVec<(ProviderId, Inspector)>,
     recorder: Recorder,
 }
 
-/// How many whitelisted providers must reach a verdict before [`FanOut::extract_with_quorum`]
-/// accepts it. Providers outside [`Self::whitelisted`] still take part in the unanimity check
-/// but never count towards [`Self::required`].
+/// The quorum that [`FanOut::extract_with_quorum`] requires for a [`Verdict`]. At least
+/// [`Self::required`] of the [`Self::whitelisted`] providers must return it. A provider outside
+/// [`Self::whitelisted`] can veto with a differing [`Verdict`] but never counts toward
+/// [`Self::required`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RpcQuorum {
     pub required: NonZeroUsize,
@@ -186,12 +181,12 @@ impl<Inspector, Recorder> FanOut<Inspector, Recorder> {
 
 /// Times calls to foreign chain RPC providers.
 ///
-/// [`Self::start_timer`] begins one call and [`Self::observe`] ends it with the outcome once the
-/// provider returns. Implementations must not block or panic in either, because both can run
-/// while the task is being aborted.
+/// [`Self::start_timer`] begins one call and [`Self::observe`] records its outcome when the call
+/// returns. Both run inside the task of that call. The destructor of [`Self::Timer`] runs when
+/// the call is aborted or its task panics. None of the three may block or panic.
 pub trait TimeProviderCall: Send + Sync {
-    /// A timer dropped without being observed means the call was abandoned before the provider
-    /// returned. Implementations must record that in the timer's destructor.
+    /// Guard for one call in flight. A timer destroyed without [`Self::observe`] belongs to a
+    /// dropped call, and its destructor must record that call.
     type Timer: Send + 'static;
 
     fn start_timer(&self, provider: &ProviderId) -> Self::Timer;
@@ -217,10 +212,18 @@ where
     Inspector::ExtractedValue: Send + 'static + Clone + PartialEq + Eq + Hash + std::fmt::Debug,
     Recorder: TimeProviderCall + Clone + 'static,
 {
-    /// Waits for every provider until `timeout`, not only until the quorum agrees, so a
-    /// disagreeing answer before the deadline still vetoes. At the deadline the pending calls
-    /// are aborted. A call the abort cancels is dropped and cannot veto. A call that still
-    /// returns is judged like every other answer.
+    /// Queries every provider and waits up to `timeout`, even after the quorum agrees, so a
+    /// differing [`Verdict`] can still veto. At `timeout` it aborts the pending calls, then judges
+    /// every call that returns. It ignores aborted and panicked calls.
+    ///
+    /// Two [`Verdict`]s that differ, values included, fail with
+    /// [`ForeignChainInspectionError::InspectorResponseMismatch`]. Fewer than
+    /// [`RpcQuorum::required`] agreeing [`RpcQuorum::whitelisted`] providers fail with
+    /// [`ForeignChainInspectionError::SubQuorum`]. Without a [`Verdict`], it returns the first
+    /// error, or [`ForeignChainInspectionError::SubQuorum`] when no call returns.
+    ///
+    /// The recorder gets each call through [`TimeProviderCall::observe`] when the call returns.
+    /// The destructor of [`TimeProviderCall::Timer`] records a call that is aborted or panics.
     pub async fn extract_with_quorum(
         &self,
         quorum: &RpcQuorum,
@@ -230,7 +233,7 @@ where
         extractors: Vec<Inspector::Extractor>,
     ) -> Result<Verdict<Inspector::ExtractedValue>, ForeignChainInspectionError> {
         let mut join_set = tokio::task::JoinSet::new();
-        let mut provider_by_task: HashMap<tokio::task::Id, &ProviderId> = HashMap::new();
+        let mut provider_by_task: BTreeMap<tokio::task::Id, &ProviderId> = BTreeMap::new();
         for (provider_id, inspector) in self.inspectors.iter() {
             let tx_id = tx_id.clone();
             let finality = finality.clone();
@@ -299,8 +302,8 @@ where
             }
         };
         if tokio::time::timeout(timeout, all_returned).await.is_err() {
-            // Aborted before the accounting: a task can still return between the deadline and
-            // the abort, and its answer must then count like its recorded call does.
+            // Abort before draining. A call can still return before the abort stops it. The
+            // recorder observes that call, so its answer must count too.
             join_set.abort_all();
             while let Some(joined) = join_set.join_next_with_id().await {
                 account_for(joined);
@@ -311,7 +314,6 @@ where
     }
 }
 
-/// What joining one provider task of [`FanOut::extract_with_quorum`] yields.
 type JoinedCall<Value> = Result<(tokio::task::Id, ProviderAnswer<Value>), tokio::task::JoinError>;
 
 type ProviderAnswer<Value> = (
@@ -504,8 +506,8 @@ pub enum ForeignChainInspectionError {
     },
     #[error("inspector clients returned mismatching verdicts")]
     InspectorResponseMismatch,
-    /// Too few whitelisted providers reached the verdict, which was unanimous, or no provider
-    /// answered at all.
+    /// Fewer than [`RpcQuorum::required`] whitelisted providers return the unanimous [`Verdict`],
+    /// or no call returns a [`Verdict`] or an error.
     #[error(
         "quorum not met: {agreeing} whitelisted providers reached the verdict, {required} required"
     )]
