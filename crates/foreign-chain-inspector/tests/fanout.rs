@@ -215,10 +215,6 @@ fn transient() -> ResponseFn {
     err(|| ForeignChainInspectionError::RpcRequestFailed("connection refused".to_string()))
 }
 
-fn panicking() -> ResponseFn {
-    Arc::new(|| panic!("inspector task panics"))
-}
-
 fn mock_answering_after(delay: Duration, response: ResponseFn) -> MockInspector {
     mock_awaiting(Arc::new(move || {
         let response = Arc::clone(&response);
@@ -583,6 +579,10 @@ mod all_err {
 
 mod quorum {
     use super::*;
+
+    fn panicking() -> ResponseFn {
+        Arc::new(|| panic!("inspector task panics"))
+    }
 
     #[rstest]
     #[case::whitelisted_provider_fails(vec![ok(vec![1]), ok(vec![1]), transient()])]

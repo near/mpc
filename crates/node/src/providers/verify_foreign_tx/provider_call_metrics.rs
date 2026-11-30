@@ -48,9 +48,10 @@ impl ProviderCallMetrics {
     }
 }
 
-/// The timer belongs to the dropped series, so its destructor records each call that ends without
-/// [`TimeProviderCall::observe`]. Observing a call discards the timer and records the elapsed
-/// time under its outcome instead.
+/// The timer starts on [`metrics::MPC_FOREIGN_CHAIN_PROVIDER_DROPPED_SECONDS`], so its destructor
+/// records each call that ends without [`TimeProviderCall::observe`]. Observing a call discards
+/// the timer and records the elapsed time in
+/// [`metrics::MPC_FOREIGN_CHAIN_PROVIDER_INSPECTION_SECONDS`].
 impl TimeProviderCall for ProviderCallMetrics {
     /// [`None`] for a provider this recorder does not know, whose calls go unrecorded.
     type Timer = Option<HistogramTimer>;
@@ -121,8 +122,7 @@ impl Outcome {
     }
 }
 
-/// The `kind` label of [`metrics::MPC_FOREIGN_CHAIN_PROVIDER_ERRORS_TOTAL`]. A dropped call has
-/// no kind. [`metrics::MPC_FOREIGN_CHAIN_PROVIDER_DROPPED_SECONDS`] times it.
+/// The `kind` label of [`metrics::MPC_FOREIGN_CHAIN_PROVIDER_ERRORS_TOTAL`].
 fn kind_label(failure: ProviderFailure) -> &'static str {
     match failure {
         ProviderFailure::Unreachable => "unreachable",

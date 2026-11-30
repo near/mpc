@@ -645,8 +645,8 @@ pub static MPC_FOREIGN_CHAIN_PROVIDER_DROPPED_SECONDS: LazyLock<prometheus::Hist
     LazyLock::new(|| {
         prometheus::register_histogram_vec!(
             "mpc_foreign_chain_provider_dropped_seconds",
-            "Run time of dropped calls to a foreign chain RPC provider. The node drops a call at its \
-             deadline, at shutdown, or on a crash. The provider answer is unknown",
+            "Run time of dropped calls to a foreign chain RPC provider. The node drops a call at the \
+             inspection deadline or at shutdown. The provider answer is unknown",
             &["chain", "provider"],
             foreign_chain_provider_call_buckets(),
         )

@@ -73,7 +73,7 @@ are `p0`, `p1`, and so on, assigned alphabetically and case sensitively
 | Metric | What it tracks |
 | --- | --- |
 | `mpc_foreign_chain_provider_inspection_seconds` | how long one provider took to return on one check, by `outcome`: `answered` or `failed` |
-| `mpc_foreign_chain_provider_dropped_seconds` | run time of the checks that end without a result: at the deadline, at shutdown, or on a crash |
+| `mpc_foreign_chain_provider_dropped_seconds` | run time of the checks that end without a result: at the deadline or at shutdown |
 | `mpc_foreign_chain_provider_errors_total` | checks a provider failed to answer, counted by `kind` |
 
 `kind` is one of:
@@ -86,13 +86,13 @@ are `p0`, `p1`, and so on, assigned alphabetically and case sensitively
   Needs a human.
 * `timed_out`: the provider's RPC client gave up waiting for the answer.
 
-A dropped check is different from an error. The check ends without a result at
-the deadline, at shutdown, or on a crash, and the provider answer is unknown.
+A dropped check differs from an error. The check ends without a result at the
+deadline or at shutdown, and the provider answer is unknown.
 `mpc_foreign_chain_provider_dropped_seconds` times dropped checks, and no
-`kind` counts them. At the deadline the node drops the checks still running,
-then judges every answer that returned. A dropped check fails the verification
-for that chain only when the agreeing whitelisted providers fall short of the
-quorum.
+`kind` counts them. At the deadline, the node drops the checks still running
+and judges every answer that returned. A check dropped at the deadline fails
+the verification for that chain only when the agreeing whitelisted providers
+fall short of the quorum.
 
 Reading the numbers:
 
@@ -109,8 +109,8 @@ Reading the numbers:
 * `outcome="failed"` times the checks that ended in an error, so a provider
   that fails slowly is visible. Keep it out of latency percentiles.
 * For dropped checks, `rate(..._dropped_seconds_sum[5m]) /
-  rate(..._dropped_seconds_count[5m])` is the average time a dropped check
-  ran. It sits near the deadline unless shutdown or a crash ends checks early.
+  rate(..._dropped_seconds_count[5m])` is the average run time of a dropped
+  check. It sits near the deadline unless shutdown ends checks early.
 * An answer is never an error, even when it ends the check: a transaction that
   is not final yet, has too few confirmations, was reverted, is missing, or
   sits on a block outside the canonical chain is an answer. Only failure to
@@ -184,9 +184,9 @@ A chain that passes these checks is judged further only when it has a probe and
 sets an `expected_network_fingerprint`. It is healthy when all of these hold:
 
 * All of its whitelisted providers passed the probe.
-* No configured provider serves another network. Such a provider fails every
-  verify request on its chain, whitelisted or not, because the verdicts of all
-  configured providers must agree.
+* No configured provider serves another network. Every verdict returned before
+  the deadline must agree, so an answer from the wrong network fails the verify
+  request, whitelisted or not.
 
 When some whitelisted providers fail the probe, the warning says whether the
 others still reach the quorum. If they do not, every verify request on that

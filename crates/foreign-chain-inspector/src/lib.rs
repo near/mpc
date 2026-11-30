@@ -136,20 +136,20 @@ pub trait NetworkFingerprintInspector {
 
 /// Queries the inspectors of one chain concurrently.
 ///
-/// [`FanOut::extract_with_quorum`] returns the [`Verdict`] that an [`RpcQuorum`] of providers
-/// agrees on, so one unavailable or hanging provider does not fail the extraction.
-/// [`FanOut::network_fingerprints`] returns the answer of each provider. [`FanOut::measuring`]
-/// sets the [`TimeProviderCall`] recorder of [`FanOut::extract_with_quorum`].
+/// [`FanOut::extract_with_quorum`] returns the unanimous [`Verdict`] of an [`RpcQuorum`].
+/// [`FanOut::network_fingerprints`] queries the [`NetworkFingerprint`] of each provider.
+/// [`FanOut::measuring`] sets the [`TimeProviderCall`] recorder for
+/// [`FanOut::extract_with_quorum`].
 #[derive(Clone)]
 pub struct FanOut<Inspector, Recorder = ()> {
     inspectors: NonEmptyVec<(ProviderId, Inspector)>,
     recorder: Recorder,
 }
 
-/// The quorum that [`FanOut::extract_with_quorum`] requires for a [`Verdict`]. At least
-/// [`Self::required`] of the [`Self::whitelisted`] providers must return it. A provider outside
-/// [`Self::whitelisted`] can veto with a differing [`Verdict`] but never counts toward
-/// [`Self::required`].
+/// The quorum that [`FanOut::extract_with_quorum`] requires for a unanimous [`Verdict`]. At
+/// least [`Self::required`] of the [`Self::whitelisted`] providers must return it. A returning
+/// provider outside [`Self::whitelisted`] vetoes with a differing [`Verdict`] and never counts
+/// toward [`Self::required`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RpcQuorum {
     pub required: NonZeroUsize,
@@ -214,17 +214,16 @@ where
     Recorder: TimeProviderCall + Clone + 'static,
 {
     /// Queries every provider and waits up to `timeout`, even after the quorum agrees, so a
-    /// differing [`Verdict`] can still veto. At `timeout` it aborts the pending calls, then judges
-    /// every call that returns. It ignores aborted and panicked calls.
+    /// differing [`Verdict`] still vetoes. At `timeout`, it aborts pending calls and judges every
+    /// call that returns. It logs and skips aborted and panicked calls.
     ///
-    /// Two [`Verdict`]s that differ, values included, fail with
-    /// [`ForeignChainInspectionError::InspectorResponseMismatch`]. Fewer than
+    /// Differing [`Verdict`]s, extracted values included, fail with
+    /// [`ForeignChainInspectionError::InspectorResponseMismatch`]. Otherwise, fewer than
     /// [`RpcQuorum::required`] agreeing [`RpcQuorum::whitelisted`] providers fail with
     /// [`ForeignChainInspectionError::SubQuorum`]. Without a [`Verdict`], it returns the first
-    /// error, or [`ForeignChainInspectionError::SubQuorum`] when no call returns.
+    /// error to arrive, or [`ForeignChainInspectionError::SubQuorum`] when no call returns.
     ///
-    /// The recorder gets each call through [`TimeProviderCall::observe`] when the call returns.
-    /// The destructor of [`TimeProviderCall::Timer`] records a call that is aborted or panics.
+    /// Records each started call through [`TimeProviderCall`].
     pub async fn extract_with_quorum(
         &self,
         quorum: &RpcQuorum,
