@@ -152,50 +152,120 @@ mod tests {
     use rstest::rstest;
     use std::assert_matches;
     use std::num::NonZeroU64;
+    use std::time::Duration;
 
-    #[tokio::test]
-    async fn probe_all_providers__should_report_a_provider_on_the_expected_network_as_healthy() {
+    #[rstest]
+    #[case::on_the_expected_network(vec![answering(MAINNET)], 3, ProviderStatus::Healthy, 1)]
+    #[case::on_another_network(
+        vec![answering(SEPOLIA)],
+        3,
+        ProviderStatus::WrongNetwork {
+            expected: NetworkFingerprint::new(MAINNET),
+            observed: NetworkFingerprint::new(SEPOLIA),
+        },
+        1
+    )]
+    #[case::refusing_the_request(
+        vec![MockReply::refusal(Duration::ZERO)],
+        3,
+        ProviderStatus::RequestRejected,
+        1
+    )]
+    #[case::not_answering_in_time(vec![MockReply::Hang], 1, ProviderStatus::TimedOut, 1)]
+    #[case::failing_transiently(
+        vec![
+            MockReply::transient(Duration::from_millis(10)),
+            MockReply::transient(Duration::from_millis(10)),
+        ],
+        2,
+        ProviderStatus::Unreachable,
+        2
+    )]
+    #[tokio::test(start_paused = true)]
+    async fn probe_all_providers__should_classify_the_answer_and_retry_only_transient_failures(
+        #[case] replies: Vec<MockReply>,
+        #[case] max_retries: u64,
+        #[case] status: ProviderStatus,
+        #[case] tries: usize,
+    ) {
         // Given
         let url = "http://mock.invalid/only";
+        let inspector = MockInspector::new(replies);
         let config = single_chain(
             ForeignChain::Starknet,
-            chain_config(Some(MAINNET), one_provider("publicnode", url)),
+            ForeignChainConfig {
+                max_retries: NonZeroU64::new(max_retries).unwrap(),
+                ..chain_config(Some(MAINNET), one_provider(PROVIDER_NAME, url))
+            },
         );
-        let inspector = MockInspector::new([answering(MAINNET)]);
         let inspectors = MockInspectors::new([(url, inspector.clone())]);
 
         // When
         let report = probe_all_providers(&config, &inspectors).await;
 
         // Then
-        assert_eq!(inspector.calls(), 1);
         assert_eq!(
-            status_of(&report, ForeignChain::Starknet, "publicnode"),
-            ProviderStatus::Healthy
+            status_of(&report, ForeignChain::Starknet, PROVIDER_NAME),
+            status
         );
+        assert_eq!(inspector.calls(), tries, "tries for {status:?}");
     }
 
+    #[rstest]
+    #[case::unreachable_starknet(
+        ForeignChain::Starknet,
+        MAINNET,
+        provider(CLOSED_PORT_URL),
+        ProviderStatus::Unreachable
+    )]
+    #[case::unreachable_sui(
+        ForeignChain::Sui,
+        SUI_MAINNET,
+        provider(CLOSED_PORT_URL),
+        ProviderStatus::Unreachable
+    )]
+    #[case::auth_token_unresolved(
+        ForeignChain::Starknet,
+        MAINNET,
+        ForeignChainProviderConfig {
+            rpc_url: CLOSED_PORT_URL.to_string(),
+            auth: AuthConfig::Header {
+                name: http::HeaderName::from_static("authorization"),
+                scheme: Some("Bearer".to_string()),
+                token: TokenConfig::Env {
+                    env: "PROBE_TEST_TOKEN_THAT_IS_NOT_SET".to_string(),
+                },
+            },
+        },
+        ProviderStatus::AuthTokenUnresolved
+    )]
+    #[case::unsupported_url_scheme(
+        ForeignChain::Starknet,
+        MAINNET,
+        provider("ws://127.0.0.1:9"),
+        ProviderStatus::ClientSetupFailed
+    )]
     #[tokio::test]
-    async fn probe_all_providers__should_report_a_provider_on_another_network_as_wrong_network() {
+    async fn probe_all_providers__should_report_a_provider_it_cannot_query(
+        #[case] chain: ForeignChain,
+        #[case] expected: &str,
+        #[case] provider_config: ForeignChainProviderConfig,
+        #[case] status: ProviderStatus,
+    ) {
         // Given
-        let url = "http://mock.invalid/only";
         let config = single_chain(
-            ForeignChain::Starknet,
-            chain_config(Some(MAINNET), one_provider("publicnode", url)),
+            chain,
+            chain_config(
+                Some(expected),
+                NonEmptyBTreeMap::new(PROVIDER_NAME.to_string().into(), provider_config),
+            ),
         );
-        let inspectors = MockInspectors::new([(url, MockInspector::new([answering(SEPOLIA)]))]);
 
         // When
-        let report = probe_all_providers(&config, &inspectors).await;
+        let report = probe_all_providers(&config, &InspectorFactory).await;
 
         // Then
-        assert_eq!(
-            status_of(&report, ForeignChain::Starknet, "publicnode"),
-            ProviderStatus::WrongNetwork {
-                expected: NetworkFingerprint::new(MAINNET),
-                observed: NetworkFingerprint::new(SEPOLIA),
-            }
-        );
+        assert_eq!(status_of(&report, chain, PROVIDER_NAME), status);
     }
 
     #[tokio::test]
@@ -248,49 +318,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn probe_all_providers__should_report_an_unreachable_provider() {
-        // Given
-        let config = single_chain(
-            ForeignChain::Starknet,
-            chain_config(Some(MAINNET), one_provider("publicnode", CLOSED_PORT_URL)),
-        );
-
-        // When
-        let report = probe_all_providers(&config, &InspectorFactory).await;
-
-        // Then
-        assert_eq!(
-            status_of(&report, ForeignChain::Starknet, "publicnode"),
-            ProviderStatus::Unreachable
-        );
-    }
-
-    #[tokio::test]
-    async fn probe_all_providers__should_report_a_provider_refusing_the_request_without_retrying() {
-        // Given
-        let url = "http://mock.invalid/only";
-        let inspector = MockInspector::new([MockReply::refusal(std::time::Duration::ZERO)]);
-        let config = single_chain(
-            ForeignChain::Starknet,
-            ForeignChainConfig {
-                max_retries: NonZeroU64::new(3).unwrap(),
-                ..chain_config(Some(MAINNET), one_provider("keyed", url))
-            },
-        );
-        let inspectors = MockInspectors::new([(url, inspector.clone())]);
-
-        // When
-        let report = probe_all_providers(&config, &inspectors).await;
-
-        // Then
-        assert_eq!(
-            status_of(&report, ForeignChain::Starknet, "keyed"),
-            ProviderStatus::RequestRejected
-        );
-        assert_eq!(inspector.calls(), 1, "a refusal must not be retried");
-    }
-
-    #[tokio::test]
     async fn probe_all_providers__should_report_a_provider_answering_with_a_jsonrpc_error() {
         // Given
         let server = httpmock::MockServer::start_async().await;
@@ -336,26 +363,6 @@ mod tests {
         );
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn probe_all_providers__should_report_a_provider_that_does_not_answer_in_time() {
-        // Given
-        let url = "http://mock.invalid/slow";
-        let config = single_chain(
-            ForeignChain::Starknet,
-            chain_config(Some(MAINNET), one_provider("slow", url)),
-        );
-        let inspectors = MockInspectors::new([(url, MockInspector::new([MockReply::Hang]))]);
-
-        // When
-        let report = probe_all_providers(&config, &inspectors).await;
-
-        // Then
-        assert_eq!(
-            status_of(&report, ForeignChain::Starknet, "slow"),
-            ProviderStatus::TimedOut
-        );
-    }
-
     #[tokio::test]
     async fn probe_all_providers__should_normalize_the_configured_fingerprint_before_comparing() {
         // Given
@@ -376,60 +383,6 @@ mod tests {
         assert_eq!(
             status_of(&report, ForeignChain::Starknet, "publicnode"),
             ProviderStatus::Healthy
-        );
-    }
-
-    #[tokio::test]
-    async fn probe_all_providers__should_report_a_provider_whose_auth_token_does_not_resolve() {
-        // Given
-        let config = single_chain(
-            ForeignChain::Starknet,
-            chain_config(
-                Some(MAINNET),
-                NonEmptyBTreeMap::new(
-                    "keyed".to_string().into(),
-                    ForeignChainProviderConfig {
-                        rpc_url: CLOSED_PORT_URL.to_string(),
-                        auth: AuthConfig::Header {
-                            name: http::HeaderName::from_static("authorization"),
-                            scheme: Some("Bearer".to_string()),
-                            token: TokenConfig::Env {
-                                env: "PROBE_TEST_TOKEN_THAT_IS_NOT_SET".to_string(),
-                            },
-                        },
-                    },
-                ),
-            ),
-        );
-
-        // When
-        let report = probe_all_providers(&config, &InspectorFactory).await;
-
-        // Then
-        assert_eq!(
-            status_of(&report, ForeignChain::Starknet, "keyed"),
-            ProviderStatus::AuthTokenUnresolved
-        );
-    }
-
-    #[tokio::test]
-    async fn probe_all_providers__should_report_a_provider_whose_client_cannot_be_built() {
-        // Given
-        let config = single_chain(
-            ForeignChain::Starknet,
-            chain_config(
-                Some(MAINNET),
-                one_provider("wrong-scheme", "ws://127.0.0.1:9"),
-            ),
-        );
-
-        // When
-        let report = probe_all_providers(&config, &InspectorFactory).await;
-
-        // Then
-        assert_eq!(
-            status_of(&report, ForeignChain::Starknet, "wrong-scheme"),
-            ProviderStatus::ClientSetupFailed
         );
     }
 
@@ -785,59 +738,6 @@ mod tests {
         assert_eq!(
             status_of(&report, ForeignChain::Sui, PROVIDER_NAME),
             expected
-        );
-    }
-
-    #[tokio::test]
-    async fn probe_all_providers__should_report_an_unreachable_sui_provider() {
-        // Given
-        let config = single_chain(
-            ForeignChain::Sui,
-            chain_config(
-                Some(SUI_MAINNET),
-                one_provider(PROVIDER_NAME, CLOSED_PORT_URL),
-            ),
-        );
-
-        // When
-        let report = probe_all_providers(&config, &InspectorFactory).await;
-
-        // Then
-        assert_eq!(
-            status_of(&report, ForeignChain::Sui, PROVIDER_NAME),
-            ProviderStatus::Unreachable
-        );
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn probe_all_providers__should_retry_a_provider_that_refused_with_a_rate_limit_code() {
-        // Given
-        let url = "http://mock.invalid/keyed";
-        let inspector = MockInspector::new([
-            MockReply::transient(std::time::Duration::from_millis(10)),
-            MockReply::transient(std::time::Duration::from_millis(10)),
-        ]);
-        let config = single_chain(
-            ForeignChain::Starknet,
-            ForeignChainConfig {
-                max_retries: NonZeroU64::new(2).unwrap(),
-                ..chain_config(Some(MAINNET), one_provider("keyed", url))
-            },
-        );
-        let inspectors = MockInspectors::new([(url, inspector.clone())]);
-
-        // When
-        let report = probe_all_providers(&config, &inspectors).await;
-
-        // Then
-        assert_eq!(
-            status_of(&report, ForeignChain::Starknet, "keyed"),
-            ProviderStatus::Unreachable
-        );
-        assert_eq!(
-            inspector.calls(),
-            2,
-            "the transient failure should be retried"
         );
     }
 
