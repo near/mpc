@@ -114,6 +114,7 @@ fn cleanup_behavior(
 }
 
 #[cfg(test)]
+#[expect(non_snake_case)]
 mod tests {
     use crate::assets::cleanup::EpochData;
     use crate::assets::cleanup::{delete_stale_triples, get_epoch_data};
@@ -127,6 +128,7 @@ mod tests {
     use crate::primitives::UniqueId;
     use crate::providers::ecdsa::triple::TripleStorage;
     use near_time::FakeClock;
+    use rstest::rstest;
     use std::collections::BTreeSet;
     use std::sync::{Arc, Mutex};
 
@@ -136,7 +138,6 @@ mod tests {
     }
 
     #[test]
-    #[expect(non_snake_case)]
     fn get_epoch_data__should_bail_on_legacy_8_byte_entry() {
         // Given a DB whose EpochData entry is the legacy raw 8-byte epoch id.
         let dir = tempfile::tempdir().unwrap();
@@ -211,14 +212,17 @@ mod tests {
         assert_epoch_data_in_db_matches(&ctx, &end_data);
     }
 
-    /// End-to-end check that a triple written via [`TripleStorage::add_owned`]
-    /// (into [`DBCol::TripleV2`] under `[t]`) is removed when the participant set
-    /// changes. The other cleanup tests populate [`TripleV2`] via a local helper;
-    /// this one exercises the realistic post-`add_owned` state.
-    #[test]
-    #[expect(non_snake_case)]
-    fn delete_stale_triples__should_clean_stale_triple_in_v2_column() {
-        // Given a node has written a stale triple via TripleStorage.
+    /// The triple is written via [`TripleStorage::add_owned`], the realistic state.
+    /// The other cleanup tests populate [`DBCol::TripleV2`] via a local helper.
+    #[rstest]
+    #[case::stale(4, false)]
+    #[case::active(3, true)]
+    fn delete_stale_triples__should_remove_owned_triple_only_if_stale(
+        #[case] num_triple_participants: usize,
+        #[case] expected_kept: bool,
+    ) {
+        // Given a node has written a triple via TripleStorage. Only the stale
+        // triple includes the last participant, whose TLS key changes below.
         let (mut start_data, my_participant_id, reconstruction_threshold) =
             test_utils::gen_four_participants();
         let all_participants = get_participant_ids(start_data.clone());
@@ -233,10 +237,10 @@ mod tests {
         )
         .unwrap();
         let id = triple_store.generate_and_reserve_id();
-        triple_store.add_owned(id, make_triple(&all_participants));
-        let v2_key = triple_v2_key(reconstruction_threshold, id);
-        // Sanity: the row really is in the TripleV2 column.
-        assert!(db.get(DBCol::TripleV2, &v2_key).unwrap().is_some());
+        triple_store.add_owned(
+            id,
+            make_triple(&all_participants[..num_triple_participants]),
+        );
 
         // Seed the persisted epoch_data so the next call enters the
         // `KeepOnly` branch (same epoch_id, persistent set shrinks).
@@ -247,10 +251,8 @@ mod tests {
             BTreeSet::from([reconstruction_threshold]),
         )
         .unwrap();
-        assert!(db.get(DBCol::TripleV2, &v2_key).unwrap().is_some());
 
-        // When one participant's TLS key changes — the triple's participant
-        // set is no longer fully persistent.
+        // When one participant's TLS key changes.
         start_data
             .participants
             .participants
@@ -260,76 +262,24 @@ mod tests {
 
         delete_stale_triples(
             &db,
-            start_data.clone(),
+            start_data,
             my_participant_id,
             BTreeSet::from([reconstruction_threshold]),
         )
         .unwrap();
 
-        // Then the row is gone from the TripleV2 column.
-        assert!(db.get(DBCol::TripleV2, &v2_key).unwrap().is_none());
-    }
-
-    /// Counterpart to the stale-cleaned test: a triple whose participants are
-    /// all in the persistent set must survive the cleanup.
-    #[test]
-    #[expect(non_snake_case)]
-    fn delete_stale_triples__should_keep_active_triple() {
-        let (mut start_data, my_participant_id, reconstruction_threshold) =
-            test_utils::gen_four_participants();
-        let all_participants = get_participant_ids(start_data.clone());
-        // Triple uses everyone EXCEPT the last participant (whose TLS we'll change
-        // below), so the participant set stays fully within the persistent set.
-        let active_subset: Vec<_> = all_participants
-            .iter()
-            .take(all_participants.len() - 1)
-            .copied()
-            .collect();
-        let dir = tempfile::tempdir().unwrap();
-        let db = SecretDB::new_for_test(dir.path());
-        let client = new_test_client(all_participants.clone(), my_participant_id);
-        let triple_store = TripleStorage::new(
-            FakeClock::default().clock(),
-            db.clone(),
-            client,
-            reconstruction_threshold,
-        )
-        .unwrap();
-        let id = triple_store.generate_and_reserve_id();
-        triple_store.add_owned(id, make_triple(&active_subset));
+        // Then
         let v2_key = triple_v2_key(reconstruction_threshold, id);
-
-        // Seed epoch_data, then run cleanup with one participant's TLS rotated
-        // (the one our triple does not depend on).
-        delete_stale_triples(
-            &db,
-            start_data.clone(),
-            my_participant_id,
-            BTreeSet::from([reconstruction_threshold]),
-        )
-        .unwrap();
-        start_data
-            .participants
-            .participants
-            .last_mut()
-            .unwrap()
-            .p2p_public_key = random_verifying_key();
-        delete_stale_triples(
-            &db,
-            start_data.clone(),
-            my_participant_id,
-            BTreeSet::from([reconstruction_threshold]),
-        )
-        .unwrap();
-
-        assert!(db.get(DBCol::TripleV2, &v2_key).unwrap().is_some());
+        assert_eq!(
+            db.get(DBCol::TripleV2, &v2_key).unwrap().is_some(),
+            expected_kept
+        );
     }
 
     /// A triple authored by a peer (received locally via `add_unowned`) must
     /// not be touched by *our* cleanup — each node only cleans the triples it
     /// owns.
     #[test]
-    #[expect(non_snake_case)]
     fn delete_stale_triples__should_keep_peer_owned_triple() {
         let (mut start_data, my_participant_id, reconstruction_threshold) =
             test_utils::gen_four_participants();
