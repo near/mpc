@@ -115,11 +115,11 @@ Reading the numbers:
   is not final yet, has too few confirmations, was reverted, is missing, or
   sits on a block outside the canonical chain is an answer. Only failure to
   answer counts as an error.
-* A provider whose answers disagree with its peers also fails the whole check
-  for that chain, and these metrics do not show it: its answers count as
-  answers here. When verify requests fail for a chain while every error
-  counter stays at zero, suspect a disagreeing provider and compare the node
-  logs.
+* A provider whose answer disagrees with its peers before the deadline fails
+  the whole check for that chain, and these metrics do not show it: its answer
+  counts as an answer here. When verify requests fail for a chain while every
+  error counter stays at zero, suspect a disagreeing provider and compare the
+  node logs.
 * Every configured provider's series appears, at zero, as soon as the node
   serves requests, so an idle node reports zero rather than nothing.
 * With no traffic, all series stay flat whether providers are healthy or down.
