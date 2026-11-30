@@ -70,7 +70,7 @@ pub(crate) const CLOSED_PORT_URL: &str = "http://127.0.0.1:9";
 pub(crate) const ANY_FINGERPRINT: &str = "any-fingerprint";
 pub(crate) const SUI_MAINNET: &str = sui::MAINNET_GENESIS_CHECKPOINT_DIGEST;
 pub(crate) const SUI_TESTNET: &str = sui::TESTNET_GENESIS_CHECKPOINT_DIGEST;
-/// An Aptos provider reports its chain id as a bare JSON number (`uint8`). The configured fingerprint is
+/// Aptos providers reports its chain id as a bare JSON number (`uint8`). The configured fingerprint is
 /// the same number as text.
 pub(crate) const APTOS_MAINNET: u64 = aptos::MAINNET_CHAIN_ID;
 pub(crate) const APTOS_TESTNET: u64 = aptos::TESTNET_CHAIN_ID;
@@ -83,14 +83,10 @@ pub(crate) const FOGO_MAINNET: &str = svm::FOGO_MAINNET_GENESIS_HASH;
 
 pub(crate) struct EvmMainnet {
     pub(crate) chain: ForeignChain,
-    chain_id: u64,
+    pub(crate) chain_id: u64,
 }
 
 impl EvmMainnet {
-    const fn new(chain: ForeignChain, chain_id: u64) -> Self {
-        Self { chain, chain_id }
-    }
-
     /// The form an operator configures.
     pub(crate) fn expected(&self) -> String {
         self.chain_id.to_string()
@@ -104,15 +100,42 @@ impl EvmMainnet {
 
 /// Every EVM chain the probe covers, with its mainnet chain id.
 pub(crate) const EVM_MAINNETS: [EvmMainnet; 9] = [
-    EvmMainnet::new(ForeignChain::Abstract, abstract_chain::MAINNET_CHAIN_ID),
-    EvmMainnet::new(ForeignChain::Adi, adi::MAINNET_CHAIN_ID),
-    EvmMainnet::new(ForeignChain::Arbitrum, arbitrum::MAINNET_CHAIN_ID),
-    EvmMainnet::new(ForeignChain::Avalanche, avalanche::MAINNET_CHAIN_ID),
-    EvmMainnet::new(ForeignChain::Base, base::MAINNET_CHAIN_ID),
-    EvmMainnet::new(ForeignChain::Bnb, bnb::MAINNET_CHAIN_ID),
-    EvmMainnet::new(ForeignChain::Ethereum, ethereum::MAINNET_CHAIN_ID),
-    EvmMainnet::new(ForeignChain::HyperEvm, hyperevm::MAINNET_CHAIN_ID),
-    EvmMainnet::new(ForeignChain::Polygon, polygon::MAINNET_CHAIN_ID),
+    EvmMainnet {
+        chain: ForeignChain::Abstract,
+        chain_id: abstract_chain::MAINNET_CHAIN_ID,
+    },
+    EvmMainnet {
+        chain: ForeignChain::Adi,
+        chain_id: adi::MAINNET_CHAIN_ID,
+    },
+    EvmMainnet {
+        chain: ForeignChain::Arbitrum,
+        chain_id: arbitrum::MAINNET_CHAIN_ID,
+    },
+    EvmMainnet {
+        chain: ForeignChain::Avalanche,
+        chain_id: avalanche::MAINNET_CHAIN_ID,
+    },
+    EvmMainnet {
+        chain: ForeignChain::Base,
+        chain_id: base::MAINNET_CHAIN_ID,
+    },
+    EvmMainnet {
+        chain: ForeignChain::Bnb,
+        chain_id: bnb::MAINNET_CHAIN_ID,
+    },
+    EvmMainnet {
+        chain: ForeignChain::Ethereum,
+        chain_id: ethereum::MAINNET_CHAIN_ID,
+    },
+    EvmMainnet {
+        chain: ForeignChain::HyperEvm,
+        chain_id: hyperevm::MAINNET_CHAIN_ID,
+    },
+    EvmMainnet {
+        chain: ForeignChain::Polygon,
+        chain_id: polygon::MAINNET_CHAIN_ID,
+    },
 ];
 
 pub(crate) fn provider(rpc_url: &str) -> ForeignChainProviderConfig {

@@ -212,7 +212,7 @@ mod tests {
     }
 
     #[rstest]
-    #[case::unreachable(
+    #[case::unreachable_starknet(
         ForeignChain::Starknet,
         MAINNET,
         provider(CLOSED_PORT_URL),
@@ -348,8 +348,8 @@ mod tests {
     async fn probe_all_providers__should_report_every_jsonrpc_chain_on_its_expected_network_as_healthy()
      {
         // Given
-        // Every chain in one config, each answering its own fingerprint, so a cross wired arm would
-        // compare one chain's against another's.
+        // Every JSON-RPC chain in one config, each answering its own fingerprint, so a cross wired arm
+        // would compare one chain's against another's.
         let mainnets: Vec<(ForeignChain, String, String)> = EVM_MAINNETS
             .iter()
             .map(|mainnet| (mainnet.chain, mainnet.expected(), mainnet.answered()))
@@ -428,6 +428,7 @@ mod tests {
             status_of(&report, ForeignChain::Bitcoin, PROVIDER_NAME),
             ProviderStatus::Unreachable
         );
+        assert_eq!(report.counts_per_chain().len(), 2);
     }
 
     #[rstest]
