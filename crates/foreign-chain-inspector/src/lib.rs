@@ -274,21 +274,22 @@ where
             }
         }
 
-        judge(verdicts, first_error, quorum)
+        let Ok(verdicts) = NonEmptyVec::try_from(verdicts) else {
+            return Err(first_error.expect(
+                "inspectors is a `NonEmptyVec`, so with no verdicts at least one error must \
+                 have been recorded",
+            ));
+        };
+
+        judge(verdicts, quorum)
     }
 }
 
 fn judge<Value: Clone + PartialEq + std::fmt::Debug>(
-    verdicts: Vec<(ProviderId, Verdict<Value>)>,
-    first_error: Option<ForeignChainInspectionError>,
+    verdicts: NonEmptyVec<(ProviderId, Verdict<Value>)>,
     quorum: &RpcQuorum,
 ) -> Result<Verdict<Value>, ForeignChainInspectionError> {
-    let Some(verdict) = verdicts.first().map(|(_, verdict)| verdict.clone()) else {
-        return Err(first_error.expect(
-            "inspectors is a `NonEmptyVec`, so with no verdicts at least one error must \
-             have been recorded",
-        ));
-    };
+    let verdict = verdicts.first().1.clone();
 
     let (agreeing, disagreeing): (Vec<_>, Vec<_>) = verdicts
         .into_iter()
