@@ -160,13 +160,6 @@ pub(crate) fn chain_config(
     }
 }
 
-pub(crate) fn with_retries(config: ForeignChainConfig, max_retries: u64) -> ForeignChainConfig {
-    ForeignChainConfig {
-        max_retries: NonZeroU64::new(max_retries).unwrap(),
-        ..config
-    }
-}
-
 pub(crate) fn one_provider(
     name: &str,
     rpc_url: &str,
@@ -175,25 +168,10 @@ pub(crate) fn one_provider(
     NonEmptyBTreeMap::new(name.to_string().into(), provider(rpc_url))
 }
 
-pub(crate) fn starknet_only(config: ForeignChainConfig) -> ForeignChainsConfig {
-    ForeignChainsConfig {
-        starknet: Some(config),
-        ..Default::default()
-    }
-}
-
-pub(crate) fn sui_only(config: ForeignChainConfig) -> ForeignChainsConfig {
-    ForeignChainsConfig {
-        sui: Some(config),
-        ..Default::default()
-    }
-}
-
-pub(crate) fn bitcoin_only(config: ForeignChainConfig) -> ForeignChainsConfig {
-    ForeignChainsConfig {
-        bitcoin: Some(config),
-        ..Default::default()
-    }
+pub(crate) fn single_chain(chain: ForeignChain, config: ForeignChainConfig) -> ForeignChainsConfig {
+    let mut chains = ForeignChainsConfig::default();
+    put_chain(&mut chains, chain, config);
+    chains
 }
 
 pub(crate) fn put_chain(
@@ -213,52 +191,41 @@ pub(crate) fn put_chain(
         ForeignChain::Polygon => &mut chains.polygon,
         ForeignChain::Solana => &mut chains.solana,
         ForeignChain::Fogo => &mut chains.fogo,
+        ForeignChain::Starknet => &mut chains.starknet,
+        ForeignChain::Bitcoin => &mut chains.bitcoin,
+        ForeignChain::Aptos => &mut chains.aptos,
+        ForeignChain::Sui => &mut chains.sui,
         other => panic!("no config slot wired for `{other:?}`"),
     };
     *slot = Some(config);
 }
 
-pub(crate) async fn mock_fingerprint<'a>(
+/// What an httpmock server answers to every JSON-RPC request.
+pub(crate) enum JsonRpcAnswer<'a> {
+    Fingerprint(&'a str),
+    UnsupportedMethod,
+    NotJsonRpc,
+}
+
+pub(crate) async fn mock_jsonrpc<'a>(
     server: &'a httpmock::MockServer,
-    fingerprint: &str,
+    answer: JsonRpcAnswer<'_>,
 ) -> httpmock::Mock<'a> {
-    let body = serde_json::json!({"jsonrpc": "2.0", "result": fingerprint, "id": 0});
     server
         .mock_async(|when, then| {
             when.method(httpmock::Method::POST);
-            then.status(200).json_body(body);
-        })
-        .await
-}
-
-pub(crate) async fn mock_error_object<'a>(
-    server: &'a httpmock::MockServer,
-    status: u16,
-    code: i32,
-    message: &str,
-) -> httpmock::Mock<'a> {
-    let body = serde_json::json!({
-        "jsonrpc": "2.0",
-        "id": 0,
-        "error": {"code": code, "message": message},
-    });
-    server
-        .mock_async(|when, then| {
-            when.method(httpmock::Method::POST);
-            then.status(status).json_body(body);
-        })
-        .await
-}
-
-pub(crate) async fn mock_unsupported_method(server: &httpmock::MockServer) -> httpmock::Mock<'_> {
-    mock_error_object(server, 200, -32601, "Method not found").await
-}
-
-pub(crate) async fn mock_non_jsonrpc_body(server: &httpmock::MockServer) -> httpmock::Mock<'_> {
-    server
-        .mock_async(|when, then| {
-            when.method(httpmock::Method::POST);
-            then.status(200).body("<html>gateway</html>");
+            let then = then.status(200);
+            match answer {
+                JsonRpcAnswer::Fingerprint(fingerprint) => then.json_body(
+                    serde_json::json!({"jsonrpc": "2.0", "result": fingerprint, "id": 0}),
+                ),
+                JsonRpcAnswer::UnsupportedMethod => then.json_body(serde_json::json!({
+                    "jsonrpc": "2.0",
+                    "id": 0,
+                    "error": {"code": -32601, "message": "Method not found"},
+                })),
+                JsonRpcAnswer::NotJsonRpc => then.body("<html>gateway</html>"),
+            };
         })
         .await
 }
