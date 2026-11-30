@@ -146,7 +146,8 @@ pub trait NetworkFingerprintInspector {
 /// is propagated.
 ///
 /// With a recorder set through [`FanOut::measuring`], every provider call is observed once the
-/// provider returns, or by dropping its timer if the future is dropped first.
+/// provider returns. Aborting a started call destroys its timer, and the destructor records that
+/// call as dropped.
 #[derive(Clone)]
 pub struct FanOut<Inspector, Recorder = ()> {
     inspectors: NonEmptyVec<(ProviderId, Inspector)>,
@@ -248,7 +249,6 @@ where
         let mut verdicts: Vec<(ProviderId, Verdict<Inspector::ExtractedValue>)> = Vec::new();
         let mut first_error: Option<ForeignChainInspectionError> = None;
 
-        // On elapse the timeout drops the join set, and that aborts the pending calls.
         let Ok(answers) = tokio::time::timeout(timeout, join_set.join_all()).await else {
             return Err(ForeignChainInspectionError::Timeout);
         };
