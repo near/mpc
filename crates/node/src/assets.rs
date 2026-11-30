@@ -685,7 +685,7 @@ mod tests {
     use super::{ColdQueue, DistributedAssetStorage, DoubleQueue, UniqueId};
     use crate::assets::clean_db;
     use crate::async_testing::{MaybeReady, run_future_once};
-    use crate::db::{DBCol, SecretDB, new_test_db};
+    use crate::db::{DBCol, SecretDB};
     use crate::primitives::ParticipantId;
     use crate::providers::HasParticipants;
     use borsh::BorshDeserialize;
@@ -924,7 +924,8 @@ mod tests {
     #[test]
     fn test_distributed_assets_storage() {
         let clock = FakeClock::default();
-        let (db, _dir) = new_test_db();
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::SecretDB::new_for_test(dir.path());
         let all_participants = vec![
             ParticipantId::from_raw(0),
             ParticipantId::from_raw(1),
@@ -1075,7 +1076,8 @@ mod tests {
 
     #[test]
     fn test_distributed_store_add_take_owned() {
-        let (db, _dir) = new_test_db();
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::SecretDB::new_for_test(dir.path());
         let store = new_test_store::<u32>(&db, None);
         assert_eq!(store.num_owned(), 0);
 
@@ -1112,7 +1114,8 @@ mod tests {
 
     #[test]
     fn test_distributed_store_add_owned_different_order() {
-        let (db, _dir) = new_test_db();
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::SecretDB::new_for_test(dir.path());
         let store = new_test_store::<u32>(&db, None);
 
         // Adding assets in a different order from when the IDs are generated
@@ -1161,7 +1164,8 @@ mod tests {
 
     #[test]
     fn test_distribtued_store_add_take_unowned() {
-        let (db, _dir) = new_test_db();
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::SecretDB::new_for_test(dir.path());
         let store = new_test_store::<u32>(&db, None);
 
         let other = ParticipantId::from_raw(43);
@@ -1191,7 +1195,8 @@ mod tests {
 
     #[test]
     fn test_distributed_store_persistence() {
-        let (db, _dir) = new_test_db();
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::SecretDB::new_for_test(dir.path());
         let store = new_test_store::<u32>(&db, None);
 
         let id1 = store.generate_and_reserve_id_range(4);
@@ -1228,7 +1233,8 @@ mod tests {
 
     #[test]
     fn test_maybe_discard_unowned_persistence() {
-        let (db, _dir) = new_test_db();
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::SecretDB::new_for_test(dir.path());
 
         let store = DistributedAssetStorage::<u32>::new(
             FakeClock::default().clock(),
@@ -1258,7 +1264,8 @@ mod tests {
 
     #[test]
     fn test_multiple_domains() {
-        let (db, _dir) = new_test_db();
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::SecretDB::new_for_test(dir.path());
         let myself = MY_PARTICIPANT_ID;
         let other = ParticipantId::from_raw(43);
 
@@ -1352,7 +1359,8 @@ mod tests {
         #[values(None, Some(DomainId(0)), Some(DomainId(1)))] domain_id: Option<DomainId>,
     ) {
         // Given
-        let (db, _dir) = new_test_db();
+        let dir = tempfile::tempdir().unwrap();
+        let db = SecretDB::new_for_test(dir.path());
         let other_domain_id = Some(DomainId(2));
         for domain_id in [domain_id, other_domain_id] {
             let store = new_cleanup_test_store(&db, domain_id);
@@ -1556,7 +1564,8 @@ mod tests {
     #[expect(non_snake_case)]
     async fn distributed_store_take_owned_matching__should_delete_taken_asset_from_disk() {
         // Given
-        let (db, _dir) = new_test_db();
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::SecretDB::new_for_test(dir.path());
         let condition: fn(&Vec<ParticipantId>, &u32) -> bool =
             |eligible, val| eligible.contains(&ParticipantId::from_raw(*val));
         let alive = || vec![ParticipantId::from_raw(123), ParticipantId::from_raw(456)];

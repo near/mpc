@@ -367,7 +367,7 @@ mod tests {
         caitsith_triple_thresholds, validate_paired_triple_request,
     };
     use crate::assets::test_utils::{make_triple, new_triple_store, triple_v2_key};
-    use crate::db::{DBCol, new_test_db};
+    use crate::db::{DBCol, SecretDB};
     use crate::metrics;
     use crate::network::computation::MpcLeaderCentricComputation;
     use crate::network::testing::run_test_clients;
@@ -611,7 +611,8 @@ mod tests {
     #[expect(non_snake_case)]
     fn triple_storage__should_isolate_per_t_stores() {
         // Given two per-`t` stores backed by the same DB.
-        let (db, _dir) = new_test_db();
+        let dir = tempfile::tempdir().unwrap();
+        let db = SecretDB::new_for_test(dir.path());
         let me = ParticipantId::from_raw(42);
         let participants = vec![me];
         let store_a = new_triple_store(&db, me, ReconstructionThreshold::new(3), &participants);
@@ -635,7 +636,8 @@ mod tests {
     #[expect(non_snake_case)]
     fn triple_storage_add_owned__should_write_to_triple_v2_column() {
         // Given a TripleStorage for `t = 3`.
-        let (db, _dir) = new_test_db();
+        let dir = tempfile::tempdir().unwrap();
+        let db = SecretDB::new_for_test(dir.path());
         let me = ParticipantId::from_raw(42);
         let participants = vec![me];
         let t = ReconstructionThreshold::new(3);
@@ -657,7 +659,8 @@ mod tests {
     #[expect(non_snake_case)]
     fn triple_storage_take_owned__should_delete_from_triple_v2_column() {
         // Given a triple present in the per-`t` TripleV2 column.
-        let (db, _dir) = new_test_db();
+        let dir = tempfile::tempdir().unwrap();
+        let db = SecretDB::new_for_test(dir.path());
         let me = ParticipantId::from_raw(42);
         let participants = vec![me];
         let t = ReconstructionThreshold::new(3);

@@ -1,7 +1,7 @@
 use super::local::LocalPermanentKeyStorageBackend;
 use super::permanent::PermanentKeyshareData;
 use super::{Keyshare, KeyshareData};
-use crate::config::TEST_LOCAL_STORAGE_AES_KEY;
+use crate::config::AesKey128;
 use crate::home_paths::permanent_keys_dir;
 use mpc_primitives::{EpochId, KeyEventId, domain::DomainId};
 use near_mpc_crypto_types::{KeyForDomain, Keyset};
@@ -14,6 +14,18 @@ use threshold_signatures::test_utils::{generate_participants_with_random_ids, ru
 const NUM_PARTICIPANTS: usize = 2;
 const RECONSTRUCTION_THRESHOLD: usize = 2;
 
+/// Local storage key shared by tests.
+pub fn test_local_encryption_key() -> AesKey128 {
+    [1; 16].into()
+}
+
+/// Opens the local permanent keyshare backend in `home_dir` with the test key.
+pub async fn open_test_permanent_backend(home_dir: &Path) -> LocalPermanentKeyStorageBackend {
+    LocalPermanentKeyStorageBackend::new(home_dir.to_path_buf(), test_local_encryption_key())
+        .await
+        .unwrap()
+}
+
 /// Sorted names of the files in the permanent keys directory of `home_dir`.
 pub fn list_permanent_key_files(home_dir: &Path) -> Vec<String> {
     let mut names: Vec<String> = std::fs::read_dir(permanent_keys_dir(home_dir))
@@ -22,12 +34,6 @@ pub fn list_permanent_key_files(home_dir: &Path) -> Vec<String> {
         .collect();
     names.sort();
     names
-}
-
-pub async fn new_local_backend(home_dir: &Path) -> LocalPermanentKeyStorageBackend {
-    LocalPermanentKeyStorageBackend::new(home_dir.to_path_buf(), TEST_LOCAL_STORAGE_AES_KEY)
-        .await
-        .unwrap()
 }
 
 pub fn make_key_id(epoch_id: u64, domain_id: u64, attempt_id: u64) -> KeyEventId {

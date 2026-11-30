@@ -68,9 +68,6 @@ impl<const N: usize> std::fmt::Debug for AesKey<N> {
     }
 }
 
-#[cfg(any(test, feature = "test-utils"))]
-pub const TEST_LOCAL_STORAGE_AES_KEY: AesKey128 = AesKey([1; 16]);
-
 /// Configuration about the MPC protocol. It can come from either the contract
 /// on chain, or static offline config file.
 #[derive(Debug, Clone)]

@@ -1,7 +1,7 @@
 use crate::assets::DistributedAssetStorage;
 use crate::assets::cleanup::EpochData;
 use crate::config::ParticipantsConfig;
-use crate::db::{SecretDB, new_test_db};
+use crate::db::SecretDB;
 use crate::indexer::participants::convert_participant_infos;
 use crate::network::testing::new_test_client;
 use crate::providers::HasParticipants;
@@ -111,10 +111,11 @@ impl TestContext {
         my_participant_id: ParticipantId,
         alive_participants: Arc<Mutex<Vec<ParticipantId>>>,
     ) -> Self {
-        let (db, _db_dir) = new_test_db();
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::SecretDB::new_for_test(dir.path());
         Self {
             db,
-            _db_dir,
+            _db_dir: dir,
             clock: FakeClock::default(),
             my_participant_id,
             alive_participants,

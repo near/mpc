@@ -218,14 +218,15 @@ mod tests {
 
     use crate::types::CKDRequest;
     use crate::{
-        db::new_test_db,
+        db::SecretDB,
         storage::{CKDRequestStorage, SignRequestStorage},
         types::SignatureRequest,
     };
 
     #[tokio::test]
     async fn test_sig_request_storage() {
-        let (db, _dir) = new_test_db();
+        let dir = tempfile::tempdir().unwrap();
+        let db = SecretDB::new_for_test(dir.path());
         let storage = SignRequestStorage::new(db).unwrap();
 
         let req1 = SignatureRequest {
@@ -265,7 +266,8 @@ mod tests {
 
     #[tokio::test]
     async fn test_ckd_request_storage() {
-        let (db, _dir) = new_test_db();
+        let dir = tempfile::tempdir().unwrap();
+        let db = SecretDB::new_for_test(dir.path());
         let storage = CKDRequestStorage::new(db).unwrap();
 
         let req1 = CKDRequest {

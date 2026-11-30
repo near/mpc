@@ -85,6 +85,15 @@ pub fn decrypt(cipher: &Aes128Gcm, ciphertext: &[u8]) -> anyhow::Result<Vec<u8>>
     Ok(data)
 }
 
+#[cfg(test)]
+impl SecretDB {
+    /// Opens the database at `path` with the shared test key.
+    pub fn new_for_test(path: &Path) -> Arc<Self> {
+        let key = crate::keyshare::test_utils::test_local_encryption_key();
+        Self::new(path, &key).unwrap()
+    }
+}
+
 impl SecretDB {
     pub fn new(path: &Path, encryption_key: &AesKey128) -> anyhow::Result<Arc<Self>> {
         let cipher = AesGcm::new(encryption_key.as_bytes().into());
@@ -212,17 +221,10 @@ impl SecretDBUpdate {
 }
 
 #[cfg(test)]
-pub fn new_test_db() -> (Arc<SecretDB>, tempfile::TempDir) {
-    let dir = tempfile::tempdir().unwrap();
-    let db = SecretDB::new(dir.path(), &crate::config::TEST_LOCAL_STORAGE_AES_KEY).unwrap();
-    (db, dir)
-}
-
-#[cfg(test)]
 #[expect(non_snake_case)]
 mod tests {
     use super::*;
-    use crate::config::TEST_LOCAL_STORAGE_AES_KEY;
+    use crate::keyshare::test_utils;
     use std::assert_matches;
 
     #[test]
@@ -247,7 +249,8 @@ mod tests {
 
     #[test]
     fn test_db() -> anyhow::Result<()> {
-        let (db, _dir) = new_test_db();
+        let dir = tempfile::tempdir()?;
+        let db = SecretDB::new_for_test(dir.path());
         let mut update = db.update();
         update.put(DBCol::SignRequest, b"key", b"value");
         update.put(DBCol::TripleV2, b"triple1", b"tripledata");
@@ -310,7 +313,7 @@ mod tests {
         }
 
         // When
-        let result = SecretDB::new(dir.path(), &TEST_LOCAL_STORAGE_AES_KEY);
+        let result = SecretDB::new(dir.path(), &test_utils::test_local_encryption_key());
 
         // Then
         assert_matches!(result, Ok(_));
