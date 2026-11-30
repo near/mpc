@@ -151,6 +151,7 @@ mod tests {
     use near_mpc_bounded_collections::NonEmptyBTreeMap;
     use rstest::rstest;
     use std::assert_matches;
+
     #[tokio::test]
     async fn probe_all_providers__should_report_a_provider_on_the_expected_network_as_healthy() {
         // Given
