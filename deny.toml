@@ -115,6 +115,10 @@ ignore = [
   "RUSTSEC-2026-0580", # heapless treiber stack race
   "RUSTSEC-2026-0581", # heapless `Deque::make_contiguous` breaks invariants
   "RUSTSEC-2026-0582", # heapless `IndexMap::insert` on a map of `u16::MAX` entries
+  # Fixed in curve25519-dalek >= 5.1.0, with no patched 4.x release. frost-ed25519 pins 4.1.3, and
+  # near-sdk and nearcore still use 4.x. 4.x picks the AVX-512 backend only when built with a
+  # nightly compiler, and the workspace builds on stable
+  "RUSTSEC-2026-0620", # curve25519-dalek AVX-512 backend miscomputes scalar multiplication
 ]
 
 [bans]
