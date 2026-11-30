@@ -185,8 +185,8 @@ sets an `expected_network_fingerprint`. It is healthy when all of these hold:
 
 * All of its whitelisted providers passed the probe.
 * No configured provider serves another network. Every verdict returned before
-  the deadline must agree, so an answer from the wrong network fails the verify
-  request, whitelisted or not.
+  the deadline must agree, so an answer from a provider on the wrong network,
+  whitelisted or not, fails the verify request.
 
 When some whitelisted providers fail the probe, the warning says whether the
 others still reach the quorum. If they do not, every verify request on that
