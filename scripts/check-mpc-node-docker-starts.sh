@@ -39,6 +39,14 @@ if $USE_RUST_LAUNCHER; then
     echo "$launcher_logs"
     exit 1
   fi
+  # Only a node the launcher has just started may run, so a relaunch must restart it
+  node_started_at=$(docker inspect --format '{{.State.StartedAt}}' mpc-node)
+  docker compose -f launcher_docker_compose_nontee_local.yaml up -d
+  docker wait "$RUST_LAUNCHER_IMAGE_NAME"
+  if [ "$(docker inspect --format '{{.State.StartedAt}}' mpc-node)" = "$node_started_at" ]; then
+    echo "Rust MPC launcher left the previous MPC node running"
+    exit 1
+  fi
   CONTAINER_ID=$(docker ps -aqf "name=^mpc-node$")
 else
   # Test container startup - fail if container can't start

@@ -48,6 +48,13 @@ pub fn render_compose_file(
     Ok(file)
 }
 
+/// After an unclean shutdown Docker restarts the node container of the previous boot on its own,
+/// before the launcher has checked or measured anything.
+pub fn stop_mpc_container() -> Result<(), LauncherError> {
+    tracing::info!("stopping the MPC node left by the previous boot, if any");
+    docker_compose(&["--project-name", MPC_CONTAINER_NAME, "stop"])
+}
+
 pub fn launch_mpc_container(
     platform: Platform,
     manifest_digest: &DockerSha256Digest,
@@ -63,25 +70,22 @@ pub fn launch_mpc_container(
     // container is reused across restarts rather than recreated, preserving its
     // logs. Compose recreates it only when the rendered config (e.g. image
     // digest) changes.
-    let run_output = Command::new("docker")
-        .args(["compose", "-f", &compose_path, "up", "-d"])
-        .output()
-        .map_err(|inner| LauncherError::DockerRunFailed {
-            image_hash: manifest_digest.clone(),
-            inner,
-        })?;
-
-    if !run_output.status.success() {
-        let stderr = String::from_utf8_lossy(&run_output.stderr);
-        let stdout = String::from_utf8_lossy(&run_output.stdout);
-        tracing::error!(%stderr, %stdout, "docker compose up failed");
-        return Err(LauncherError::DockerRunFailedExitStatus {
-            image_hash: manifest_digest.clone(),
-            output: stderr.into_owned(),
-        });
-    }
+    docker_compose(&["-f", &compose_path, "up", "-d"])?;
 
     tracing::info!("MPC launched successfully.");
+    Ok(())
+}
+
+fn docker_compose(args: &[&str]) -> Result<(), LauncherError> {
+    let output = Command::new("docker")
+        .arg("compose")
+        .args(args)
+        .output()
+        .map_err(LauncherError::DockerComposeSpawn)?;
+
+    if !output.status.success() {
+        return Err(LauncherError::DockerComposeFailed(output));
+    }
     Ok(())
 }
 

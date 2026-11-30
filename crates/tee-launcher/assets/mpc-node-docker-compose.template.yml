@@ -1,4 +1,4 @@
-name: mpc-node
+name: {{CONTAINER_NAME}}
 
 services:
   mpc-node:

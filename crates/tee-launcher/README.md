@@ -6,13 +6,17 @@ This is the production launcher.
 
 ## What it does
 
-1. Loads a TOML configuration file from `/tapp/user_config`
-2. Selects an approved manifest digest (from on-disk approved list, override, or default)
-3. Pulls the image directly by manifest digest (`docker pull <image>@sha256:<digest>`)
-4. In TEE mode: extends RTMR3 with the manifest digest by running the guest's `dstack-util extend`
-   (dstack 0.6 removed `EmitEvent`)
+1. Stops the MPC container left by the previous boot, which Docker may have restarted on its own
+2. Loads a TOML configuration file from `/tapp/user_config`
+3. Selects an approved manifest digest (from on-disk approved list, override, or default)
+4. Pulls the image directly by manifest digest (`docker pull <image>@sha256:<digest>`)
 5. Writes the MPC node config to a shared volume
-6. Launches the MPC container via `docker compose up -d`
+6. In TEE mode: extends RTMR3 with the manifest digest by running the guest's `dstack-util extend`
+   (dstack 0.6 removed `EmitEvent`)
+7. Launches the MPC container via `docker compose up -d`
+
+The container is stopped first and measured last, so the only MPC node that runs is one the launcher
+has checked and measured in this boot.
 
 ## CLI Arguments
 

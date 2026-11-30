@@ -39,6 +39,8 @@ pub async fn run() -> Result<(), LauncherError> {
         "starting launcher"
     );
 
+    compose::stop_mpc_container()?;
+
     let config = load_config()?;
 
     let approved_hashes_on_disk = load_approved_hashes(&args.default_image_digest)?;
@@ -60,10 +62,6 @@ pub async fn run() -> Result<(), LauncherError> {
     )
     .await?;
 
-    if args.platform == Platform::Tee {
-        extend_rtmr3_with_dstack_util(&manifest_digest)?;
-    }
-
     let tee_config = build_tee_config(args.platform, manifest_digest.clone());
     let mpc_node_config = intercept_node_config(
         config.mpc_node_config,
@@ -73,6 +71,11 @@ pub async fn run() -> Result<(), LauncherError> {
     )?;
 
     write_config_atomically(&mpc_node_config)?;
+
+    // Extended last: a launcher that fails a check must not leave RTMR3 naming an image
+    if args.platform == Platform::Tee {
+        extend_rtmr3_with_dstack_util(&manifest_digest)?;
+    }
 
     launch_mpc_container(
         args.platform,
