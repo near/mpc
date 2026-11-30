@@ -143,8 +143,9 @@ pub trait NetworkFingerprintInspector {
 /// verdict, the first error is returned, or [`ForeignChainInspectionError::SubQuorum`] when no
 /// provider answered.
 ///
-/// With a recorder set through [`FanOut::measuring`], each provider call is observed when it
-/// returns, or when its timer drops at the deadline or with the future.
+/// With a recorder set through [`FanOut::measuring`], each provider call is passed to
+/// [`TimeProviderCall::observe`] when it returns, or recorded by its timer's destructor when the
+/// deadline expires, the future is dropped, or the task panics.
 #[derive(Clone)]
 pub struct FanOut<Inspector, Recorder = ()> {
     inspectors: NonEmptyVec<(ProviderId, Inspector)>,
@@ -217,8 +218,9 @@ where
     Recorder: TimeProviderCall + Clone + 'static,
 {
     /// Waits for every provider until `timeout`, not only until the quorum agrees, so a
-    /// disagreeing answer before the deadline still vetoes. Providers still pending at the
-    /// deadline are dropped and cannot veto.
+    /// disagreeing answer before the deadline still vetoes. At the deadline the pending calls
+    /// are aborted. A call the abort cancels is dropped and cannot veto. A call that still
+    /// returns is judged like every other answer.
     pub async fn extract_with_quorum(
         &self,
         quorum: &RpcQuorum,
@@ -228,7 +230,7 @@ where
         extractors: Vec<Inspector::Extractor>,
     ) -> Result<Verdict<Inspector::ExtractedValue>, ForeignChainInspectionError> {
         let mut join_set = tokio::task::JoinSet::new();
-        let mut pending: HashMap<tokio::task::Id, &ProviderId> = HashMap::new();
+        let mut provider_by_task: HashMap<tokio::task::Id, &ProviderId> = HashMap::new();
         for (provider_id, inspector) in self.inspectors.iter() {
             let tx_id = tx_id.clone();
             let finality = finality.clone();
@@ -245,64 +247,77 @@ where
                 recorder.observe(timer, &provider, failure);
                 (provider, result)
             });
-            pending.insert(task.id(), provider_id);
+            provider_by_task.insert(task.id(), provider_id);
         }
 
         let mut verdicts: Vec<(ProviderId, Verdict<Inspector::ExtractedValue>)> = Vec::new();
         let mut first_error: Option<ForeignChainInspectionError> = None;
 
-        let all_returned = async {
-            while let Some(joined) = join_set.join_next_with_id().await {
-                let (provider, result) = match joined {
-                    Ok((id, returned)) => {
-                        pending.remove(&id);
-                        returned
-                    }
-                    Err(join_error) => {
-                        let provider = pending.remove(&join_error.id());
+        let mut account_for = |joined: JoinedCall<Inspector::ExtractedValue>| match joined {
+            Ok((_, (provider, result))) => match result {
+                Ok(verdict) => verdicts.push((provider, verdict)),
+                Err(err) => {
+                    if err.provider_failure() == Some(ProviderFailure::Malformed) {
                         tracing::error!(
-                            provider = provider.map(tracing::field::display),
-                            error = %join_error,
-                            "fan-out inspector task failed",
+                            %provider,
+                            error = %err,
+                            "fan-out inspector answered with unusable data",
                         );
-                        continue;
+                    } else {
+                        tracing::warn!(
+                            %provider,
+                            error = %err,
+                            "fan-out inspector failed to reach a verdict",
+                        );
                     }
-                };
-                match result {
-                    Ok(verdict) => verdicts.push((provider, verdict)),
-                    Err(err) => {
-                        if err.provider_failure() == Some(ProviderFailure::Malformed) {
-                            tracing::error!(
-                                %provider,
-                                error = %err,
-                                "fan-out inspector answered with unusable data",
-                            );
-                        } else {
-                            tracing::warn!(
-                                %provider,
-                                error = %err,
-                                "fan-out inspector failed to reach a verdict",
-                            );
-                        }
-                        first_error.get_or_insert(err);
-                    }
+                    first_error.get_or_insert(err);
+                }
+            },
+            Err(join_error) => {
+                let provider = provider_by_task
+                    .get(&join_error.id())
+                    .map(tracing::field::display);
+                if join_error.is_cancelled() {
+                    tracing::warn!(
+                        provider,
+                        ?timeout,
+                        "fan-out inspector did not answer before the deadline, its check is dropped",
+                    );
+                } else {
+                    tracing::error!(
+                        provider,
+                        error = %join_error,
+                        "fan-out inspector task failed",
+                    );
                 }
             }
         };
+
+        let all_returned = async {
+            while let Some(joined) = join_set.join_next_with_id().await {
+                account_for(joined);
+            }
+        };
         if tokio::time::timeout(timeout, all_returned).await.is_err() {
-            for provider in pending.values() {
-                tracing::warn!(
-                    %provider,
-                    ?timeout,
-                    "fan-out inspector did not answer before the deadline, its check is dropped",
-                );
+            // Aborted before the accounting: a task can still return between the deadline and
+            // the abort, and its answer must then count like its recorded call does.
+            join_set.abort_all();
+            while let Some(joined) = join_set.join_next_with_id().await {
+                account_for(joined);
             }
         }
-        join_set.abort_all();
 
         judge(verdicts, first_error, quorum)
     }
 }
+
+/// What joining one provider task of [`FanOut::extract_with_quorum`] yields.
+type JoinedCall<Value> = Result<(tokio::task::Id, ProviderAnswer<Value>), tokio::task::JoinError>;
+
+type ProviderAnswer<Value> = (
+    ProviderId,
+    Result<Verdict<Value>, ForeignChainInspectionError>,
+);
 
 fn judge<Value: Clone + PartialEq + std::fmt::Debug>(
     verdicts: Vec<(ProviderId, Verdict<Value>)>,

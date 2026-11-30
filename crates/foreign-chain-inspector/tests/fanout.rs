@@ -9,7 +9,12 @@
 #![expect(non_snake_case)]
 pub mod common;
 
-use std::{assert_matches, pin::Pin, sync::Arc, time::Duration};
+use std::{
+    assert_matches,
+    pin::Pin,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use crate::common::{INSPECTION_TIMEOUT, any_single_provider, fan_out_of};
 use foreign_chain_inspector::{
@@ -231,6 +236,49 @@ fn mock_answering_after(delay: Duration, response: ResponseFn) -> MockInspector 
 
 fn mock_hanging() -> MockInspector {
     mock_awaiting(Arc::new(|| Box::pin(std::future::pending())))
+}
+
+/// Builds a provider whose `extract` blocks its worker thread until `released` disconnects, so
+/// the task cannot be cancelled meanwhile, and then answers with `response()`. It signals
+/// `entered` once it blocks.
+fn mock_blocking_until_released(
+    entered: std::sync::mpsc::Sender<()>,
+    released: std::sync::mpsc::Receiver<()>,
+    response: ResponseFn,
+) -> MockInspector {
+    let released = Arc::new(Mutex::new(released));
+    mock_awaiting(Arc::new(move || {
+        let entered = entered.clone();
+        let released = Arc::clone(&released);
+        let response = Arc::clone(&response);
+        Box::pin(async move {
+            let _ = entered.send(());
+            let _ = released.lock().unwrap().recv();
+            response()
+        })
+    }))
+}
+
+/// Builds a provider that never answers. The fan-out cannot clone it, and so cannot start its
+/// deadline, before `other_entered` signals. Its task holds `release_other` until it is dropped.
+fn mock_hanging_after(
+    other_entered: std::sync::mpsc::Receiver<()>,
+    release_other: std::sync::mpsc::Sender<()>,
+) -> MockInspector {
+    let mut original = MockInspector::new();
+    original.expect_clone().return_once(move || {
+        other_entered.recv().unwrap();
+        let mut clone = MockInspector::new();
+        clone
+            .expect_extract()
+            .returning(move |_, _, _| {
+                let _held_by_the_task = &release_other;
+                Box::pin(std::future::pending())
+            })
+            .times(0..);
+        clone
+    });
+    original
 }
 
 mod measurement {
@@ -750,8 +798,6 @@ mod deadline {
             .extract_with_quorum(&quorum(1, &[0]), INSPECTION_TIMEOUT, (), (), vec![])
             .await
             .unwrap();
-        // An aborted task drops its timer only when the runtime next schedules it.
-        tokio::task::yield_now().await;
 
         // Then
         assert_eq!(
@@ -761,5 +807,24 @@ mod deadline {
                 (provider_id(1), CallEnd::Dropped),
             ]
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn fan_out__should_judge_an_answer_that_returns_after_the_deadline_aborted_its_call() {
+        // Given
+        let (entered, has_entered) = std::sync::mpsc::channel();
+        let (release, released) = std::sync::mpsc::channel();
+        let fan_out = fan_out_of(vec![
+            mock_blocking_until_released(entered, released, ok(vec![1])),
+            mock_hanging_after(has_entered, release),
+        ]);
+
+        // When
+        let result = fan_out
+            .extract_with_quorum(&quorum(1, &[0]), Duration::from_millis(10), (), (), vec![])
+            .await;
+
+        // Then
+        assert_eq!(result.unwrap(), Verdict::Extracted(vec![1]));
     }
 }
