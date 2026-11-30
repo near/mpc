@@ -818,6 +818,25 @@ mod deadline {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn fan_out__should_judge_at_its_deadline_when_a_provider_never_answers() {
+        // Given
+        let fan_out = fan_out_of(vec![mock_returning(ok(vec![1])), mock_hanging()]);
+        let start = tokio::time::Instant::now();
+
+        // When
+        let result = tokio::time::timeout(
+            INSPECTION_TIMEOUT * 10,
+            fan_out.extract_with_quorum(&quorum(1, &[0]), INSPECTION_TIMEOUT, (), (), vec![]),
+        )
+        .await
+        .expect("the fan out must judge at its deadline");
+
+        // Then
+        assert_eq!(result.unwrap(), Verdict::Extracted(vec![1]));
+        assert_eq!(start.elapsed(), INSPECTION_TIMEOUT);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn fan_out__should_report_a_dropped_call_for_a_provider_that_misses_the_deadline() {
         // Given
         let (fan_out, mut observed) =
