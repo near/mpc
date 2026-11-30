@@ -153,6 +153,9 @@ The height broadcast task forwards the report it broadcasts about ourselves, whi
 
 `NodeId` identifies a node. It is not the same as a participant, as one participant may run two nodes during a migration.
 
+The rest of the node identifies its peers by `ParticipantId`, on the wire as well as in the consumers, and this design does not require that to change.
+The first implementation may represent `NodeId` by `ParticipantId`. The tracker only needs an identifier it can compare and order, so moving to a real node identity later, such as the TLS key, does not affect the design.
+
 ### Output
 
 ```rust
