@@ -48,8 +48,8 @@ enum Network {
 
 fn contract_code(network: Network) -> &'static [u8] {
     match network {
-        Network::Mainnet => contract_history::current_mainnet(),
-        Network::Testnet => contract_history::current_testnet(),
+        Network::Mainnet => historic_contracts::current_mainnet(),
+        Network::Testnet => historic_contracts::current_testnet(),
     }
 }
 

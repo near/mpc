@@ -44,7 +44,7 @@ let
       || (lib.hasSuffix "crates/contract/README.md" path)
       || (lib.hasSuffix "crates/near-mpc-contract-interface/README.md" path)
       || (lib.hasSuffix "third-party-licenses/licenses.html" path)
-      || (lib.hasInfix "/crates/contract-history/archive/" path)
+      || (lib.hasInfix "/crates/historic-contracts/archive/" path)
       || (lib.hasInfix "/assets/" path)
       # Workspace cargo config — pins `-C target-cpu=x86-64-v3` for x86_64
       # host builds. Irrelevant for the wasm32 output but kept so the build
