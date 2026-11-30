@@ -142,13 +142,14 @@ pub trait NetworkFingerprintInspector {
 /// the whole node out of signing. On the other hand, a provider that answers a different verdict
 /// or different values will cause a mismatch and fail the whole extraction. A hanging one still
 /// stalls the extraction: it waits for every inspector, and at its deadline it fails with
-/// [`ForeignChainInspectionError::Timeout`]. When no inspector reached a verdict, the first error
-/// is propagated, or [`ForeignChainInspectionError::SubQuorum`] when no task returned one. A
-/// panicking inspector task is logged and ignored.
+/// [`ForeignChainInspectionError::Timeout`]. When no inspector reached a verdict,
+/// [`FanOut::extract_with_quorum`] returns the first error, or
+/// [`ForeignChainInspectionError::SubQuorum`] when no call returns. It logs and skips a panicking
+/// task.
 ///
 /// With a recorder set through [`FanOut::measuring`], every provider call is observed once the
-/// provider returns. Aborting a started call destroys its timer, and the destructor records that
-/// call as dropped.
+/// provider returns. Aborting a started call or unwinding its task destroys its timer, and the
+/// destructor records that call as dropped.
 #[derive(Clone)]
 pub struct FanOut<Inspector, Recorder = ()> {
     inspectors: NonEmptyVec<(ProviderId, Inspector)>,
@@ -189,12 +190,13 @@ impl<Inspector, Recorder> FanOut<Inspector, Recorder> {
 
 /// Times calls to foreign chain RPC providers.
 ///
-/// [`Self::start_timer`] begins one call and [`Self::observe`] ends it with the outcome once the
-/// provider returns. Implementations must not block or panic in either, because both can run
-/// while the task is being aborted.
+/// [`Self::start_timer`] begins one call and [`Self::observe`] records its outcome on return.
+/// Both run inside the task of that call. Aborting a started call or unwinding its task destroys
+/// [`Self::Timer`] without [`Self::observe`]. [`Self::start_timer`], [`Self::observe`] and the
+/// destructor of [`Self::Timer`] must not block or panic.
 pub trait TimeProviderCall: Send + Sync {
-    /// A timer dropped without being observed means the call was abandoned before the provider
-    /// returned. Implementations must record that in the timer's destructor.
+    /// Guard for one call in flight. A timer destroyed without [`Self::observe`] belongs to a
+    /// dropped call, and its destructor must record that call.
     type Timer: Send + 'static;
 
     fn start_timer(&self, provider: &ProviderId) -> Self::Timer;
@@ -290,7 +292,6 @@ where
             }
         };
         if tokio::time::timeout(timeout, all_returned).await.is_err() {
-            // The return drops the join set, and that aborts the pending calls.
             return Err(ForeignChainInspectionError::Timeout);
         }
 
