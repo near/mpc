@@ -1,3 +1,5 @@
+use tokio::signal::unix::{self, SignalKind};
+
 #[tokio::main]
 async fn main() {
     // Install the default rustls crypto provider. Currently not needed
@@ -14,6 +16,15 @@ async fn main() {
                 .add_directive(tracing::Level::INFO.into()),
         )
         .init();
+
+    // As PID 1 of its container the launcher receives SIGTERM only if it handles it, and it has
+    // nothing to clean up
+    if let Ok(mut sigterm) = unix::signal(SignalKind::terminate()) {
+        tokio::spawn(async move {
+            sigterm.recv().await;
+            std::process::exit(0);
+        });
+    }
 
     if let Err(e) = tee_launcher::run().await {
         tracing::error!("Error: {e}");

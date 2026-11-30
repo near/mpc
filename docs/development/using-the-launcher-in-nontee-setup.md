@@ -115,6 +115,10 @@ Stop and remove containers:
 docker-compose -f launcher_docker_compose_nontee.yaml down
 ```
 
+This stops only the launcher. The MPC container belongs to a Compose project of its own and keeps
+running. To stop it as well, run `docker stop mpc-node` afterwards: while the launcher runs, it
+restarts an MPC container that does not exit cleanly.
+
 Stop and remove containers **and volumes** (full reset):
 ```bash
 docker-compose -f launcher_docker_compose_nontee.yaml down -v

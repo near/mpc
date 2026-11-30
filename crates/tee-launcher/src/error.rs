@@ -15,8 +15,11 @@ pub enum LauncherError {
     #[error("failed to run docker: {0}")]
     DockerSpawn(std::io::Error),
 
-    #[error("docker failed ({}): {}", .0.status, String::from_utf8_lossy(&.0.stderr))]
-    DockerFailed(std::process::Output),
+    #[error("docker {args} failed ({}): {}", output.status, String::from_utf8_lossy(&output.stderr))]
+    DockerFailed {
+        args: String,
+        output: std::process::Output,
+    },
 
     #[error("Failed to read {path}: {source}")]
     FileRead {

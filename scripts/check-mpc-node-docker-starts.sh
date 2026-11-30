@@ -82,10 +82,11 @@ echo "✅ Container started successfully"
 
 if $USE_RUST_LAUNCHER; then
   # The launcher, not Docker, restarts a node that fails
-  docker kill mpc-node
+  docker kill "$CONTAINER_ID"
   sleep 20
-  if [ "$(docker inspect --format '{{.State.Running}}' mpc-node)" != true ]; then
-    echo "Rust MPC launcher did not restart the failed MPC node"
+  if [ "$(docker inspect --format '{{.State.Running}}' "$CONTAINER_ID")" != true ]; then
+    docker logs --tail 10 "$RUST_LAUNCHER_IMAGE_NAME" 2>&1
+    echo "❌ Rust MPC launcher did not restart the failed MPC node"
     exit 1
   fi
 fi
