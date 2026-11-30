@@ -226,14 +226,13 @@ mod tests {
     #[tokio::test]
     async fn test_sig_request_storage() {
         let dir = tempfile::tempdir().unwrap();
-        let db = SecretDB::new(dir.path(), [1; 16]).unwrap();
+        let db = SecretDB::new(dir.path(), &[1; 16].into()).unwrap();
         let storage = SignRequestStorage::new(db).unwrap();
 
         let req1 = SignatureRequest {
             id: CryptoHash(rand::random()),
             // All other fields are irrelevant for the test.
             receipt_id: CryptoHash([0; 32]),
-            entropy: [0; 32],
             payload: Payload::from_legacy_ecdsa([0; 32]),
             timestamp_nanosec: 0,
             tweak: Tweak::new([0; 32]),
@@ -249,7 +248,6 @@ mod tests {
             id: CryptoHash(rand::random()),
             // All other fields are irrelevant for the test.
             receipt_id: CryptoHash([0; 32]),
-            entropy: [0; 32],
             payload: Payload::from_legacy_ecdsa([0; 32]),
             timestamp_nanosec: 0,
             tweak: Tweak::new([0; 32]),
@@ -269,7 +267,7 @@ mod tests {
     #[tokio::test]
     async fn test_ckd_request_storage() {
         let dir = tempfile::tempdir().unwrap();
-        let db = SecretDB::new(dir.path(), [1; 16]).unwrap();
+        let db = SecretDB::new(dir.path(), &[1; 16].into()).unwrap();
         let storage = CKDRequestStorage::new(db).unwrap();
 
         let req1 = CKDRequest {
@@ -282,7 +280,6 @@ mod tests {
                     .unwrap(),
             ),
             app_id: [1u8; 32].into(),
-            entropy: [0; 32],
             timestamp_nanosec: 0,
             domain_id: DomainId::legacy_ecdsa_id(),
         };
@@ -302,7 +299,6 @@ mod tests {
                     .unwrap(),
             ),
             app_id: [1u8; 32].into(),
-            entropy: [0; 32],
             timestamp_nanosec: 0,
             domain_id: DomainId::legacy_ecdsa_id(),
         };

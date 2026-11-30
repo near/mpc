@@ -1,4 +1,3 @@
-use aes_gcm::{Aes256Gcm, Key};
 use blstrs::{G1Projective, G2Projective, Scalar};
 use elliptic_curve::{Field as _, Group as _};
 use near_mpc_contract_interface::types::ProtocolContractState;
@@ -14,7 +13,7 @@ use std::{
 
 use tokio::sync::{RwLock, watch};
 
-use crate::config::{ParticipantsConfig, PersistentSecrets, SecretsConfig};
+use crate::config::{AesKey128, ParticipantsConfig, PersistentSecrets, SecretsConfig};
 use crate::coordinator::Coordinator;
 use crate::db::SecretDB;
 use crate::indexer::IndexerAPI;
@@ -40,7 +39,6 @@ use crate::tests::common::MockTransactionSender;
 use crate::tracking::{self, AutoAbortTask, start_root_task};
 use crate::web::recent_transactions::SharedRecentTransactions;
 use crate::web::{start_web_server, static_web_data};
-use aes_gcm::aead::Generate;
 use mpc_primitives::domain::{Curve, Protocol};
 use near_account_id::AccountId;
 use near_indexer_primitives::CryptoHash;
@@ -87,7 +85,7 @@ pub struct OneNodeTestConfig {
 
 pub fn make_key_storage_config(
     home_dir: PathBuf,
-    local_encryption_key: [u8; 16],
+    local_encryption_key: AesKey128,
 ) -> KeyStorageConfig {
     KeyStorageConfig {
         home_dir,
@@ -97,7 +95,7 @@ pub fn make_key_storage_config(
 
 pub async fn get_keyshares(
     home_dir: PathBuf,
-    local_encryption_key: [u8; 16],
+    local_encryption_key: AesKey128,
     keyset: &near_mpc_contract_interface::types::Keyset,
 ) -> anyhow::Result<Vec<Keyshare>> {
     let key_storage_config = make_key_storage_config(home_dir, local_encryption_key);
@@ -135,9 +133,11 @@ impl OneNodeTestConfig {
                 .await?;
                 let _web_server = tracking::spawn_checked("web server", web_server);
 
-                let secret_db = SecretDB::new(&self.home_dir, self.secrets.local_storage_aes_key)?;
-                let key_storage_config =
-                    make_key_storage_config(self.home_dir, self.secrets.local_storage_aes_key);
+                let secret_db = SecretDB::new(&self.home_dir, &self.secrets.local_storage_aes_key)?;
+                let key_storage_config = make_key_storage_config(
+                    self.home_dir,
+                    self.secrets.local_storage_aes_key.clone(),
+                );
                 let keystore = Arc::new(RwLock::new(
                     key_storage_config
                         .create()
@@ -248,8 +248,8 @@ impl IntegrationTestSetup {
                     p2p_private_key: p2p_key.clone(),
                     near_signer_key: ed25519_dalek::SigningKey::generate(&mut OsRng),
                 },
-                local_storage_aes_key: rand::random(),
-                backup_encryption_key: Key::<Aes256Gcm>::generate().into(),
+                local_storage_aes_key: rand::random::<[u8; 16]>().into(),
+                backup_encryption_key: rand::random::<[u8; 32]>().into(),
             };
             let (indexer_api, task, currently_running_job_name) = indexer_manager.add_indexer_node(
                 i.into(),
