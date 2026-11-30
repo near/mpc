@@ -1,16 +1,16 @@
 //! Asks every configured RPC provider which network it serves and compares the answer against the
 //! operator's `expected_network_fingerprint`.
 
+mod report;
+#[cfg(test)]
+mod test_utils;
+
 use foreign_chain_inspector::{
     BuildInspectors, FanOut, ForeignChainInspectionError, NetworkFingerprint, ProviderFailure,
 };
 use mpc_node_config::{ForeignChainConfig, ForeignChainProviderConfig, ForeignChainsConfig};
 use near_mpc_bounded_collections::NonEmptyVec;
 use near_mpc_contract_interface::types::{ForeignChain, ProviderId};
-
-mod report;
-#[cfg(test)]
-mod test_utils;
 
 pub use report::{ProbeReport, ProviderCounts, ProviderHealth, ProviderStatus};
 
