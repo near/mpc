@@ -141,8 +141,9 @@ pub trait NetworkFingerprintInspector {
 /// are tolerated as long as the [`RpcQuorum`] is met, so a single unavailable RPC does not take
 /// the whole node out of signing. On the other hand, a provider that answers a different verdict
 /// or different values will cause a mismatch and fail the whole extraction. A hanging one still
-/// stalls the extraction: it waits for every inspector, up to the caller's deadline. When no
-/// inspector reached a verdict, the first error is propagated.
+/// stalls the extraction: it waits for every inspector, and at its deadline it fails with
+/// [`ForeignChainInspectionError::Timeout`]. When no inspector reached a verdict, the first error
+/// is propagated.
 ///
 /// With a recorder set through [`FanOut::measuring`], every provider call is observed once the
 /// provider returns, or by dropping its timer if the future is dropped first.
@@ -220,6 +221,7 @@ where
     pub async fn extract_with_quorum(
         &self,
         quorum: &RpcQuorum,
+        timeout: Duration,
         tx_id: Inspector::TransactionId,
         finality: Inspector::Finality,
         extractors: Vec<Inspector::Extractor>,
@@ -246,7 +248,11 @@ where
         let mut verdicts: Vec<(ProviderId, Verdict<Inspector::ExtractedValue>)> = Vec::new();
         let mut first_error: Option<ForeignChainInspectionError> = None;
 
-        for (provider, result) in join_set.join_all().await {
+        // On elapse the timeout drops the join set, and that aborts the pending calls.
+        let Ok(answers) = tokio::time::timeout(timeout, join_set.join_all()).await else {
+            return Err(ForeignChainInspectionError::Timeout);
+        };
+        for (provider, result) in answers {
             match result {
                 Ok(verdict) => verdicts.push((provider, verdict)),
                 Err(err) => {
