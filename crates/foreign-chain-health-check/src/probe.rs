@@ -348,8 +348,7 @@ mod tests {
     async fn probe_all_providers__should_report_every_jsonrpc_chain_on_its_expected_network_as_healthy()
      {
         // Given
-        // Every JSON-RPC chain in one config, each answering its own fingerprint, so a cross wired arm
-        // would compare one chain's against another's.
+        // Provider names are chain names, so a row filed under another chain fails the lookup.
         let mainnets: Vec<(ForeignChain, String, String)> = EVM_MAINNETS
             .iter()
             .map(|mainnet| (mainnet.chain, mainnet.expected(), mainnet.answered()))
@@ -375,7 +374,7 @@ mod tests {
                 *chain,
                 chain_config(
                     Some(expected),
-                    one_provider(PROVIDER_NAME, &server.base_url()),
+                    one_provider(&format!("{chain:?}"), &server.base_url()),
                 ),
             );
             servers.push(server);
@@ -387,7 +386,7 @@ mod tests {
         // Then
         for (chain, _, _) in &mainnets {
             assert_eq!(
-                status_of(&report, *chain, PROVIDER_NAME),
+                status_of(&report, *chain, &format!("{chain:?}")),
                 ProviderStatus::Healthy,
                 "{chain:?}"
             );
