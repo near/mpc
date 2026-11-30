@@ -636,24 +636,23 @@ mod quorum {
 mod deadline {
     use super::*;
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn fan_out__should_fail_with_timeout_and_drop_the_call_when_a_provider_never_answers() {
         // Given
-        let (asked, _was_asked) = mpsc::unbounded_channel();
+        let (asked, mut was_asked) = mpsc::unbounded_channel();
         let (fan_out, mut observed) = measured_fan_out_of(vec![mock_never_answering(asked)]);
+        let quorum = any_single_provider(&fan_out);
 
         // When
-        let result = fan_out
-            .extract_with_quorum(
-                &any_single_provider(&fan_out),
-                Duration::from_millis(10),
-                (),
-                (),
-                vec![],
-            )
-            .await;
+        let result = tokio::time::timeout(
+            INSPECTION_TIMEOUT * 10,
+            fan_out.extract_with_quorum(&quorum, INSPECTION_TIMEOUT, (), (), vec![]),
+        )
+        .await
+        .expect("the fan out must give up at its deadline");
 
         // Then
+        assert_matches!(was_asked.try_recv(), Ok(()));
         assert_matches!(result, Err(ForeignChainInspectionError::Timeout));
         let call = tokio::time::timeout(Duration::from_secs(5), observed.recv())
             .await
