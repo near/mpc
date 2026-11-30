@@ -52,7 +52,7 @@ pub fn render_compose_file(
 /// before the launcher has checked or measured anything.
 pub fn stop_mpc_container() -> Result<(), LauncherError> {
     tracing::info!("stopping the MPC node left by the previous boot, if any");
-    docker_compose(&["--project-name", MPC_CONTAINER_NAME, "stop"])
+    docker_compose(&["-p", MPC_CONTAINER_NAME, "stop", MPC_CONTAINER_NAME])
 }
 
 pub fn launch_mpc_container(

@@ -1,7 +1,7 @@
 name: {{CONTAINER_NAME}}
 
 services:
-  mpc-node:
+  {{CONTAINER_NAME}}:
     image: "{{IMAGE_NAME}}@{{MANIFEST_DIGEST}}"
     container_name: "{{CONTAINER_NAME}}"
     restart: on-failure

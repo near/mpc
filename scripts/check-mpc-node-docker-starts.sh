@@ -40,9 +40,9 @@ if $USE_RUST_LAUNCHER; then
     exit 1
   fi
   # Only a node the launcher has just started may run, so a relaunch must restart it
-  node_started_at=$(docker inspect --format '{{.State.StartedAt}}' mpc-node)
-  docker compose -f launcher_docker_compose_nontee_local.yaml up -d
   docker wait "$RUST_LAUNCHER_IMAGE_NAME"
+  node_started_at=$(docker inspect --format '{{.State.StartedAt}}' mpc-node)
+  docker start --attach "$RUST_LAUNCHER_IMAGE_NAME"
   if [ "$(docker inspect --format '{{.State.StartedAt}}' mpc-node)" = "$node_started_at" ]; then
     echo "Rust MPC launcher left the previous MPC node running"
     exit 1
@@ -88,9 +88,26 @@ fi
 
 echo "✅ Container started successfully"
 
+if $USE_RUST_LAUNCHER; then
+  # A launcher that rejects the node config must leave the node stopped and measure nothing. The
+  # image has no measuring tool, so in TEE mode a launcher that measures first fails on that instead
+  {
+    cat ci-config.toml
+    printf '[mpc_node_config.tee]\nrejected = true\n'
+  } >ci-config-rejected.toml
+  sed -e 's/PLATFORM=NONTEE/PLATFORM=TEE/' -e 's/ci-config.toml/ci-config-rejected.toml/' \
+    launcher_docker_compose_nontee_local.yaml | docker compose -f - up -d
+  docker wait "$RUST_LAUNCHER_IMAGE_NAME"
+  if ! docker logs "$RUST_LAUNCHER_IMAGE_NAME" 2>&1 | grep "reserved key" ||
+    [ "$(docker inspect --format '{{.State.Running}}' mpc-node)" = true ]; then
+    echo "Rust MPC launcher did not reject the node config, or left the MPC node running"
+    exit 1
+  fi
+fi
+
 docker rm -f -v "$CONTAINER_ID"
 
 if $USE_RUST_LAUNCHER; then
   docker compose -f launcher_docker_compose_nontee_local.yaml down -v --rmi local
-  rm -f launcher_docker_compose_nontee_local.yaml
+  rm -f launcher_docker_compose_nontee_local.yaml ci-config-rejected.toml
 fi
