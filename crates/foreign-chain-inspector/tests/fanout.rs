@@ -642,6 +642,7 @@ mod deadline {
         let (asked, mut was_asked) = mpsc::unbounded_channel();
         let (fan_out, mut observed) = measured_fan_out_of(vec![mock_never_answering(asked)]);
         let quorum = any_single_provider(&fan_out);
+        let start = tokio::time::Instant::now();
 
         // When
         let result = tokio::time::timeout(
@@ -650,10 +651,12 @@ mod deadline {
         )
         .await
         .expect("the fan out must give up at its deadline");
+        let waited = start.elapsed();
 
         // Then
         assert_matches!(was_asked.try_recv(), Ok(()));
         assert_matches!(result, Err(ForeignChainInspectionError::Timeout));
+        assert_eq!(waited, INSPECTION_TIMEOUT);
         let call = tokio::time::timeout(Duration::from_secs(5), observed.recv())
             .await
             .expect("the dropped call must be reported");
