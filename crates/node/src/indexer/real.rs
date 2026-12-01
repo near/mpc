@@ -280,7 +280,6 @@ pub fn spawn_real_indexer(
             let indexer_result = tokio::select! {
                 res = handler::listen_blocks(
                     stream,
-                    mpc_indexer_config.concurrency,
                     Arc::clone(&indexer_state.stats),
                     mpc_indexer_config.mpc_contract_id,
                     block_update_sender,
@@ -296,7 +295,6 @@ pub fn spawn_real_indexer(
             let indexer_result = tokio::select! {
                 res = handler::listen_blocks(
                     stream,
-                    mpc_indexer_config.concurrency,
                     Arc::clone(&indexer_state.stats),
                     mpc_indexer_config.mpc_contract_id,
                     block_update_sender,
