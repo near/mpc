@@ -168,23 +168,13 @@ impl MpcContract {
 #[expect(non_snake_case)]
 mod tests {
     use super::*;
-    use crate::api::foreign_chain::test_utils::{
-        register_foreign_chains_config_for, whitelist_chain,
-    };
+    use crate::api;
+    use crate::api::foreign_chain;
     use crate::api::node_migration::MINIMUM_NODE_MANAGEMENT_DEPOSIT;
-    use crate::api::test_utils::{
-        basic_setup, basic_setup_with_protocol, destination_of, init_running_with_domain,
-        make_public_key_for_curve, must_attest_new_node, must_get_attested_signer_key,
-        participant_account_ids, prepay_and_attest_all_participants,
-        prepay_and_submit_mock_attestation, vote_into_resharing,
-    };
     use crate::dto_mapping::IntoInterfaceType;
     use crate::primitives::key_state::{AttemptId, EpochId, KeyForDomain, Keyset};
     use crate::primitives::participants::ParticipantInfo;
-    use crate::primitives::test_utils::{
-        bogus_ed25519_near_public_key, bogus_genesis_hash, bogus_tee_verifier_account_id,
-        gen_account_id, gen_participant, gen_participants,
-    };
+    use crate::primitives::test_utils;
     use crate::primitives::thresholds::{
         GovernanceThreshold, GovernanceThresholdParameters, ProposedGovernanceThresholdParameters,
     };
@@ -204,7 +194,8 @@ mod tests {
     fn vote_update_foreign_chain_providers__should_apply_chain_and_return_it_when_threshold_reached()
      {
         // Given: a running contract with 4 participants and signing threshold 3.
-        let (_context, mut contract, _) = basic_setup(Curve::Secp256k1, &mut OsRng);
+        let (_context, mut contract, _) =
+            api::test_utils::basic_setup(Curve::Secp256k1, &mut OsRng);
         let participant_account_ids: Vec<AccountId> = contract
             .protocol_state
             .threshold_parameters()
@@ -265,8 +256,9 @@ mod tests {
     #[should_panic(expected = "not a voter")]
     fn vote_update_foreign_chain_providers__should_panic_when_caller_is_not_a_participant() {
         // Given: a running contract whose participant set does NOT contain `non_participant`.
-        let (_context, mut contract, _) = basic_setup(Curve::Secp256k1, &mut OsRng);
-        let non_participant = gen_account_id();
+        let (_context, mut contract, _) =
+            api::test_utils::basic_setup(Curve::Secp256k1, &mut OsRng);
+        let non_participant = test_utils::gen_account_id();
 
         let batch = NonEmptyBTreeMap::new(
             dtos::ForeignChain::Ethereum,
@@ -302,7 +294,7 @@ mod tests {
     // then all 4 chains should be supported.
     fn get_available_foreign_chains__should_not_count_non_participant_node_config() {
         // Given: 4 participants, threshold 4 (all must agree); 4 chains whitelisted.
-        let (_context, mut contract, _) = basic_setup_with_protocol(
+        let (_context, mut contract, _) = api::test_utils::basic_setup_with_protocol(
             Protocol::CaitSith,
             dtos::DomainPurpose::ForeignTx,
             &mut OsRng,
@@ -315,7 +307,7 @@ mod tests {
         ];
         let partial_chains = [dtos::ForeignChain::Bitcoin, dtos::ForeignChain::Ethereum];
         for chain in all_chains {
-            whitelist_chain(&mut contract, chain);
+            foreign_chain::test_utils::whitelist_chain(&mut contract, chain);
         }
 
         // Raise both the governance threshold and ForeignTx domain threshold to 4 so that all
@@ -342,22 +334,31 @@ mod tests {
             .unwrap()
             .participants()
             .clone();
-        let participant_ids = participant_account_ids(&contract);
+        let participant_ids = api::test_utils::participant_account_ids(&contract);
 
         // Nodes 1-3 cover all 4 chains.
         for account_id in participant_ids.iter().take(3) {
-            register_foreign_chains_config_for(&mut contract, account_id, all_chains);
+            foreign_chain::test_utils::register_foreign_chains_config_for(
+                &mut contract,
+                account_id,
+                all_chains,
+            );
         }
 
         // Node 4 (active participant) only covers 2 chains.
         let operator4 = &participant_ids[3];
-        register_foreign_chains_config_for(&mut contract, operator4, partial_chains);
+        foreign_chain::test_utils::register_foreign_chains_config_for(
+            &mut contract,
+            operator4,
+            partial_chains,
+        );
 
         // Operator 4's new migration node (not yet a participant) covers all 4 chains and registers.
-        let new_node = must_attest_new_node(&mut contract, operator4);
-        contract
-            .node_migrations
-            .set_destination_node_info(operator4.clone(), destination_of(&new_node));
+        let new_node = api::test_utils::must_attest_new_node(&mut contract, operator4);
+        contract.node_migrations.set_destination_node_info(
+            operator4.clone(),
+            api::test_utils::destination_of(&new_node),
+        );
         let foreign_chains_config: dtos::ForeignChainsConfig =
             all_chains.into_iter().collect::<BTreeSet<_>>().into();
         let mut env = Environment::new(None, Some(operator4.clone()), None);
@@ -406,7 +407,7 @@ mod tests {
         // Node 4 supports only 2 chains.
         // Node 4's operator migrates to a new node that supports all 4 chains.
         // After conclude_node_migration the cache must reflect 4 chains without a manual recompute.
-        let (_context, mut contract, _) = basic_setup_with_protocol(
+        let (_context, mut contract, _) = api::test_utils::basic_setup_with_protocol(
             Protocol::CaitSith,
             dtos::DomainPurpose::ForeignTx,
             &mut OsRng,
@@ -419,7 +420,7 @@ mod tests {
         ];
         let partial_chains = [dtos::ForeignChain::Bitcoin, dtos::ForeignChain::Ethereum];
         for chain in all_chains {
-            whitelist_chain(&mut contract, chain);
+            foreign_chain::test_utils::whitelist_chain(&mut contract, chain);
         }
         {
             let ProtocolContractState::Running(ref mut state) = contract.protocol_state else {
@@ -436,12 +437,20 @@ mod tests {
                 }
             }
         }
-        let participant_ids = participant_account_ids(&contract);
+        let participant_ids = api::test_utils::participant_account_ids(&contract);
         for account_id in participant_ids.iter().take(3) {
-            register_foreign_chains_config_for(&mut contract, account_id, all_chains);
+            foreign_chain::test_utils::register_foreign_chains_config_for(
+                &mut contract,
+                account_id,
+                all_chains,
+            );
         }
         let operator4 = &participant_ids[3];
-        register_foreign_chains_config_for(&mut contract, operator4, partial_chains);
+        foreign_chain::test_utils::register_foreign_chains_config_for(
+            &mut contract,
+            operator4,
+            partial_chains,
+        );
 
         let available = contract.get_available_foreign_chains();
         assert_eq!(
@@ -451,11 +460,12 @@ mod tests {
         );
 
         // When: operator 4 migrates to a new node that supports all 4 chains.
-        let new_node = must_attest_new_node(&mut contract, operator4);
+        let new_node = api::test_utils::must_attest_new_node(&mut contract, operator4);
         let new_signer_near_pk = near_sdk::PublicKey::from(new_node.account_public_key.clone());
-        contract
-            .node_migrations
-            .set_destination_node_info(operator4.clone(), destination_of(&new_node));
+        contract.node_migrations.set_destination_node_info(
+            operator4.clone(),
+            api::test_utils::destination_of(&new_node),
+        );
 
         // New node pre-registers its config.
         let mut env = Environment::new(None, Some(operator4.clone()), None);
@@ -485,17 +495,17 @@ mod tests {
     fn get_available_foreign_chains__should_include_chain_when_at_least_threshold_participants_cover_it()
      {
         // Given: 4 participants, signing threshold 3; Bitcoin whitelisted.
-        let (_context, mut contract, _) = basic_setup_with_protocol(
+        let (_context, mut contract, _) = api::test_utils::basic_setup_with_protocol(
             Protocol::CaitSith,
             dtos::DomainPurpose::ForeignTx,
             &mut OsRng,
         );
-        let participants = participant_account_ids(&contract);
-        whitelist_chain(&mut contract, dtos::ForeignChain::Bitcoin);
+        let participants = api::test_utils::participant_account_ids(&contract);
+        foreign_chain::test_utils::whitelist_chain(&mut contract, dtos::ForeignChain::Bitcoin);
 
         // When: exactly the threshold (3) of 4 participants cover Bitcoin — one node does not.
         for account_id in participants.iter().take(3) {
-            register_foreign_chains_config_for(
+            foreign_chain::test_utils::register_foreign_chains_config_for(
                 &mut contract,
                 account_id,
                 [dtos::ForeignChain::Bitcoin],
@@ -512,17 +522,17 @@ mod tests {
     #[test]
     fn get_available_foreign_chains__should_exclude_chain_when_fewer_than_threshold_cover_it() {
         // Given: 4 participants, threshold 3; Bitcoin whitelisted.
-        let (_context, mut contract, _) = basic_setup_with_protocol(
+        let (_context, mut contract, _) = api::test_utils::basic_setup_with_protocol(
             Protocol::CaitSith,
             dtos::DomainPurpose::ForeignTx,
             &mut OsRng,
         );
-        let participants = participant_account_ids(&contract);
-        whitelist_chain(&mut contract, dtos::ForeignChain::Bitcoin);
+        let participants = api::test_utils::participant_account_ids(&contract);
+        foreign_chain::test_utils::whitelist_chain(&mut contract, dtos::ForeignChain::Bitcoin);
 
         // When: only 2 of 4 (< threshold) cover Bitcoin.
         for account_id in participants.iter().take(2) {
-            register_foreign_chains_config_for(
+            foreign_chain::test_utils::register_foreign_chains_config_for(
                 &mut contract,
                 account_id,
                 [dtos::ForeignChain::Bitcoin],
@@ -538,16 +548,16 @@ mod tests {
     #[test]
     fn get_available_foreign_chains__should_exclude_chain_that_is_covered_but_not_whitelisted() {
         // Given: 4 participants, threshold 3; Bitcoin is NOT whitelisted.
-        let (_context, mut contract, _) = basic_setup_with_protocol(
+        let (_context, mut contract, _) = api::test_utils::basic_setup_with_protocol(
             Protocol::CaitSith,
             dtos::DomainPurpose::ForeignTx,
             &mut OsRng,
         );
-        let participants = participant_account_ids(&contract);
+        let participants = api::test_utils::participant_account_ids(&contract);
 
         // When: all 4 participants cover Bitcoin.
         for account_id in &participants {
-            register_foreign_chains_config_for(
+            foreign_chain::test_utils::register_foreign_chains_config_for(
                 &mut contract,
                 account_id,
                 [dtos::ForeignChain::Bitcoin],
@@ -563,21 +573,21 @@ mod tests {
     fn get_available_foreign_chains__should_only_include_whitelisted_chains_with_threshold_coverage()
      {
         // Given: 4 participants, threshold 3. Bitcoin and Ethereum are whitelisted; Solana is not.
-        let (_context, mut contract, _) = basic_setup_with_protocol(
+        let (_context, mut contract, _) = api::test_utils::basic_setup_with_protocol(
             Protocol::CaitSith,
             dtos::DomainPurpose::ForeignTx,
             &mut OsRng,
         );
-        let participants = participant_account_ids(&contract);
-        whitelist_chain(&mut contract, dtos::ForeignChain::Bitcoin);
-        whitelist_chain(&mut contract, dtos::ForeignChain::Ethereum);
+        let participants = api::test_utils::participant_account_ids(&contract);
+        foreign_chain::test_utils::whitelist_chain(&mut contract, dtos::ForeignChain::Bitcoin);
+        foreign_chain::test_utils::whitelist_chain(&mut contract, dtos::ForeignChain::Ethereum);
 
         // When (each participant registers its full covered set in one call, since a
         // registration replaces the participant's previously reported set):
         // - Bitcoin: covered by 3 participants (whitelisted + threshold) -> available.
         // - Ethereum: covered by 1 participant (whitelisted but under threshold) -> not available.
         // - Solana: covered by all 4 (threshold met but not whitelisted) -> not available.
-        register_foreign_chains_config_for(
+        foreign_chain::test_utils::register_foreign_chains_config_for(
             &mut contract,
             &participants[0],
             [
@@ -586,17 +596,17 @@ mod tests {
                 dtos::ForeignChain::Solana,
             ],
         );
-        register_foreign_chains_config_for(
+        foreign_chain::test_utils::register_foreign_chains_config_for(
             &mut contract,
             &participants[1],
             [dtos::ForeignChain::Bitcoin, dtos::ForeignChain::Solana],
         );
-        register_foreign_chains_config_for(
+        foreign_chain::test_utils::register_foreign_chains_config_for(
             &mut contract,
             &participants[2],
             [dtos::ForeignChain::Bitcoin, dtos::ForeignChain::Solana],
         );
-        register_foreign_chains_config_for(
+        foreign_chain::test_utils::register_foreign_chains_config_for(
             &mut contract,
             &participants[3],
             [dtos::ForeignChain::Solana],
@@ -614,17 +624,17 @@ mod tests {
     fn vote_update_foreign_chain_providers__should_populate_available_set_when_whitelisting_covered_chain()
      {
         // Given: 4 participants, threshold 3. Bitcoin is NOT yet whitelisted.
-        let (_context, mut contract, _) = basic_setup_with_protocol(
+        let (_context, mut contract, _) = api::test_utils::basic_setup_with_protocol(
             Protocol::CaitSith,
             dtos::DomainPurpose::ForeignTx,
             &mut OsRng,
         );
-        let participants = participant_account_ids(&contract);
+        let participants = api::test_utils::participant_account_ids(&contract);
 
         // GovernanceThreshold (3) participants already cover Bitcoin — but the chain is not whitelisted,
         // so the cache must be empty.
         for account_id in participants.iter().take(3) {
-            register_foreign_chains_config_for(
+            foreign_chain::test_utils::register_foreign_chains_config_for(
                 &mut contract,
                 account_id,
                 [dtos::ForeignChain::Bitcoin],
@@ -633,7 +643,7 @@ mod tests {
         assert!(contract.get_available_foreign_chains().is_empty());
 
         // When: whitelist Bitcoin (vote_update_foreign_chain_providers triggers a recompute).
-        whitelist_chain(&mut contract, dtos::ForeignChain::Bitcoin);
+        foreign_chain::test_utils::whitelist_chain(&mut contract, dtos::ForeignChain::Bitcoin);
 
         // Then: cache flips from empty to populated.
         let available = contract.get_available_foreign_chains();
@@ -645,15 +655,15 @@ mod tests {
     fn clean_foreign_chain_data__should_drop_departed_participant_contribution_from_cache() {
         // Given: 4 participants, threshold 3, Bitcoin whitelisted.
         // Exactly 3 participants (0, 1, 2) cover Bitcoin → threshold met → available.
-        let (_context, mut contract, _) = basic_setup_with_protocol(
+        let (_context, mut contract, _) = api::test_utils::basic_setup_with_protocol(
             Protocol::CaitSith,
             dtos::DomainPurpose::ForeignTx,
             &mut OsRng,
         );
-        let participants = participant_account_ids(&contract);
-        whitelist_chain(&mut contract, dtos::ForeignChain::Bitcoin);
+        let participants = api::test_utils::participant_account_ids(&contract);
+        foreign_chain::test_utils::whitelist_chain(&mut contract, dtos::ForeignChain::Bitcoin);
         for account_id in participants.iter().take(3) {
-            register_foreign_chains_config_for(
+            foreign_chain::test_utils::register_foreign_chains_config_for(
                 &mut contract,
                 account_id,
                 [dtos::ForeignChain::Bitcoin],
@@ -707,15 +717,15 @@ mod tests {
     fn recompute_available_foreign_chains__should_update_cache_during_resharing() {
         // Given: Running contract with Bitcoin whitelisted; threshold 3, only 2 participants
         // registered → Bitcoin not yet available.
-        let (_context, mut contract, _) = basic_setup_with_protocol(
+        let (_context, mut contract, _) = api::test_utils::basic_setup_with_protocol(
             Protocol::CaitSith,
             dtos::DomainPurpose::ForeignTx,
             &mut OsRng,
         );
-        let participants = participant_account_ids(&contract);
-        whitelist_chain(&mut contract, dtos::ForeignChain::Bitcoin);
+        let participants = api::test_utils::participant_account_ids(&contract);
+        foreign_chain::test_utils::whitelist_chain(&mut contract, dtos::ForeignChain::Bitcoin);
         for account_id in participants.iter().take(2) {
-            register_foreign_chains_config_for(
+            foreign_chain::test_utils::register_foreign_chains_config_for(
                 &mut contract,
                 account_id,
                 [dtos::ForeignChain::Bitcoin],
@@ -729,10 +739,10 @@ mod tests {
         };
         let proposal =
             ProposedGovernanceThresholdParameters::new(state.parameters.clone(), BTreeMap::new());
-        vote_into_resharing(&mut contract, &proposal);
+        api::test_utils::vote_into_resharing(&mut contract, &proposal);
 
         // When: the 3rd participant (from the old running set) registers during Resharing.
-        register_foreign_chains_config_for(
+        foreign_chain::test_utils::register_foreign_chains_config_for(
             &mut contract,
             &participants[2],
             [dtos::ForeignChain::Bitcoin],
@@ -750,10 +760,12 @@ mod tests {
     fn recompute_available_foreign_chains__should_use_domain_threshold_not_governance_threshold() {
         // Given: 4 participants, governance threshold=3, ForeignTx domain reconstruction_threshold=2.
         // Only 2 supporters will register — below governance threshold but meets domain threshold.
-        let parameters =
-            GovernanceThresholdParameters::new(gen_participants(4), GovernanceThreshold::new(3))
-                .unwrap();
-        let mut contract = init_running_with_domain(
+        let parameters = GovernanceThresholdParameters::new(
+            test_utils::gen_participants(4),
+            GovernanceThreshold::new(3),
+        )
+        .unwrap();
+        let mut contract = api::test_utils::init_running_with_domain(
             &parameters,
             DomainConfig {
                 id: DomainId::default(),
@@ -762,17 +774,17 @@ mod tests {
                 purpose: dtos::DomainPurpose::ForeignTx,
             },
         );
-        prepay_and_attest_all_participants(&mut contract);
-        let participants = participant_account_ids(&contract);
-        whitelist_chain(&mut contract, dtos::ForeignChain::Bitcoin);
+        api::test_utils::prepay_and_attest_all_participants(&mut contract);
+        let participants = api::test_utils::participant_account_ids(&contract);
+        foreign_chain::test_utils::whitelist_chain(&mut contract, dtos::ForeignChain::Bitcoin);
 
         // When: exactly 2 participants register Bitcoin (meets domain threshold=2, below governance threshold=3).
-        register_foreign_chains_config_for(
+        foreign_chain::test_utils::register_foreign_chains_config_for(
             &mut contract,
             &participants[0],
             [dtos::ForeignChain::Bitcoin],
         );
-        register_foreign_chains_config_for(
+        foreign_chain::test_utils::register_foreign_chains_config_for(
             &mut contract,
             &participants[1],
             [dtos::ForeignChain::Bitcoin],
@@ -810,7 +822,8 @@ mod tests {
         let keys_for_domains = domains
             .iter()
             .map(|domain| {
-                let (pk, _sk) = make_public_key_for_curve(Curve::Secp256k1, &mut OsRng);
+                let (pk, _sk) =
+                    api::test_utils::make_public_key_for_curve(Curve::Secp256k1, &mut OsRng);
                 KeyForDomain {
                     domain_id: domain.id,
                     key: pk.try_into().unwrap(),
@@ -819,22 +832,24 @@ mod tests {
             })
             .collect();
         let keyset = Keyset::new(EpochId::new(0), keys_for_domains);
-        let parameters =
-            GovernanceThresholdParameters::new(gen_participants(4), GovernanceThreshold::new(3))
-                .unwrap();
+        let parameters = GovernanceThresholdParameters::new(
+            test_utils::gen_participants(4),
+            GovernanceThreshold::new(3),
+        )
+        .unwrap();
         let mut contract = MpcContract::init_running(
             domains,
             DomainId(2),
             (&keyset).into_dto_type(),
             (&parameters).into_dto_type(),
-            bogus_tee_verifier_account_id(),
-            bogus_genesis_hash(),
+            test_utils::bogus_tee_verifier_account_id(),
+            test_utils::bogus_genesis_hash(),
             None,
         )
         .unwrap();
-        prepay_and_attest_all_participants(&mut contract);
-        let participants = participant_account_ids(&contract);
-        whitelist_chain(&mut contract, dtos::ForeignChain::Bitcoin);
+        api::test_utils::prepay_and_attest_all_participants(&mut contract);
+        let participants = api::test_utils::participant_account_ids(&contract);
+        foreign_chain::test_utils::whitelist_chain(&mut contract, dtos::ForeignChain::Bitcoin);
 
         // When
         let bitcoin_available = |contract: &MpcContract| {
@@ -842,18 +857,18 @@ mod tests {
                 .get_available_foreign_chains()
                 .contains(&dtos::ForeignChain::Bitcoin)
         };
-        register_foreign_chains_config_for(
+        foreign_chain::test_utils::register_foreign_chains_config_for(
             &mut contract,
             &participants[0],
             [dtos::ForeignChain::Bitcoin],
         );
-        register_foreign_chains_config_for(
+        foreign_chain::test_utils::register_foreign_chains_config_for(
             &mut contract,
             &participants[1],
             [dtos::ForeignChain::Bitcoin],
         );
         let available_below_threshold = bitcoin_available(&contract);
-        register_foreign_chains_config_for(
+        foreign_chain::test_utils::register_foreign_chains_config_for(
             &mut contract,
             &participants[2],
             [dtos::ForeignChain::Bitcoin],
@@ -874,14 +889,15 @@ mod tests {
     #[test]
     fn register_foreign_chains_config__should_accept_only_proposed_participants_during_resharing() {
         // Given
-        let (_context, mut contract, _) = basic_setup(Curve::Secp256k1, &mut OsRng);
+        let (_context, mut contract, _) =
+            api::test_utils::basic_setup(Curve::Secp256k1, &mut OsRng);
         let mut all_participants = contract
             .protocol_state
             .threshold_parameters()
             .unwrap()
             .participants()
             .clone();
-        let (joining, joining_info) = gen_participant(100);
+        let (joining, joining_info) = test_utils::gen_participant(100);
         all_participants
             .insert(joining.clone(), joining_info.clone())
             .expect("new participant should be inserted");
@@ -892,15 +908,19 @@ mod tests {
         )
         .unwrap();
         let proposal = ProposedGovernanceThresholdParameters::new(proposed, BTreeMap::new());
-        prepay_and_submit_mock_attestation(
+        api::test_utils::prepay_and_submit_mock_attestation(
             &mut contract,
             &joining,
             joining_info.tls_public_key.clone(),
         )
         .expect("the joining participant's attestation should be accepted");
-        vote_into_resharing(&mut contract, &proposal);
-        let joining_pk = must_get_attested_signer_key(&contract, &joining_info.tls_public_key);
-        let departing_pk = must_get_attested_signer_key(&contract, &departing_info.tls_public_key);
+        api::test_utils::vote_into_resharing(&mut contract, &proposal);
+        let joining_pk =
+            api::test_utils::must_get_attested_signer_key(&contract, &joining_info.tls_public_key);
+        let departing_pk = api::test_utils::must_get_attested_signer_key(
+            &contract,
+            &departing_info.tls_public_key,
+        );
 
         // When
         let joining_result = register_bitcoin_as(&mut contract, &joining, joining_pk);
@@ -943,8 +963,9 @@ mod tests {
     fn register_foreign_chains_config__should_allow_migration_destination_to_register_alongside_current_node()
      {
         // Given
-        let (_context, mut contract, _) = basic_setup(Curve::Secp256k1, &mut OsRng);
-        let operator = participant_account_ids(&contract)[0].clone();
+        let (_context, mut contract, _) =
+            api::test_utils::basic_setup(Curve::Secp256k1, &mut OsRng);
+        let operator = api::test_utils::participant_account_ids(&contract)[0].clone();
         let current_tls_key = contract
             .protocol_state
             .threshold_parameters()
@@ -954,12 +975,16 @@ mod tests {
             .unwrap()
             .tls_public_key
             .clone();
-        register_foreign_chains_config_for(&mut contract, &operator, [dtos::ForeignChain::Bitcoin]);
-        let destination = must_attest_new_node(&mut contract, &operator);
+        foreign_chain::test_utils::register_foreign_chains_config_for(
+            &mut contract,
+            &operator,
+            [dtos::ForeignChain::Bitcoin],
+        );
+        let destination = api::test_utils::must_attest_new_node(&mut contract, &operator);
         let mut env = Environment::new(None, Some(operator.clone()), None);
         env.set_deposit(MINIMUM_NODE_MANAGEMENT_DEPOSIT);
         contract
-            .start_node_migration(destination_of(&destination))
+            .start_node_migration(api::test_utils::destination_of(&destination))
             .expect("participant should be able to start a node migration");
 
         // When
@@ -978,8 +1003,9 @@ mod tests {
     #[test]
     fn register_foreign_chains_config__should_reject_previous_node_after_migration_concludes() {
         // Given
-        let (_context, mut contract, _) = basic_setup(Curve::Secp256k1, &mut OsRng);
-        let operator = participant_account_ids(&contract)[0].clone();
+        let (_context, mut contract, _) =
+            api::test_utils::basic_setup(Curve::Secp256k1, &mut OsRng);
+        let operator = api::test_utils::participant_account_ids(&contract)[0].clone();
         let previous_tls_key = contract
             .protocol_state
             .threshold_parameters()
@@ -989,12 +1015,13 @@ mod tests {
             .unwrap()
             .tls_public_key
             .clone();
-        let previous_node_pk = must_get_attested_signer_key(&contract, &previous_tls_key);
-        let destination = must_attest_new_node(&mut contract, &operator);
+        let previous_node_pk =
+            api::test_utils::must_get_attested_signer_key(&contract, &previous_tls_key);
+        let destination = api::test_utils::must_attest_new_node(&mut contract, &operator);
         let mut env = Environment::new(None, Some(operator.clone()), None);
         env.set_deposit(MINIMUM_NODE_MANAGEMENT_DEPOSIT);
         contract
-            .start_node_migration(destination_of(&destination))
+            .start_node_migration(api::test_utils::destination_of(&destination))
             .expect("participant should be able to start a node migration");
         let ProtocolContractState::Running(state) = &contract.protocol_state else {
             panic!("expected Running");
@@ -1020,9 +1047,10 @@ mod tests {
     fn register_foreign_chains_config__should_reject_attested_node_of_participant_without_migration()
      {
         // Given
-        let (_context, mut contract, _) = basic_setup(Curve::Secp256k1, &mut OsRng);
-        let operator = participant_account_ids(&contract)[0].clone();
-        let second_node = must_attest_new_node(&mut contract, &operator);
+        let (_context, mut contract, _) =
+            api::test_utils::basic_setup(Curve::Secp256k1, &mut OsRng);
+        let operator = api::test_utils::participant_account_ids(&contract)[0].clone();
+        let second_node = api::test_utils::must_attest_new_node(&mut contract, &operator);
 
         // When
         let result = register_bitcoin_as(
@@ -1040,12 +1068,14 @@ mod tests {
     fn register_foreign_chains_config__should_reject_attested_non_participant_with_declared_migration()
      {
         // Given
-        let (_context, mut contract, _) = basic_setup(Curve::Secp256k1, &mut OsRng);
-        let non_participant = gen_account_id();
-        let node = must_attest_new_node(&mut contract, &non_participant);
-        contract
-            .node_migrations
-            .set_destination_node_info(non_participant.clone(), destination_of(&node));
+        let (_context, mut contract, _) =
+            api::test_utils::basic_setup(Curve::Secp256k1, &mut OsRng);
+        let non_participant = test_utils::gen_account_id();
+        let node = api::test_utils::must_attest_new_node(&mut contract, &non_participant);
+        contract.node_migrations.set_destination_node_info(
+            non_participant.clone(),
+            api::test_utils::destination_of(&node),
+        );
 
         // When
         let result = register_bitcoin_as(
@@ -1060,7 +1090,7 @@ mod tests {
     }
 
     #[rstest]
-    #[case::operator_key(bogus_ed25519_near_public_key())]
+    #[case::operator_key(test_utils::bogus_ed25519_near_public_key())]
     #[case::non_ed25519_key(
         near_sdk::PublicKey::from_parts(near_sdk::CurveType::SECP256K1, vec![1; 64]).unwrap()
     )]
@@ -1068,12 +1098,14 @@ mod tests {
         #[case] signer_pk: near_sdk::PublicKey,
     ) {
         // Given
-        let (_context, mut contract, _) = basic_setup(Curve::Secp256k1, &mut OsRng);
-        let operator = participant_account_ids(&contract)[0].clone();
-        let destination = must_attest_new_node(&mut contract, &operator);
-        contract
-            .node_migrations
-            .set_destination_node_info(operator.clone(), destination_of(&destination));
+        let (_context, mut contract, _) =
+            api::test_utils::basic_setup(Curve::Secp256k1, &mut OsRng);
+        let operator = api::test_utils::participant_account_ids(&contract)[0].clone();
+        let destination = api::test_utils::must_attest_new_node(&mut contract, &operator);
+        contract.node_migrations.set_destination_node_info(
+            operator.clone(),
+            api::test_utils::destination_of(&destination),
+        );
 
         // When
         let result = register_bitcoin_as(&mut contract, &operator, signer_pk);

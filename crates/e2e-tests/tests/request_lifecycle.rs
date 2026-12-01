@@ -1,8 +1,4 @@
-use crate::common::{
-    ROBUST_ECDSA_PORT_SEED, SIGN_REQUEST_PER_SCHEME_PORT_SEED, generate_ckd_app_public_key,
-    generate_ecdsa_payload, must_get_domain, must_get_payload_for_domain, must_setup_cluster,
-    robust_ecdsa_domain,
-};
+use crate::common::{self, ROBUST_ECDSA_PORT_SEED, SIGN_REQUEST_PER_SCHEME_PORT_SEED};
 
 use near_mpc_contract_interface::types::{Curve, DomainPurpose, Protocol, SignatureResponse};
 use rand::{SeedableRng, rngs::StdRng};
@@ -11,7 +7,8 @@ use rand::{SeedableRng, rngs::StdRng};
 #[expect(non_snake_case)]
 async fn mpc_cluster__should_sign_with_scheme_matching_domain() {
     // given
-    let (cluster, running) = must_setup_cluster(SIGN_REQUEST_PER_SCHEME_PORT_SEED, |_| {}).await;
+    let (cluster, running) =
+        common::must_setup_cluster(SIGN_REQUEST_PER_SCHEME_PORT_SEED, |_| {}).await;
 
     assert!(
         !running.domains.domains.is_empty(),
@@ -22,7 +19,7 @@ async fn mpc_cluster__should_sign_with_scheme_matching_domain() {
         tracing::info!(domain_id = ?domain.id, purpose = ?domain.purpose, curve = ?Curve::from(domain.protocol), "sending request");
         match domain.purpose {
             DomainPurpose::Sign => {
-                let payload = must_get_payload_for_domain(domain, &mut rng);
+                let payload = common::must_get_payload_for_domain(domain, &mut rng);
 
                 // when
                 let outcome = cluster
@@ -58,7 +55,7 @@ async fn mpc_cluster__should_sign_with_scheme_matching_domain() {
                 let outcome = cluster
                     .send_ckd_request(
                         domain.id,
-                        generate_ckd_app_public_key(&mut rng),
+                        common::generate_ckd_app_public_key(&mut rng),
                         cluster.default_user_account(),
                     )
                     .await
@@ -82,16 +79,16 @@ async fn mpc_cluster__should_sign_with_scheme_matching_domain() {
 #[expect(non_snake_case)]
 async fn mpc_cluster__should_successfully_process_robust_ecdsa_requests() {
     // given
-    let (cluster, running) = must_setup_cluster(ROBUST_ECDSA_PORT_SEED, |c| {
+    let (cluster, running) = common::must_setup_cluster(ROBUST_ECDSA_PORT_SEED, |c| {
         c.num_nodes = 6;
         c.initial_participant_indices = (0..6).collect();
         c.threshold = 5;
-        c.domains = vec![robust_ecdsa_domain(0, 3)];
+        c.domains = vec![common::robust_ecdsa_domain(0, 3)];
         c.triples_to_buffer = 0;
     })
     .await;
 
-    let domain = must_get_domain(&running, Protocol::RobustEcdsa);
+    let domain = common::must_get_domain(&running, Protocol::RobustEcdsa);
 
     let mut rng = StdRng::seed_from_u64(0);
 
@@ -99,7 +96,7 @@ async fn mpc_cluster__should_successfully_process_robust_ecdsa_requests() {
     let outcome = cluster
         .send_sign_request(
             domain.id,
-            generate_ecdsa_payload(&mut rng),
+            common::generate_ecdsa_payload(&mut rng),
             cluster.default_user_account(),
         )
         .await

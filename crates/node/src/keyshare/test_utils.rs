@@ -2,14 +2,14 @@ use super::local::LocalPermanentKeyStorageBackend;
 use super::permanent::PermanentKeyshareData;
 use super::{Keyshare, KeyshareData};
 use crate::config::AesKey128;
-use crate::home_paths::permanent_keys_dir;
+use crate::home_paths;
 use mpc_primitives::{EpochId, KeyEventId, domain::DomainId};
 use near_mpc_crypto_types::{KeyForDomain, Keyset};
 use rand::{CryptoRng, RngCore, SeedableRng};
 use std::path::Path;
 use threshold_signatures::ecdsa::KeygenOutput;
 use threshold_signatures::frost_secp256k1::Secp256K1Sha256;
-use threshold_signatures::test_utils::{generate_participants_with_random_ids, run_keygen};
+use threshold_signatures::test_utils;
 
 const NUM_PARTICIPANTS: usize = 2;
 const RECONSTRUCTION_THRESHOLD: usize = 2;
@@ -28,7 +28,7 @@ pub async fn open_test_permanent_backend(home_dir: &Path) -> LocalPermanentKeySt
 
 /// Sorted names of the files in the permanent keys directory of `home_dir`.
 pub fn list_permanent_key_files(home_dir: &Path) -> Vec<String> {
-    let mut names: Vec<String> = std::fs::read_dir(permanent_keys_dir(home_dir))
+    let mut names: Vec<String> = std::fs::read_dir(home_paths::permanent_keys_dir(home_dir))
         .unwrap()
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
         .collect();
@@ -50,8 +50,8 @@ pub fn generate_dummy_keyshares<R: CryptoRng + RngCore + SeedableRng + Send + 's
     attempt_id: u64,
     rng: &mut R,
 ) -> (Keyshare, Keyshare) {
-    let keyshares: std::collections::HashMap<_, _> = run_keygen::<Secp256K1Sha256, _>(
-        &generate_participants_with_random_ids(NUM_PARTICIPANTS, rng),
+    let keyshares: std::collections::HashMap<_, _> = test_utils::run_keygen::<Secp256K1Sha256, _>(
+        &test_utils::generate_participants_with_random_ids(NUM_PARTICIPANTS, rng),
         RECONSTRUCTION_THRESHOLD,
         rng,
     )
@@ -91,8 +91,8 @@ pub fn generate_dummy_keyshare<R: CryptoRng + RngCore + SeedableRng + Send + 'st
     attempt_id: u64,
     rng: &mut R,
 ) -> Keyshare {
-    let key = run_keygen::<Secp256K1Sha256, _>(
-        &generate_participants_with_random_ids(NUM_PARTICIPANTS, rng),
+    let key = test_utils::run_keygen::<Secp256K1Sha256, _>(
+        &test_utils::generate_participants_with_random_ids(NUM_PARTICIPANTS, rng),
         RECONSTRUCTION_THRESHOLD,
         rng,
     )

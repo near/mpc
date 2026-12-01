@@ -1,8 +1,8 @@
 use crate::indexer::participants::ContractState;
 use crate::p2p::testing::port_seed;
 use crate::tests::{
-    DEFAULT_BLOCK_TIME, DEFAULT_MAX_PROTOCOL_WAIT_TIME, DEFAULT_MAX_SIGNATURE_WAIT_TIME,
-    IntegrationTestSetup, request_signature_and_await_response,
+    self, DEFAULT_BLOCK_TIME, DEFAULT_MAX_PROTOCOL_WAIT_TIME, DEFAULT_MAX_SIGNATURE_WAIT_TIME,
+    IntegrationTestSetup,
 };
 use crate::tracking::AutoAbortTask;
 use mpc_primitives::domain::DomainId;
@@ -68,7 +68,7 @@ async fn test_faulty_cluster() {
     tracing::info!("Key generation complete");
 
     assert!(
-        request_signature_and_await_response(
+        tests::request_signature_and_await_response(
             &mut setup.indexer,
             "user0",
             &domain,
@@ -85,7 +85,7 @@ async fn test_faulty_cluster() {
     let disabled1 = setup.indexer.disable(to_drop.into()).await;
 
     assert!(
-        request_signature_and_await_response(
+        tests::request_signature_and_await_response(
             &mut setup.indexer,
             "user1",
             &domain,
@@ -106,7 +106,7 @@ async fn test_faulty_cluster() {
     tracing::info!("Bringing down another node #{}", another_to_drop);
     let disabled2 = setup.indexer.disable(another_to_drop.into()).await;
     assert!(
-        request_signature_and_await_response(
+        tests::request_signature_and_await_response(
             &mut setup.indexer,
             "user2",
             &domain,
@@ -120,7 +120,7 @@ async fn test_faulty_cluster() {
     // Third step: bring up the dropped node in step 2, and make sure signatures can be generated again
     disabled2.reenable_and_wait_till_running().await;
     assert!(
-        request_signature_and_await_response(
+        tests::request_signature_and_await_response(
             &mut setup.indexer,
             "user3",
             &domain,
@@ -139,7 +139,7 @@ async fn test_faulty_cluster() {
     let paused2 = setup.indexer.pause_indexer(1.into()).await;
     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
     assert!(
-        request_signature_and_await_response(
+        tests::request_signature_and_await_response(
             &mut setup.indexer,
             "user2",
             &domain,
@@ -153,7 +153,7 @@ async fn test_faulty_cluster() {
     drop(paused1);
 
     assert!(
-        request_signature_and_await_response(
+        tests::request_signature_and_await_response(
             &mut setup.indexer,
             "user3",
             &domain,
@@ -235,7 +235,7 @@ async fn test_indexer_stuck() {
     tokio::time::sleep(std::time::Duration::from_secs(30)).await;
     for _ in 0..5 {
         assert!(
-            request_signature_and_await_response(
+            tests::request_signature_and_await_response(
                 &mut setup.indexer,
                 "user2",
                 &domain,

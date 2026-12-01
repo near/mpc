@@ -2,8 +2,8 @@ use crate::assets::DistributedAssetStorage;
 use crate::assets::cleanup::EpochData;
 use crate::config::ParticipantsConfig;
 use crate::db::SecretDB;
-use crate::indexer::participants::convert_participant_infos;
-use crate::network::testing::new_test_client;
+use crate::indexer::participants;
+use crate::network::testing;
 use crate::providers::HasParticipants;
 use crate::providers::ecdsa::triple::{PairedTriple, TripleStorage};
 use crate::{
@@ -12,7 +12,7 @@ use crate::{
 };
 use ed25519_dalek::{SigningKey, VerifyingKey};
 use k256::ProjectivePoint;
-use mpc_contract::primitives::test_utils::gen_participants;
+use mpc_contract::primitives::test_utils;
 use mpc_contract::primitives::thresholds::{GovernanceThreshold, GovernanceThresholdParameters};
 use mpc_primitives::{EpochId, ReconstructionThreshold};
 use near_time::FakeClock;
@@ -48,13 +48,14 @@ pub fn gen_four_participants() -> (EpochData, ParticipantId, ReconstructionThres
     let reconstruction_threshold = ReconstructionThreshold::new(3);
     let epoch_id = EpochId::new(rand::thread_rng().next_u64());
     let parameters = GovernanceThresholdParameters::new(
-        gen_participants(4),
+        test_utils::gen_participants(4),
         GovernanceThreshold::new(reconstruction_threshold.value()),
     )
     .unwrap();
     let parameters_dto: near_mpc_contract_interface::types::GovernanceThresholdParameters =
         parameters.into();
-    let participants: ParticipantsConfig = convert_participant_infos(parameters_dto, None).unwrap();
+    let participants: ParticipantsConfig =
+        participants::convert_participant_infos(parameters_dto, None).unwrap();
     let epoch_data = EpochData {
         epoch_id,
         participants,
@@ -168,7 +169,7 @@ pub fn new_triple_store(
     TripleStorage::new(
         FakeClock::default().clock(),
         db.clone(),
-        new_test_client(participants.to_vec(), my_participant_id),
+        testing::new_test_client(participants.to_vec(), my_participant_id),
         reconstruction_threshold,
     )
     .unwrap()

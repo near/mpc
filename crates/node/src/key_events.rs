@@ -29,7 +29,7 @@ use threshold_signatures::{
     frost_ed25519, frost_secp256k1,
 };
 use tokio::sync::{RwLock, mpsc, watch};
-use tokio::time::timeout;
+use tokio::time;
 use tracing::{error, info};
 use zeroize::Zeroizing;
 
@@ -511,7 +511,7 @@ pub async fn keygen_leader(
             ))
             .await?;
 
-        match timeout(
+        match time::timeout(
             MAX_LATENCY_BEFORE_EXPECTING_TRANSACTION_TO_FINALIZE,
             key_event_receiver.wait_for(|contract_event| contract_event.started),
         )
@@ -648,7 +648,7 @@ pub async fn resharing_leader(
                 )
             })?;
 
-        match timeout(
+        match time::timeout(
             MAX_LATENCY_BEFORE_EXPECTING_TRANSACTION_TO_FINALIZE,
             key_event_receiver.wait_for(|contract_event| contract_event.started),
         )
@@ -796,8 +796,8 @@ mod tests {
     use super::*;
     use crate::indexer::participants::{ContractKeyEventInstance, KeyEventIdComparisonResult};
     use crate::indexer::tx_sender::TransactionProcessorError;
-    use crate::keyshare::generate_key_storage;
-    use crate::network::testing::new_task_channel_for_test;
+    use crate::keyshare;
+    use crate::network::testing;
     use mpc_primitives::domain::DomainId;
     use mpc_primitives::{AttemptId, EpochId, KeyEventId};
     use near_mpc_contract_interface::types::{
@@ -823,7 +823,7 @@ mod tests {
         let txn_sender = CountingTransactionSender::new();
         let txn_sender_handle = txn_sender.clone();
 
-        let (keyshare_storage, _tempdir) = generate_key_storage().await;
+        let (keyshare_storage, _tempdir) = keyshare::generate_key_storage().await;
 
         // When
         let leader_handle = tokio::spawn(resharing_leader(
@@ -934,8 +934,8 @@ mod tests {
         let (_tx, rx) = watch::channel(make_key_event_instance(key_event_id, true));
         let txn_sender = CountingTransactionSender::new();
         let txn_sender_handle = txn_sender.clone();
-        let (keyshare_storage, _tempdir) = generate_key_storage().await;
-        let (channel, _raw_sender) = new_task_channel_for_test(
+        let (keyshare_storage, _tempdir) = keyshare::generate_key_storage().await;
+        let (channel, _raw_sender) = testing::new_task_channel_for_test(
             MpcTaskId::EcdsaTaskId(EcdsaTaskId::KeyGeneration {
                 key_event: key_event_id,
             }),
@@ -975,8 +975,8 @@ mod tests {
         let (_tx, rx) = watch::channel(make_key_event_instance(key_event_id, true));
         let txn_sender = CountingTransactionSender::new();
         let txn_sender_handle = txn_sender.clone();
-        let (keyshare_storage, _tempdir) = generate_key_storage().await;
-        let (channel, _raw_sender) = new_task_channel_for_test(
+        let (keyshare_storage, _tempdir) = keyshare::generate_key_storage().await;
+        let (channel, _raw_sender) = testing::new_task_channel_for_test(
             MpcTaskId::EcdsaTaskId(EcdsaTaskId::KeyResharing {
                 key_event: key_event_id,
             }),

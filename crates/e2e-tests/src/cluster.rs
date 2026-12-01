@@ -34,7 +34,7 @@ use tokio::sync::OnceCell;
 use crate::blockchain::{DeployedContract, NearBlockchain};
 use crate::caller::CallMpc;
 use crate::conversions::ToNearKey;
-use crate::mpc_node::{MpcNode, MpcNodeSetup, MpcNodeSetupArgs, NodePorts, localhost_with_port};
+use crate::mpc_node::{self, MpcNode, MpcNodeSetup, MpcNodeSetupArgs, NodePorts};
 use crate::near_sandbox::NearSandbox;
 use crate::test_dir::TestDir;
 use test_port_allocator::TestPorts;
@@ -1668,7 +1668,7 @@ fn build_participants(
             account_id,
             ParticipantId(participant_id as u32),
             ParticipantInfo {
-                url: localhost_with_port(ports.p2p_port(i)),
+                url: mpc_node::localhost_with_port(ports.p2p_port(i)),
                 tls_public_key: pubkey,
             },
         ));
@@ -1763,8 +1763,6 @@ mod tests {
     };
     use rstest::rstest;
 
-    use super::chain_entry_matching;
-
     fn token() -> TokenConfig {
         TokenConfig::Val {
             val: "secret".to_string(),
@@ -1806,7 +1804,7 @@ mod tests {
         let config = config(vec![("mock", rpc_url, auth)]);
 
         // When
-        let entry = chain_entry_matching(&config, 1);
+        let entry = super::chain_entry_matching(&config, 1);
 
         // Then
         let matches = ProviderWhitelistMatches::for_chain(&config, &entry);
@@ -1828,7 +1826,7 @@ mod tests {
         ]);
 
         // When
-        let entry = chain_entry_matching(&config, 1);
+        let entry = super::chain_entry_matching(&config, 1);
 
         // Then
         let matches = ProviderWhitelistMatches::for_chain(&config, &entry);

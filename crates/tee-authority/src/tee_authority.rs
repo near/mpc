@@ -770,10 +770,7 @@ mod tests {
         },
     };
 
-    #[cfg(feature = "external-services-tests")]
-    use test_utils::attestation::quote;
-
-    use test_utils::attestation::{account_key, p2p_tls_key};
+    use test_utils::attestation;
 
     extern crate std;
 
@@ -782,8 +779,8 @@ mod tests {
     async fn test_generate_and_verify_attestation_local(
         #[values(true, false)] quote_verification_result: bool,
     ) {
-        let tls_key = p2p_tls_key();
-        let account_key = account_key();
+        let tls_key = attestation::p2p_tls_key();
+        let account_key = attestation::account_key();
         let report_data: ReportData = ReportDataV1::new(tls_key, account_key).into();
 
         let authority =
@@ -808,7 +805,8 @@ mod tests {
             PathBuf::from("/nonexistent/dstack.sock"),
             endpoints(&["https://unused.example/"]),
         ));
-        let report_data: ReportData = ReportDataV1::new(p2p_tls_key(), account_key()).into();
+        let report_data: ReportData =
+            ReportDataV1::new(attestation::p2p_tls_key(), attestation::account_key()).into();
 
         // When
         let result = authority.generate_attestation(report_data).await;
@@ -827,7 +825,8 @@ mod tests {
             socket_path,
             endpoints(&["https://unused.example/"]),
         ));
-        let report_data: ReportData = ReportDataV1::new(p2p_tls_key(), account_key()).into();
+        let report_data: ReportData =
+            ReportDataV1::new(attestation::p2p_tls_key(), attestation::account_key()).into();
         let start = tokio::time::Instant::now();
 
         // When
@@ -1417,7 +1416,7 @@ mod tests {
     #[tokio::test]
     #[cfg(feature = "external-services-tests")]
     async fn test_fetch_collateral_from_pccs() {
-        let quote_bytes: Vec<u8> = quote().into();
+        let quote_bytes: Vec<u8> = attestation::quote().into();
 
         let config = DstackTeeAuthorityConfig::default();
 

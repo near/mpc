@@ -7,8 +7,6 @@ use crate::participants::Participant;
 
 use serde::{Deserialize, Deserializer, Serialize};
 
-use super::batch_compute_lagrange_coefficients;
-
 /// Contains the committed coefficients of a polynomial i.e. coeff * G
 #[derive(Clone, Debug, PartialEq)]
 pub struct PolynomialCommitment<C: Ciphersuite> {
@@ -132,7 +130,8 @@ impl<C: Ciphersuite> PolynomialCommitment<C> {
         }
 
         // Compute the Lagrange coefficients in batch
-        let lagrange_coefficients = batch_compute_lagrange_coefficients::<C>(identifiers, point)?;
+        let lagrange_coefficients =
+            super::batch_compute_lagrange_coefficients::<C>(identifiers, point)?;
 
         // Compute y = g^f(point) via polynomial interpolation of these points of f
         for (lagrange_coefficient, share) in lagrange_coefficients.iter().zip(shares) {

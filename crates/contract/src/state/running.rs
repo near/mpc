@@ -4,10 +4,7 @@ use super::resharing::ResharingContractState;
 use crate::errors::{DomainError, Error, InvalidParameters};
 use crate::primitives::participants::{IdentifiesParticipant, ParticipantInfo, Participants};
 use crate::primitives::{
-    domain::{
-        AddDomainsVotes, DomainRegistry, validate_domain_purpose,
-        validate_domains_against_governance,
-    },
+    domain::{self, AddDomainsVotes, DomainRegistry},
     key_state::{AuthenticatedAccountId, AuthenticatedParticipantId, EpochId, Keyset},
     threshold_votes::GovernanceThresholdParametersVotes,
     thresholds::{GovernanceThresholdParameters, ProposedGovernanceThresholdParameters},
@@ -177,7 +174,7 @@ impl RunningContractState {
 
         // The GovernanceThreshold must dominate every domain's effective ReconstructionThreshold;
         // enforced here so the state transition is self-contained (single source of truth).
-        validate_domains_against_governance(
+        domain::validate_domains_against_governance(
             &effective_domains,
             new_num_participants,
             proposal.threshold(),
@@ -209,12 +206,12 @@ impl RunningContractState {
         }
         let num_participants = self.parameters.participants().count();
         for domain in &domains {
-            validate_domain_purpose(domain)?;
+            domain::validate_domain_purpose(domain)?;
         }
         // Keep trust assumptions consistent: a domain must never require more shares to
         // reconstruct than the GovernanceThreshold demands to govern. Route through the
         // canonical helper so the cross-domain invariant has a single source of truth.
-        validate_domains_against_governance(
+        domain::validate_domains_against_governance(
             &domains,
             num_participants,
             self.parameters.threshold(),
@@ -253,17 +250,15 @@ pub mod running_tests {
 
     use super::RunningContractState;
     use crate::errors::{Error, InvalidState, InvalidThreshold};
+    use crate::primitives;
     use crate::primitives::domain::AddDomainsVotes;
-    use crate::primitives::test_utils::{NUM_PROTOCOLS, gen_proposed_threshold_params};
+    use crate::primitives::test_utils::NUM_PROTOCOLS;
     use crate::primitives::threshold_votes::GovernanceThresholdParametersVotes;
     use crate::primitives::thresholds::{
         GovernanceThreshold, GovernanceThresholdParameters, ProposedGovernanceThresholdParameters,
     };
     use crate::state::key_event::tests::Environment;
-    use crate::state::test_utils::{
-        RunningStateParams, account_ids, gen_running_state, gen_running_state_with_params,
-        gen_valid_params_proposal, threshold_voters,
-    };
+    use crate::state::test_utils::{self, RunningStateParams};
     use near_mpc_contract_interface::types::{
         DomainConfig, DomainId, DomainPurpose, Protocol, ReconstructionThreshold,
     };
@@ -277,12 +272,12 @@ pub mod running_tests {
 
     fn setup(num_domains: usize, opts: Option<SetupOpts>) -> RunningContractState {
         let state = match opts {
-            Some(opts) => gen_running_state_with_params(RunningStateParams {
+            Some(opts) => test_utils::gen_running_state_with_params(RunningStateParams {
                 num_domains,
                 num_participants: opts.num_participants,
                 governance_threshold: opts.governance_threshold,
             }),
-            None => gen_running_state(num_domains),
+            None => test_utils::gen_running_state(num_domains),
         };
         let first_participant = state.parameters.participants().participants()[0].0.clone();
         Environment::new(None, Some(first_participant), None);
@@ -305,7 +300,7 @@ pub mod running_tests {
     }
 
     fn test_running_for(num_domains: usize) {
-        let mut state = gen_running_state(num_domains);
+        let mut state = test_utils::gen_running_state(num_domains);
         println!(
             "Participants: {}, threshold: {}",
             state.parameters.participants().count(),
@@ -316,7 +311,7 @@ pub mod running_tests {
         let participants = state.parameters.participants().clone();
         // Assert that random proposals get rejected.
         for (account_id, _, _) in participants.participants() {
-            let ksp = gen_proposed_threshold_params(30);
+            let ksp = primitives::test_utils::gen_proposed_threshold_params(30);
             env.set_signer(account_id);
             let _ = state
                 .vote_new_parameters(state.keyset.epoch_id.next(), &ksp, &mut votes)
@@ -324,7 +319,7 @@ pub mod running_tests {
         }
         // Assert that proposals of the wrong epoch ID get rejected.
         {
-            let ksp = gen_valid_params_proposal(&state.parameters);
+            let ksp = test_utils::gen_valid_params_proposal(&state.parameters);
             env.set_signer(&participants.participants()[0].0);
             let _ = state
                 .vote_new_parameters(state.keyset.epoch_id, &ksp, &mut votes)
@@ -337,7 +332,7 @@ pub mod running_tests {
         // Generate an extra proposal for the next step.
         let mut proposals = Vec::new();
         while proposals.len() < participants.participants().len() + 1 {
-            let proposal = gen_valid_params_proposal(&state.parameters);
+            let proposal = test_utils::gen_valid_params_proposal(&state.parameters);
             if !proposals.contains(&proposal) {
                 proposals.push(proposal);
             }
@@ -359,7 +354,7 @@ pub mod running_tests {
         let has_domains = !state.domains.domains().is_empty();
         let mut resharing = None;
         // existing participants vote until their governance threshold is met
-        let voters = threshold_voters(&state.parameters);
+        let voters = test_utils::threshold_voters(&state.parameters);
         for account_id in &voters {
             env.set_signer(account_id);
             let res = state
@@ -544,7 +539,7 @@ pub mod running_tests {
     fn process_new_parameters_proposal__should_accept_empty_per_domain_threshold_updates() {
         // Given
         let mut state = setup(1, None);
-        let proposal = gen_valid_params_proposal(&state.parameters);
+        let proposal = test_utils::gen_valid_params_proposal(&state.parameters);
 
         // When voting with an empty per_domain_thresholds map (legacy shape)
         let res = state.vote_new_parameters(
@@ -564,7 +559,7 @@ pub mod running_tests {
     fn process_new_parameters_proposal__should_reject_threshold_update_with_unknown_domain_id() {
         // Given
         let mut state = setup(1, None);
-        let proposal = gen_valid_params_proposal(&state.parameters);
+        let proposal = test_utils::gen_valid_params_proposal(&state.parameters);
 
         // When voting with a threshold update for a non-existent domain ID
         let proposal = proposal.with_per_domain_thresholds(BTreeMap::from([(
@@ -601,7 +596,7 @@ pub mod running_tests {
 
     /// Proposal that replaces the last current participants with added ones.
     fn gen_participants_update() -> ParticipantsUpdate {
-        let state = gen_running_state_with_params(RunningStateParams {
+        let state = test_utils::gen_running_state_with_params(RunningStateParams {
             num_domains: 1,
             num_participants: NUM_PARTICIPANTS,
             governance_threshold: GovernanceThreshold::new(GOVERNANCE_THRESHOLD),
@@ -609,9 +604,9 @@ pub mod running_tests {
         let mut proposed = state.parameters.participants().subset(0..NUM_RETAINED);
         proposed.add_random_participants_till_n(NUM_PARTICIPANTS);
 
-        let mut retained = account_ids(state.parameters.participants());
+        let mut retained = test_utils::account_ids(state.parameters.participants());
         let removed = retained.split_off(NUM_RETAINED);
-        let added = account_ids(&proposed).split_off(NUM_RETAINED);
+        let added = test_utils::account_ids(&proposed).split_off(NUM_RETAINED);
         let proposal = ProposedGovernanceThresholdParameters::new(
             GovernanceThresholdParameters::new(proposed, state.parameters.threshold()).unwrap(),
             BTreeMap::new(),
@@ -767,7 +762,7 @@ pub mod running_tests {
     fn process_new_parameters_proposal__should_apply_threshold_update_to_validation() {
         // Given
         let mut state = setup(1, None);
-        let proposal = gen_valid_params_proposal(&state.parameters);
+        let proposal = test_utils::gen_valid_params_proposal(&state.parameters);
 
         // When a threshold update swaps a valid stored value for a too-low one
         let domain_id = state.domains.domains()[0].id;
@@ -801,7 +796,7 @@ pub mod running_tests {
                 governance_threshold: GovernanceThreshold::new(4),
             }),
         );
-        let proposal = gen_valid_params_proposal(&state.parameters);
+        let proposal = test_utils::gen_valid_params_proposal(&state.parameters);
 
         // When voting with an update raising t from the fixture default 2 to 3
         let domain_id = state.domains.domains()[0].id;
@@ -827,7 +822,7 @@ pub mod running_tests {
     {
         // Given
         let mut state = setup(1, None);
-        let proposal = gen_valid_params_proposal(&state.parameters);
+        let proposal = test_utils::gen_valid_params_proposal(&state.parameters);
 
         // When the update sets t above the proposed participant count
         let domain_id = state.domains.domains()[0].id;
@@ -872,7 +867,7 @@ pub mod running_tests {
                 >= 2,
             "fixture must contain at least two CaitSith domains"
         );
-        let proposal = gen_valid_params_proposal(&state.parameters);
+        let proposal = test_utils::gen_valid_params_proposal(&state.parameters);
 
         // When an update raises only one CaitSith domain's threshold
         let caitsith_id = state

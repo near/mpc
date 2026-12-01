@@ -1,7 +1,5 @@
 use super::IndexerAPI;
-use super::foreign_chain::{
-    ForeignChainSupporters, ForeignChainWhitelist, supporters_by_available_chain,
-};
+use super::foreign_chain::{self, ForeignChainSupporters, ForeignChainWhitelist};
 use super::handler::{ChainBlockUpdate, SignatureRequestFromChain};
 use super::migrations::ContractMigrationInfo;
 use super::participants::ContractState;
@@ -548,7 +546,7 @@ impl FakeIndexerCore {
                         state_change_sender.send(config).ok();
                         let migration_state = state.migration_service.get_all();
                         migration_state_sender.send(migration_state).ok();
-                        let supporters = supporters_by_available_chain(
+                        let supporters = foreign_chain::supporters_by_available_chain(
                             state.available_foreign_chains(),
                             state.foreign_chains_configs(),
                         );
@@ -1036,7 +1034,7 @@ impl FakeIndexerManager {
             mpsc::unbounded_channel();
         let contract_state = FakeMpcContractState::new();
         let (foreign_chain_supporters_sender, foreign_chain_supporters_receiver) =
-            watch::channel(supporters_by_available_chain(
+            watch::channel(foreign_chain::supporters_by_available_chain(
                 contract_state.available_foreign_chains(),
                 contract_state.foreign_chains_configs(),
             ));

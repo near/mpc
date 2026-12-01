@@ -982,12 +982,10 @@ pub fn args_into_verify_foreign_tx_request(
 #[expect(non_snake_case)]
 mod tests {
     use super::*;
-    use crate::api::test_utils::make_public_key_for_curve;
+    use crate::api;
     use crate::errors::InvalidThreshold;
     use crate::primitives::key_state::{AttemptId, EpochId};
-    use crate::primitives::test_utils::{
-        bogus_ed25519_public_key, bogus_ed25519_public_key_extended, gen_participants,
-    };
+    use crate::primitives::test_utils;
     use crate::primitives::thresholds::GovernanceThreshold;
     use rand::rngs::OsRng;
     use rstest::rstest;
@@ -999,7 +997,7 @@ mod tests {
     #[case(dtos::Curve::Bls12381)]
     fn keyset__should_round_trip_through_the_dto(#[case] curve: dtos::Curve) {
         // Given
-        let (public_key, _) = make_public_key_for_curve(curve, &mut OsRng);
+        let (public_key, _) = api::test_utils::make_public_key_for_curve(curve, &mut OsRng);
         let internal = Keyset::new(
             EpochId::new(7),
             vec![KeyForDomain {
@@ -1023,13 +1021,13 @@ mod tests {
         let dtos::PublicKeyExtended::Ed25519 {
             near_public_key_compressed,
             ..
-        } = (&bogus_ed25519_public_key_extended()).into_dto_type()
+        } = (&test_utils::bogus_ed25519_public_key_extended()).into_dto_type()
         else {
             panic!("expected an ed25519 key");
         };
         let dto = dtos::PublicKeyExtended::Ed25519 {
             near_public_key_compressed,
-            edwards_point: bogus_ed25519_public_key().0,
+            edwards_point: test_utils::bogus_ed25519_public_key().0,
         };
 
         // When
@@ -1050,7 +1048,7 @@ mod tests {
         edwards_point: [0u8; 32],
     })]
     #[case::bls12381_tag_holding_an_ed25519_key(dtos::PublicKeyExtended::Bls12381 {
-        public_key: dtos::PublicKey::Ed25519(bogus_ed25519_public_key()),
+        public_key: dtos::PublicKey::Ed25519(test_utils::bogus_ed25519_public_key()),
     })]
     fn public_key_extended__should_reject_a_variant_tag_that_disagrees_with_the_key(
         #[case] dto: dtos::PublicKeyExtended,
@@ -1073,7 +1071,7 @@ mod tests {
     fn try_into_contract_type__should_reject_threshold_below_relative_requirement() {
         // Given a DTO with 5 participants and a threshold of 2 (below the 60% bound of 3).
         let dto = dtos::GovernanceThresholdParameters {
-            participants: (&gen_participants(5)).into_dto_type(),
+            participants: (&test_utils::gen_participants(5)).into_dto_type(),
             threshold: GovernanceThreshold::new(2),
         };
 

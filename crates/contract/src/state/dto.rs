@@ -78,8 +78,8 @@ impl IntoInterfaceType<dtos::ProtocolContractState> for &ProtocolContractState {
 mod tests {
     use crate::dto_mapping::IntoInterfaceType;
     use crate::primitives::key_state::{AttemptId, KeyEventId};
-    use crate::state::key_event::tests::find_leader;
-    use crate::state::test_utils::gen_initializing_state;
+    use crate::state::key_event::tests;
+    use crate::state::test_utils;
     use near_mpc_contract_interface::types::{self as dtos, BlockCount};
     use rstest::rstest;
 
@@ -93,8 +93,8 @@ mod tests {
         #[case] expected_attempt: Option<AttemptId>,
     ) {
         // Given
-        let (mut env, mut state) = gen_initializing_state(1, 0);
-        let (leader, _) = find_leader(&state.generating_key);
+        let (mut env, mut state) = test_utils::gen_initializing_state(1, 0);
+        let (leader, _) = tests::find_leader(&state.generating_key);
         env.set_signer(&leader);
         let key_event_id = KeyEventId::new(
             state.epoch_id,
