@@ -36,13 +36,13 @@ pub(crate) fn decrypt_bytes(key: &AesKey256, nonce_and_cipher: &[u8]) -> anyhow:
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rand::{Rng, SeedableRng, rngs::StdRng};
+    use rand::{SeedableRng, rngs::StdRng};
 
     #[test]
     fn test_encrypt_decrypt_roundtrip() {
         let mut rng = StdRng::seed_from_u64(42);
         // Generate a random 256-bit key
-        let key: AesKey256 = rng.r#gen::<[u8; 32]>().into();
+        let key = AesKey256::generate(&mut rng);
         let plaintext = b"Near intents is cool";
         let encrypted = encrypt_bytes(&key, plaintext).expect("encryption should succeed");
         assert!(encrypted.len() > NONCE_LEN);
@@ -53,7 +53,7 @@ mod tests {
     #[test]
     fn test_decrypt_fails_on_tampered_data() {
         let mut rng = StdRng::seed_from_u64(42);
-        let key: AesKey256 = rng.r#gen::<[u8; 32]>().into();
+        let key = AesKey256::generate(&mut rng);
         let plaintext = b"Near intents is still cool";
         let mut encrypted = encrypt_bytes(&key, plaintext).expect("encryption should succeed");
         // Flip one byte in the ciphertext
@@ -69,7 +69,7 @@ mod tests {
     #[test]
     fn test_decrypt_fails_on_truncated_input() {
         let mut rng = StdRng::seed_from_u64(42);
-        let key: AesKey256 = rng.r#gen::<[u8; 32]>().into();
+        let key = AesKey256::generate(&mut rng);
 
         // Input shorter than NONCE_LEN must fail
         let short = vec![0u8; NONCE_LEN - 1];
@@ -82,10 +82,10 @@ mod tests {
     #[test]
     fn test_decrypt_fails_on_wrong_key() {
         let mut rng = StdRng::seed_from_u64(42);
-        let key: AesKey256 = rng.r#gen::<[u8; 32]>().into();
+        let key = AesKey256::generate(&mut rng);
         let plaintext = b"this should fail";
         let encrypted = encrypt_bytes(&key, plaintext).expect("encryption should succeed");
-        let key: AesKey256 = rng.r#gen::<[u8; 32]>().into();
+        let key = AesKey256::generate(&mut rng);
         // Decryption should fail because of wrong key
         assert!(
             decrypt_bytes(&key, &encrypted).is_err(),

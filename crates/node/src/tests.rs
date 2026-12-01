@@ -12,7 +12,7 @@ use std::{
 
 use tokio::sync::{RwLock, watch};
 
-use crate::config::{AesKey128, ParticipantsConfig, PersistentSecrets, SecretsConfig};
+use crate::config::{AesKey128, AesKey256, ParticipantsConfig, PersistentSecrets, SecretsConfig};
 use crate::coordinator::Coordinator;
 use crate::db::SecretDB;
 use crate::indexer::IndexerAPI;
@@ -254,8 +254,8 @@ impl IntegrationTestSetup {
                     p2p_private_key: p2p_key.clone(),
                     near_signer_key: ed25519_dalek::SigningKey::generate(rng),
                 },
-                local_storage_aes_key: rng.r#gen::<[u8; 16]>().into(),
-                backup_encryption_key: rng.r#gen::<[u8; 32]>().into(),
+                local_storage_aes_key: AesKey128::generate(rng),
+                backup_encryption_key: AesKey256::generate(rng),
             };
             let (indexer_api, task, currently_running_job_name) = indexer_manager.add_indexer_node(
                 i.into(),

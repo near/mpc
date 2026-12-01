@@ -5,7 +5,6 @@ use std::{
 
 use ed25519_dalek::SigningKey;
 use near_mpc_contract_interface::types::BackupServiceInfo;
-use rand::Rng;
 use tempfile::TempDir;
 use tokio::sync::{RwLock, watch};
 
@@ -34,7 +33,7 @@ pub async fn setup(
     ports: TestPorts,
     rng: &mut (impl rand::CryptoRng + rand::RngCore),
 ) -> TestSetup {
-    let backup_encryption_key: AesKey256 = rng.r#gen::<[u8; 32]>().into();
+    let backup_encryption_key = AesKey256::generate(rng);
     let client_key = SigningKey::generate(rng);
     let server_key = SigningKey::generate(rng);
 
