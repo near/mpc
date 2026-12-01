@@ -1,9 +1,11 @@
 use crate::sandbox::common::SandboxTestSetup;
 use mpc_contract::primitives::test_utils;
 use near_mpc_contract_interface::types::BlockCount;
+use rand::{SeedableRng, rngs::StdRng};
 
 #[tokio::test]
 async fn contract_configuration_can_be_set_on_initialization() {
+    let mut rng = StdRng::seed_from_u64(42);
     let init_config = near_mpc_contract_interface::types::InitConfig {
         attestation_storage_fee_millinear: Some(20),
         key_event_timeout_blocks: Some(BlockCount::from(11)),
@@ -33,7 +35,7 @@ async fn contract_configuration_can_be_set_on_initialization() {
     } = SandboxTestSetup::builder()
         .with_init_config(init_config.clone())
         .with_number_of_participants(2)
-        .build()
+        .build(&mut rng)
         .await;
 
     let stored_config = contract.config().await.unwrap().value;
@@ -49,13 +51,14 @@ async fn contract_configuration_can_be_set_on_initialization() {
 #[expect(non_snake_case)]
 async fn init__should_store_the_genesis_hash() {
     // Given
+    let mut rng = StdRng::seed_from_u64(42);
     let SandboxTestSetup {
         worker: _worker,
         contract,
         ..
     } = SandboxTestSetup::builder()
         .with_number_of_participants(2)
-        .build()
+        .build(&mut rng)
         .await;
 
     // When

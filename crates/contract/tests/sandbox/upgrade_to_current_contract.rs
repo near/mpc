@@ -29,6 +29,7 @@ use near_mpc_contract_interface::types::{
 };
 use near_mpc_sdk::sign::SignatureRequestResponse;
 use near_workspaces::{Account, Worker, network::Sandbox, types::Gas};
+use rand::{SeedableRng, rngs::StdRng};
 use rand_core::OsRng;
 use rstest::rstest;
 use std::collections::{BTreeMap, HashSet};
@@ -50,8 +51,9 @@ async fn init_old_contract(
     worker: &Worker<Sandbox>,
     contract: &SandboxMpcContract,
     number_of_participants: usize,
+    rng: &mut impl rand::Rng,
 ) -> (Vec<Account>, Participants) {
-    let (accounts, participants) = common::gen_accounts(worker, number_of_participants).await;
+    let (accounts, participants) = common::gen_accounts(worker, number_of_participants, rng).await;
     common::init_contract(contract, common::make_threshold_params(&participants), None).await;
     (accounts, participants)
 }
@@ -109,11 +111,12 @@ async fn migrate_and_assert_contract_code(contract: &SandboxMpcContract) -> anyh
 async fn back_compatibility_without_state(
     #[values(Network::Mainnet, Network::Testnet)] network: Network,
 ) -> anyhow::Result<()> {
+    let mut rng = StdRng::seed_from_u64(42);
     let worker = test_utils::sandbox::start_sandbox().await?;
 
     let contract = deploy_old(&worker, network).await?;
 
-    init_old_contract(&worker, &contract, PARTICIPANT_LEN).await;
+    init_old_contract(&worker, &contract, PARTICIPANT_LEN, &mut rng).await;
 
     assert!(healthcheck(&contract).await?);
 
@@ -251,9 +254,11 @@ async fn vote_in_whitelist(
 async fn propose_upgrade_from_production_to_current_binary(
     #[values(Network::Mainnet, Network::Testnet)] network: Network,
 ) {
+    let mut rng = StdRng::seed_from_u64(42);
     let worker = test_utils::sandbox::start_sandbox().await.unwrap();
     let contract = deploy_old(&worker, network).await.unwrap();
-    let (accounts, participants) = init_old_contract(&worker, &contract, PARTICIPANT_LEN).await;
+    let (accounts, participants) =
+        init_old_contract(&worker, &contract, PARTICIPANT_LEN, &mut rng).await;
 
     common::submit_attestations(&contract, &accounts, &participants).await;
     let filler_keys =
@@ -333,10 +338,12 @@ async fn migrate__should_run_within_contract_update_gas_budget(
     #[values(Network::Mainnet, Network::Testnet)] network: Network,
 ) {
     // Given
+    let mut rng = StdRng::seed_from_u64(42);
     const HEADROOM_PERCENT: u64 = 30;
     let worker = test_utils::sandbox::start_sandbox().await.unwrap();
     let contract = deploy_old(&worker, network).await.unwrap();
-    let (accounts, participants) = init_old_contract(&worker, &contract, PARTICIPANT_LEN).await;
+    let (accounts, participants) =
+        init_old_contract(&worker, &contract, PARTICIPANT_LEN, &mut rng).await;
     common::submit_attestations(&contract, &accounts, &participants).await;
     fill_stored_attestations(&worker, &contract, STORED_ATTESTATION_ENTRIES).await;
     let whitelist = PRODUCTION_WHITELISTED_CHAINS
@@ -369,9 +376,10 @@ async fn migrate__should_run_within_contract_update_gas_budget(
 #[tokio::test]
 async fn migrate__should_leave_the_genesis_hash_unset_outside_mainnet_and_testnet() {
     // Given
+    let mut rng = StdRng::seed_from_u64(42);
     let worker = test_utils::sandbox::start_sandbox().await.unwrap();
     let contract = deploy_old(&worker, Network::Mainnet).await.unwrap();
-    init_old_contract(&worker, &contract, PARTICIPANT_LEN).await;
+    init_old_contract(&worker, &contract, PARTICIPANT_LEN, &mut rng).await;
     upgrade_to_new(&contract).await.unwrap();
 
     // When
@@ -399,9 +407,11 @@ async fn migrate__should_leave_the_genesis_hash_unset_outside_mainnet_and_testne
 async fn upgrade_preserves_state_and_requests(
     #[values(Network::Mainnet, Network::Testnet)] network: Network,
 ) {
+    let mut rng = StdRng::seed_from_u64(42);
     let worker = test_utils::sandbox::start_sandbox().await.unwrap();
     let contract = deploy_old(&worker, network).await.unwrap();
-    let (accounts, participants) = init_old_contract(&worker, &contract, PARTICIPANT_LEN).await;
+    let (accounts, participants) =
+        init_old_contract(&worker, &contract, PARTICIPANT_LEN, &mut rng).await;
 
     let attested_account = &accounts[0];
 
@@ -456,10 +466,12 @@ async fn upgrade_preserves_state_and_requests(
 #[tokio::test]
 async fn all_participants_get_valid_mock_attestation_for_soft_launch_upgrade() -> anyhow::Result<()>
 {
+    let mut rng = StdRng::seed_from_u64(42);
     let worker = test_utils::sandbox::start_sandbox().await?;
     let contract = deploy_old(&worker, Network::Testnet).await?;
 
-    let (accounts, participants) = init_old_contract(&worker, &contract, PARTICIPANT_LEN).await;
+    let (accounts, participants) =
+        init_old_contract(&worker, &contract, PARTICIPANT_LEN, &mut rng).await;
 
     let initial_participants = utils::mpc_contract::get_participants(&contract).await?;
     let participant_set_is_not_empty = !initial_participants.participants.is_empty();
@@ -518,11 +530,12 @@ async fn all_participants_get_valid_mock_attestation_for_soft_launch_upgrade() -
 async fn upgrade_allows_new_request_types(
     #[values(Network::Mainnet, Network::Testnet)] network: Network,
 ) {
-    let rng = &mut OsRng;
+    let rng = &mut StdRng::seed_from_u64(42);
 
     let worker = test_utils::sandbox::start_sandbox().await.unwrap();
     let contract = deploy_old(&worker, network).await.unwrap();
-    let (accounts, participants) = init_old_contract(&worker, &contract, PARTICIPANT_LEN).await;
+    let (accounts, participants) =
+        init_old_contract(&worker, &contract, PARTICIPANT_LEN, rng).await;
     let attested_account = &accounts[0];
 
     common::submit_attestations(&contract, &accounts, &participants).await;
@@ -619,9 +632,11 @@ async fn upgrade_allows_new_request_types(
 
 #[tokio::test]
 async fn init_running_rejects_external_callers_pre_initialization() {
+    let mut rng = StdRng::seed_from_u64(42);
     let (worker, contract) = common::init().await;
     let number_of_participants = 2;
-    let (accounts, participants) = common::gen_accounts(&worker, number_of_participants).await;
+    let (accounts, participants) =
+        common::gen_accounts(&worker, number_of_participants, &mut rng).await;
 
     let threshold_parameters: dtos::GovernanceThresholdParameters =
         GovernanceThresholdParameters::new(

@@ -221,10 +221,11 @@ mod tests {
     use crate::primitives::test_utils;
     use crate::primitives::thresholds::GovernanceThreshold;
     use dtos::{DomainConfig, DomainId, DomainPurpose, Protocol, ReconstructionThreshold};
+    use rand::{SeedableRng, rngs::StdRng};
 
-    fn parameters() -> GovernanceThresholdParameters {
+    fn parameters(rng: &mut impl rand::Rng) -> GovernanceThresholdParameters {
         GovernanceThresholdParameters::new(
-            test_utils::gen_participants(3),
+            test_utils::gen_participants(3, rng),
             GovernanceThreshold::new(2),
         )
         .unwrap()
@@ -233,7 +234,8 @@ mod tests {
     #[test]
     fn init__should_store_no_attestations_and_not_accept_requests() {
         // Given
-        let parameters = parameters();
+        let mut rng = StdRng::seed_from_u64(42);
+        let parameters = parameters(&mut rng);
 
         // When
         let contract = MpcContract::init(
@@ -252,7 +254,8 @@ mod tests {
     #[test]
     fn init_running__should_store_no_attestations_and_not_accept_requests() {
         // Given
-        let parameters = parameters();
+        let mut rng = StdRng::seed_from_u64(42);
+        let parameters = parameters(&mut rng);
         let domain = DomainConfig {
             id: DomainId::default(),
             protocol: Protocol::CaitSith,

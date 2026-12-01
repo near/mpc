@@ -100,12 +100,15 @@ impl TeeState {
     /// Creates a [`TeeState`] in which every participant has a valid mock attestation, signed
     /// with a random signer public key.
     #[cfg(test)]
-    pub(crate) fn with_mocked_participant_attestations(participants: &Participants) -> Self {
+    pub(crate) fn with_mocked_participant_attestations(
+        participants: &Participants,
+        rng: &mut impl rand::Rng,
+    ) -> Self {
         let mut tee_state = Self::default();
 
         for (account_id, _, participant_info) in participants.participants() {
             let tls_public_key = participant_info.tls_public_key.clone();
-            let signer_public_key = primitives::test_utils::bogus_ed25519_public_key();
+            let signer_public_key = primitives::test_utils::bogus_ed25519_public_key(rng);
             tee_state.nodes.insert(
                 tls_public_key.clone(),
                 Node {
@@ -531,6 +534,7 @@ mod tests {
         Rtmr2Hash,
     };
     use near_sdk::{env, test_utils::VMContextBuilder, testing_env};
+    use rand::{SeedableRng, rngs::StdRng};
     use rstest::rstest;
     use std::time::Duration;
     use std::{
@@ -542,13 +546,17 @@ mod tests {
     #[test]
     fn clean_non_participant_votes__should_not_touch_attestations() {
         // Given
+        let mut rng = StdRng::seed_from_u64(42);
         let mut tee_state = TeeState::default();
-        let non_participant =
-            primitives::test_utils::node_for(&primitives::test_utils::gen_account_id());
+        let non_participant = primitives::test_utils::node_for(
+            &primitives::test_utils::gen_account_id(&mut rng),
+            &mut rng,
+        );
         submit_mock(&mut tee_state, &non_participant, MockAttestation::Valid).unwrap();
 
         // When
-        tee_state.clean_non_participant_votes(&primitives::test_utils::gen_participants(3));
+        tee_state
+            .clean_non_participant_votes(&primitives::test_utils::gen_participants(3, &mut rng));
 
         // Then
         assert_eq!(tee_state.get_tee_accounts(), vec![non_participant]);
@@ -557,6 +565,7 @@ mod tests {
     #[test]
     fn clean_invalid_attestations__should_remove_expired_entries() {
         // Given: one fresh and one already-expired attestation stored.
+        let mut rng = StdRng::seed_from_u64(42);
         const FRESH_EXPIRY_SECONDS: u64 = 10_000;
         const STALE_EXPIRY_SECONDS: u64 = 1_000;
         const NOW_SECONDS: u64 = 5_000;
@@ -565,8 +574,8 @@ mod tests {
 
         let mut tee_state = TeeState::default();
 
-        let fresh_node = primitives::test_utils::node_for(&"fresh.near".parse().unwrap());
-        let stale_node = primitives::test_utils::node_for(&"stale.near".parse().unwrap());
+        let fresh_node = primitives::test_utils::node_for(&"fresh.near".parse().unwrap(), &mut rng);
+        let stale_node = primitives::test_utils::node_for(&"stale.near".parse().unwrap(), &mut rng);
 
         let fresh =
             test_utils::attestation::mock_expiring_at(FRESH_EXPIRY_SECONDS).into_contract_type();
@@ -588,10 +597,11 @@ mod tests {
     fn clean_invalid_attestations__should_remove_accepted_mock_valid_after_expiry() {
         // Given: a `MockAttestation::Valid` accepted via the normal submission path.
         // It must be stamped with an expiry so it can eventually be cleaned up.
+        let mut rng = StdRng::seed_from_u64(42);
         testing_env!(VMContextBuilder::new().block_timestamp(0).build());
 
         let mut tee_state = TeeState::default();
-        let node = primitives::test_utils::node_for(&"alice.near".parse().unwrap());
+        let node = primitives::test_utils::node_for(&"alice.near".parse().unwrap(), &mut rng);
         submit_mock(&mut tee_state, &node, MockAttestation::Valid).unwrap();
 
         // Before expiry: cleanup keeps the entry.
@@ -616,10 +626,11 @@ mod tests {
     fn verify_and_store_mock__should_cap_a_submitter_supplied_expiry_beyond_the_default() {
         // Given: a mock submitted with an expiry far beyond the contract's default
         // window. A submitter must not be able to extend its lifetime past the cap.
+        let mut rng = StdRng::seed_from_u64(42);
         testing_env!(VMContextBuilder::new().block_timestamp(0).build());
 
         let mut tee_state = TeeState::default();
-        let node = primitives::test_utils::node_for(&"alice.near".parse().unwrap());
+        let node = primitives::test_utils::node_for(&"alice.near".parse().unwrap(), &mut rng);
         let oversized = test_utils::attestation::mock_expiring_at(
             attestation::MOCK_EXPIRATION_DURATION_SECONDS * 10,
         )
@@ -641,6 +652,7 @@ mod tests {
     #[test]
     fn clean_invalid_attestations__should_honor_max_scan() {
         // Given: ten expired attestations stored.
+        let mut rng = StdRng::seed_from_u64(42);
         const EXPIRY_SECONDS: u64 = 1_000;
         const NOW_SECONDS: u64 = 5_000;
 
@@ -652,8 +664,10 @@ mod tests {
             test_utils::attestation::mock_expiring_at(EXPIRY_SECONDS).into_contract_type();
 
         for idx in 0..10 {
-            let node =
-                primitives::test_utils::node_for(&format!("node{idx}.near").parse().unwrap());
+            let node = primitives::test_utils::node_for(
+                &format!("node{idx}.near").parse().unwrap(),
+                &mut rng,
+            );
             submit_mock(&mut tee_state, &node, expired.clone()).unwrap();
         }
         assert_eq!(tee_state.nodes.len(), 10);
@@ -680,12 +694,13 @@ mod tests {
     #[test]
     fn clean_invalid_attestations__should_keep_valid_entries() {
         // Given: a single attestation whose expiry is in the future.
+        let mut rng = StdRng::seed_from_u64(42);
         const FUTURE_EXPIRY_SECONDS: u64 = 10_000;
 
         testing_env!(VMContextBuilder::new().block_timestamp(0).build());
 
         let mut tee_state = TeeState::default();
-        let node = primitives::test_utils::node_for(&"alice.near".parse().unwrap());
+        let node = primitives::test_utils::node_for(&"alice.near".parse().unwrap(), &mut rng);
         let attestation =
             test_utils::attestation::mock_expiring_at(FUTURE_EXPIRY_SECONDS).into_contract_type();
         submit_mock(&mut tee_state, &node, attestation).unwrap();
@@ -701,10 +716,11 @@ mod tests {
     #[test]
     fn clean_invalid_attestations__should_keep_an_invalid_node_in_use() {
         // Given
+        let mut rng = StdRng::seed_from_u64(42);
         tee::test_utils::set_block_secs(0);
         let mut tee_state = TeeState::default();
-        let in_use = primitives::test_utils::node_for(&"alice.near".parse().unwrap());
-        let unused = primitives::test_utils::node_for(&"bob.near".parse().unwrap());
+        let in_use = primitives::test_utils::node_for(&"alice.near".parse().unwrap(), &mut rng);
+        let unused = primitives::test_utils::node_for(&"bob.near".parse().unwrap(), &mut rng);
         for node in [&in_use, &unused] {
             submit_mock(&mut tee_state, node, MockAttestation::Valid).unwrap();
         }
@@ -723,8 +739,9 @@ mod tests {
     #[test]
     fn verify_and_store_mock__should_report_only_the_first_submission_as_a_new_node() {
         // Given
+        let mut rng = StdRng::seed_from_u64(42);
         let mut tee_state = TeeState::default();
-        let node = primitives::test_utils::node_for(&"dave.near".parse().unwrap());
+        let node = primitives::test_utils::node_for(&"dave.near".parse().unwrap(), &mut rng);
         let first_submission = submit_mock(&mut tee_state, &node, MockAttestation::Valid);
 
         // When
@@ -738,8 +755,9 @@ mod tests {
     #[test]
     fn verify_and_store_mock__should_store_the_submitted_node() {
         // Given
+        let mut rng = StdRng::seed_from_u64(42);
         let mut tee_state = TeeState::default();
-        let node = primitives::test_utils::node_for(&"alice.near".parse().unwrap());
+        let node = primitives::test_utils::node_for(&"alice.near".parse().unwrap(), &mut rng);
 
         // When
         submit_mock(&mut tee_state, &node, MockAttestation::Valid).unwrap();
@@ -756,9 +774,10 @@ mod tests {
         #[case] expected: bool,
     ) {
         // Given
+        let mut rng = StdRng::seed_from_u64(42);
         tee::test_utils::set_block_secs(0);
         let mut tee_state = TeeState::default();
-        let node = primitives::test_utils::node_for(&"alice.near".parse().unwrap());
+        let node = primitives::test_utils::node_for(&"alice.near".parse().unwrap(), &mut rng);
         submit_mock(&mut tee_state, &node, MockAttestation::Valid).unwrap();
         let stored = tee_state.nodes.get(&node.tls_public_key).unwrap();
 
@@ -775,8 +794,9 @@ mod tests {
     #[test]
     fn validate_tee_returns_full_when_all_participants_have_valid_attestations() {
         // Given
-        let participants = primitives::test_utils::gen_participants(3);
-        let mut tee_state = TeeState::with_mocked_participant_attestations(&participants);
+        let mut rng = StdRng::seed_from_u64(42);
+        let participants = primitives::test_utils::gen_participants(3, &mut rng);
+        let mut tee_state = TeeState::with_mocked_participant_attestations(&participants, &mut rng);
 
         // When
         let validation_result = tee_state.reverify_participants(&participants, TEST_GRACE_PERIOD);
@@ -808,7 +828,8 @@ mod tests {
     #[test]
     fn remove_unused_launchers__should_keep_launcher_in_use_past_its_retention() {
         // Given
-        let participants = primitives::test_utils::gen_participants(1);
+        let mut rng = StdRng::seed_from_u64(42);
+        let participants = primitives::test_utils::gen_participants(1, &mut rng);
         let (account_id, _, participant_info) = participants.participants()[0].clone();
         tee::test_utils::set_block_secs(OLD_LAUNCHER_ADDED_AT_SECS);
         let mut tee_state = TeeState::default();
@@ -819,7 +840,11 @@ mod tests {
         tee::test_utils::allow_launcher(&mut tee_state, unused, mpc_hash, LAUNCHER_TTL);
         submit_mock(
             &mut tee_state,
-            &primitives::test_utils::create_node(&account_id, &participant_info.tls_public_key),
+            &primitives::test_utils::create_node(
+                &account_id,
+                &participant_info.tls_public_key,
+                &mut rng,
+            ),
             launcher_mock(&adopted, &mpc_hash),
         )
         .unwrap();
@@ -839,7 +864,8 @@ mod tests {
     #[test]
     fn remove_unused_launchers__should_keep_every_participants_launcher() {
         // Given
-        let participants = primitives::test_utils::gen_participants(2);
+        let mut rng = StdRng::seed_from_u64(42);
+        let participants = primitives::test_utils::gen_participants(2, &mut rng);
         tee::test_utils::set_block_secs(OLD_LAUNCHER_ADDED_AT_SECS);
         let mut tee_state = TeeState::default();
         let mpc_hash = NodeImageHash::from([10u8; 32]);
@@ -854,7 +880,11 @@ mod tests {
             tee::test_utils::allow_launcher(&mut tee_state, *launcher, mpc_hash, LAUNCHER_TTL);
             submit_mock(
                 &mut tee_state,
-                &primitives::test_utils::create_node(account_id, &participant_info.tls_public_key),
+                &primitives::test_utils::create_node(
+                    account_id,
+                    &participant_info.tls_public_key,
+                    &mut rng,
+                ),
                 launcher_mock(launcher, &mpc_hash),
             )
             .unwrap();
@@ -888,10 +918,13 @@ mod tests {
     #[test]
     fn remove_unused_launchers__should_not_count_attestation_of_non_participant() {
         // Given
-        let participants = primitives::test_utils::gen_participants(1);
-        let (mut tee_state, newest) = tee_state_with_old_launcher_attested_by(
-            primitives::test_utils::node_for(&primitives::test_utils::gen_account_id()),
-        );
+        let mut rng = StdRng::seed_from_u64(42);
+        let participants = primitives::test_utils::gen_participants(1, &mut rng);
+        let (mut tee_state, newest) =
+            tee_state_with_old_launcher_attested_by(primitives::test_utils::node_for(
+                &primitives::test_utils::gen_account_id(&mut rng),
+                &mut rng,
+            ));
 
         // When
         tee::test_utils::set_block_secs(after_retention(NEWEST_LAUNCHER_ADDED_AT_SECS));
@@ -904,12 +937,14 @@ mod tests {
     #[test]
     fn remove_unused_launchers__should_not_count_attestation_of_another_account() {
         // Given
-        let participants = primitives::test_utils::gen_participants(1);
+        let mut rng = StdRng::seed_from_u64(42);
+        let participants = primitives::test_utils::gen_participants(1, &mut rng);
         let (_, _, participant_info) = participants.participants()[0].clone();
         let (mut tee_state, newest) =
             tee_state_with_old_launcher_attested_by(primitives::test_utils::create_node(
-                &primitives::test_utils::gen_account_id(),
+                &primitives::test_utils::gen_account_id(&mut rng),
                 &participant_info.tls_public_key,
+                &mut rng,
             ));
 
         // When
@@ -923,6 +958,7 @@ mod tests {
     #[test]
     fn reverify_participants__should_not_remove_lapsed_launchers() {
         // Given
+        let mut rng = StdRng::seed_from_u64(42);
         let mut tee_state = TeeState::default();
         let mpc_hash = NodeImageHash::from([10u8; 32]);
         let launchers = vec![
@@ -936,8 +972,10 @@ mod tests {
 
         // When
         tee::test_utils::set_block_secs(after_retention(NEWEST_LAUNCHER_ADDED_AT_SECS));
-        let _ = tee_state
-            .reverify_participants(&primitives::test_utils::gen_participants(1), Duration::MAX);
+        let _ = tee_state.reverify_participants(
+            &primitives::test_utils::gen_participants(1, &mut rng),
+            Duration::MAX,
+        );
 
         // Then
         assert_eq!(tee_state.get_allowed_launcher_hashes(), launchers);
@@ -946,9 +984,10 @@ mod tests {
     #[test]
     fn validate_tee_returns_partial_when_participant_has_no_attestation() {
         // Given
-        let participants = primitives::test_utils::gen_participants(3);
+        let mut rng = StdRng::seed_from_u64(42);
+        let participants = primitives::test_utils::gen_participants(3, &mut rng);
         let attested = participants.subset(0..2);
-        let mut tee_state = TeeState::with_mocked_participant_attestations(&attested);
+        let mut tee_state = TeeState::with_mocked_participant_attestations(&attested, &mut rng);
 
         // When
         let validation_result = tee_state.reverify_participants(&participants, TEST_GRACE_PERIOD);
@@ -964,14 +1003,18 @@ mod tests {
     #[test]
     fn validate_tee_returns_partial_when_attestation_is_expired() {
         // Given
+        let mut rng = StdRng::seed_from_u64(42);
         let current_time_secs = env::block_timestamp() / 1_000_000_000;
         let expiry_time_secs = current_time_secs + TEST_GRACE_PERIOD.as_secs();
-        let participants = primitives::test_utils::gen_participants(3);
+        let participants = primitives::test_utils::gen_participants(3, &mut rng);
         let attested = participants.subset(0..2);
-        let mut tee_state = TeeState::with_mocked_participant_attestations(&attested);
+        let mut tee_state = TeeState::with_mocked_participant_attestations(&attested, &mut rng);
         let (account_id, _, participant_info) = &participants.participants()[2];
-        let node =
-            primitives::test_utils::create_node(account_id, &participant_info.tls_public_key);
+        let node = primitives::test_utils::create_node(
+            account_id,
+            &participant_info.tls_public_key,
+            &mut rng,
+        );
         let expiring_attestation =
             test_utils::attestation::mock_expiring_at(expiry_time_secs).into_contract_type();
         submit_mock(&mut tee_state, &node, expiring_attestation).unwrap();
@@ -992,13 +1035,15 @@ mod tests {
     fn reverify_participants__should_reject_a_participant_whose_tls_key_is_attested_to_another_account()
      {
         // Given
-        let participants = primitives::test_utils::gen_participants(3);
+        let mut rng = StdRng::seed_from_u64(42);
+        let participants = primitives::test_utils::gen_participants(3, &mut rng);
         let attested = participants.subset(0..2);
-        let mut tee_state = TeeState::with_mocked_participant_attestations(&attested);
+        let mut tee_state = TeeState::with_mocked_participant_attestations(&attested, &mut rng);
         let impersonated_tls_key = &participants.participants()[2].2.tls_public_key;
         let imposter = primitives::test_utils::create_node(
             &"imposter.near".parse().unwrap(),
             impersonated_tls_key,
+            &mut rng,
         );
         submit_mock(&mut tee_state, &imposter, MockAttestation::Valid).unwrap();
 
@@ -1016,12 +1061,14 @@ mod tests {
     #[test]
     fn verify_and_store_mock__should_reject_tls_key_owned_by_other_account() {
         // Given
+        let mut rng = StdRng::seed_from_u64(42);
         let mut tee_state = TeeState::default();
-        let alice_node = primitives::test_utils::node_for(&"alice.near".parse().unwrap());
+        let alice_node = primitives::test_utils::node_for(&"alice.near".parse().unwrap(), &mut rng);
         submit_mock(&mut tee_state, &alice_node, MockAttestation::Valid).unwrap();
         let attacker_node = primitives::test_utils::create_node(
             &"bob.near".parse().unwrap(),
             &alice_node.tls_public_key,
+            &mut rng,
         );
 
         // When
@@ -1038,11 +1085,13 @@ mod tests {
     #[test]
     fn verify_and_store_mock__should_allow_same_account_to_update_its_own_entry() {
         // Given
+        let mut rng = StdRng::seed_from_u64(42);
         let mut tee_state = TeeState::default();
-        let initial_node = primitives::test_utils::node_for(&"alice.near".parse().unwrap());
+        let initial_node =
+            primitives::test_utils::node_for(&"alice.near".parse().unwrap(), &mut rng);
         submit_mock(&mut tee_state, &initial_node, MockAttestation::Valid).unwrap();
         let rotated_node = dtos::NodeInfo {
-            account_public_key: primitives::test_utils::bogus_ed25519_public_key(),
+            account_public_key: primitives::test_utils::bogus_ed25519_public_key(&mut rng),
             ..initial_node
         };
 
@@ -1057,8 +1106,9 @@ mod tests {
     #[test]
     fn verify_and_store_mock__should_reject_invalid_attestations() {
         // Given
+        let mut rng = StdRng::seed_from_u64(42);
         let mut tee_state = TeeState::default();
-        let node = primitives::test_utils::node_for(&"alice.near".parse().unwrap());
+        let node = primitives::test_utils::node_for(&"alice.near".parse().unwrap(), &mut rng);
 
         // When
         let result = submit_mock(&mut tee_state, &node, MockAttestation::Invalid);
@@ -1074,8 +1124,9 @@ mod tests {
     #[test]
     fn verify_and_store_dstack__should_reject_and_store_nothing_when_post_dcap_checks_fail() {
         // Given
+        let mut rng = StdRng::seed_from_u64(42);
         let mut tee_state = TeeState::default();
-        let node = primitives::test_utils::node_for(&"alice.near".parse().unwrap());
+        let node = primitives::test_utils::node_for(&"alice.near".parse().unwrap(), &mut rng);
 
         // When
         let result = tee_state.verify_and_store_dstack(
@@ -1192,10 +1243,11 @@ mod tests {
     #[test]
     fn clean_non_participant_votes__should_keep_only_votes_of_current_participants() {
         // Given
+        let mut rng = StdRng::seed_from_u64(42);
         let mut all_participants = Participants::new();
         let mut account_ids = Vec::new();
         for i in 0..5 {
-            let (account_id, info) = primitives::test_utils::gen_participant(i);
+            let (account_id, info) = primitives::test_utils::gen_participant(i, &mut rng);
             account_ids.push(account_id.clone());
             all_participants.insert(account_id, info).unwrap();
         }
@@ -1235,10 +1287,11 @@ mod tests {
     /// Verifies that clean_non_participants also removes stale launcher and measurement votes.
     #[test]
     fn test_clean_non_participants_removes_stale_launcher_and_measurement_votes() {
+        let mut rng = StdRng::seed_from_u64(42);
         let mut all_participants = Participants::new();
         let mut account_ids = Vec::new();
         for i in 0..3 {
-            let (account_id, info) = primitives::test_utils::gen_participant(i);
+            let (account_id, info) = primitives::test_utils::gen_participant(i, &mut rng);
             account_ids.push(account_id.clone());
             all_participants.insert(account_id, info).unwrap();
         }
@@ -1273,10 +1326,14 @@ mod tests {
     #[test]
     fn verify_and_store_mock__should_reject_removed_launcher_hash() {
         // Given
-        let participants = primitives::test_utils::gen_participants(1);
+        let mut rng = StdRng::seed_from_u64(42);
+        let participants = primitives::test_utils::gen_participants(1, &mut rng);
         let (account_id, _, participant_info) = participants.participants()[0].clone();
-        let node =
-            primitives::test_utils::create_node(&account_id, &participant_info.tls_public_key);
+        let node = primitives::test_utils::create_node(
+            &account_id,
+            &participant_info.tls_public_key,
+            &mut rng,
+        );
         let mpc_hash = NodeImageHash::from([10u8; 32]);
         let removed = LauncherImageHash::from([1u8; 32]);
         let newest = LauncherImageHash::from([2u8; 32]);
@@ -1320,9 +1377,10 @@ mod tests {
     #[test]
     fn verify_and_store_mock__should_stamp_the_block_time() {
         // Given
+        let mut rng = StdRng::seed_from_u64(42);
         tee::test_utils::set_block_secs(ACCEPTED_AT_SECONDS);
         let mut tee_state = TeeState::default();
-        let node = primitives::test_utils::node_for(&"alice.near".parse().unwrap());
+        let node = primitives::test_utils::node_for(&"alice.near".parse().unwrap(), &mut rng);
 
         // When
         submit_mock(&mut tee_state, &node, MockAttestation::Valid).unwrap();
@@ -1339,9 +1397,10 @@ mod tests {
         #[case] expected_stamp: u64,
     ) {
         // Given: an entry stored by an accepted submission
+        let mut rng = StdRng::seed_from_u64(42);
         tee::test_utils::set_block_secs(ACCEPTED_AT_SECONDS);
         let mut tee_state = TeeState::default();
-        let node = primitives::test_utils::node_for(&"alice.near".parse().unwrap());
+        let node = primitives::test_utils::node_for(&"alice.near".parse().unwrap(), &mut rng);
         submit_mock(&mut tee_state, &node, MockAttestation::Valid).unwrap();
 
         // When: the same node submits again an hour later

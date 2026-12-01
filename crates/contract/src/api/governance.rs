@@ -175,8 +175,9 @@ mod tests {
     /// resulting in a valid TEE status for all participants.
     #[test]
     fn test_vote_new_parameters_succeeds_when_all_participants_have_valid_tee() {
+        let mut rng = StdRng::seed_from_u64(42);
         let (mut contract, participants, first_participant_id) =
-            api::test_utils::setup_tee_test_contract(3, 2);
+            api::test_utils::setup_tee_test_contract(3, 2, &mut rng);
         let governance_threshold = GovernanceThreshold::new(2);
 
         // Submit valid attestations for all participants
@@ -203,8 +204,9 @@ mod tests {
     /// initialization, which combined with valid participants still allows successful voting.
     #[test]
     fn test_vote_new_parameters_succeeds_after_invalid_attestation_rejected() {
+        let mut rng = StdRng::seed_from_u64(42);
         let (mut contract, participants, first_participant_id) =
-            api::test_utils::setup_tee_test_contract(4, 3);
+            api::test_utils::setup_tee_test_contract(4, 3, &mut rng);
         let governance_threshold = GovernanceThreshold::new(3);
 
         // Submit valid attestations for first 3 participants
@@ -258,7 +260,7 @@ mod tests {
             .threshold_parameters_or_panic()
             .clone();
         contract.tee_state =
-            TeeState::with_mocked_participant_attestations(parameters.participants());
+            TeeState::with_mocked_participant_attestations(parameters.participants(), &mut rng);
         let mut participants = parameters.participants().clone();
         participants.add_random_participants_till_n(participants.len() + 1, &mut rng);
         let proposal = ProposedGovernanceThresholdParameters::new(
@@ -288,8 +290,9 @@ mod tests {
         num_participants: usize,
         governance_threshold: GovernanceThreshold,
         reconstruction_threshold: ReconstructionThreshold,
+        rng: &mut impl rand::Rng,
     ) -> (MpcContract, Participants, AccountId, DomainId) {
-        let participants = test_utils::gen_participants(num_participants);
+        let participants = test_utils::gen_participants(num_participants, rng);
         let first_participant_id = participants.participants()[0].0.clone();
         let parameters =
             GovernanceThresholdParameters::new(participants.clone(), governance_threshold).unwrap();
@@ -303,17 +306,19 @@ mod tests {
                 purpose: DomainPurpose::Sign,
             },
         );
-        api::test_utils::prepay_and_attest_all_participants(&mut contract);
+        api::test_utils::prepay_and_attest_all_participants(&mut contract, rng);
         (contract, participants, first_participant_id, domain_id)
     }
 
     #[test]
     fn vote_new_parameters__should_reject_when_per_domain_threshold_exceeds_participants() {
         // Given: a Running contract with 3 participants and one domain.
+        let mut rng = StdRng::seed_from_u64(42);
         let (mut contract, participants, signer, domain_id) = setup_running_contract_with_domain(
             3,
             GovernanceThreshold::new(2),
             ReconstructionThreshold::new(2),
+            &mut rng,
         );
         // ...and a proposal raising that domain's reconstruction threshold to 4.
         let mut per_domain = BTreeMap::new();
@@ -339,10 +344,12 @@ mod tests {
     #[test]
     fn vote_new_parameters__should_reject_when_shrinking_below_governance_threshold() {
         // Given: a Running contract with 4 participants and a GovernanceThreshold of 3.
+        let mut rng = StdRng::seed_from_u64(42);
         let (mut contract, participants, signer, _domain_id) = setup_running_contract_with_domain(
             4,
             GovernanceThreshold::new(3),
             ReconstructionThreshold::new(3),
+            &mut rng,
         );
         // ...and a proposal that shrinks the participant set to 2 without touching
         // the per-domain thresholds.
@@ -371,10 +378,12 @@ mod tests {
     #[test]
     fn vote_new_parameters__should_reject_when_signing_threshold_exceeds_participants() {
         // Given: a Running contract with 3 participants and one domain.
+        let mut rng = StdRng::seed_from_u64(42);
         let (mut contract, participants, signer, _domain_id) = setup_running_contract_with_domain(
             3,
             GovernanceThreshold::new(2),
             ReconstructionThreshold::new(2),
+            &mut rng,
         );
         // ...and a proposal whose signing threshold (4) exceeds the participant set.
         let proposal = ProposedGovernanceThresholdParameters::new(
@@ -401,10 +410,12 @@ mod tests {
     #[test]
     fn vote_new_parameters__should_accept_per_domain_threshold_within_participant_count() {
         // Given: a Running contract with 5 participants (GovernanceThreshold 4) and one domain.
+        let mut rng = StdRng::seed_from_u64(42);
         let (mut contract, participants, signer, domain_id) = setup_running_contract_with_domain(
             5,
             GovernanceThreshold::new(4),
             ReconstructionThreshold::new(2),
+            &mut rng,
         );
         // ...and a proposal raising the domain's reconstruction threshold to 4,
         // which fits the 5 participants and does not exceed the GovernanceThreshold.
@@ -426,10 +437,12 @@ mod tests {
     fn vote_new_parameters__should_reject_governance_below_max_reconstruction() {
         // Given: a Running contract with 5 participants, GovernanceThreshold 4, and a
         // domain whose reconstruction threshold is 4.
+        let mut rng = StdRng::seed_from_u64(42);
         let (mut contract, participants, signer, _domain_id) = setup_running_contract_with_domain(
             5,
             GovernanceThreshold::new(4),
             ReconstructionThreshold::new(4),
+            &mut rng,
         );
         // ...and a proposal lowering the GovernanceThreshold to 3 (valid on its own)
         // while the domain keeps its reconstruction threshold of 4.
@@ -455,10 +468,12 @@ mod tests {
     #[test]
     fn vote_new_parameters__should_reject_a_caller_that_is_not_a_participant() {
         // Given
+        let mut rng = StdRng::seed_from_u64(42);
         let (mut contract, participants, _, _) = setup_running_contract_with_domain(
             3,
             GovernanceThreshold::new(2),
             ReconstructionThreshold::new(2),
+            &mut rng,
         );
         let proposal = ProposedGovernanceThresholdParameters::new(
             GovernanceThresholdParameters::new(participants, GovernanceThreshold::new(2)).unwrap(),
@@ -494,6 +509,7 @@ mod tests {
             3,
             GovernanceThreshold::new(2),
             ReconstructionThreshold::new(2),
+            &mut rng,
         );
         let proposal = ProposedGovernanceThresholdParameters::new(
             GovernanceThresholdParameters::new(participants.clone(), GovernanceThreshold::new(2))
@@ -533,6 +549,7 @@ mod tests {
             3,
             GovernanceThreshold::new(2),
             ReconstructionThreshold::new(2),
+            &mut rng,
         );
         let domains = vec![dtos::DomainConfig {
             id: DomainId(domain_id.0 + 1),
@@ -582,7 +599,8 @@ mod tests {
     {
         // Given: a contract without domains, where the participant to remove voted to add one
         let mut rng = StdRng::seed_from_u64(42);
-        let (mut contract, participants, _) = api::test_utils::setup_tee_test_contract(3, 2);
+        let (mut contract, participants, _) =
+            api::test_utils::setup_tee_test_contract(3, 2, &mut rng);
         let removed = participants.participants()[2].0.clone();
         Environment::new(Some(0), Some(removed), None, &mut rng);
         contract
@@ -630,7 +648,9 @@ mod tests {
 
     /// Drives a 3-participant Running contract with one domain into Resharing: a threshold of
     /// participants votes `proposal`, a key refresh keeping participants and threshold.
-    fn resharing_contract_with_domain() -> (
+    fn resharing_contract_with_domain(
+        rng: &mut impl rand::Rng,
+    ) -> (
         MpcContract,
         Participants,
         DomainId,
@@ -640,6 +660,7 @@ mod tests {
             3,
             GovernanceThreshold::new(2),
             ReconstructionThreshold::new(2),
+            rng,
         );
         let proposal = ProposedGovernanceThresholdParameters::new(
             GovernanceThresholdParameters::new(participants.clone(), GovernanceThreshold::new(2))
@@ -667,10 +688,12 @@ mod tests {
     #[test]
     fn parameters_votes__should_report_pending_votes_by_proposal_hash() {
         // Given
+        let mut rng = StdRng::seed_from_u64(42);
         let (mut contract, participants, signer, _) = setup_running_contract_with_domain(
             3,
             GovernanceThreshold::new(2),
             ReconstructionThreshold::new(2),
+            &mut rng,
         );
         let proposal = ProposedGovernanceThresholdParameters::new(
             GovernanceThresholdParameters::new(participants, GovernanceThreshold::new(2)).unwrap(),
@@ -691,7 +714,7 @@ mod tests {
     fn parameters_votes__should_report_re_proposal_votes_while_resharing() {
         // Given
         let mut rng = StdRng::seed_from_u64(42);
-        let (mut contract, participants, _, proposal) = resharing_contract_with_domain();
+        let (mut contract, participants, _, proposal) = resharing_contract_with_domain(&mut rng);
         let (voter, _, _) = &participants.participants()[0];
         Environment::new(Some(0), Some(voter.clone()), None, &mut rng);
 
@@ -715,6 +738,7 @@ mod tests {
             3,
             GovernanceThreshold::new(2),
             ReconstructionThreshold::new(2),
+            &mut rng,
         );
         let domain = |protocol| {
             vec![dtos::DomainConfig {
@@ -766,6 +790,7 @@ mod tests {
             3,
             GovernanceThreshold::new(2),
             ReconstructionThreshold::new(2),
+            &mut rng,
         );
         let domains = vec![dtos::DomainConfig {
             id: DomainId(domain_id.0 + 1),
@@ -796,7 +821,7 @@ mod tests {
     fn vote_new_parameters__should_record_a_re_proposal_vote_while_resharing() {
         // Given
         let mut rng = StdRng::seed_from_u64(42);
-        let (mut contract, participants, _, proposal) = resharing_contract_with_domain();
+        let (mut contract, participants, _, proposal) = resharing_contract_with_domain(&mut rng);
         let (voter, _, _) = &participants.participants()[0];
         Environment::new(Some(0), Some(voter.clone()), None, &mut rng);
 
@@ -817,7 +842,8 @@ mod tests {
     fn vote_reshared__should_clear_pending_parameter_votes_on_transition() {
         // Given: a Resharing contract holding a pending re-proposal vote
         let mut rng = StdRng::seed_from_u64(42);
-        let (mut contract, participants, domain_id, proposal) = resharing_contract_with_domain();
+        let (mut contract, participants, domain_id, proposal) =
+            resharing_contract_with_domain(&mut rng);
         let voter =
             test_utils::authenticate_account_as(&participants.participants()[0].0, &participants);
         contract.parameters_votes.vote(
@@ -854,8 +880,9 @@ mod tests {
     fn vote_new_parameters__should_panic_when_predecessor_differs_from_signer() {
         // Given: a participant whose vote is forwarded through another contract,
         // so signer_account_id (the participant) != predecessor_account_id (the forwarder).
+        let mut rng = StdRng::seed_from_u64(42);
         let (mut contract, participants, first_participant_id) =
-            api::test_utils::setup_tee_test_contract(3, 2);
+            api::test_utils::setup_tee_test_contract(3, 2, &mut rng);
         let governance_threshold = GovernanceThreshold::new(2);
         let proposal = ProposedGovernanceThresholdParameters::new(
             GovernanceThresholdParameters::new(participants, governance_threshold).unwrap(),

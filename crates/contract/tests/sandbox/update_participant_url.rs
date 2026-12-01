@@ -2,12 +2,14 @@ use crate::sandbox::{common::SandboxTestSetup, utils::mpc_contract};
 use near_mpc_contract_interface::method_names;
 use near_mpc_contract_interface::types::{MAX_PARTICIPANT_URL_BYTES, Protocol};
 use near_workspaces::types::NearToken;
+use rand::{SeedableRng, rngs::StdRng};
 use serde_json::json;
 
 #[tokio::test]
 #[expect(non_snake_case)]
 async fn update_participant_url__should_reject_a_url_over_the_byte_limit() -> anyhow::Result<()> {
     // Given
+    let mut rng = StdRng::seed_from_u64(42);
     let SandboxTestSetup {
         worker: _worker,
         contract,
@@ -15,7 +17,7 @@ async fn update_participant_url__should_reject_a_url_over_the_byte_limit() -> an
         ..
     } = SandboxTestSetup::builder()
         .with_protocols(&[Protocol::CaitSith])
-        .build()
+        .build(&mut rng)
         .await;
     let participants_before = mpc_contract::get_participants(&contract).await?;
     let oversized_url = "u".repeat(MAX_PARTICIPANT_URL_BYTES + 1);

@@ -6,6 +6,7 @@ use near_mpc_contract_interface::types::{
     self as dtos, ExtractedValue, ForeignChainRpcRequest, ForeignTxPayloadVersion,
     VerifyForeignTransactionRequest, VerifyForeignTransactionResponse,
 };
+use rand::{SeedableRng, rngs::StdRng};
 use rstest::rstest;
 
 const SIGNATURE_TIMEOUT_BLOCKS: u64 = 200;
@@ -47,10 +48,11 @@ async fn verify_foreign_transaction__should_succeed(
     #[case] rpc_request: ForeignChainRpcRequest,
     #[case] extracted_values: Vec<ExtractedValue>,
 ) {
+    let mut rng = StdRng::seed_from_u64(42);
     let chain = rpc_request.chain();
     let setup = SandboxTestSetup::builder()
         .with_foreign_tx_domain()
-        .build()
+        .build(&mut rng)
         .await;
     let foreign_tx_key = setup.foreign_tx_key();
     common::make_foreign_chain_available(chain, &setup.contract, &setup.mpc_signer_accounts).await;
@@ -108,12 +110,13 @@ async fn verify_foreign_transaction__should_succeed(
 async fn verify_foreign_transaction__should_fan_out_response_to_duplicates_from_different_callers()
 {
     // Given
+    let mut rng = StdRng::seed_from_u64(42);
     let rpc_request = common::bitcoin_request();
     let extracted_values = common::bitcoin_extracted_values();
     let chain = rpc_request.chain();
     let setup = SandboxTestSetup::builder()
         .with_foreign_tx_domain()
-        .build()
+        .build(&mut rng)
         .await;
     let foreign_tx_key = setup.foreign_tx_key();
     common::make_foreign_chain_available(chain, &setup.contract, &setup.mpc_signer_accounts).await;
@@ -185,11 +188,12 @@ async fn verify_foreign_transaction__should_fan_out_response_to_duplicates_from_
 #[tokio::test]
 async fn respond_verify_foreign_tx__should_reject_response_not_matching_expected_payload_hash() {
     // Given
+    let mut rng = StdRng::seed_from_u64(42);
     let rpc_request = common::bitcoin_request();
     let chain = rpc_request.chain();
     let setup = SandboxTestSetup::builder()
         .with_foreign_tx_domain()
-        .build()
+        .build(&mut rng)
         .await;
     let foreign_tx_key = setup.foreign_tx_key();
     common::make_foreign_chain_available(chain, &setup.contract, &setup.mpc_signer_accounts).await;
@@ -243,12 +247,13 @@ async fn respond_verify_foreign_tx__should_reject_response_not_matching_expected
 #[tokio::test]
 async fn verify_foreign_transaction__should_succeed_when_response_matches_expected_payload_hash() {
     // Given
+    let mut rng = StdRng::seed_from_u64(42);
     let rpc_request = common::bitcoin_request();
     let extracted_values = common::bitcoin_extracted_values();
     let chain = rpc_request.chain();
     let setup = SandboxTestSetup::builder()
         .with_foreign_tx_domain()
-        .build()
+        .build(&mut rng)
         .await;
     let foreign_tx_key = setup.foreign_tx_key();
     common::make_foreign_chain_available(chain, &setup.contract, &setup.mpc_signer_accounts).await;
@@ -323,9 +328,10 @@ async fn verify_foreign_transaction__should_succeed_when_response_matches_expect
 async fn verify_foreign_transaction__should_reject_without_policy(
     #[case] rpc_request: ForeignChainRpcRequest,
 ) {
+    let mut rng = StdRng::seed_from_u64(42);
     let setup = SandboxTestSetup::builder()
         .with_foreign_tx_domain()
-        .build()
+        .build(&mut rng)
         .await;
     let foreign_tx_key = setup.foreign_tx_key();
     let user = setup.worker.dev_create_account().await.unwrap();
@@ -371,10 +377,11 @@ async fn verify_foreign_transaction__should_reject_without_policy(
 async fn verify_foreign_transaction__should_timeout_without_response(
     #[case] rpc_request: ForeignChainRpcRequest,
 ) {
+    let mut rng = StdRng::seed_from_u64(42);
     let chain = rpc_request.chain();
     let setup = SandboxTestSetup::builder()
         .with_foreign_tx_domain()
-        .build()
+        .build(&mut rng)
         .await;
     let foreign_tx_key = setup.foreign_tx_key();
     common::make_foreign_chain_available(chain, &setup.contract, &setup.mpc_signer_accounts).await;

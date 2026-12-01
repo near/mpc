@@ -293,6 +293,7 @@ pub mod tests {
     use crate::primitives::proposal_hash::ToProposalHash;
     use crate::primitives::test_utils;
     use near_mpc_contract_interface::types::{ParticipantCount, ReconstructionThreshold};
+    use rand::{SeedableRng, rngs::StdRng};
     use rstest::rstest;
     use std::collections::{BTreeMap, BTreeSet};
 
@@ -476,7 +477,8 @@ pub mod tests {
     #[test]
     fn vote__should_accept_once_every_participant_voted() {
         // Given
-        let (participants, auth_ids) = test_utils::gen_authenticated_participants(3);
+        let mut rng = StdRng::seed_from_u64(42);
+        let (participants, auth_ids) = test_utils::gen_authenticated_participants(3, &mut rng);
         let proposal = sample_proposal();
         let mut votes = AddDomainsVotes::default();
 
@@ -493,7 +495,8 @@ pub mod tests {
     #[test]
     fn vote__should_not_count_votes_from_dropped_participants() {
         // Given: a stale vote from a participant no longer in the set
-        let (participants, auth_ids) = test_utils::gen_authenticated_participants(3);
+        let mut rng = StdRng::seed_from_u64(42);
+        let (participants, auth_ids) = test_utils::gen_authenticated_participants(3, &mut rng);
         let proposal = sample_proposal();
         let mut votes = AddDomainsVotes::default();
         votes.vote(&proposal, auth_ids[2].clone(), &participants);
@@ -512,7 +515,8 @@ pub mod tests {
     #[test]
     fn retain_votes__should_keep_only_current_participants_votes() {
         // Given: three of four participants voted
-        let (participants, auth_ids) = test_utils::gen_authenticated_participants(4);
+        let mut rng = StdRng::seed_from_u64(42);
+        let (participants, auth_ids) = test_utils::gen_authenticated_participants(4, &mut rng);
         let proposal = sample_proposal();
         let mut votes = AddDomainsVotes::default();
         for auth_id in &auth_ids[..3] {
@@ -536,13 +540,14 @@ pub mod tests {
     #[test]
     fn retain_votes__should_drop_all_votes_when_no_voter_remains() {
         // Given
-        let (participants, auth_ids) = test_utils::gen_authenticated_participants(4);
+        let mut rng = StdRng::seed_from_u64(42);
+        let (participants, auth_ids) = test_utils::gen_authenticated_participants(4, &mut rng);
         let proposal = sample_proposal();
         let mut votes = AddDomainsVotes::default();
         for auth_id in &auth_ids[..3] {
             votes.vote(&proposal, auth_id.clone(), &participants);
         }
-        let current = test_utils::gen_participants(0);
+        let current = test_utils::gen_participants(0, &mut rng);
 
         // When
         votes.retain_votes(|p| current.is_participant(p));
@@ -554,7 +559,8 @@ pub mod tests {
     #[test]
     fn retain_votes__should_preserve_different_proposals() {
         // Given
-        let (participants, auth_ids) = test_utils::gen_authenticated_participants(4);
+        let mut rng = StdRng::seed_from_u64(42);
+        let (participants, auth_ids) = test_utils::gen_authenticated_participants(4, &mut rng);
         let proposal_a = vec![DomainConfig {
             id: DomainId(0),
             protocol: Protocol::CaitSith,

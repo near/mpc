@@ -461,7 +461,7 @@ mod tests {
 
         // --- Step 3: Attested outsider (not a participant) joins ---
         let outsider_id: AccountId = "outsider.near".parse().unwrap();
-        let tls_key = test_utils::bogus_ed25519_near_public_key();
+        let tls_key = test_utils::bogus_ed25519_near_public_key(&mut rng);
         let dto_public_key = dtos::Ed25519PublicKey::try_from(&tls_key).unwrap();
 
         // A new entry consumes a grant; stand in for the operator's prepayment.
