@@ -269,7 +269,6 @@ indexer:
   validate_genesis: false
   sync_mode: Latest
   finality: optimistic
-  concurrency: 1
   mpc_contract_id: mpc-contract.test.near
 triple:
   concurrency: 1

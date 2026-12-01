@@ -96,14 +96,13 @@ pub struct ChainBlockUpdate {
 #[cfg(feature = "network-hardship-simulation")]
 pub(crate) async fn listen_blocks(
     stream: tokio::sync::mpsc::Receiver<near_indexer_primitives::StreamerMessage>,
-    concurrency: std::num::NonZeroU16,
     stats: Arc<Mutex<IndexerStats>>,
     mpc_contract_id: AccountId,
     block_update_sender: mpsc::UnboundedSender<ChainBlockUpdate>,
     mut process_blocks_receiver: tokio::sync::watch::Receiver<bool>,
 ) -> anyhow::Result<()> {
-    let mut handle_messages = tokio_stream::wrappers::ReceiverStream::new(stream)
-        .map(|streamer_message| {
+    let mut handle_messages = std::pin::pin!(
+        tokio_stream::wrappers::ReceiverStream::new(stream).then(|streamer_message| {
             handle_message(
                 streamer_message,
                 Arc::clone(&stats),
@@ -111,7 +110,7 @@ pub(crate) async fn listen_blocks(
                 block_update_sender.clone(),
             )
         })
-        .buffer_unordered(usize::from(concurrency.get()));
+    );
 
     while let Some(handle_message) = handle_messages.next().await {
         while !*process_blocks_receiver.borrow() {
@@ -125,13 +124,12 @@ pub(crate) async fn listen_blocks(
 #[cfg(not(feature = "network-hardship-simulation"))]
 pub(crate) async fn listen_blocks(
     stream: tokio::sync::mpsc::Receiver<near_indexer_primitives::StreamerMessage>,
-    concurrency: std::num::NonZeroU16,
     stats: Arc<Mutex<IndexerStats>>,
     mpc_contract_id: AccountId,
     block_update_sender: mpsc::UnboundedSender<ChainBlockUpdate>,
 ) -> anyhow::Result<()> {
-    let mut handle_messages = tokio_stream::wrappers::ReceiverStream::new(stream)
-        .map(|streamer_message| {
+    let mut handle_messages = std::pin::pin!(
+        tokio_stream::wrappers::ReceiverStream::new(stream).then(|streamer_message| {
             handle_message(
                 streamer_message,
                 Arc::clone(&stats),
@@ -139,7 +137,7 @@ pub(crate) async fn listen_blocks(
                 block_update_sender.clone(),
             )
         })
-        .buffer_unordered(usize::from(concurrency.get()));
+    );
 
     while let Some(handle_message) = handle_messages.next().await {
         handle_message?;
