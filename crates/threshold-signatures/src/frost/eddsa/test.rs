@@ -1,11 +1,8 @@
 use crate::{
     Participant, ReconstructionThreshold,
     crypto::hash::HashOutput,
-    frost::eddsa::{
-        KeygenOutput, PresignOutput, SignatureOption,
-        sign::{sign_v1, sign_v2},
-    },
-    test_utils::{GenProtocol, MockCryptoRng, generate_participants, run_protocol},
+    frost::eddsa::{KeygenOutput, PresignOutput, SignatureOption, sign},
+    test_utils::{self, GenProtocol, MockCryptoRng},
 };
 
 use std::error::Error;
@@ -40,7 +37,7 @@ pub fn run_sign_v1(
             is_valid_coordinator = true;
         }
         // run the signing scheme
-        let protocol = sign_v1(
+        let protocol = sign::sign_v1(
             &participants_list,
             threshold,
             *participant,
@@ -54,7 +51,7 @@ pub fn run_sign_v1(
     if !is_valid_coordinator {
         return Err("Invalid Coordinator".into());
     }
-    Ok(run_protocol(protocols)?)
+    Ok(test_utils::run_protocol(protocols)?)
 }
 
 pub fn run_presign(
@@ -96,7 +93,7 @@ pub fn run_sign_v2(
         }
 
         // run the signing scheme
-        let protocol = sign_v2(
+        let protocol = sign::sign_v2(
             &participants_list,
             threshold,
             *participant,
@@ -110,7 +107,7 @@ pub fn run_sign_v2(
     if !is_valid_coordinator {
         return Err("Invalid Coordinator".into());
     }
-    Ok(run_protocol(protocols)?)
+    Ok(test_utils::run_protocol(protocols)?)
 }
 
 #[test]
@@ -139,7 +136,7 @@ fn keygen_output__should_be_serializable() {
 #[test]
 fn test_keygen() {
     let mut rng = MockCryptoRng::seed_from_u64(42);
-    let participants = generate_participants(3);
+    let participants = test_utils::generate_participants(3);
     let threshold = 2;
     crate::dkg::test::test_keygen::<C, _>(&participants, threshold, &mut rng);
 }
@@ -147,7 +144,7 @@ fn test_keygen() {
 #[test]
 fn test_refresh() {
     let mut rng = MockCryptoRng::seed_from_u64(42);
-    let participants = generate_participants(3);
+    let participants = test_utils::generate_participants(3);
     let threshold = 2;
     crate::dkg::test::test_refresh::<C, _>(&participants, threshold, &mut rng);
 }
@@ -155,7 +152,7 @@ fn test_refresh() {
 #[test]
 fn test_reshare() {
     let mut rng = MockCryptoRng::seed_from_u64(42);
-    let participants = generate_participants(3);
+    let participants = test_utils::generate_participants(3);
     let threshold0 = 2;
     let threshold1 = 3;
     crate::dkg::test::test_reshare::<C, _>(&participants, threshold0, threshold1, &mut rng);
@@ -164,7 +161,7 @@ fn test_reshare() {
 #[test]
 fn test_keygen_determinism() {
     let mut rng = MockCryptoRng::seed_from_u64(42);
-    let participants = generate_participants(3);
+    let participants = test_utils::generate_participants(3);
     let threshold = 2;
     let result = crate::dkg::test::test_keygen::<C, _>(&participants, threshold, &mut rng);
     insta::assert_json_snapshot!(result);
@@ -173,7 +170,7 @@ fn test_keygen_determinism() {
 #[test]
 fn test_refresh_determinism() {
     let mut rng = MockCryptoRng::seed_from_u64(42);
-    let participants = generate_participants(3);
+    let participants = test_utils::generate_participants(3);
     let threshold = 2;
     let result = crate::dkg::test::test_refresh::<C, _>(&participants, threshold, &mut rng);
     insta::assert_json_snapshot!(result);
@@ -182,7 +179,7 @@ fn test_refresh_determinism() {
 #[test]
 fn test_reshare_determinism() {
     let mut rng = MockCryptoRng::seed_from_u64(42);
-    let participants = generate_participants(3);
+    let participants = test_utils::generate_participants(3);
     let threshold0 = 2;
     let threshold1 = 3;
     let result =

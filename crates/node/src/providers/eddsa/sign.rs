@@ -11,12 +11,12 @@ use rand::rngs::OsRng;
 use std::time::Duration;
 use threshold_signatures::ReconstructionThreshold;
 use threshold_signatures::frost::eddsa::KeygenOutput;
-use threshold_signatures::frost::eddsa::sign::sign;
+use threshold_signatures::frost::eddsa::sign;
 use threshold_signatures::frost_core::Scalar;
 use threshold_signatures::frost_ed25519::VerifyingKey;
 use threshold_signatures::frost_ed25519::{Ed25519Sha512, Signature};
 use threshold_signatures::participants::Participant;
-use tokio::time::timeout;
+use tokio::time;
 
 impl EddsaSignatureProvider {
     pub(super) async fn make_signature_leader(
@@ -87,7 +87,7 @@ impl EddsaSignatureProvider {
         id: SignatureId,
     ) -> anyhow::Result<()> {
         metrics::MPC_NUM_PASSIVE_SIGN_REQUESTS_RECEIVED.inc();
-        let sign_request = timeout(
+        let sign_request = time::timeout(
             Duration::from_secs(self.config.signature.timeout_sec),
             self.sign_request_store.get(id),
         )
@@ -163,7 +163,7 @@ impl MpcLeaderCentricComputation<Option<(Signature, VerifyingKey)>> for SignComp
             .map(Participant::from)
             .collect::<Vec<_>>();
 
-        let protocol = sign(
+        let protocol = sign::sign(
             cs_participants.as_slice(),
             self.reconstruction_threshold,
             channel.my_participant_id().into(),

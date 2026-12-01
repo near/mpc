@@ -11,10 +11,10 @@ use tokio::sync::{RwLock, watch};
 
 use crate::{
     config::AesKey256,
-    keyshare::{Keyshare, KeyshareStorage, generate_key_storage},
+    keyshare::{self, Keyshare, KeyshareStorage},
     migration_service::{
         types::MigrationInfo,
-        web::{server::start_web_server, types::WebServerState},
+        web::{server, types::WebServerState},
     },
     p2p::testing::TestPorts,
 };
@@ -45,7 +45,7 @@ pub async fn setup(ports: TestPorts) -> TestSetup {
         active_migration: false,
     });
 
-    let (storage, _tmpdir) = generate_key_storage().await;
+    let (storage, _tmpdir) = keyshare::generate_key_storage().await;
     let keyshare_storage = Arc::new(RwLock::new(storage));
 
     let (import_keyshares_sender, import_keyshares_receiver) = watch::channel(vec![]);
@@ -55,7 +55,7 @@ pub async fn setup(ports: TestPorts) -> TestSetup {
         backup_encryption_key: backup_encryption_key.clone(),
         onboarded: watch::channel(true).1,
     });
-    start_web_server(
+    server::start_web_server(
         web_server_state.clone(),
         target_address,
         migration_state_receiver,

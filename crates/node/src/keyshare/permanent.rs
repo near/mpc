@@ -1,4 +1,4 @@
-use super::{Keyshare, to_json_zeroizing};
+use super::Keyshare;
 use anyhow::Context;
 use mpc_primitives::{EpochId, domain::DomainId};
 use near_mpc_bounded_collections::NonEmptyBTreeMap;
@@ -237,7 +237,7 @@ impl PermanentKeyStorage {
         }
         let identifier = keyshare_data.storage_identifier();
         self.backend
-            .store(&to_json_zeroizing(keyshare_data)?, &identifier)
+            .store(&super::to_json_zeroizing(keyshare_data)?, &identifier)
             .await?;
         // The new keyset is stored either way, so a failed deletion does not fail the store.
         if let Err(err) = self.backend.delete_all_except(&identifier).await {
@@ -251,13 +251,10 @@ impl PermanentKeyStorage {
 #[expect(non_snake_case)]
 mod tests {
     use super::PermanentKeyshareData;
-    use crate::home_paths::permanent_key_link;
+    use crate::home_paths;
     use crate::keyshare::Keyshare;
     use crate::keyshare::permanent::{PermanentKeyStorage, PermanentKeyStorageBackend};
-    use crate::keyshare::test_utils::{
-        KeysetBuilder, generate_dummy_keyshare, generate_dummy_keyshares, list_permanent_key_files,
-        make_key_id, open_test_permanent_backend,
-    };
+    use crate::keyshare::test_utils::{self, KeysetBuilder};
     use k256::{AffinePoint, Scalar};
     use mpc_primitives::EpochId;
     use rand::SeedableRng as _;
@@ -267,12 +264,12 @@ mod tests {
     async fn test_load_store() {
         let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
         let temp = tempfile::tempdir().unwrap();
-        let backend = open_test_permanent_backend(temp.path()).await;
+        let backend = test_utils::open_test_permanent_backend(temp.path()).await;
         let storage = PermanentKeyStorage::new(Box::new(backend)).await.unwrap();
         assert!(storage.load().await.unwrap().is_none());
 
-        let (key_1, key_1_alternate) = generate_dummy_keyshares(1, 0, 1, &mut rng);
-        let (key_2, key_2_alternate) = generate_dummy_keyshares(1, 2, 4, &mut rng);
+        let (key_1, key_1_alternate) = test_utils::generate_dummy_keyshares(1, 0, 1, &mut rng);
+        let (key_2, key_2_alternate) = test_utils::generate_dummy_keyshares(1, 2, 4, &mut rng);
         let keys = vec![key_1.clone(), key_2];
         let permanent_keyshare = PermanentKeyshareData::new(EpochId::new(1), keys.clone()).unwrap();
 
@@ -295,11 +292,11 @@ mod tests {
         // Cannot store older epoch than current.
         let keys = vec![
             Keyshare {
-                key_id: make_key_id(0, 0, 1),
+                key_id: test_utils::make_key_id(0, 0, 1),
                 data: key_1_alternate.data.clone(),
             },
             Keyshare {
-                key_id: make_key_id(0, 2, 4),
+                key_id: test_utils::make_key_id(0, 2, 4),
                 data: key_2_alternate.data.clone(),
             },
         ];
@@ -312,11 +309,11 @@ mod tests {
         // Can store newer epoch than current.
         let keys = vec![
             Keyshare {
-                key_id: make_key_id(2, 0, 8),
+                key_id: test_utils::make_key_id(2, 0, 8),
                 data: key_1_alternate.data.clone(),
             },
             Keyshare {
-                key_id: make_key_id(2, 2, 10),
+                key_id: test_utils::make_key_id(2, 2, 10),
                 data: key_2_alternate.data.clone(),
             },
         ];
@@ -328,7 +325,7 @@ mod tests {
 
         // Can store current epoch with more domains.
         let mut keys = keys;
-        keys.extend(vec![generate_dummy_keyshare(2, 3, 5, &mut rng)]);
+        keys.extend(vec![test_utils::generate_dummy_keyshare(2, 3, 5, &mut rng)]);
         let permanent_keyshare = KeysetBuilder::from_keyshares(2, &keys).permanent_key_data();
         storage.store(&permanent_keyshare).await.unwrap();
         let loaded = storage.load().await.unwrap().unwrap();
@@ -339,7 +336,7 @@ mod tests {
     async fn permanent_key_storage_new__should_fail_on_legacy_keyshare_format() {
         // Given
         let temp = tempfile::tempdir().unwrap();
-        let backend = open_test_permanent_backend(temp.path()).await;
+        let backend = test_utils::open_test_permanent_backend(temp.path()).await;
         let legacy_keyshare = serde_json::json!({
             "epoch": 1,
             "private_share": Scalar::ONE,
@@ -367,7 +364,7 @@ mod tests {
         // Given
         let (older, latest) = keysets;
         let temp = tempfile::tempdir().unwrap();
-        let backend = open_test_permanent_backend(temp.path()).await;
+        let backend = test_utils::open_test_permanent_backend(temp.path()).await;
         let storage = PermanentKeyStorage::new(Box::new(backend)).await.unwrap();
         storage.store(&older).await.unwrap();
 
@@ -376,7 +373,7 @@ mod tests {
 
         // Then
         assert_eq!(
-            list_permanent_key_files(temp.path()),
+            test_utils::list_permanent_key_files(temp.path()),
             vec![latest.storage_identifier()]
         );
         assert_eq!(storage.load().await.unwrap().unwrap(), latest);
@@ -384,9 +381,9 @@ mod tests {
 
     fn keysets_of_consecutive_epochs() -> (PermanentKeyshareData, PermanentKeyshareData) {
         let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
-        let (key_epoch_0, other_share) = generate_dummy_keyshares(0, 0, 1, &mut rng);
+        let (key_epoch_0, other_share) = test_utils::generate_dummy_keyshares(0, 0, 1, &mut rng);
         let key_epoch_1 = Keyshare {
-            key_id: make_key_id(1, 0, 1),
+            key_id: test_utils::make_key_id(1, 0, 1),
             data: other_share.data,
         };
         (
@@ -398,8 +395,8 @@ mod tests {
     fn keysets_before_and_after_adding_a_domain() -> (PermanentKeyshareData, PermanentKeyshareData)
     {
         let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
-        let first = generate_dummy_keyshare(0, 0, 1, &mut rng);
-        let second = generate_dummy_keyshare(0, 1, 1, &mut rng);
+        let first = test_utils::generate_dummy_keyshare(0, 0, 1, &mut rng);
+        let second = test_utils::generate_dummy_keyshare(0, 1, 1, &mut rng);
         (
             KeysetBuilder::from_keyshares(0, std::slice::from_ref(&first)).permanent_key_data(),
             KeysetBuilder::from_keyshares(0, &[first, second]).permanent_key_data(),
@@ -411,7 +408,7 @@ mod tests {
         // Given
         let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
         let temp = tempfile::tempdir().unwrap();
-        let backend = open_test_permanent_backend(temp.path()).await;
+        let backend = test_utils::open_test_permanent_backend(temp.path()).await;
         let older = KeysetBuilder::new_populated(0, 1, &mut rng).permanent_key_data();
         let latest = KeysetBuilder::new_populated(1, 1, &mut rng).permanent_key_data();
         for keyset in [&older, &latest] {
@@ -430,7 +427,7 @@ mod tests {
 
         // Then
         assert_eq!(
-            list_permanent_key_files(temp.path()),
+            test_utils::list_permanent_key_files(temp.path()),
             vec![latest.storage_identifier()]
         );
         assert_eq!(storage.load().await.unwrap().unwrap(), latest);
@@ -441,7 +438,7 @@ mod tests {
         // Given
         let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
         let temp = tempfile::tempdir().unwrap();
-        let backend = open_test_permanent_backend(temp.path()).await;
+        let backend = test_utils::open_test_permanent_backend(temp.path()).await;
         let keyset = KeysetBuilder::new_populated(0, 1, &mut rng).permanent_key_data();
         backend
             .store(
@@ -450,7 +447,7 @@ mod tests {
             )
             .await
             .unwrap();
-        std::fs::remove_file(permanent_key_link(temp.path())).unwrap();
+        std::fs::remove_file(home_paths::permanent_key_link(temp.path())).unwrap();
         let storage = PermanentKeyStorage::new(Box::new(backend)).await.unwrap();
 
         // When
@@ -458,7 +455,7 @@ mod tests {
 
         // Then
         assert_eq!(
-            list_permanent_key_files(temp.path()),
+            test_utils::list_permanent_key_files(temp.path()),
             vec![keyset.storage_identifier()]
         );
     }

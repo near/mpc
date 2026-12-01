@@ -1,28 +1,21 @@
 #![allow(non_snake_case)]
 
+use crate::sandbox::utils;
 use crate::sandbox::{
-    common::{
-        call_contract_key_generation, execute_key_generation_and_add_random_state, gen_account,
-        gen_accounts, init, init_contract, make_threshold_params, submit_attestations,
-        vote_and_submit_contract_binary,
-    },
+    common,
     utils::{
         consts::PARTICIPANT_LEN,
-        contract_build::current_contract,
-        mpc_contract::{
-            get_config, get_participant_attestation, get_participants, get_state, get_tee_accounts,
-            prepay_and_submit_participant_info, vote_add_launcher_hash,
-        },
+        contract_build,
         sandbox_mpc_contract::{SandboxMpcContract, SandboxMpcContractExt as _},
         shared_key_utils::DomainKey,
-        sign_utils::{make_and_submit_requests, submit_ckd_response, submit_signature_response},
-        transactions::{CallMpcContract, execute_async_handle_calls},
+        sign_utils,
+        transactions::{self, CallMpcContract},
     },
 };
+use mpc_contract::primitives;
 use mpc_contract::primitives::{
     key_state::EpochId,
     participants::Participants,
-    test_utils::{bogus_genesis_hash, bogus_tee_verifier_account_id},
     thresholds::{GovernanceThreshold, GovernanceThresholdParameters},
 };
 use near_account_id::AccountId;
@@ -58,8 +51,8 @@ async fn init_old_contract(
     contract: &SandboxMpcContract,
     number_of_participants: usize,
 ) -> (Vec<Account>, Participants) {
-    let (accounts, participants) = gen_accounts(worker, number_of_participants).await;
-    init_contract(contract, make_threshold_params(&participants), None).await;
+    let (accounts, participants) = common::gen_accounts(worker, number_of_participants).await;
+    common::init_contract(contract, common::make_threshold_params(&participants), None).await;
     (accounts, participants)
 }
 
@@ -84,7 +77,7 @@ async fn deploy_old(
 }
 
 async fn upgrade_to_new(contract: &SandboxMpcContract) -> anyhow::Result<()> {
-    let new_wasm = current_contract();
+    let new_wasm = contract_build::current_contract();
     contract
         .as_account()
         .deploy(new_wasm)
@@ -98,7 +91,7 @@ async fn upgrade_to_new(contract: &SandboxMpcContract) -> anyhow::Result<()> {
 async fn migrate_and_assert_contract_code(contract: &SandboxMpcContract) -> anyhow::Result<()> {
     contract.migrate().await?.into_result()?;
     let code_hash_post_upgrade = contract.view_code().await.unwrap();
-    let current_code_hash = current_contract();
+    let current_code_hash = contract_build::current_contract();
 
     assert_eq!(*current_code_hash, code_hash_post_upgrade);
 
@@ -162,7 +155,7 @@ async fn fill_stored_attestations(
 ) -> Vec<dtos::Ed25519PublicKey> {
     let mut accounts = Vec::with_capacity(total - PARTICIPANT_LEN);
     for _ in PARTICIPANT_LEN..total {
-        accounts.push(gen_account(worker).await.0);
+        accounts.push(common::gen_account(worker).await.0);
     }
     let tls_keys: Vec<_> = (0..accounts.len())
         .map(|index| dtos::Ed25519PublicKey([u8::try_from(index).unwrap(); 32]))
@@ -172,7 +165,7 @@ async fn fill_stored_attestations(
         .iter()
         .zip(&tls_keys)
         .map(|(account, tls_key)| async move {
-            let result = prepay_and_submit_participant_info(
+            let result = utils::mpc_contract::prepay_and_submit_participant_info(
                 account,
                 contract,
                 &dtos::Attestation::Mock(dtos::MockAttestation::Valid),
@@ -184,7 +177,9 @@ async fn fill_stored_attestations(
         });
     futures::future::join_all(submissions).await;
 
-    let stored = get_tee_accounts(contract).await.unwrap();
+    let stored = utils::mpc_contract::get_tee_accounts(contract)
+        .await
+        .unwrap();
     assert_eq!(stored.len(), total, "stored attestation count");
 
     tls_keys
@@ -232,7 +227,7 @@ async fn vote_in_whitelist(
 ) {
     let batch: NonEmptyBTreeMap<_, _> = whitelist.clone().try_into().unwrap();
     let threshold = ((accounts.len() as f64) * 0.6).ceil() as usize;
-    execute_async_handle_calls(&accounts[..threshold], contract, |handle| {
+    transactions::execute_async_handle_calls(&accounts[..threshold], contract, |handle| {
         let batch = batch.clone();
         async move { handle.vote_update_foreign_chain_providers(batch).await }
     })
@@ -250,7 +245,7 @@ async fn vote_in_whitelist(
 }
 
 /// Ensures that contracts deployed with the production binary (Mainnet or Testnet)
-/// can be upgraded to the [`current_contract`] binary using the vote-then-submit flow.
+/// can be upgraded to the [`contract_build::current_contract`] binary using the vote-then-submit flow.
 #[rstest]
 #[tokio::test]
 async fn propose_upgrade_from_production_to_current_binary(
@@ -260,12 +255,12 @@ async fn propose_upgrade_from_production_to_current_binary(
     let contract = deploy_old(&worker, network).await.unwrap();
     let (accounts, participants) = init_old_contract(&worker, &contract, PARTICIPANT_LEN).await;
 
-    submit_attestations(&contract, &accounts, &participants).await;
+    common::submit_attestations(&contract, &accounts, &participants).await;
     let filler_keys =
         fill_stored_attestations(&worker, &contract, STORED_ATTESTATION_ENTRIES).await;
 
     // Add state so migration logic is exercised
-    execute_key_generation_and_add_random_state(
+    common::execute_key_generation_and_add_random_state(
         &accounts,
         participants,
         &contract,
@@ -278,7 +273,7 @@ async fn propose_upgrade_from_production_to_current_binary(
     // real production layout, not just the empty-vec path.
     let launcher_hash = mpc_primitives::hash::LauncherImageHash::from([0xAA; 32]);
     for account in &accounts {
-        vote_add_launcher_hash(account, &contract, &launcher_hash)
+        utils::mpc_contract::vote_add_launcher_hash(account, &contract, &launcher_hash)
             .await
             .unwrap();
     }
@@ -292,11 +287,16 @@ async fn propose_upgrade_from_production_to_current_binary(
         "launcher hash should be voted in before the upgrade"
     );
 
-    let state_pre_upgrade: ProtocolContractState = get_state(&contract).await;
+    let state_pre_upgrade: ProtocolContractState = utils::mpc_contract::get_state(&contract).await;
 
-    vote_and_submit_contract_binary(&accounts, &contract, current_contract()).await;
+    common::vote_and_submit_contract_binary(
+        &accounts,
+        &contract,
+        contract_build::current_contract(),
+    )
+    .await;
 
-    let state_post_upgrade: ProtocolContractState = get_state(&contract).await;
+    let state_post_upgrade: ProtocolContractState = utils::mpc_contract::get_state(&contract).await;
 
     assert_eq!(
         state_pre_upgrade, state_post_upgrade,
@@ -314,11 +314,14 @@ async fn propose_upgrade_from_production_to_current_binary(
     );
 
     assert_eq!(
-        get_tee_accounts(&contract).await.unwrap().len(),
+        utils::mpc_contract::get_tee_accounts(&contract)
+            .await
+            .unwrap()
+            .len(),
         STORED_ATTESTATION_ENTRIES,
         "every stored attestation should survive migration"
     );
-    get_participant_attestation(&contract, &filler_keys[0])
+    utils::mpc_contract::get_participant_attestation(&contract, &filler_keys[0])
         .await
         .unwrap()
         .expect("a migrated attestation should still be readable");
@@ -334,7 +337,7 @@ async fn migrate__should_run_within_contract_update_gas_budget(
     let worker = test_utils::sandbox::start_sandbox().await.unwrap();
     let contract = deploy_old(&worker, network).await.unwrap();
     let (accounts, participants) = init_old_contract(&worker, &contract, PARTICIPANT_LEN).await;
-    submit_attestations(&contract, &accounts, &participants).await;
+    common::submit_attestations(&contract, &accounts, &participants).await;
     fill_stored_attestations(&worker, &contract, STORED_ATTESTATION_ENTRIES).await;
     let whitelist = PRODUCTION_WHITELISTED_CHAINS
         .into_iter()
@@ -350,7 +353,7 @@ async fn migrate__should_run_within_contract_update_gas_budget(
     let gas_burnt = execution.receipt_outcomes()[0].gas_burnt;
     execution.into_result().expect("migration should succeed");
     let budget = Gas::from_tgas(
-        get_config(&contract)
+        utils::mpc_contract::get_config(&contract)
             .await
             .unwrap()
             .apply_contract_update_tera_gas,
@@ -402,9 +405,9 @@ async fn upgrade_preserves_state_and_requests(
 
     let attested_account = &accounts[0];
 
-    submit_attestations(&contract, &accounts, &participants).await;
+    common::submit_attestations(&contract, &accounts, &participants).await;
 
-    let injected_contract_state = execute_key_generation_and_add_random_state(
+    let injected_contract_state = common::execute_key_generation_and_add_random_state(
         &accounts,
         participants,
         &contract,
@@ -413,7 +416,7 @@ async fn upgrade_preserves_state_and_requests(
     )
     .await;
 
-    let state_pre_upgrade: ProtocolContractState = get_state(&contract).await;
+    let state_pre_upgrade: ProtocolContractState = utils::mpc_contract::get_state(&contract).await;
 
     assert!(healthcheck(&contract).await.unwrap());
     upgrade_to_new(&contract).await.unwrap();
@@ -421,7 +424,7 @@ async fn upgrade_preserves_state_and_requests(
         .await
         .expect("❌ migration() failed");
 
-    let state_post_upgrade: ProtocolContractState = get_state(&contract).await;
+    let state_post_upgrade: ProtocolContractState = utils::mpc_contract::get_state(&contract).await;
 
     assert_eq!(
         state_pre_upgrade, state_post_upgrade,
@@ -429,7 +432,7 @@ async fn upgrade_preserves_state_and_requests(
     );
 
     for pending in injected_contract_state.pending_sign_requests {
-        submit_signature_response(&pending.response, &contract, attested_account)
+        sign_utils::submit_signature_response(&pending.response, &contract, attested_account)
             .await
             .unwrap();
 
@@ -458,14 +461,14 @@ async fn all_participants_get_valid_mock_attestation_for_soft_launch_upgrade() -
 
     let (accounts, participants) = init_old_contract(&worker, &contract, PARTICIPANT_LEN).await;
 
-    let initial_participants = get_participants(&contract).await?;
+    let initial_participants = utils::mpc_contract::get_participants(&contract).await?;
     let participant_set_is_not_empty = !initial_participants.participants.is_empty();
     assert!(
         participant_set_is_not_empty,
         "Test must contain a contract with at least one participant"
     );
 
-    submit_attestations(&contract, &accounts, &participants).await;
+    common::submit_attestations(&contract, &accounts, &participants).await;
 
     upgrade_to_new(&contract).await?;
 
@@ -474,7 +477,7 @@ async fn all_participants_get_valid_mock_attestation_for_soft_launch_upgrade() -
         .expect("❌ Back compatibility check failed: migration() failed");
 
     let accounts_with_tee_attestation_post_upgrade: HashSet<AccountId> =
-        get_tee_accounts(&contract)
+        utils::mpc_contract::get_tee_accounts(&contract)
             .await
             .unwrap()
             .into_iter()
@@ -522,9 +525,9 @@ async fn upgrade_allows_new_request_types(
     let (accounts, participants) = init_old_contract(&worker, &contract, PARTICIPANT_LEN).await;
     let attested_account = &accounts[0];
 
-    submit_attestations(&contract, &accounts, &participants).await;
+    common::submit_attestations(&contract, &accounts, &participants).await;
 
-    let injected_contract_state = execute_key_generation_and_add_random_state(
+    let injected_contract_state = common::execute_key_generation_and_add_random_state(
         &accounts,
         participants,
         &contract,
@@ -533,7 +536,7 @@ async fn upgrade_allows_new_request_types(
     )
     .await;
 
-    let state_pre_upgrade: ProtocolContractState = get_state(&contract).await;
+    let state_pre_upgrade: ProtocolContractState = utils::mpc_contract::get_state(&contract).await;
 
     assert!(healthcheck(&contract).await.unwrap());
     upgrade_to_new(&contract).await.unwrap();
@@ -541,7 +544,7 @@ async fn upgrade_allows_new_request_types(
         .await
         .expect("❌ migration() failed");
 
-    let state_post_upgrade: ProtocolContractState = get_state(&contract).await;
+    let state_post_upgrade: ProtocolContractState = utils::mpc_contract::get_state(&contract).await;
 
     assert_eq!(
         state_pre_upgrade, state_post_upgrade,
@@ -568,7 +571,7 @@ async fn upgrade_allows_new_request_types(
 
     const EPOCH_ID: u64 = 0;
     let added_domain_keys =
-        call_contract_key_generation(&domains_to_add, &accounts, &contract, EPOCH_ID).await;
+        common::call_contract_key_generation(&domains_to_add, &accounts, &contract, EPOCH_ID).await;
 
     let current_keys: Vec<DomainKey> = injected_contract_state
         .domain_keys
@@ -579,14 +582,14 @@ async fn upgrade_allows_new_request_types(
         .collect();
 
     let (pending_sign_requests, pending_ckd_requests) =
-        make_and_submit_requests(&current_keys, &contract, &worker, rng).await;
+        sign_utils::make_and_submit_requests(&current_keys, &contract, &worker, rng).await;
 
     for pending in injected_contract_state
         .pending_sign_requests
         .into_iter()
         .chain(pending_sign_requests.into_iter())
     {
-        submit_signature_response(&pending.response, &contract, attested_account)
+        sign_utils::submit_signature_response(&pending.response, &contract, attested_account)
             .await
             .unwrap();
 
@@ -600,7 +603,7 @@ async fn upgrade_allows_new_request_types(
     }
 
     for pending in pending_ckd_requests {
-        submit_ckd_response(&pending.ckd_response, &contract, attested_account)
+        sign_utils::submit_ckd_response(&pending.ckd_response, &contract, attested_account)
             .await
             .unwrap();
 
@@ -616,9 +619,9 @@ async fn upgrade_allows_new_request_types(
 
 #[tokio::test]
 async fn init_running_rejects_external_callers_pre_initialization() {
-    let (worker, contract) = init().await;
+    let (worker, contract) = common::init().await;
     let number_of_participants = 2;
-    let (accounts, participants) = gen_accounts(&worker, number_of_participants).await;
+    let (accounts, participants) = common::gen_accounts(&worker, number_of_participants).await;
 
     let threshold_parameters: dtos::GovernanceThresholdParameters =
         GovernanceThresholdParameters::new(
@@ -635,8 +638,8 @@ async fn init_running_rejects_external_callers_pre_initialization() {
             dtos::DomainId(0),
             dtos::Keyset::new(EpochId::new(2), vec![]),
             threshold_parameters,
-            bogus_tee_verifier_account_id(),
-            bogus_genesis_hash(),
+            primitives::test_utils::bogus_tee_verifier_account_id(),
+            primitives::test_utils::bogus_genesis_hash(),
             None,
         )
         .await

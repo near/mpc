@@ -1,6 +1,6 @@
 #[cfg(target_os = "linux")]
-use super::jemalloc::{jemalloc_heap_flamegraph, jemalloc_heap_pprof};
-use super::pprof::{collect_pprof, write_flamegraph};
+use super::jemalloc;
+use super::pprof;
 
 use axum::{
     extract::Query,
@@ -35,11 +35,11 @@ pub(crate) async fn start_web_server(bind_address: SocketAddr) -> Result<(), io:
     let pprof_router = pprof_router
         .route(
             JEMALLOC_FLAMEGRAPH_PATH,
-            axum::routing::get(jemalloc_heap_flamegraph),
+            axum::routing::get(jemalloc::jemalloc_heap_flamegraph),
         )
         .route(
             JEMALLOC_HEAP_PPROF_PATH,
-            axum::routing::get(jemalloc_heap_pprof),
+            axum::routing::get(jemalloc::jemalloc_heap_pprof),
         );
 
     let pprof_router = pprof_router.layer(GlobalConcurrencyLimitLayer::new(
@@ -76,7 +76,7 @@ async fn pprof_flamegraph(Query(params): Query<PprofParameters>) -> impl IntoRes
         .unwrap_or(DEFAULT_PPROF_SAMPLE_FREQUENCY_HZ)
         .clamp(MIN_PPROF_SAMPLE_FREQUENCY_HZ, MAX_PPROF_SAMPLE_FREQUENCY_HZ);
 
-    let pprof_report = collect_pprof(sample_duration, sample_frequency).await;
+    let pprof_report = pprof::collect_pprof(sample_duration, sample_frequency).await;
 
     match pprof_report {
         Ok(report) => {
@@ -87,7 +87,7 @@ async fn pprof_flamegraph(Query(params): Query<PprofParameters>) -> impl IntoRes
             }
 
             let mut svg_buffer = Vec::new();
-            if let Err(error) = write_flamegraph(&report, &mut svg_buffer) {
+            if let Err(error) = pprof::write_flamegraph(&report, &mut svg_buffer) {
                 return (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     format!("Error generating flamegraph: {:#?}", error),

@@ -208,11 +208,11 @@ fn genesis_hash_of(chain_id: &str) -> Option<GenesisHash> {
 #[expect(non_snake_case)]
 mod tests {
     use super::*;
-    use crate::state::test_utils::gen_running_state;
+    use crate::state;
     use crate::storage_keys::StorageKey;
     use near_sdk::{test_utils::VMContextBuilder, testing_env};
     use rstest::rstest;
-    use test_utils::contract_types::dummy_config;
+    use test_utils::contract_types;
 
     fn old_contract(protocol_state: OldProtocolContractState) -> MpcContract {
         MpcContract {
@@ -241,7 +241,7 @@ mod tests {
     #[test]
     fn from__should_drop_pending_add_domains_votes() {
         // Given: a 3.19.0 running state holding one pending add-domains vote
-        let running = gen_running_state(1);
+        let running = state::test_utils::gen_running_state(1);
         let participants = running.parameters.participants();
         let signer = participants.participants()[0].0.clone();
         testing_env!(VMContextBuilder::new().signer_account_id(signer).build());
@@ -273,7 +273,7 @@ mod tests {
         // Given
         let config = Config {
             migration_genesis_hash: None,
-            ..Config::from(dummy_config(1))
+            ..Config::from(contract_types::dummy_config(1))
         };
         let bytes = borsh::to_vec(&config).unwrap();
         let (_migration_genesis_hash, old_layout) = bytes.split_last().unwrap();

@@ -7,7 +7,7 @@ use near_sdk::{CurveType, PublicKey};
 use std::str::FromStr;
 
 use crate::sandbox::common::SandboxTestSetup;
-use crate::sandbox::utils::mpc_contract::get_state;
+use crate::sandbox::utils::mpc_contract;
 use crate::sandbox::utils::transactions::CallMpcContract;
 
 #[tokio::test]
@@ -63,7 +63,7 @@ async fn current_keyset__should_return_the_keyset_of_the_running_state() {
         ])
         .build()
         .await;
-    let ProtocolContractState::Running(running) = get_state(&contract).await else {
+    let ProtocolContractState::Running(running) = mpc_contract::get_state(&contract).await else {
         panic!("expected a running contract");
     };
 

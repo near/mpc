@@ -3,7 +3,7 @@ use std::time::Duration;
 use ed25519_dalek::{SigningKey, VerifyingKey};
 use mpc_node::{config::AesKey256, keyshare::Keyshare, migration_service::web::client};
 use near_mpc_contract_interface::types::Keyset;
-use tokio::time::timeout;
+use tokio::time;
 
 use std::future::Future;
 
@@ -69,7 +69,7 @@ impl MpcP2PClient {
         &self,
         request: impl Future<Output = Result<T, Error>>,
     ) -> Result<T, Error> {
-        timeout(self.request_timeout, request)
+        time::timeout(self.request_timeout, request)
             .await
             .map_err(|_elapsed| Error::Timeout(self.request_timeout))?
     }

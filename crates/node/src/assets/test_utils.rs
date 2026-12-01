@@ -2,7 +2,7 @@ use crate::assets::DistributedAssetStorage;
 use crate::assets::cleanup::EpochData;
 use crate::config::ParticipantsConfig;
 use crate::db::SecretDB;
-use crate::indexer::participants::convert_participant_infos;
+use crate::indexer::participants;
 use crate::providers::HasParticipants;
 use crate::providers::ecdsa::triple::PairedTriple;
 use crate::{
@@ -11,7 +11,7 @@ use crate::{
 };
 use ed25519_dalek::{SigningKey, VerifyingKey};
 use k256::ProjectivePoint;
-use mpc_contract::primitives::test_utils::gen_participants;
+use mpc_contract::primitives::test_utils;
 use mpc_contract::primitives::thresholds::{GovernanceThreshold, GovernanceThresholdParameters};
 use mpc_primitives::{EpochId, ReconstructionThreshold};
 use near_time::FakeClock;
@@ -47,13 +47,14 @@ pub fn gen_four_participants() -> (EpochData, ParticipantId, ReconstructionThres
     let reconstruction_threshold = ReconstructionThreshold::new(3);
     let epoch_id = EpochId::new(rand::thread_rng().next_u64());
     let parameters = GovernanceThresholdParameters::new(
-        gen_participants(4),
+        test_utils::gen_participants(4),
         GovernanceThreshold::new(reconstruction_threshold.value()),
     )
     .unwrap();
     let parameters_dto: near_mpc_contract_interface::types::GovernanceThresholdParameters =
         parameters.into();
-    let participants: ParticipantsConfig = convert_participant_infos(parameters_dto, None).unwrap();
+    let participants: ParticipantsConfig =
+        participants::convert_participant_infos(parameters_dto, None).unwrap();
     let epoch_data = EpochData {
         epoch_id,
         participants,
