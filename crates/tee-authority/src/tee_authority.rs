@@ -1,8 +1,10 @@
+use crate::dstack::{self, PlatformEvidence, VersionedAttestation};
 use anyhow::Context as _;
 use backon::{BackoffBuilder, ExponentialBuilder};
 use core::{future::Future, time::Duration};
 use dcap_qvl::http::{HttpClient, HttpResponse};
 use derive_more::{Constructor, From};
+use dstack_sdk::DstackClient;
 use launcher_interface::types::{PccsEndpointConfig, PccsTlsTrust};
 use mpc_attestation::{
     attestation::{Attestation, DstackAttestation, MockAttestation},
@@ -421,38 +423,33 @@ impl TeeAuthority {
             .dstack_endpoint
             .to_str()
             .ok_or(AttestationError::InvalidEndpoint)?;
-        // TODO(#5428): move to the v1 guest API
-        #[expect(
-            deprecated,
-            reason = "the v1 guest API has no GetQuote, and its Info lacks the TCB info"
-        )]
-        let client = dstack_sdk::dstack_client_v0::DstackClientV0::new(Some(endpoint));
+        let client = DstackClient::new(Some(endpoint));
 
-        let client_info_response = get_with_dstack_bounds(|| client.info(), "dstack client info")
+        let info = get_with_dstack_bounds(|| client.info(), "dstack client info")
             .await
             .map_err(AttestationError::DstackClientInfo)?;
-        let tcb_info = client_info_response
-            .tcb_info
-            .try_into()
-            .map_err(|e| AttestationError::TcbInfoConversion(anyhow::anyhow!("{e}")))?;
 
-        let quote = get_with_dstack_bounds(
-            || client.get_quote(report_data.to_bytes().into()),
-            "dstack client tdx quote",
+        let attestation = get_with_dstack_bounds(
+            || client.attest(report_data.to_bytes().into(), false),
+            "dstack client attest",
         )
         .await
         .map_err(AttestationError::QuoteGeneration)?
-        .quote;
+        .attestation;
 
-        let quote_bytes: Vec<u8> =
-            hex::decode(&quote).map_err(|e| AttestationError::QuoteDecode(e.into()))?;
+        let VersionedAttestation {
+            platform: PlatformEvidence::Tdx { quote, event_log },
+        } = rmp_serde::from_slice(&attestation)
+            .map_err(|e| AttestationError::QuoteDecode(e.into()))?;
+        let tcb_info = dstack::tcb_info(info, &quote, event_log)
+            .map_err(AttestationError::TcbInfoConversion)?;
 
-        let collateral = Self::fetch_collateral(&config.pccs_endpoints, &quote_bytes)
+        let collateral = Self::fetch_collateral(&config.pccs_endpoints, &quote)
             .await
             .map_err(AttestationError::CollateralFetch)?;
 
         Ok(Attestation::Dstack(DstackAttestation::new(
-            quote_bytes.into(),
+            quote.into(),
             collateral,
             tcb_info,
         )))

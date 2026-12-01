@@ -3,8 +3,6 @@ use alloc::string::String;
 use alloc::string::ToString;
 use alloc::vec::Vec;
 use borsh::{BorshDeserialize, BorshSerialize};
-#[cfg(any(test, feature = "dstack-conversions"))]
-use dstack_sdk_types::dstack_v0::{EventLog as DstackEventLog, TcbInfo as DstackTcbInfo};
 use serde::{Deserialize, Serialize};
 use serde_with::{FromInto, hex::Hex, serde_as};
 
@@ -14,8 +12,6 @@ pub enum ParsingError {
     WrongLength(usize),
     #[error("unexpected character: {0} {1}")]
     UnexpectedHexCharacter(char, usize),
-    #[error("missing field: {0}")]
-    Missing(&'static str),
 }
 
 #[serde_as]
@@ -149,73 +145,13 @@ impl<const N: usize> TryFrom<String> for HexBytes<N> {
     }
 }
 
-#[cfg(any(test, feature = "dstack-conversions"))]
-impl TryFrom<DstackTcbInfo> for TcbInfo {
+impl<const N: usize> TryFrom<Vec<u8>> for HexBytes<N> {
     type Error = ParsingError;
 
-    fn try_from(value: DstackTcbInfo) -> Result<Self, Self::Error> {
-        let DstackTcbInfo {
-            mrtd,
-            rtmr0,
-            rtmr1,
-            rtmr2,
-            rtmr3,
-            mr_aggregated: _,
-            os_image_hash,
-            compose_hash,
-            device_id,
-            app_compose,
-            event_log,
-        } = value;
-
-        let event_log = event_log
-            .into_iter()
-            .map(|event| event.try_into())
-            .collect::<Result<Vec<_>, _>>()?;
-
-        let os_image_hash = if os_image_hash.is_empty() {
-            None
-        } else {
-            Some(os_image_hash.try_into()?)
-        };
-
-        Ok(Self {
-            mrtd: mrtd.ok_or(ParsingError::Missing("mrtd"))?.try_into()?,
-            rtmr0: rtmr0.ok_or(ParsingError::Missing("rtmr0"))?.try_into()?,
-            rtmr1: rtmr1.ok_or(ParsingError::Missing("rtmr1"))?.try_into()?,
-            rtmr2: rtmr2.ok_or(ParsingError::Missing("rtmr2"))?.try_into()?,
-            rtmr3: rtmr3.ok_or(ParsingError::Missing("rtmr3"))?.try_into()?,
-            os_image_hash,
-            compose_hash: compose_hash.try_into()?,
-            device_id: device_id.try_into()?,
-            app_compose,
-            event_log,
-        })
-    }
-}
-
-#[cfg(any(test, feature = "dstack-conversions"))]
-impl TryFrom<DstackEventLog> for EventLog {
-    type Error = ParsingError;
-
-    fn try_from(value: DstackEventLog) -> Result<Self, Self::Error> {
-        let DstackEventLog {
-            imr,
-            event_type,
-            digest,
-            event,
-            event_payload,
-            version: _,
-            preimage: _,
-        } = value;
-
-        Ok(Self {
-            imr,
-            event_type,
-            digest: digest.try_into()?,
-            event,
-            event_payload,
-        })
+    fn try_from(value: Vec<u8>) -> Result<Self, Self::Error> {
+        <[u8; N]>::try_from(value)
+            .map(Self)
+            .map_err(|value| ParsingError::WrongLength(value.len()))
     }
 }
 
@@ -230,7 +166,7 @@ impl<const N: usize> From<HexBytes<N>> for String {
 mod tests {
 
     use super::*;
-    use alloc::string::ToString;
+    use alloc::{string::ToString, vec};
     use rstest::rstest;
 
     /// [`TcbInfo`] holds both `HexBytes<48>` and `HexBytes<32>`; schema
@@ -282,72 +218,6 @@ mod tests {
     }
 
     #[test]
-    fn TcbInfo__should_succeed_tryfrom_DstackTcbInfo() {
-        // Given
-        const TCB_INFO_JSON: &str = include_str!("../assets/tcb_info.json");
-        let dstack_tcb_info: DstackTcbInfo = serde_json::from_str(TCB_INFO_JSON).unwrap();
-
-        // When
-        let tcb_info: TcbInfo = dstack_tcb_info.try_into().unwrap();
-
-        // Then
-        assert_eq!(
-            hex::encode(*tcb_info.rtmr0),
-            "e673be2f70beefb70b48a6109eed4715d7270d4683b3bf356fa25fafbf1aa76e39e9127e6e688ccda98bdab1d4d47f46"
-        )
-    }
-
-    #[rstest]
-    #[case::wrong_length(Some("aa".to_string()), ParsingError::WrongLength(2))]
-    #[case::missing(None, ParsingError::Missing("mrtd"))]
-    fn TcbInfo__should_fail_tryfrom_DstackTcbInfo(
-        #[case] mrtd: Option<String>,
-        #[case] expected_error: ParsingError,
-    ) {
-        // Given
-        const TCB_INFO_JSON: &str = include_str!("../assets/tcb_info.json");
-        let mut dstack_tcb_info: DstackTcbInfo = serde_json::from_str(TCB_INFO_JSON).unwrap();
-        dstack_tcb_info.mrtd = mrtd;
-
-        // When
-        let result: Result<TcbInfo, _> = dstack_tcb_info.try_into();
-
-        // Then
-        assert_eq!(result.unwrap_err(), expected_error);
-    }
-
-    #[test]
-    fn EventLog__should_succeed_tryfrom_DstackEventLog() {
-        // Given
-        const EVENT_LOG_JSON: &str = include_str!("../assets/event_log.json");
-        let dstack_event_log: DstackEventLog = serde_json::from_str(EVENT_LOG_JSON).unwrap();
-
-        // When
-        let event_log: EventLog = dstack_event_log.try_into().unwrap();
-
-        // Then
-        assert_eq!(
-            hex::encode(*event_log.digest),
-            "8ae1e425351df7992c444586eff99d35af3b779aa2b0e981cb4b73bc5b279f2ade19b6a62a203fc3c3bbdaae80af596d"
-        )
-    }
-
-    #[test]
-    fn EventLog__should_fail_tryfrom_DstackEventLog() {
-        // Given
-        const EVENT_LOG_JSON: &str = include_str!("../assets/event_log.json");
-        let mut dstack_event_log: DstackEventLog = serde_json::from_str(EVENT_LOG_JSON).unwrap();
-        // One extra char should make the conversion fail
-        dstack_event_log.digest += "a";
-
-        // When
-        let result: Result<EventLog, _> = dstack_event_log.try_into();
-
-        // Then
-        let _ = result.expect_err("Invalid event log should fail conversion");
-    }
-
-    #[test]
     fn HexBytes__should_succeed_tryfrom_String() {
         // Given
         let hex_str = "8ae1e425351df7992c444586eff99d35af3b779aa2b0e981cb4b73bc5b279f2ade19b6a62a203fc3c3bbdaae80af596d";
@@ -374,5 +244,20 @@ mod tests {
 
         // Then
         assert_eq!(result.unwrap_err(), expected_error);
+    }
+
+    #[rstest]
+    #[case::exact_length(vec![1, 2, 3], Ok(HexBytes([1, 2, 3])))]
+    #[case::too_short(vec![1, 2], Err(ParsingError::WrongLength(2)))]
+    #[case::too_long(vec![1, 2, 3, 4], Err(ParsingError::WrongLength(4)))]
+    fn HexBytes__should_tryfrom_only_a_Vec_of_exact_length(
+        #[case] bytes: Vec<u8>,
+        #[case] expected: Result<HexBytes<3>, ParsingError>,
+    ) {
+        // When
+        let hex_bytes = HexBytes::try_from(bytes);
+
+        // Then
+        assert_eq!(hex_bytes, expected);
     }
 }
