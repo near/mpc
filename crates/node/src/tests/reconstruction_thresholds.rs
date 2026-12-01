@@ -14,6 +14,7 @@ use crate::tracking::AutoAbortTask;
 use mpc_primitives::domain::{Curve, DomainId};
 use near_mpc_contract_interface::types::{DomainConfig, Protocol, ReconstructionThreshold};
 use near_time::Clock;
+use rand::{SeedableRng, rngs::StdRng};
 
 /// Shared budget for both assertions: the negative window must exceed the worst-case positive
 /// latency, else [`assert_cannot_sign`] could pass merely because a capable domain was slow.
@@ -136,6 +137,7 @@ async fn assert_availability(
 async fn per_domain_reconstruction_threshold__should_gate_signing_availability_when_nodes_go_offline()
  {
     // Given a 5-node cluster with three domains at distinct thresholds.
+    let mut rng = StdRng::seed_from_u64(42);
     const NUM_PARTICIPANTS: usize = 5;
     const GOVERNANCE_THRESHOLD: usize = 3;
     const TXN_DELAY_BLOCKS: u64 = 1;
@@ -150,6 +152,7 @@ async fn per_domain_reconstruction_threshold__should_gate_signing_availability_w
         TXN_DELAY_BLOCKS,
         port_seed::RECONSTRUCTION_THRESHOLD_AVAILABILITY_TEST,
         DEFAULT_BLOCK_TIME,
+        &mut rng,
     );
 
     // Online signers needed: low 2, high 4, robust (RobustEcdsa, 2t-1) 5, ckd_low 2,
@@ -268,6 +271,7 @@ impl ResharedDomain {
 #[expect(non_snake_case)]
 async fn resharing__should_apply_updated_thresholds_while_preserving_unchanged_ones() {
     // Given a cluster starting with 5 of an eventual 6 participants.
+    let mut rng = StdRng::seed_from_u64(42);
     const NUM_PARTICIPANTS: usize = 6;
     // Must be valid for 5 and 6 participants alike, i.e. within `[ceil(3n/5), n]` for both.
     const GOVERNANCE_THRESHOLD: usize = 4;
@@ -283,6 +287,7 @@ async fn resharing__should_apply_updated_thresholds_while_preserving_unchanged_o
         TXN_DELAY_BLOCKS,
         port_seed::RECONSTRUCTION_THRESHOLD_RESHARING_TEST,
         DEFAULT_BLOCK_TIME,
+        &mut rng,
     );
 
     // Every domain starts at t=3, which the RobustEcdsa one can only sign with all `2t - 1 = 5`

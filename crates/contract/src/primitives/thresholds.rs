@@ -305,13 +305,14 @@ mod tests {
         state::test_utils,
     };
     use near_mpc_contract_interface::types::{DomainId, ParticipantCount, ReconstructionThreshold};
-    use rand::Rng;
+    use rand::{Rng, SeedableRng, rngs::StdRng};
     use std::{assert_matches, collections::BTreeMap};
 
     #[test]
     fn test_threshold() {
+        let mut rng = StdRng::seed_from_u64(42);
         for _ in 0..20 {
-            let v = rand::thread_rng().r#gen::<u64>();
+            let v = rng.r#gen::<u64>();
             let x = GovernanceThreshold::new(v);
             assert_eq!(v, x.value());
         }
@@ -319,7 +320,7 @@ mod tests {
 
     #[test]
     fn test_validate_governance_threshold() {
-        let n = rand::thread_rng().gen_range(2..600) as u64;
+        let n = StdRng::seed_from_u64(42).gen_range(2..600u64);
         let min_threshold = thresholds::governance_threshold_lower_relative_bound(n);
         let max_threshold = thresholds::governance_threshold_upper_relative_bound(n);
         for k in 0..min_threshold {
@@ -348,7 +349,8 @@ mod tests {
 
     #[test]
     fn test_threshold_parameters_constructor() {
-        let n: usize = rand::thread_rng().gen_range(2..600);
+        let mut rng = StdRng::seed_from_u64(42);
+        let n: usize = rng.gen_range(2..600);
         let min_threshold =
             thresholds::governance_threshold_lower_relative_bound(n as u64) as usize;
         let max_threshold =
@@ -444,22 +446,23 @@ mod tests {
 
     #[test]
     fn test_validate_incoming_proposal() {
+        let mut rng = StdRng::seed_from_u64(42);
         // Valid proposals should validate.
-        let params = primitives::test_utils::gen_threshold_params(10);
-        let proposal = test_utils::gen_valid_params_proposal(&params);
+        let params = primitives::test_utils::gen_threshold_params(10, &mut rng);
+        let proposal = test_utils::gen_valid_params_proposal(&params, &mut rng);
         params
             .validate_incoming_proposal(proposal.parameters())
             .expect("Valid proposal should validate");
 
         // Random proposals should not validate.
-        let proposal = primitives::test_utils::gen_threshold_params(10);
+        let proposal = primitives::test_utils::gen_threshold_params(10, &mut rng);
         let _ = params.validate_incoming_proposal(&proposal).unwrap_err();
 
         // Proposal with threshold number of shared participants should be allowed.
         let mut new_participants = params
             .participants
             .subset(0..params.threshold.value() as usize);
-        new_participants.add_random_participants_till_n(params.participants.len());
+        new_participants.add_random_participants_till_n(params.participants.len(), &mut rng);
         let proposal =
             GovernanceThresholdParameters::new_unvalidated(new_participants, params.threshold);
 
@@ -479,7 +482,7 @@ mod tests {
         )
         .unwrap();
         let mut new_participants = large_params.participants.subset(0..5); // 5 < threshold of 6
-        new_participants.add_random_participants_till_n(10);
+        new_participants.add_random_participants_till_n(10, &mut rng);
         let proposal = GovernanceThresholdParameters::new_unvalidated(
             new_participants,
             large_params.threshold,
@@ -495,7 +498,7 @@ mod tests {
         let mut new_participants = params
             .participants
             .subset(0..params.threshold.value() as usize);
-        new_participants.add_random_participants_till_n(50);
+        new_participants.add_random_participants_till_n(50, &mut rng);
         let proposal =
             GovernanceThresholdParameters::new_unvalidated(new_participants, params.threshold);
         let _ = params.validate_incoming_proposal(&proposal).unwrap_err();
@@ -724,6 +727,7 @@ mod tests {
 
     #[test]
     fn test_simultaneous_remove_and_insert() {
+        let mut rng = StdRng::seed_from_u64(42);
         let n = 5;
         let params = GovernanceThresholdParameters::new(
             primitives::test_utils::gen_participants(n),
@@ -732,7 +736,7 @@ mod tests {
         .unwrap();
 
         let mut new_participants = params.participants.clone();
-        new_participants.add_random_participants_till_n(n + 2);
+        new_participants.add_random_participants_till_n(n + 2, &mut rng);
         let new_participants = new_participants.subset(2..n + 2);
 
         let new_params =
@@ -776,7 +780,8 @@ mod tests {
     #[test]
     fn proposed_threshold_parameters__should_expose_parameters_threshold_and_updates() {
         // Given a proposal carrying per-domain reconstruction-threshold updates
-        let params = primitives::test_utils::gen_threshold_params(10);
+        let mut rng = StdRng::seed_from_u64(42);
+        let params = primitives::test_utils::gen_threshold_params(10, &mut rng);
         let mut updates = BTreeMap::new();
         updates.insert(DomainId(0), ReconstructionThreshold::new(3));
         updates.insert(DomainId(2), ReconstructionThreshold::new(4));
@@ -793,7 +798,8 @@ mod tests {
     #[test]
     fn proposed_threshold_parameters__should_round_trip_per_domain_thresholds_through_borsh() {
         // Given a proposal with a populated per-domain threshold map
-        let params = primitives::test_utils::gen_threshold_params(10);
+        let mut rng = StdRng::seed_from_u64(42);
+        let params = primitives::test_utils::gen_threshold_params(10, &mut rng);
         let mut updates = BTreeMap::new();
         updates.insert(DomainId(0), ReconstructionThreshold::new(3));
         updates.insert(DomainId(2), ReconstructionThreshold::new(4));

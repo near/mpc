@@ -140,6 +140,7 @@ mod tests {
     use near_mpc_contract_interface::types::DomainPurpose;
     use near_sdk::test_utils::VMContextBuilder;
     use near_sdk::{AccountId, NearToken, testing_env};
+    use rand::{SeedableRng, rngs::StdRng};
     use rstest::rstest;
     use std::{
         assert_matches,
@@ -245,10 +246,12 @@ mod tests {
 
     #[rstest]
     fn vote_new_parameters__should_reject_a_participant_without_its_own_node(
-        #[values(api::test_utils::running_state(), api::test_utils::resharing_state())]
-        protocol_state: ProtocolContractState,
+        #[values(api::test_utils::running_state, api::test_utils::resharing_state)]
+        gen_protocol_state: fn(&mut StdRng) -> ProtocolContractState,
     ) {
         // Given
+        let mut rng = StdRng::seed_from_u64(42);
+        let protocol_state = gen_protocol_state(&mut rng);
         let mut contract = MpcContract::new_from_protocol_state(protocol_state);
         let parameters = contract
             .protocol_state
@@ -257,7 +260,7 @@ mod tests {
         contract.tee_state =
             TeeState::with_mocked_participant_attestations(parameters.participants());
         let mut participants = parameters.participants().clone();
-        participants.add_random_participants_till_n(participants.len() + 1);
+        participants.add_random_participants_till_n(participants.len() + 1, &mut rng);
         let proposal = ProposedGovernanceThresholdParameters::new(
             GovernanceThresholdParameters::new(participants, parameters.threshold()).unwrap(),
             BTreeMap::new(),
@@ -486,6 +489,7 @@ mod tests {
     #[test]
     fn vote_add_domains__should_clear_pending_votes_on_transition() {
         // Given
+        let mut rng = StdRng::seed_from_u64(42);
         let (mut contract, participants, signer, domain_id) = setup_running_contract_with_domain(
             3,
             GovernanceThreshold::new(2),
@@ -506,7 +510,7 @@ mod tests {
         };
 
         // When
-        let mut env = Environment::new(Some(0), None, None);
+        let mut env = Environment::new(Some(0), None, None, &mut rng);
         for (account_id, _, _) in participants.participants() {
             env.set_signer(account_id);
             contract.vote_add_domains(vec![new_domain.clone()]).unwrap();
@@ -524,6 +528,7 @@ mod tests {
     #[test]
     fn vote_reshared__should_retain_add_domains_votes_of_current_participants() {
         // Given: an add-domains vote is pending when a key refresh starts
+        let mut rng = StdRng::seed_from_u64(42);
         let (mut contract, participants, signer, domain_id) = setup_running_contract_with_domain(
             3,
             GovernanceThreshold::new(2),
@@ -535,7 +540,7 @@ mod tests {
             reconstruction_threshold: ReconstructionThreshold::new(2),
             purpose: DomainPurpose::Sign,
         }];
-        Environment::new(Some(0), Some(signer.clone()), None);
+        Environment::new(Some(0), Some(signer.clone()), None, &mut rng);
         contract.vote_add_domains(domains.clone()).unwrap();
         let proposal = ProposedGovernanceThresholdParameters::new(
             GovernanceThresholdParameters::new(participants.clone(), GovernanceThreshold::new(2))
@@ -556,10 +561,10 @@ mod tests {
             domain_id,
             epoch_id: EpochId::new(1),
         };
-        attested_context(&contract, &participants, &leader);
+        attested_context(&contract, &participants, &leader, &mut rng);
         contract.start_reshare_instance(key_event_id).unwrap();
         for (account_id, _, _) in participants.participants() {
-            attested_context(&contract, &participants, account_id);
+            attested_context(&contract, &participants, account_id, &mut rng);
             contract.vote_reshared(key_event_id).unwrap();
         }
 
@@ -576,9 +581,10 @@ mod tests {
     fn vote_new_parameters__should_drop_add_domains_votes_of_removed_participants_without_domains()
     {
         // Given: a contract without domains, where the participant to remove voted to add one
+        let mut rng = StdRng::seed_from_u64(42);
         let (mut contract, participants, _) = api::test_utils::setup_tee_test_contract(3, 2);
         let removed = participants.participants()[2].0.clone();
-        Environment::new(Some(0), Some(removed), None);
+        Environment::new(Some(0), Some(removed), None, &mut rng);
         contract
             .vote_add_domains(vec![dtos::DomainConfig {
                 id: DomainId::default(),
@@ -614,9 +620,10 @@ mod tests {
         contract: &MpcContract,
         participants: &Participants,
         account_id: &AccountId,
+        rng: &mut impl rand::Rng,
     ) {
         let info = participants.info(account_id).unwrap();
-        Environment::new(Some(0), Some(account_id.clone()), None).set_pk(
+        Environment::new(Some(0), Some(account_id.clone()), None, rng).set_pk(
             api::test_utils::must_get_attested_signer_key(contract, &info.tls_public_key),
         );
     }
@@ -683,9 +690,10 @@ mod tests {
     #[test]
     fn parameters_votes__should_report_re_proposal_votes_while_resharing() {
         // Given
+        let mut rng = StdRng::seed_from_u64(42);
         let (mut contract, participants, _, proposal) = resharing_contract_with_domain();
         let (voter, _, _) = &participants.participants()[0];
-        Environment::new(Some(0), Some(voter.clone()), None);
+        Environment::new(Some(0), Some(voter.clone()), None, &mut rng);
 
         // When
         contract
@@ -702,6 +710,7 @@ mod tests {
     #[test]
     fn add_domains_votes__should_report_pending_votes_by_proposal_hash() {
         // Given: two participants propose the same domain and a third a different one
+        let mut rng = StdRng::seed_from_u64(42);
         let (mut contract, participants, _, domain_id) = setup_running_contract_with_domain(
             3,
             GovernanceThreshold::new(2),
@@ -723,7 +732,7 @@ mod tests {
             .collect();
 
         // When
-        let mut env = Environment::new(Some(0), None, None);
+        let mut env = Environment::new(Some(0), None, None, &mut rng);
         for (account_id, domains) in [
             (&voters[0].0, &caitsith),
             (&voters[1].0, &caitsith),
@@ -752,6 +761,7 @@ mod tests {
     #[test]
     fn add_domains_votes__should_report_pending_votes_while_resharing() {
         // Given: an add-domains vote is pending in the Running state
+        let mut rng = StdRng::seed_from_u64(42);
         let (mut contract, participants, signer, domain_id) = setup_running_contract_with_domain(
             3,
             GovernanceThreshold::new(2),
@@ -764,7 +774,7 @@ mod tests {
             purpose: DomainPurpose::Sign,
         }];
         let voter_id = participants.participants()[0].1;
-        Environment::new(Some(0), Some(signer), None);
+        Environment::new(Some(0), Some(signer), None, &mut rng);
         contract.vote_add_domains(domains.clone()).unwrap();
         let proposal = ProposedGovernanceThresholdParameters::new(
             GovernanceThresholdParameters::new(participants, GovernanceThreshold::new(2)).unwrap(),
@@ -785,9 +795,10 @@ mod tests {
     #[test]
     fn vote_new_parameters__should_record_a_re_proposal_vote_while_resharing() {
         // Given
+        let mut rng = StdRng::seed_from_u64(42);
         let (mut contract, participants, _, proposal) = resharing_contract_with_domain();
         let (voter, _, _) = &participants.participants()[0];
-        Environment::new(Some(0), Some(voter.clone()), None);
+        Environment::new(Some(0), Some(voter.clone()), None, &mut rng);
 
         // When: a participant re-proposes at the next prospective epoch
         let result =
@@ -805,6 +816,7 @@ mod tests {
     #[test]
     fn vote_reshared__should_clear_pending_parameter_votes_on_transition() {
         // Given: a Resharing contract holding a pending re-proposal vote
+        let mut rng = StdRng::seed_from_u64(42);
         let (mut contract, participants, domain_id, proposal) = resharing_contract_with_domain();
         let voter =
             test_utils::authenticate_account_as(&participants.participants()[0].0, &participants);
@@ -825,10 +837,10 @@ mod tests {
             domain_id,
             epoch_id: EpochId::new(1),
         };
-        attested_context(&contract, &participants, &leader);
+        attested_context(&contract, &participants, &leader, &mut rng);
         contract.start_reshare_instance(key_event_id).unwrap();
         for (account_id, _, _) in participants.participants() {
-            attested_context(&contract, &participants, account_id);
+            attested_context(&contract, &participants, account_id, &mut rng);
             contract.vote_reshared(key_event_id).unwrap();
         }
 
@@ -866,7 +878,9 @@ mod tests {
     #[test]
     #[should_panic(expected = "Caller must be the signer account")]
     fn vote_add_domains__should_panic_when_predecessor_differs_from_signer() {
-        let mut contract = api::test_utils::running_contract_called_by_participant_via_forwarder();
+        let mut rng = StdRng::seed_from_u64(42);
+        let mut contract =
+            api::test_utils::running_contract_called_by_participant_via_forwarder(&mut rng);
         contract
             .vote_add_domains(vec![])
             .expect("expected panic when predecessor != signer");

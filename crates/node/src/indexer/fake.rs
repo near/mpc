@@ -59,13 +59,13 @@ pub struct FakeMpcContractState {
 }
 
 impl FakeMpcContractState {
-    pub fn new() -> Self {
+    pub fn new(rng: &mut impl rand::Rng) -> Self {
         let state = ProtocolContractState::NotInitialized;
         let config = dtos::InitConfig {
             key_event_timeout_blocks: Some(dtos::BlockCount::from(10)),
             ..Default::default()
         };
-        let env = Environment::new(None, None, None);
+        let env = Environment::new(None, None, None, rng);
         Self {
             state,
             config,
@@ -1019,7 +1019,12 @@ impl FakeIndexerOneNode {
 
 impl FakeIndexerManager {
     /// Creates a new fake indexer whose contract state begins with WaitingForSync.
-    pub fn new(clock: Clock, txn_delay_blocks: u64, block_time: std::time::Duration) -> Self {
+    pub fn new(
+        clock: Clock,
+        txn_delay_blocks: u64,
+        block_time: std::time::Duration,
+        rng: &mut impl rand::Rng,
+    ) -> Self {
         let (txn_sender, txn_receiver) = mpsc::unbounded_channel();
         let (state_change_sender, _) = broadcast::channel(1000);
         let (block_update_sender, _) = broadcast::channel(1000);
@@ -1032,7 +1037,7 @@ impl FakeIndexerManager {
             mpsc::unbounded_channel();
         let (verify_foreign_tx_response_sender, verify_foreign_tx_response_receiver) =
             mpsc::unbounded_channel();
-        let contract_state = FakeMpcContractState::new();
+        let contract_state = FakeMpcContractState::new(rng);
         let (foreign_chain_supporters_sender, foreign_chain_supporters_receiver) =
             watch::channel(foreign_chain::supporters_by_available_chain(
                 contract_state.available_foreign_chains(),

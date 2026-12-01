@@ -476,8 +476,7 @@ mod tests {
     use near_mpc_contract_interface::types::DomainPurpose;
     use near_sdk::test_utils::VMContextBuilder;
     use near_sdk::testing_env;
-    use rand::SeedableRng;
-    use rand::rngs::OsRng;
+    use rand::{SeedableRng, rngs::StdRng};
     use rstest::rstest;
     use std::assert_matches;
     use test_utils::attestation::{self, VALID_ATTESTATION_TIMESTAMP};
@@ -486,7 +485,9 @@ mod tests {
     #[should_panic(expected = "Caller must be the signer account")]
     fn test_submit_participant_info_panics_if_predecessor_differs() {
         // Given
-        let mut contract = api::test_utils::running_contract_called_by_participant_via_forwarder();
+        let mut rng = StdRng::seed_from_u64(42);
+        let mut contract =
+            api::test_utils::running_contract_called_by_participant_via_forwarder(&mut rng);
 
         // When, Then
         let _ = contract.submit_participant_info(
@@ -511,8 +512,10 @@ mod tests {
         tee::test_utils::set_block_secs(MOCK_EXPIRATION_DURATION_SECONDS + 1);
     }
 
-    fn participant_setup() -> (MpcContract, AccountId, Ed25519PublicKey) {
-        let (_, contract, _) = api::test_utils::basic_setup(Curve::Secp256k1, &mut OsRng);
+    fn participant_setup(
+        rng: &mut impl rand_core::CryptoRngCore,
+    ) -> (MpcContract, AccountId, Ed25519PublicKey) {
+        let (_, contract, _) = api::test_utils::basic_setup(Curve::Secp256k1, rng);
         let (participant, _, participant_info) =
             contract.protocol_state.active_participants().participants()[0].clone();
         (contract, participant, participant_info.tls_public_key)
@@ -521,7 +524,8 @@ mod tests {
     #[test]
     fn submit_participant_info__should_accept_an_expired_participant_node_only_from_its_owner() {
         // Given
-        let (mut contract, participant, tls_public_key) = participant_setup();
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut contract, participant, tls_public_key) = participant_setup(&mut rng);
         must_store_expired_node(
             &mut contract,
             primitives::test_utils::create_node(&participant, &tls_public_key),
@@ -572,7 +576,8 @@ mod tests {
         #[case] is_kept: bool,
     ) {
         // Given
-        let (mut contract, participant, tls_public_key) = participant_setup();
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut contract, participant, tls_public_key) = participant_setup(&mut rng);
         let (node, migrating_account) = match expiring_node {
             ExpiringNode::CurrentNode => (
                 primitives::test_utils::create_node(&participant, &tls_public_key),
@@ -617,13 +622,12 @@ mod tests {
 
     #[rstest]
     fn clean_invalid_attestations__should_reject_when_not_running(
-        #[values(
-            api::test_utils::initializing_state(),
-            api::test_utils::resharing_state()
-        )]
-        protocol_state: ProtocolContractState,
+        #[values(api::test_utils::initializing_state, api::test_utils::resharing_state)]
+        gen_protocol_state: fn(&mut StdRng) -> ProtocolContractState,
     ) {
         // Given
+        let mut rng = StdRng::seed_from_u64(42);
+        let protocol_state = gen_protocol_state(&mut rng);
         let mut contract = MpcContract::new_from_protocol_state(protocol_state);
 
         // When
@@ -636,8 +640,9 @@ mod tests {
         );
     }
 
-    fn dstack_verification_setup() -> (MpcContract, VerificationContext) {
-        let mut contract = MpcContract::new_from_protocol_state(api::test_utils::running_state());
+    fn dstack_verification_setup(rng: &mut impl rand::Rng) -> (MpcContract, VerificationContext) {
+        let mut contract =
+            MpcContract::new_from_protocol_state(api::test_utils::running_state(rng));
         let context = prepare_dstack_verification(&mut contract);
         (contract, context)
     }
@@ -681,7 +686,8 @@ mod tests {
         #[case] offset: i128,
     ) {
         // Given
-        let (_, mut contract, _) = api::test_utils::basic_setup(Curve::Edwards25519, &mut OsRng);
+        let mut rng = StdRng::seed_from_u64(42);
+        let (_, mut contract, _) = api::test_utils::basic_setup(Curve::Edwards25519, &mut rng);
         let node: AccountId = "newcomer.near".parse().unwrap();
         let fee = u128::from(contract.config().attestation_storage_fee_millinear);
         let exact = NearToken::from_millinear(fee * 2).as_yoctonear();
@@ -710,7 +716,8 @@ mod tests {
     #[test]
     fn prepay_attestation_storage__should_reject_zero_grants() {
         // Given
-        let (_, mut contract, _) = api::test_utils::basic_setup(Curve::Edwards25519, &mut OsRng);
+        let mut rng = StdRng::seed_from_u64(42);
+        let (_, mut contract, _) = api::test_utils::basic_setup(Curve::Edwards25519, &mut rng);
         let node: AccountId = "newcomer.near".parse().unwrap();
         testing_env!(
             VMContextBuilder::new()
@@ -736,7 +743,8 @@ mod tests {
     #[test]
     fn resolve_verification__should_consume_one_grant_when_the_entry_is_new() {
         // Given: the setup prepays one grant for alice.near.
-        let (mut contract, context) = dstack_verification_setup();
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut contract, context) = dstack_verification_setup(&mut rng);
         let account_id = context.node.account_id.clone();
         assert_eq!(contract.available_attestation_grants(account_id.clone()), 1);
 
@@ -759,7 +767,8 @@ mod tests {
     #[test]
     fn resolve_verification__should_store_nothing_when_the_grant_was_spent_before_the_callback() {
         // Given: the grant reserved at submit time is gone by the time the callback runs.
-        let (mut contract, context) = dstack_verification_setup();
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut contract, context) = dstack_verification_setup(&mut rng);
         let account_id = context.node.account_id.clone();
         contract.available_attestation_grants.remove(&account_id);
 
@@ -775,7 +784,8 @@ mod tests {
     #[test]
     fn resolve_verification__should_store_on_verified_verdict() {
         // Given
-        let (mut contract, context) = dstack_verification_setup();
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut contract, context) = dstack_verification_setup(&mut rng);
         let node = context.node.clone();
 
         // When
@@ -791,7 +801,8 @@ mod tests {
     fn resolve_verification__should_return_fail_promise_and_store_nothing_on_verifier_unavailable()
     {
         // Given
-        let (mut contract, context) = dstack_verification_setup();
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut contract, context) = dstack_verification_setup(&mut rng);
 
         // When
         let result = contract.resolve_verification(context, Err(PromiseError::Failed));
@@ -924,7 +935,8 @@ mod tests {
     #[should_panic(expected = "Caller must be an attested participant")]
     fn test_attested_but_not_participant_panics() {
         // Given
-        let (mut contract, _, _) = participant_setup();
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut contract, _, _) = participant_setup(&mut rng);
         let outsider = primitives::test_utils::gen_account_id();
         api::test_utils::prepay_and_submit_mock_attestation(
             &mut contract,
@@ -946,7 +958,8 @@ mod tests {
         #[case] stored_node: fn(dtos::NodeInfo) -> dtos::NodeInfo,
     ) {
         // Given
-        let (mut contract, account_id, tls_public_key) = participant_setup();
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut contract, account_id, tls_public_key) = participant_setup(&mut rng);
         let signers_node = primitives::test_utils::create_node(&account_id, &tls_public_key);
         contract.tee_state.nodes.remove(&tls_public_key);
         contract
@@ -1053,10 +1066,11 @@ mod tests {
     #[test]
     fn verify_tee__should_keep_used_launcher_and_drop_unused_one() {
         // Given
+        let mut rng = StdRng::seed_from_u64(42);
         const LAUNCHER_TTL_SECONDS: u64 = 100;
         const ADOPTED_ADDED_AT_SECS: u64 = 1;
         const NEVER_ADOPTED_ADDED_AT_SECS: u64 = ADOPTED_ADDED_AT_SECS + 1;
-        let (mut contract, account_id, tls_public_key) = participant_setup();
+        let (mut contract, account_id, tls_public_key) = participant_setup(&mut rng);
         contract.config.launcher_hash_unused_ttl_seconds = LAUNCHER_TTL_SECONDS;
         let ttl = Duration::from_secs(LAUNCHER_TTL_SECONDS);
         let mpc_hash = NodeImageHash::from([10u8; 32]);

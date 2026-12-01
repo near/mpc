@@ -555,6 +555,7 @@ mod tests {
         GovernanceThreshold, GovernanceThresholdParameters, ParticipantId, ParticipantInfo,
         Participants, ProtocolContractState, ReconstructionThreshold,
     };
+    use rand::{SeedableRng, rngs::StdRng};
     use std::collections::{BTreeMap, HashMap};
 
     use super::test_utils;
@@ -726,7 +727,8 @@ mod tests {
     fn from_contract_state__should_override_resharing_key_threshold_from_per_domain_thresholds() {
         // Given a resharing state where the threshold update travels only in
         // per_domain_thresholds; the contract leaves resharing_key at the old threshold.
-        let (_, mut resharing) = state::test_utils::gen_resharing_state(1);
+        let mut rng = StdRng::seed_from_u64(42);
+        let (_, mut resharing) = state::test_utils::gen_resharing_state(1, &mut rng);
         let domain_id = resharing.resharing_key.domain().id;
         let old_threshold = resharing.resharing_key.domain().reconstruction_threshold;
         let new_threshold = ReconstructionThreshold::new(old_threshold.value() + 1);
@@ -760,7 +762,8 @@ mod tests {
     #[test]
     fn from_contract_state__should_keep_resharing_key_threshold_when_no_update_present() {
         // Given a resharing state with no per-domain threshold updates.
-        let (_, resharing) = state::test_utils::gen_resharing_state(1);
+        let mut rng = StdRng::seed_from_u64(42);
+        let (_, resharing) = state::test_utils::gen_resharing_state(1, &mut rng);
         let old_threshold = resharing.resharing_key.domain().reconstruction_threshold;
         assert!(resharing.per_domain_thresholds.is_empty());
         let dto: ProtocolContractState = InternalContractState::Resharing(resharing).into();

@@ -232,8 +232,7 @@ mod tests {
     use k256::{Secp256k1, elliptic_curve};
     use near_mpc_contract_interface::types::kdf;
     use near_sdk::AccountId;
-    use rand::rngs::OsRng;
-    use rand::{RngCore, SeedableRng};
+    use rand::{RngCore, SeedableRng, rngs::StdRng};
     use rstest::rstest;
     use std::{assert_matches, panic};
 
@@ -264,13 +263,14 @@ mod tests {
     }
 
     fn test_signature_common(success: bool, legacy_v1_api: bool, protocol: dtos::Protocol) {
+        let mut rng = StdRng::seed_from_u64(42);
         let (context, mut contract, secret_key) =
-            test_utils::basic_setup_with_protocol(protocol, dtos::DomainPurpose::Sign, &mut OsRng);
+            test_utils::basic_setup_with_protocol(protocol, dtos::DomainPurpose::Sign, &mut rng);
         let SharedSecretKey::Secp256k1(secret_key) = secret_key else {
             unreachable!();
         };
         let mut payload_hash = [0u8; 32];
-        OsRng.fill_bytes(&mut payload_hash);
+        rng.fill_bytes(&mut payload_hash);
         let payload = Payload::from_legacy_ecdsa(payload_hash);
         let key_path = "m/44'\''/60'\''/0'\''/0/0".to_string();
 
@@ -348,7 +348,8 @@ mod tests {
 
     #[test]
     fn test_signature_timeout() {
-        let (context, mut contract, _) = test_utils::basic_setup(Curve::Secp256k1, &mut OsRng);
+        let mut rng = StdRng::seed_from_u64(42);
+        let (context, mut contract, _) = test_utils::basic_setup(Curve::Secp256k1, &mut rng);
         let payload = Payload::from_legacy_ecdsa([0u8; 32]);
         let key_path = "m/44'\''/60'\''/0'\''/0/0".to_string();
 
@@ -377,8 +378,9 @@ mod tests {
 
     #[test]
     fn test_signature_timeout__request_in_neither_map_still_schedules_fail() {
+        let mut rng = StdRng::seed_from_u64(42);
         // given
-        let (context, mut contract, _) = test_utils::basic_setup(Curve::Secp256k1, &mut OsRng);
+        let (context, mut contract, _) = test_utils::basic_setup(Curve::Secp256k1, &mut rng);
         let signature_request = dtos::SignatureRequest::new(
             DomainId::default(),
             Payload::from_legacy_ecdsa([0u8; 32]),
@@ -403,8 +405,9 @@ mod tests {
 
     #[test]
     fn test_signature_success__returns_value_directly() {
+        let mut rng = StdRng::seed_from_u64(42);
         // given
-        let (context, mut contract, _) = test_utils::basic_setup(Curve::Secp256k1, &mut OsRng);
+        let (context, mut contract, _) = test_utils::basic_setup(Curve::Secp256k1, &mut rng);
         let signature_request = dtos::SignatureRequest::new(
             DomainId::default(),
             Payload::from_legacy_ecdsa([0u8; 32]),
@@ -433,10 +436,11 @@ mod tests {
     #[test]
     fn sign__should_queue_duplicate_requests_and_drain_all_on_respond() {
         // Given
+        let mut rng = StdRng::seed_from_u64(42);
         let (context, mut contract, secret_key) = test_utils::basic_setup_with_protocol(
             dtos::Protocol::CaitSith,
             dtos::DomainPurpose::Sign,
-            &mut OsRng,
+            &mut rng,
         );
         let SharedSecretKey::Secp256k1(secret_key) = secret_key else {
             unreachable!();
@@ -494,7 +498,8 @@ mod tests {
     #[test]
     fn add_signature_request__should_panic_when_pending_queue_is_full() {
         // Given: a contract with a queue already at the fan-out cap for some request key.
-        let (context, mut contract, _) = test_utils::basic_setup(Curve::Secp256k1, &mut OsRng);
+        let mut rng = StdRng::seed_from_u64(42);
+        let (context, mut contract, _) = test_utils::basic_setup(Curve::Secp256k1, &mut rng);
         let signature_request = dtos::SignatureRequest::new(
             DomainId::default(),
             Payload::from_legacy_ecdsa([3u8; 32]),
@@ -541,7 +546,8 @@ mod tests {
     #[test]
     fn return_signature_and_clean_state_on_success__should_pop_only_oldest_yield_on_timeout() {
         // Given: three duplicate sign requests queued for the same key.
-        let (context, mut contract, _) = test_utils::basic_setup(Curve::Secp256k1, &mut OsRng);
+        let mut rng = StdRng::seed_from_u64(42);
+        let (context, mut contract, _) = test_utils::basic_setup(Curve::Secp256k1, &mut rng);
         let signature_request = dtos::SignatureRequest::new(
             DomainId::default(),
             Payload::from_legacy_ecdsa([0u8; 32]),

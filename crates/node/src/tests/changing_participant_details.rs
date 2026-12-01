@@ -11,6 +11,7 @@ use near_mpc_contract_interface::types::{
     DomainConfig, DomainPurpose, Keyset, Protocol, ReconstructionThreshold,
 };
 use near_time::Clock;
+use rand::{SeedableRng, rngs::StdRng};
 
 /// Runs a cluster of 3 nodes, but with only 2 participants.
 /// Two nodes of the cluster are assigned the same account id.
@@ -20,6 +21,7 @@ use near_time::Clock;
 #[tokio::test]
 #[test_log::test]
 async fn test_changing_participant_set_test_keyshare_import() {
+    let mut rng = StdRng::seed_from_u64(42);
     const NUM_PARTICIPANTS: usize = 2;
     const GOVERNANCE_THRESHOLD: usize = 2;
     const TXN_DELAY_BLOCKS: u64 = 1;
@@ -36,6 +38,7 @@ async fn test_changing_participant_set_test_keyshare_import() {
         TXN_DELAY_BLOCKS,
         port_seed::RECOVERY_TEST,
         DEFAULT_BLOCK_TIME,
+        &mut rng,
     );
 
     let home_dir_first = setup.configs.first().unwrap().home_dir.clone();

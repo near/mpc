@@ -161,8 +161,7 @@ mod tests {
     use dtos::Curve;
     use near_sdk::test_utils::VMContextBuilder;
     use near_sdk::testing_env;
-    use rand::SeedableRng;
-    use rand::rngs::OsRng;
+    use rand::{SeedableRng, rngs::StdRng};
 
     fn override_context_for_preconditions(deposit: NearToken, prepaid_gas: Gas) {
         let predecessor: AccountId = "contract_account.near".parse().unwrap();
@@ -220,7 +219,8 @@ mod tests {
     #[test]
     #[should_panic(expected = "Provided gas is lower than required")]
     fn check_request_preconditions__panics_when_prepaid_gas_is_insufficient() {
-        let (_, contract, _) = test_utils::basic_setup(Curve::Secp256k1, &mut OsRng);
+        let mut rng = StdRng::seed_from_u64(42);
+        let (_, contract, _) = test_utils::basic_setup(Curve::Secp256k1, &mut rng);
         override_context_for_preconditions(NearToken::from_yoctonear(1), Gas::from_tgas(1));
         contract.check_request_preconditions(
             dtos::DomainId::default(),
@@ -233,7 +233,8 @@ mod tests {
     #[test]
     #[should_panic(expected = "Attached deposit is lower than required")]
     fn check_request_preconditions__panics_when_attached_deposit_is_insufficient() {
-        let (_, contract, _) = test_utils::basic_setup(Curve::Secp256k1, &mut OsRng);
+        let mut rng = StdRng::seed_from_u64(42);
+        let (_, contract, _) = test_utils::basic_setup(Curve::Secp256k1, &mut rng);
         override_context_for_preconditions(NearToken::ZERO, Gas::from_tgas(300));
         contract.check_request_preconditions(
             dtos::DomainId::default(),
