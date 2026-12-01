@@ -14,12 +14,10 @@ use threshold_signatures::test_utils::{generate_participants_with_random_ids, ru
 const NUM_PARTICIPANTS: usize = 2;
 const RECONSTRUCTION_THRESHOLD: usize = 2;
 
-/// Local storage key shared by tests.
 pub fn test_local_encryption_key() -> AesKey128 {
     [1; 16].into()
 }
 
-/// Opens the local permanent keyshare backend in `home_dir` with the test key.
 pub async fn open_test_permanent_backend(home_dir: &Path) -> LocalPermanentKeyStorageBackend {
     LocalPermanentKeyStorageBackend::new(home_dir.to_path_buf(), test_local_encryption_key())
         .await

@@ -87,7 +87,6 @@ pub fn decrypt(cipher: &Aes128Gcm, ciphertext: &[u8]) -> anyhow::Result<Vec<u8>>
 
 #[cfg(test)]
 impl SecretDB {
-    /// Opens the database at `path` with the shared test key.
     pub fn new_for_test(path: &Path) -> Arc<Self> {
         let key = crate::keyshare::test_utils::test_local_encryption_key();
         Self::new(path, &key).unwrap()

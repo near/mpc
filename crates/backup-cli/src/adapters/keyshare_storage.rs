@@ -51,10 +51,12 @@ impl KeyShareRepository for KeyshareStorageAdapter {
 }
 
 #[cfg(test)]
+#[expect(non_snake_case)]
 mod tests {
     use super::*;
     use mpc_node::keyshare::test_utils::{generate_dummy_keyshare, test_local_encryption_key};
     use rand::SeedableRng;
+    use rstest::rstest;
     use std::path::Path;
     use tempfile::tempdir;
 
@@ -83,39 +85,29 @@ mod tests {
         assert_eq!(loaded, keyshares);
     }
 
+    #[rstest]
+    #[case::empty(&[], "Cannot store empty keyshares")]
+    #[case::inconsistent_epochs(&[(1, 0), (2, 1)], "Inconsistent")]
     #[tokio::test]
-    async fn test_store_empty_keyshares_fails() {
+    async fn store_keyshares__should_fail_on_invalid_keyshares(
+        #[case] epoch_and_domain_ids: &[(u64, u64)],
+        #[case] expected_error: &str,
+    ) {
         // Given
-        let temp_dir = tempdir().unwrap();
-        let storage = open_test_storage(temp_dir.path()).await;
-
-        // When
-        let result = storage.store_keyshares(&[]).await;
-
-        // Then
-        let err = result.expect_err("Storing empty keyshares should fail");
-        assert!(err.to_string().contains("Cannot store empty keyshares"));
-    }
-
-    #[tokio::test]
-    async fn test_store_inconsistent_epochs_fails() {
         let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
-        // Given
         let temp_dir = tempdir().unwrap();
         let storage = open_test_storage(temp_dir.path()).await;
-        let keyshares = vec![
-            generate_dummy_keyshare(1, 0, 1, &mut rng),
-            generate_dummy_keyshare(2, 1, 1, &mut rng), // Different epoch!
-        ];
+        let keyshares: Vec<_> = epoch_and_domain_ids
+            .iter()
+            .map(|&(epoch, domain)| generate_dummy_keyshare(epoch, domain, 1, &mut rng))
+            .collect();
 
         // When
         let result = storage.store_keyshares(&keyshares).await;
 
         // Then
-        let error_msg = result
-            .expect_err("Storing keyshares from different epochs should fail")
-            .to_string();
-        assert!(error_msg.contains("Inconsistent"));
+        let err = result.expect_err("Storing invalid keyshares should fail");
+        assert!(err.to_string().contains(expected_error));
     }
 
     #[tokio::test]
