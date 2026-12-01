@@ -15,7 +15,6 @@ use near_mpc_contract_interface::method_names;
 use near_mpc_contract_interface::types::{BlockCount, ProtocolContractState, Update};
 use near_mpc_sdk::update;
 use rand::{SeedableRng, rngs::StdRng};
-use rand_core::OsRng;
 
 pub fn dummy_contract_update() -> Update {
     Update::Code(vec![1, 2, 3])
@@ -347,7 +346,7 @@ async fn submit_contract_update__should_apply_a_code_update_that_migrates_state(
         participants.into_contract_type(),
         &contract,
         &worker,
-        &mut OsRng,
+        &mut rng,
     )
     .await;
     common::vote_and_submit_contract_binary(
