@@ -16,7 +16,7 @@ use dcap_qvl::{
     tcb_info::TcbInfo,
     verify::QuoteVerifier,
 };
-use mpc_attestation::{attestation::Attestation, dcap_conversions::collateral_into_dcap};
+use mpc_attestation::{attestation::Attestation, dcap_conversions};
 use node_types::http_server::StaticWebData;
 
 /// Timeout around a whole collateral fetch, which makes several requests.
@@ -122,7 +122,7 @@ pub async fn run(
             .as_secs(),
     };
 
-    let served = collateral_into_dcap(dstack.collateral.clone());
+    let served = dcap_conversions::collateral_into_dcap(dstack.collateral.clone());
     // An unreachable PCS must not cost the operator the served row, which needs
     // no network at all.
     let verdict_for = async |set: EvaluationDataSet| {
@@ -308,7 +308,7 @@ mod tests {
             dstack_attestation(&static_data).expect("fixture carries a Dstack attestation");
         (
             dstack.quote.0.clone(),
-            collateral_into_dcap(dstack.collateral.clone()),
+            dcap_conversions::collateral_into_dcap(dstack.collateral.clone()),
         )
     }
 

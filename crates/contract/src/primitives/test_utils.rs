@@ -5,9 +5,8 @@ use crate::{
         key_state::{AuthenticatedAccountId, AuthenticatedParticipantId},
         participants::{ParticipantInfo, ParticipantUrl, Participants},
         thresholds::{
-            GovernanceThreshold, GovernanceThresholdParameters,
-            ProposedGovernanceThresholdParameters, governance_threshold_lower_relative_bound,
-            governance_threshold_upper_relative_bound,
+            self, GovernanceThreshold, GovernanceThresholdParameters,
+            ProposedGovernanceThresholdParameters,
         },
     },
 };
@@ -213,8 +212,8 @@ pub fn gen_threshold_params(max_n: usize) -> GovernanceThresholdParameters {
     // `n >= 3` even at the minimum `t = 2`.
     let mut rng = StdRng::seed_from_u64(42);
     let n: usize = rng.gen_range(3..max_n + 1);
-    let k_min = governance_threshold_lower_relative_bound(n as u64) as usize;
-    let k_max = governance_threshold_upper_relative_bound(n as u64) as usize;
+    let k_min = thresholds::governance_threshold_lower_relative_bound(n as u64) as usize;
+    let k_max = thresholds::governance_threshold_upper_relative_bound(n as u64) as usize;
     let k = rng.gen_range(k_min..k_max + 1);
     GovernanceThresholdParameters::new(gen_participants(n), GovernanceThreshold::new(k as u64))
         .unwrap()

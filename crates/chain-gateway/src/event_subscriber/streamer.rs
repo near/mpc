@@ -1,7 +1,6 @@
 mod block_processor;
 mod config;
 
-use block_processor::listen_blocks;
 use config::StreamerConfig;
 use near_indexer::StreamerMessage;
 
@@ -12,7 +11,7 @@ use crate::{
 };
 
 use super::{
-    stats::{IndexerStats, indexer_logger},
+    stats::{self, IndexerStats},
     subscriber::BlockEventSubscriptions,
 };
 
@@ -34,7 +33,7 @@ pub(crate) async fn start(
     let (block_tx, block_rx) = tokio::sync::mpsc::channel(buffer_size);
 
     tokio::spawn(async move {
-        if let Err(err) = listen_blocks(
+        if let Err(err) = block_processor::listen_blocks(
             stream,
             block_events,
             stats_tx,
@@ -46,7 +45,7 @@ pub(crate) async fn start(
             tracing::error!(target: "chain gateway", "block event listener stopped: {err}");
         }
     });
-    tokio::spawn(indexer_logger(stats_rx.clone(), info_fetcher));
+    tokio::spawn(stats::indexer_logger(stats_rx.clone(), info_fetcher));
 
     Ok(BlockEventStream {
         updates: block_rx,

@@ -1,5 +1,5 @@
 use crate::sandbox::{
-    common::{SandboxTestSetup, create_account_given_id},
+    common::{self, SandboxTestSetup},
     utils::{consts::ALL_PROTOCOLS, sign_utils::DomainResponseTest},
 };
 use rand::SeedableRng;
@@ -21,7 +21,7 @@ async fn contract__should_serve_requests_at_mainnet_protocol_version() {
         .at_protocol_version(MAINNET_PROTOCOL_VERSION)
         .build()
         .await;
-    let user = create_account_given_id(&worker, "alice".parse().unwrap())
+    let user = common::create_account_given_id(&worker, "alice".parse().unwrap())
         .await
         .unwrap()
         .unwrap();

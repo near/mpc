@@ -2,7 +2,7 @@ use rand_core::CryptoRngCore;
 use std::error::Error;
 
 use crate::frost;
-use crate::test_utils::{GenProtocol, run_protocol};
+use crate::test_utils::{self, GenProtocol};
 use crate::{Ciphersuite, Participant, ReconstructionThreshold};
 
 // +++++++++++++++++ EdDSA Presignature +++++++++++++++++ //
@@ -38,5 +38,5 @@ where
         protocols.push((*participant, Box::new(protocol)));
     }
 
-    Ok(run_protocol(protocols)?)
+    Ok(test_utils::run_protocol(protocols)?)
 }

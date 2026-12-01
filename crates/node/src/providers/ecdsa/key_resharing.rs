@@ -96,21 +96,21 @@ impl MpcLeaderCentricComputation<KeygenOutput> for KeyResharingComputation {
 
 #[cfg(test)]
 mod tests {
+    use crate::network;
     use crate::network::computation::MpcLeaderCentricComputation;
-    use crate::network::testing::run_test_clients;
     use crate::network::wire_format::EcdsaTaskId;
     use crate::network::{MeshNetworkClient, NetworkTaskChannel};
     use crate::primitives::ParticipantId;
     use crate::providers::ecdsa::key_resharing::KeyResharingComputation;
-    use crate::tests::into_participant_ids;
-    use crate::tracking::testing::start_root_task_with_periodic_dump;
+    use crate::tests;
+    use crate::tracking::testing;
     use mpc_primitives::domain::DomainId;
     use near_mpc_contract_interface::types::{AttemptId, EpochId, KeyEventId};
     use rand::{Rng as _, SeedableRng as _};
     use std::sync::Arc;
     use threshold_signatures::ReconstructionThreshold;
     use threshold_signatures::frost_secp256k1::Secp256K1Sha256;
-    use threshold_signatures::test_utils::{generate_participants_with_random_ids, run_keygen};
+    use threshold_signatures::test_utils;
     use tokio::sync::mpsc;
     use zeroize::Zeroizing;
 
@@ -120,14 +120,19 @@ mod tests {
         const NUM_PARTICIPANTS: usize = 4;
         const RECONSTRUCTION_THRESHOLD: usize = 3;
         let reconstruction_threshold = ReconstructionThreshold::from(RECONSTRUCTION_THRESHOLD);
-        let participants = generate_participants_with_random_ids(NUM_PARTICIPANTS, &mut rng);
+        let participants =
+            test_utils::generate_participants_with_random_ids(NUM_PARTICIPANTS, &mut rng);
         let keygens: std::collections::HashMap<_, _> =
-            run_keygen::<Secp256K1Sha256, _>(&participants, reconstruction_threshold, &mut rng)
-                .into_iter()
-                .collect();
+            test_utils::run_keygen::<Secp256K1Sha256, _>(
+                &participants,
+                reconstruction_threshold,
+                &mut rng,
+            )
+            .into_iter()
+            .collect();
         let pubkey = keygens.iter().next().unwrap().1.public_key;
-        let old_participants = into_participant_ids(&participants);
-        let mut new_participants = into_participant_ids(&participants);
+        let old_participants = tests::into_participant_ids(&participants);
+        let mut new_participants = tests::into_participant_ids(&participants);
         new_participants.push(ParticipantId::from_raw(rng.r#gen()));
 
         let key_resharing_client_runner =
@@ -170,10 +175,11 @@ mod tests {
                 }
             };
 
-        start_root_task_with_periodic_dump(async move {
-            let results = run_test_clients(new_participants, key_resharing_client_runner)
-                .await
-                .unwrap();
+        testing::start_root_task_with_periodic_dump(async move {
+            let results =
+                network::testing::run_test_clients(new_participants, key_resharing_client_runner)
+                    .await
+                    .unwrap();
             println!("{:?}", results);
         })
         .await;

@@ -14,10 +14,8 @@ use threshold_signatures::{
     self, Ciphersuite, Element, KeygenOutput, ReconstructionThreshold, Scalar,
     errors::ProtocolError,
     frost_core::VerifyingKey,
-    keygen,
     participants::Participant,
     protocol::{Action, Protocol},
-    reshare,
 };
 
 pub type GenProtocol<C> = Vec<(Participant, Box<dyn Protocol<Output = C>>)>;
@@ -94,8 +92,10 @@ where
     let protocols: GenProtocol<KeygenOutput<C>> = participants
         .iter()
         .map(|p| {
-            let protocol: Box<dyn Protocol<Output = KeygenOutput<C>>> =
-                Box::new(keygen::<C, _, _>(participants, *p, threshold, OsRng).unwrap());
+            let protocol: Box<dyn Protocol<Output = KeygenOutput<C>>> = Box::new(
+                threshold_signatures::keygen::<C, _, _>(participants, *p, threshold, OsRng)
+                    .unwrap(),
+            );
             (*p, protocol)
         })
         .collect();
@@ -137,7 +137,7 @@ where
         .iter()
         .map(|(p, out)| {
             let protocol: Box<dyn Protocol<Output = KeygenOutput<C>>> = Box::new(
-                reshare(
+                threshold_signatures::reshare(
                     participants,
                     old_threshold,
                     out.0.map(Zeroizing::new),

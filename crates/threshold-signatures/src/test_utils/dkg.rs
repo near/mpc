@@ -7,10 +7,10 @@ use frost_core::{Field, Group, keys::SigningShare};
 use crate::crypto::polynomials::Polynomial;
 use crate::participants::Participant;
 #[cfg(test)]
-use crate::test_utils::participants::generate_participants_with_random_ids;
-use crate::test_utils::{GenOutput, GenProtocol, run_protocol};
+use crate::test_utils::participants;
+use crate::test_utils::{self, GenOutput, GenProtocol};
 use crate::thresholds::ReconstructionThreshold;
-use crate::{Ciphersuite, KeygenOutput, Scalar, VerifyingKey, keygen, refresh, reshare};
+use crate::{Ciphersuite, KeygenOutput, Scalar, VerifyingKey};
 
 // +++++++++++++++++ DKG Functions +++++++++++++++++ //
 type DKGGenProtocol<C> = GenProtocol<KeygenOutput<C>>;
@@ -28,11 +28,11 @@ pub fn run_keygen<C: Ciphersuite, R: CryptoRngCore + SeedableRng + Send + 'stati
 
     for p in participants {
         let rng_p = R::seed_from_u64(rng.next_u64());
-        let protocol = keygen::<C, _, _>(participants, *p, threshold, rng_p).unwrap();
+        let protocol = crate::keygen::<C, _, _>(participants, *p, threshold, rng_p).unwrap();
         protocols.push((*p, Box::new(protocol)));
     }
 
-    run_protocol(protocols).unwrap()
+    test_utils::run_protocol(protocols).unwrap()
 }
 
 /// Deals key shares for a *supplied* master secret, acting as a trusted dealer.
@@ -62,7 +62,7 @@ pub fn run_refresh<C: Ciphersuite, R: CryptoRngCore + SeedableRng + Send + 'stat
 
     for (p, out) in keys {
         let rng_p = R::seed_from_u64(rng.next_u64());
-        let protocol = refresh::<C, _, _>(
+        let protocol = crate::refresh::<C, _, _>(
             Some(Zeroizing::new(out.private_share)),
             out.public_key,
             participants,
@@ -74,7 +74,7 @@ pub fn run_refresh<C: Ciphersuite, R: CryptoRngCore + SeedableRng + Send + 'stat
         protocols.push((*p, Box::new(protocol)));
     }
 
-    run_protocol(protocols).unwrap()
+    test_utils::run_protocol(protocols).unwrap()
 }
 
 /// Runs distributed reshare
@@ -109,7 +109,7 @@ pub fn run_reshare<C: Ciphersuite, R: CryptoRngCore + SeedableRng + Send + 'stat
 
     for (p, out) in &setup {
         let rng_p = R::seed_from_u64(rng.next_u64());
-        let protocol = reshare(
+        let protocol = crate::reshare(
             participants,
             old_threshold,
             out.0.map(Zeroizing::new),
@@ -123,7 +123,7 @@ pub fn run_reshare<C: Ciphersuite, R: CryptoRngCore + SeedableRng + Send + 'stat
         protocols.push((*p, Box::new(protocol)));
     }
 
-    run_protocol(protocols).unwrap()
+    test_utils::run_protocol(protocols).unwrap()
 }
 
 /// Assert that each participant has the same view of the public key
@@ -186,7 +186,8 @@ pub fn build_frost_key_packages_with_dealer<C: Ciphersuite>(
     min_signers: u16,
     rng: &mut impl CryptoRngCore,
 ) -> GenOutput<C> {
-    let participants = generate_participants_with_random_ids(max_signers as usize, rng);
+    let participants =
+        participants::generate_participants_with_random_ids(max_signers as usize, rng);
     let (f, pk) = generate_test_keys::<C>((min_signers - 1) as usize, rng);
     participants
         .iter()

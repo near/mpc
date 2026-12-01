@@ -87,7 +87,7 @@ pub fn report_store<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::assets::test_utils::{TestContext, make_triple};
+    use crate::assets::test_utils::{self, TestContext};
     use crate::db::DBCol;
     use crate::primitives::ParticipantId;
     use crate::providers::ecdsa::triple::PairedTriple;
@@ -153,7 +153,10 @@ mod tests {
         let ctx = TestContext::new(participants[0], Arc::new(Mutex::new(participants.clone())));
         let store = ctx.new_store::<PairedTriple>(DBCol::TripleV2, Vec::new());
         for _ in 0..2 {
-            store.add_owned(store.generate_and_reserve_id(), make_triple(&participants));
+            store.add_owned(
+                store.generate_and_reserve_id(),
+                test_utils::make_triple(&participants),
+            );
         }
         report_store(&TRIPLE_GAUGES, "test-take-owned", &store);
         assert_eq!(read(&TRIPLE_GAUGES, "test-take-owned").available, 2);

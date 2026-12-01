@@ -6,24 +6,14 @@
 //! account, whose key the quote's report_data binds.
 #![allow(non_snake_case)]
 
+use crate::sandbox::utils;
 use crate::sandbox::{
-    common::{
-        SandboxTestSetup, gen_accounts, gen_participant_info, init_contract_running,
-        make_threshold_params, prepay_and_submit_attestations,
-    },
+    common::{self, SandboxTestSetup},
     utils::{
         consts::ALL_PROTOCOLS,
-        contract_build::{
-            current_contract_with_pinned_clock, tee_verifier_contract,
-            tee_verifier_contract_with_pinned_clock,
-        },
-        mpc_contract::{
-            available_attestation_grants, get_config, get_participant_attestation,
-            get_tee_accounts, prepay_attestation_grants, submit_participant_info,
-            tee_verifier_account_id, total_gas_fee, vote_tee_verifier_change,
-        },
+        contract_build,
         sandbox_mpc_contract::{SandboxMpcContract, SandboxMpcContractExt as _},
-        shared_key_utils::{DomainKey, make_key_for_domain},
+        shared_key_utils::{self, DomainKey},
         sign_utils::DomainResponseTest,
     },
 };
@@ -35,7 +25,7 @@ use mpc_contract::{
         participants::ParticipantInfo,
         thresholds::GovernanceThresholdParameters,
     },
-    tee::{tee_state::AttestationSubmissionError, test_utils::whitelist_dstack_in_state},
+    tee::{self, tee_state::AttestationSubmissionError},
 };
 use mpc_primitives::hash::LauncherDockerComposeHash;
 use near_mpc_contract_interface::{method_names, types as dtos};
@@ -49,11 +39,7 @@ use near_workspaces::{
 use rand::{SeedableRng, rngs::StdRng};
 use std::time::Duration;
 use tee_verifier_interface::VerificationResult;
-use test_utils::attestation::{
-    VALID_ATTESTATION_TIMESTAMP, account_secret_key, collateral, collateral_dates, image_digest,
-    launcher_compose_digest, launcher_image_hash, measurements, mock_dto_dstack_attestation,
-    p2p_tls_key, quote,
-};
+use test_utils::attestation::{self, VALID_ATTESTATION_TIMESTAMP};
 use tokio_util::time::FutureExt as _;
 
 struct VerifiedFixture {
@@ -71,9 +57,13 @@ async fn setup() -> SandboxTestSetup {
 
 async fn deploy_and_trust(setup: &SandboxTestSetup, wasm: &[u8]) -> Contract {
     let verifier = setup.worker.dev_deploy(wasm).await.unwrap();
-    vote_tee_verifier_change(&setup.mpc_signer_accounts, &setup.contract, verifier.id())
-        .await
-        .unwrap();
+    utils::mpc_contract::vote_tee_verifier_change(
+        &setup.mpc_signer_accounts,
+        &setup.contract,
+        verifier.id(),
+    )
+    .await
+    .unwrap();
     verifier
 }
 
@@ -89,11 +79,11 @@ async fn whitelist_fixture_dstack_hashes(
         .unwrap()
         .remove(MpcContract::state_key())
         .expect("the contract must have a STATE entry");
-    let patched = whitelist_dstack_in_state(
+    let patched = tee::test_utils::whitelist_dstack_in_state(
         &state,
-        image_digest(),
-        launcher_image_hash(),
-        measurements(),
+        attestation::image_digest(),
+        attestation::launcher_image_hash(),
+        attestation::measurements(),
         compose_hash,
     );
     setup
@@ -104,7 +94,7 @@ async fn whitelist_fixture_dstack_hashes(
 }
 
 async fn create_fixture_account(worker: &Worker<Sandbox>, account_id: &str) -> Account {
-    let secret_key: SecretKey = account_secret_key()
+    let secret_key: SecretKey = attestation::account_secret_key()
         .parse()
         .expect("near_account_secret_key asset holds a valid ed25519 secret key");
     worker
@@ -123,7 +113,7 @@ struct SubmitterFunds {
 async fn submitter_funds(contract: &SandboxMpcContract, submitter: &Account) -> SubmitterFunds {
     SubmitterFunds {
         balance: submitter.view_account().await.unwrap().balance,
-        grants: available_attestation_grants(contract, submitter.id())
+        grants: utils::mpc_contract::available_attestation_grants(contract, submitter.id())
             .await
             .unwrap(),
     }
@@ -136,15 +126,20 @@ async fn prepay_grant_from_separate_payer(
     beneficiary: &Account,
 ) -> SubmitterFunds {
     let payer = setup.worker.dev_create_account().await.unwrap();
-    let prepayment = prepay_attestation_grants(&payer, &setup.contract, beneficiary.id(), 1)
-        .await
-        .unwrap();
+    let prepayment = utils::mpc_contract::prepay_attestation_grants(
+        &payer,
+        &setup.contract,
+        beneficiary.id(),
+        1,
+    )
+    .await
+    .unwrap();
     assert!(prepayment.is_success(), "prepayment failed: {prepayment:?}");
     submitter_funds(&setup.contract, beneficiary).await
 }
 
 async fn setup_verified_fixture() -> VerifiedFixture {
-    setup_fixture(Some(launcher_compose_digest())).await
+    setup_fixture(Some(attestation::launcher_compose_digest())).await
 }
 
 async fn setup_fixture(allowed_compose_hash: Option<LauncherDockerComposeHash>) -> VerifiedFixture {
@@ -153,7 +148,11 @@ async fn setup_fixture(allowed_compose_hash: Option<LauncherDockerComposeHash>) 
         .with_pinned_clock()
         .build()
         .await;
-    let verifier = deploy_and_trust(&setup, tee_verifier_contract_with_pinned_clock()).await;
+    let verifier = deploy_and_trust(
+        &setup,
+        contract_build::tee_verifier_contract_with_pinned_clock(),
+    )
+    .await;
     whitelist_fixture_dstack_hashes(&setup, allowed_compose_hash).await;
     let submitter = create_fixture_account(&setup.worker, "fixture-node-a").await;
     prepay_grant_from_separate_payer(&setup, &submitter).await;
@@ -165,11 +164,11 @@ async fn setup_fixture(allowed_compose_hash: Option<LauncherDockerComposeHash>) 
 }
 
 async fn submit_dstack(submitter: &Account, contract: &SandboxMpcContract) -> ExecutionFinalResult {
-    submit_participant_info(
+    utils::mpc_contract::submit_participant_info(
         submitter,
         contract,
-        &mock_dto_dstack_attestation(),
-        &p2p_tls_key().into(),
+        &attestation::mock_dto_dstack_attestation(),
+        &attestation::p2p_tls_key().into(),
     )
     .await
     .unwrap()
@@ -195,7 +194,7 @@ async fn submit_dstack_verified(
 async fn stored_fixture_attestation(
     contract: &SandboxMpcContract,
 ) -> Option<dtos::StoredAttestation> {
-    get_participant_attestation(contract, &p2p_tls_key().into())
+    utils::mpc_contract::get_participant_attestation(contract, &attestation::p2p_tls_key().into())
         .await
         .unwrap()
 }
@@ -227,7 +226,7 @@ async fn assert_submission_failed_cleanly(
     assert_failure_contains(result, expected_errors);
     let stored = stored_fixture_attestation(contract).await;
     assert!(stored.is_none(), "nothing should be stored on failure");
-    let remaining = available_attestation_grants(contract, submitter.id())
+    let remaining = utils::mpc_contract::available_attestation_grants(contract, submitter.id())
         .await
         .unwrap();
     assert_eq!(
@@ -247,7 +246,7 @@ async fn assert_only_gas_spent(
     const TIMEOUT: Duration = Duration::from_secs(10);
     const POLL_INTERVAL: Duration = Duration::from_millis(500);
 
-    let expected = total_gas_fee(result);
+    let expected = utils::mpc_contract::total_gas_fee(result);
     let mut net_spent = balance_before;
     let settled = async {
         loop {
@@ -291,33 +290,40 @@ async fn tee_verifier_account_id__should_return_the_verifier_voted_in() {
 
     // When
     let verifier: AccountId = "verifier.near".parse().unwrap();
-    vote_tee_verifier_change(&setup.mpc_signer_accounts, &setup.contract, &verifier)
-        .await
-        .unwrap();
+    utils::mpc_contract::vote_tee_verifier_change(
+        &setup.mpc_signer_accounts,
+        &setup.contract,
+        &verifier,
+    )
+    .await
+    .unwrap();
 
     // Then
-    assert_eq!(tee_verifier_account_id(&setup.contract).await, verifier);
+    assert_eq!(
+        utils::mpc_contract::tee_verifier_account_id(&setup.contract).await,
+        verifier
+    );
 }
 
 #[tokio::test]
 async fn submit_participant_info__should_store_nothing_on_verifier_rejection() {
     // Given
     let setup = setup().await;
-    deploy_and_trust(&setup, tee_verifier_contract()).await;
+    deploy_and_trust(&setup, contract_build::tee_verifier_contract()).await;
     let submitter = &setup.mpc_signer_accounts[0];
     let funds_before = prepay_grant_from_separate_payer(&setup, submitter).await;
-    let mut attestation = mock_dto_dstack_attestation();
+    let mut attestation = attestation::mock_dto_dstack_attestation();
     let dtos::Attestation::Dstack(dstack) = &mut attestation else {
         panic!("fixture must be a Dstack attestation");
     };
     dstack.quote = dtos::HexVec(vec![0u8; 16]);
 
     // When
-    let result = submit_participant_info(
+    let result = utils::mpc_contract::submit_participant_info(
         submitter,
         &setup.contract,
         &attestation,
-        &p2p_tls_key().into(),
+        &attestation::p2p_tls_key().into(),
     )
     .await
     .unwrap();
@@ -341,7 +347,7 @@ async fn submit_participant_info__should_fail_and_store_nothing_when_verifier_un
     // Given: a verifier account that was never deployed, so the verify_quote promise fails.
     let setup = setup().await;
     let missing_verifier: AccountId = "nonexistent-verifier.near".parse().unwrap();
-    vote_tee_verifier_change(
+    utils::mpc_contract::vote_tee_verifier_change(
         &setup.mpc_signer_accounts,
         &setup.contract,
         &missing_verifier,
@@ -380,7 +386,7 @@ async fn submit_participant_info__should_run_dcap_within_verifier_gas_budget() {
         .find(|outcome| outcome.executor_id == *fx.verifier.id())
         .expect("the verifier receipt must have executed on the verifier");
     let budget = Gas::from_tgas(
-        get_config(&fx.setup.contract)
+        utils::mpc_contract::get_config(&fx.setup.contract)
             .await
             .unwrap()
             .verifier_tera_gas,
@@ -398,15 +404,20 @@ async fn verify_quote__should_run_within_verifier_gas_budget() {
     let setup = setup().await;
     let verifier = setup
         .worker
-        .dev_deploy(tee_verifier_contract_with_pinned_clock())
+        .dev_deploy(contract_build::tee_verifier_contract_with_pinned_clock())
         .await
         .unwrap();
-    let budget = Gas::from_tgas(get_config(&setup.contract).await.unwrap().verifier_tera_gas);
+    let budget = Gas::from_tgas(
+        utils::mpc_contract::get_config(&setup.contract)
+            .await
+            .unwrap()
+            .verifier_tera_gas,
+    );
 
     // When
     let result = verifier
         .call("verify_quote")
-        .args_borsh((quote(), collateral()))
+        .args_borsh((attestation::quote(), attestation::collateral()))
         .gas(budget)
         .transact()
         .await
@@ -442,7 +453,7 @@ async fn submit_participant_info__should_fail_cleanly_when_verifier_gas_budget_t
         })
         .build()
         .await;
-    deploy_and_trust(&setup, tee_verifier_contract()).await;
+    deploy_and_trust(&setup, contract_build::tee_verifier_contract()).await;
     let submitter = &setup.mpc_signer_accounts[0];
     let funds_before = prepay_grant_from_separate_payer(&setup, submitter).await;
 
@@ -477,11 +488,11 @@ async fn submit_participant_info__should_store_attestation_on_verified_quote() {
     let dtos::VerifiedAttestation::Dstack(stored) = stored.attestation else {
         panic!("expected a stored Dstack attestation");
     };
-    let matched = measurements();
+    let matched = attestation::measurements();
     let expected = dtos::VerifiedDstackAttestation {
-        mpc_image_hash: image_digest(),
-        launcher_compose_hash: launcher_compose_digest(),
-        expiry_timestamp_seconds: collateral_dates().earliest_expiration_date,
+        mpc_image_hash: attestation::image_digest(),
+        launcher_compose_hash: attestation::launcher_compose_digest(),
+        expiry_timestamp_seconds: attestation::collateral_dates().earliest_expiration_date,
         measurements: dtos::VerifiedMeasurements {
             mrtd: matched.rtmrs.mrtd.into(),
             rtmr0: matched.rtmrs.rtmr0.into(),
@@ -554,12 +565,14 @@ async fn submit_participant_info__should_reject_verified_quote_when_tls_key_owne
         stored_after, stored_before,
         "the owner's entry must be unchanged"
     );
-    let tee_accounts = get_tee_accounts(&fx.setup.contract).await.unwrap();
+    let tee_accounts = utils::mpc_contract::get_tee_accounts(&fx.setup.contract)
+        .await
+        .unwrap();
     assert!(
         tee_accounts
             .iter()
             .any(|node| node.account_id.as_str() == owner.id().as_str()
-                && node.tls_public_key == p2p_tls_key().into()),
+                && node.tls_public_key == attestation::p2p_tls_key().into()),
         "the fixture TLS key must still belong to the owner, got: {tee_accounts:?}"
     );
     assert_only_gas_spent(&attacker, balance_before, &result).await;
@@ -577,7 +590,7 @@ async fn submit_participant_info__should_reject_verified_quote_when_compose_hash
     // Then
     let expected_rejection = format!(
         "MPC launcher compose hash {:?} is not in the allowed hashes list",
-        launcher_compose_digest()
+        attestation::launcher_compose_digest()
     );
     assert_submission_failed_cleanly(
         &result,
@@ -620,33 +633,39 @@ async fn submit_participant_info__should_resume_requests_within_the_resolve_veri
     const NUM_PARTICIPANTS: usize = 40;
     let worker = test_utils::sandbox::start_sandbox().await.unwrap();
     let contract = worker
-        .dev_deploy(current_contract_with_pinned_clock())
+        .dev_deploy(contract_build::current_contract_with_pinned_clock())
         .await
         .unwrap();
     let contract = SandboxMpcContract::from_deployed(&worker, contract);
-    let (accounts, attested_participants) = gen_accounts(&worker, NUM_PARTICIPANTS - 1).await;
+    let (accounts, attested_participants) =
+        common::gen_accounts(&worker, NUM_PARTICIPANTS - 1).await;
     let submitter = create_fixture_account(&worker, "fixture-node-a").await;
     let mut participants = attested_participants.clone();
     participants
         .insert(
             submitter.id().clone(),
             ParticipantInfo {
-                tls_public_key: p2p_tls_key().into(),
-                ..gen_participant_info()
+                tls_public_key: attestation::p2p_tls_key().into(),
+                ..common::gen_participant_info()
             },
         )
         .unwrap();
     let domain_key =
-        init_running_with_sign_domain(&contract, make_threshold_params(&participants)).await;
-    prepay_and_submit_attestations(&contract, &accounts, &attested_participants).await;
+        init_running_with_sign_domain(&contract, common::make_threshold_params(&participants))
+            .await;
+    common::prepay_and_submit_attestations(&contract, &accounts, &attested_participants).await;
     let setup = SandboxTestSetup {
         worker,
         contract,
         mpc_signer_accounts: accounts,
         keys: Vec::new(),
     };
-    let verifier = deploy_and_trust(&setup, tee_verifier_contract_with_pinned_clock()).await;
-    whitelist_fixture_dstack_hashes(&setup, Some(launcher_compose_digest())).await;
+    let verifier = deploy_and_trust(
+        &setup,
+        contract_build::tee_verifier_contract_with_pinned_clock(),
+    )
+    .await;
+    whitelist_fixture_dstack_hashes(&setup, Some(attestation::launcher_compose_digest())).await;
     prepay_grant_from_separate_payer(&setup, &submitter).await;
 
     // When
@@ -660,7 +679,7 @@ async fn submit_participant_info__should_resume_requests_within_the_resolve_veri
         .find(|outcome| outcome.executor_id == *setup.contract.id())
         .expect("the resolve_verification receipt must run on the contract after the verifier");
     let budget = Gas::from_tgas(
-        get_config(&setup.contract)
+        utils::mpc_contract::get_config(&setup.contract)
             .await
             .unwrap()
             .resolve_verification_tera_gas,
@@ -685,7 +704,7 @@ async fn init_running_with_sign_domain(
     contract: &SandboxMpcContract,
     parameters: GovernanceThresholdParameters,
 ) -> DomainKey {
-    let (public_key, secret_key) = make_key_for_domain(dtos::Curve::Secp256k1);
+    let (public_key, secret_key) = shared_key_utils::make_key_for_domain(dtos::Curve::Secp256k1);
     let domain_config = dtos::DomainConfig {
         id: dtos::DomainId(0),
         protocol: dtos::Protocol::CaitSith,
@@ -702,7 +721,7 @@ async fn init_running_with_sign_domain(
             key: public_key.clone().into(),
         }],
     );
-    init_contract_running(
+    common::init_contract_running(
         contract,
         vec![domain_config.clone()],
         dtos::DomainId(1),

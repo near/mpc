@@ -3,14 +3,13 @@
 use rand_core::SeedableRng;
 
 mod bench_utils;
-use bench_utils::prepare_dkg;
 
 use threshold_signatures::{
     Ciphersuite, Element, ReconstructionThreshold, Scalar,
     confidential_key_derivation::ciphersuite::BLS12381SHA256,
     frost_ed25519::Ed25519Sha512,
     frost_secp256k1::Secp256K1Sha256,
-    test_utils::{BenchConfig, MockCryptoRng, SimulationMetrics, bench_simulation, run_simulation},
+    test_utils::{self, BenchConfig, MockCryptoRng, SimulationMetrics},
 };
 
 fn main() {
@@ -31,17 +30,17 @@ fn main() {
         run_dkg::<Secp256K1Sha256>(n, threshold, &config);
     });
 
-    bench_simulation(
+    test_utils::bench_simulation(
         "secp256k1",
         &|| run_dkg::<Secp256K1Sha256>(n, threshold, &config),
         config.samples,
     );
-    bench_simulation(
+    test_utils::bench_simulation(
         "ed25519",
         &|| run_dkg::<Ed25519Sha512>(n, threshold, &config),
         config.samples,
     );
-    bench_simulation(
+    test_utils::bench_simulation(
         "bls12381",
         &|| run_dkg::<BLS12381SHA256>(n, threshold, &config),
         config.samples,
@@ -58,8 +57,8 @@ where
     Scalar<C>: Send,
 {
     let mut rng = MockCryptoRng::seed_from_u64(42);
-    let protocols = prepare_dkg::<C, _>(n, threshold, &mut rng).protocols;
-    let (results, metrics) = run_simulation(protocols, &config.latency);
+    let protocols = bench_utils::prepare_dkg::<C, _>(n, threshold, &mut rng).protocols;
+    let (results, metrics) = test_utils::run_simulation(protocols, &config.latency);
     assert_eq!(results.len(), n);
     let first_pk = results[0].1.public_key;
     for (p, output) in &results {

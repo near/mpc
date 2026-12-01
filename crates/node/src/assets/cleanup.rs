@@ -1,4 +1,4 @@
-use crate::assets::clean_db;
+use crate::assets;
 use crate::config::ParticipantsConfig;
 use crate::db::{DBCol, EPOCH_ID_KEY, SecretDB};
 use crate::primitives;
@@ -42,7 +42,7 @@ pub fn delete_stale_triples(
         AssetCleanup::KeepOnly(persitent_participants) => {
             // Triples — `TripleV2` uses a `[t as u64 BE]` prefix per store.
             for t in &triple_thresholds {
-                clean_db::<PairedTriple>(
+                assets::clean_db::<PairedTriple>(
                     db,
                     &mut update_writer,
                     DBCol::TripleV2,
@@ -115,15 +115,13 @@ fn cleanup_behavior(
 
 #[cfg(test)]
 mod tests {
+    use crate::assets::cleanup;
     use crate::assets::cleanup::EpochData;
-    use crate::assets::cleanup::{delete_stale_triples, get_epoch_data};
     use crate::assets::test_utils;
-    use crate::assets::test_utils::{
-        TestContext, get_participant_ids, make_triple, random_verifying_key, triple_v2_key,
-    };
+    use crate::assets::test_utils::TestContext;
     use crate::db::EPOCH_ID_KEY;
     use crate::db::{DBCol, SecretDB};
-    use crate::network::testing::new_test_client;
+    use crate::network::testing;
     use crate::primitives::UniqueId;
     use crate::providers::ecdsa::triple::TripleStorage;
     use near_time::FakeClock;
@@ -131,7 +129,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     fn assert_epoch_data_in_db_matches(ctx: &TestContext, expected: &EpochData) {
-        let found = get_epoch_data(&ctx.db).unwrap().unwrap();
+        let found = cleanup::get_epoch_data(&ctx.db).unwrap().unwrap();
         assert_eq!(found, *expected);
     }
 
@@ -146,7 +144,7 @@ mod tests {
         writer.commit().unwrap();
 
         // When/Then it fails closed rather than parsing the legacy format.
-        get_epoch_data(&db).unwrap_err();
+        cleanup::get_epoch_data(&db).unwrap_err();
     }
 
     #[test]
@@ -154,14 +152,14 @@ mod tests {
         // setup
         let (mut start_data, my_participant_id, reconstruction_threshold) =
             test_utils::gen_four_participants();
-        let all_participants = get_participant_ids(start_data.clone());
+        let all_participants = test_utils::get_participant_ids(start_data.clone());
         let subset: Vec<_> = all_participants.iter().take(3).cloned().collect();
         let alive_participants = Arc::new(Mutex::new(all_participants.clone()));
         let ctx = TestContext::new(my_participant_id, alive_participants);
 
         // we start with no data
         ctx.assert_owned(0);
-        assert!(get_epoch_data(&ctx.db).unwrap().is_none());
+        assert!(cleanup::get_epoch_data(&ctx.db).unwrap().is_none());
 
         // we store two assets
         ctx.populate(&all_participants);
@@ -169,7 +167,7 @@ mod tests {
         ctx.assert_owned(2);
 
         // no changes in participant set and epoch should lead to no changes in assets
-        delete_stale_triples(
+        cleanup::delete_stale_triples(
             &ctx.db,
             start_data.clone(),
             my_participant_id,
@@ -185,8 +183,8 @@ mod tests {
             .participants
             .last_mut()
             .unwrap()
-            .p2p_public_key = random_verifying_key();
-        delete_stale_triples(
+            .p2p_public_key = test_utils::random_verifying_key();
+        cleanup::delete_stale_triples(
             &ctx.db,
             start_data.clone(),
             my_participant_id,
@@ -199,7 +197,7 @@ mod tests {
         // change epoch id
         let mut end_data = start_data.clone();
         end_data.epoch_id = end_data.epoch_id.next();
-        delete_stale_triples(
+        cleanup::delete_stale_triples(
             &ctx.db,
             end_data.clone(),
             my_participant_id,
@@ -221,10 +219,10 @@ mod tests {
         // Given a node has written a stale triple via TripleStorage.
         let (mut start_data, my_participant_id, reconstruction_threshold) =
             test_utils::gen_four_participants();
-        let all_participants = get_participant_ids(start_data.clone());
+        let all_participants = test_utils::get_participant_ids(start_data.clone());
         let dir = tempfile::tempdir().unwrap();
         let db = SecretDB::new_for_test(dir.path());
-        let client = new_test_client(all_participants.clone(), my_participant_id);
+        let client = testing::new_test_client(all_participants.clone(), my_participant_id);
         let triple_store = TripleStorage::new(
             FakeClock::default().clock(),
             db.clone(),
@@ -233,14 +231,14 @@ mod tests {
         )
         .unwrap();
         let id = triple_store.generate_and_reserve_id();
-        triple_store.add_owned(id, make_triple(&all_participants));
-        let v2_key = triple_v2_key(reconstruction_threshold, id);
+        triple_store.add_owned(id, test_utils::make_triple(&all_participants));
+        let v2_key = test_utils::triple_v2_key(reconstruction_threshold, id);
         // Sanity: the row really is in the TripleV2 column.
         assert!(db.get(DBCol::TripleV2, &v2_key).unwrap().is_some());
 
         // Seed the persisted epoch_data so the next call enters the
         // `KeepOnly` branch (same epoch_id, persistent set shrinks).
-        delete_stale_triples(
+        cleanup::delete_stale_triples(
             &db,
             start_data.clone(),
             my_participant_id,
@@ -256,9 +254,9 @@ mod tests {
             .participants
             .last_mut()
             .unwrap()
-            .p2p_public_key = random_verifying_key();
+            .p2p_public_key = test_utils::random_verifying_key();
 
-        delete_stale_triples(
+        cleanup::delete_stale_triples(
             &db,
             start_data.clone(),
             my_participant_id,
@@ -277,7 +275,7 @@ mod tests {
     fn delete_stale_triples__should_keep_active_triple() {
         let (mut start_data, my_participant_id, reconstruction_threshold) =
             test_utils::gen_four_participants();
-        let all_participants = get_participant_ids(start_data.clone());
+        let all_participants = test_utils::get_participant_ids(start_data.clone());
         // Triple uses everyone EXCEPT the last participant (whose TLS we'll change
         // below), so the participant set stays fully within the persistent set.
         let active_subset: Vec<_> = all_participants
@@ -287,7 +285,7 @@ mod tests {
             .collect();
         let dir = tempfile::tempdir().unwrap();
         let db = SecretDB::new_for_test(dir.path());
-        let client = new_test_client(all_participants.clone(), my_participant_id);
+        let client = testing::new_test_client(all_participants.clone(), my_participant_id);
         let triple_store = TripleStorage::new(
             FakeClock::default().clock(),
             db.clone(),
@@ -296,12 +294,12 @@ mod tests {
         )
         .unwrap();
         let id = triple_store.generate_and_reserve_id();
-        triple_store.add_owned(id, make_triple(&active_subset));
-        let v2_key = triple_v2_key(reconstruction_threshold, id);
+        triple_store.add_owned(id, test_utils::make_triple(&active_subset));
+        let v2_key = test_utils::triple_v2_key(reconstruction_threshold, id);
 
         // Seed epoch_data, then run cleanup with one participant's TLS rotated
         // (the one our triple does not depend on).
-        delete_stale_triples(
+        cleanup::delete_stale_triples(
             &db,
             start_data.clone(),
             my_participant_id,
@@ -313,8 +311,8 @@ mod tests {
             .participants
             .last_mut()
             .unwrap()
-            .p2p_public_key = random_verifying_key();
-        delete_stale_triples(
+            .p2p_public_key = test_utils::random_verifying_key();
+        cleanup::delete_stale_triples(
             &db,
             start_data.clone(),
             my_participant_id,
@@ -333,14 +331,14 @@ mod tests {
     fn delete_stale_triples__should_keep_peer_owned_triple() {
         let (mut start_data, my_participant_id, reconstruction_threshold) =
             test_utils::gen_four_participants();
-        let all_participants = get_participant_ids(start_data.clone());
+        let all_participants = test_utils::get_participant_ids(start_data.clone());
         let peer = *all_participants
             .iter()
             .find(|p| **p != my_participant_id)
             .unwrap();
         let dir = tempfile::tempdir().unwrap();
         let db = SecretDB::new_for_test(dir.path());
-        let client = new_test_client(all_participants.clone(), my_participant_id);
+        let client = testing::new_test_client(all_participants.clone(), my_participant_id);
         let triple_store = TripleStorage::new(
             FakeClock::default().clock(),
             db.clone(),
@@ -351,10 +349,10 @@ mod tests {
         // Even an outright-stale peer-owned triple stays put — the peer cleans
         // its own.
         let peer_id = UniqueId::new(peer, 100, 0);
-        triple_store.add_unowned(peer_id, make_triple(&all_participants));
-        let v2_key = triple_v2_key(reconstruction_threshold, peer_id);
+        triple_store.add_unowned(peer_id, test_utils::make_triple(&all_participants));
+        let v2_key = test_utils::triple_v2_key(reconstruction_threshold, peer_id);
 
-        delete_stale_triples(
+        cleanup::delete_stale_triples(
             &db,
             start_data.clone(),
             my_participant_id,
@@ -366,8 +364,8 @@ mod tests {
             .participants
             .last_mut()
             .unwrap()
-            .p2p_public_key = random_verifying_key();
-        delete_stale_triples(
+            .p2p_public_key = test_utils::random_verifying_key();
+        cleanup::delete_stale_triples(
             &db,
             start_data.clone(),
             my_participant_id,

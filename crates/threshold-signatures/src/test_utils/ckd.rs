@@ -3,14 +3,14 @@ use elliptic_curve::{Field as _, Group as _};
 use rand::{RngCore, SeedableRng};
 use rand_core::CryptoRngCore;
 
-use crate::confidential_key_derivation::protocol::ckd as ckd_plain;
+use crate::confidential_key_derivation::protocol;
 use crate::confidential_key_derivation::{
-    AppId, CKDOutput, CKDOutputOption, ElementG1, ElementG2, KeygenOutput, PublicVerificationKey,
-    ckd_pv,
+    self, AppId, CKDOutput, CKDOutputOption, ElementG1, ElementG2, KeygenOutput,
+    PublicVerificationKey,
 };
 use crate::errors::ProtocolError;
 use crate::participants::Participant;
-use crate::test_utils::{GenProtocol, check_one_coordinator_output, run_protocol};
+use crate::test_utils::{self, GenProtocol};
 
 pub fn generate_ckd_app_package(rng: &mut impl RngCore) -> (AppId, Scalar, PublicVerificationKey) {
     let app_id = AppId::try_from(b"Near App").unwrap();
@@ -39,7 +39,7 @@ where
     let mut protocols: GenProtocol<CKDOutputOption> = Vec::with_capacity(key_packages.len());
     for (p, key_pair) in key_packages {
         let rng_p = R::seed_from_u64(rng.next_u64());
-        let protocol = ckd_plain(
+        let protocol = protocol::ckd(
             &participants,
             coordinator,
             *p,
@@ -70,7 +70,7 @@ where
     let mut protocols: GenProtocol<CKDOutputOption> = Vec::with_capacity(key_packages.len());
     for (p, key_pair) in key_packages {
         let rng_p = R::seed_from_u64(rng.next_u64());
-        let protocol = ckd_pv(
+        let protocol = confidential_key_derivation::ckd_pv(
             &participants,
             coordinator,
             *p,
@@ -89,6 +89,6 @@ fn collect_coordinator_output(
     protocols: GenProtocol<CKDOutputOption>,
     coordinator: Participant,
 ) -> Result<CKDOutput, ProtocolError> {
-    let result = run_protocol(protocols)?;
-    check_one_coordinator_output(result, coordinator)
+    let result = test_utils::run_protocol(protocols)?;
+    test_utils::check_one_coordinator_output(result, coordinator)
 }

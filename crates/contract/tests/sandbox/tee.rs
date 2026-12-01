@@ -1,25 +1,18 @@
 #![allow(non_snake_case)]
 
+use crate::sandbox::utils;
 use crate::sandbox::{
-    common::{
-        SandboxTestSetup, build_sandbox_nodes, gen_accounts, prepay_and_submit_tee_attestations,
-    },
+    common::{self, SandboxTestSetup},
     utils::{
         consts::ALL_PROTOCOLS,
         interface::IntoContractType,
-        mpc_contract::{
-            assert_running_return_participants, assert_running_return_threshold,
-            available_attestation_grants, get_config, get_participant_attestation, get_state,
-            get_tee_accounts, prepay_and_submit_participant_info, prepay_attestation_grants,
-            submit_participant_info, vote_add_launcher_hash, vote_for_hash,
-        },
         sandbox_mpc_contract::{SandboxMpcContract, SandboxMpcContractExt as _},
         sign_utils::DomainResponseTest,
         transactions::CallMpcContract,
     },
 };
 use anyhow::Result;
-use mpc_contract::primitives::{participants::Participants, test_utils::bogus_ed25519_public_key};
+use mpc_contract::primitives::{self, participants::Participants};
 use mpc_primitives::hash::{LauncherImageHash, NodeImageHash};
 use near_mpc_contract_interface::deposits::STORAGE_BYTE_COST_YOCTONEAR;
 use near_mpc_contract_interface::method_names;
@@ -29,7 +22,7 @@ use near_mpc_contract_interface::types::{
 use near_workspaces::types::{KeyType, NearToken, SecretKey};
 use near_workspaces::{AccessKey, Account};
 use rand::SeedableRng;
-use test_utils::attestation::{image_digest, mock_expiring_at, p2p_tls_key};
+use test_utils::attestation;
 
 /// Tests the basic code hash voting mechanism including threshold behavior and vote stability.
 /// Validates that votes below threshold don't allow hashes, reaching threshold allows them,
@@ -45,21 +38,21 @@ async fn test_vote_mpc_node_manifest_digest_basic_threshold_and_stability() -> R
         .with_protocols(ALL_PROTOCOLS)
         .build()
         .await;
-    let threshold = assert_running_return_threshold(&contract).await;
+    let threshold = utils::mpc_contract::assert_running_return_threshold(&contract).await;
 
-    let allowed_mpc_image_digest = image_digest();
+    let allowed_mpc_image_digest = attestation::image_digest();
 
     // Initially, there should be no allowed hashes
     assert_allowed_docker_image_hashes(&contract, &[]).await;
 
     // First votes - should not be enough
     for account in mpc_signer_accounts.iter().take((threshold.0 - 1) as usize) {
-        vote_for_hash(account, &contract, &allowed_mpc_image_digest).await?;
+        utils::mpc_contract::vote_for_hash(account, &contract, &allowed_mpc_image_digest).await?;
         assert_allowed_docker_image_hashes(&contract, &[]).await;
     }
 
     // `threshold`-th vote - should reach threshold
-    vote_for_hash(
+    utils::mpc_contract::vote_for_hash(
         &mpc_signer_accounts[(threshold.0 - 1) as usize],
         &contract,
         &allowed_mpc_image_digest,
@@ -70,7 +63,7 @@ async fn test_vote_mpc_node_manifest_digest_basic_threshold_and_stability() -> R
     // Additional votes - should not change the allowed hashes
     const EXTRA_VOTES_TO_TEST_STABILITY: usize = 4;
     for _ in 0..EXTRA_VOTES_TO_TEST_STABILITY {
-        vote_for_hash(
+        utils::mpc_contract::vote_for_hash(
             &mpc_signer_accounts[2],
             &contract,
             &allowed_mpc_image_digest,
@@ -97,10 +90,10 @@ async fn test_vote_mpc_node_manifest_digest_approved_hashes_persist_after_vote_c
         .with_protocols(ALL_PROTOCOLS)
         .build()
         .await;
-    let threshold = assert_running_return_threshold(&contract).await;
+    let threshold = utils::mpc_contract::assert_running_return_threshold(&contract).await;
     // This is necessary for some parts of the test below
     assert!((threshold.0 as usize) < mpc_signer_accounts.len());
-    let first_hash = image_digest();
+    let first_hash = attestation::image_digest();
 
     let arbitrary_bytes = [2; 32];
     let second_hash = NodeImageHash::from(arbitrary_bytes);
@@ -110,14 +103,14 @@ async fn test_vote_mpc_node_manifest_digest_approved_hashes_persist_after_vote_c
 
     // Initial votes for first hash - reach threshold
     for account in mpc_signer_accounts.iter().take(threshold.0 as usize) {
-        vote_for_hash(account, &contract, &first_hash).await?;
+        utils::mpc_contract::vote_for_hash(account, &contract, &first_hash).await?;
     }
 
     // Verify first hash is allowed
     assert_allowed_docker_image_hashes(&contract, &[first_hash]).await;
 
     // Participant 0 changes vote to second hash
-    vote_for_hash(&mpc_signer_accounts[0], &contract, &second_hash).await?;
+    utils::mpc_contract::vote_for_hash(&mpc_signer_accounts[0], &contract, &second_hash).await?;
 
     // First hash should still be allowed
     // Second hash should not be allowed yet (only 1 vote)
@@ -129,14 +122,14 @@ async fn test_vote_mpc_node_manifest_digest_approved_hashes_persist_after_vote_c
         .skip(2)
         .take(threshold.0 as usize - 1)
     {
-        vote_for_hash(account, &contract, &second_hash).await?;
+        utils::mpc_contract::vote_for_hash(account, &contract, &second_hash).await?;
     }
 
     // Now both hashes should be allowed
     assert_allowed_docker_image_hashes(&contract, &[second_hash, first_hash]).await;
 
     // Participant 1 also changes vote to second hash
-    vote_for_hash(&mpc_signer_accounts[1], &contract, &second_hash).await?;
+    utils::mpc_contract::vote_for_hash(&mpc_signer_accounts[1], &contract, &second_hash).await?;
 
     // Both hashes should still be allowed (once a hash reaches threshold, it stays)
     // Second hash should still be allowed (threshold + 1 votes)
@@ -156,8 +149,8 @@ async fn test_vote_mpc_node_manifest_digest_doesnt_accept_account_id_not_in_part
         .with_protocols(ALL_PROTOCOLS)
         .build()
         .await;
-    let random_account = &gen_accounts(&worker, 1).await.0[0];
-    let allowed_mpc_image_digest = image_digest();
+    let random_account = &common::gen_accounts(&worker, 1).await.0[0];
+    let allowed_mpc_image_digest = attestation::image_digest();
 
     let res = random_account
         .call_mpc(contract.id())
@@ -222,11 +215,11 @@ async fn test_submit_participant_info_succeeds_with_mock_attestation() -> Result
         .with_protocols(ALL_PROTOCOLS)
         .build()
         .await;
-    let success = prepay_and_submit_participant_info(
+    let success = utils::mpc_contract::prepay_and_submit_participant_info(
         &mpc_signer_accounts[0],
         &contract,
         &Attestation::Mock(MockAttestation::Valid),
-        &p2p_tls_key().into(),
+        &attestation::p2p_tls_key().into(),
     )
     .await?
     .is_success();
@@ -248,7 +241,7 @@ async fn submit_participant_info__should_accept_zero_deposit_via_function_call_k
         .await;
 
     let account = &mpc_signer_accounts[0];
-    let participants = assert_running_return_participants(&contract).await?;
+    let participants = utils::mpc_contract::assert_running_return_participants(&contract).await?;
     let tls_key = participants
         .participants
         .iter()
@@ -270,7 +263,13 @@ async fn submit_participant_info__should_accept_zero_deposit_via_function_call_k
     let fc_account = Account::from_secret_key(account.id().clone(), fc_sk, &worker);
 
     // When
-    let outcome = submit_participant_info(&fc_account, &contract, &attestation, &tls_key).await?;
+    let outcome = utils::mpc_contract::submit_participant_info(
+        &fc_account,
+        &contract,
+        &attestation,
+        &tls_key,
+    )
+    .await?;
 
     // Then
     assert!(
@@ -330,22 +329,31 @@ async fn clean_tee_status__should_succeed_when_contract_calls_itself_and_leave_a
         .await;
 
     let participants: Participants =
-        (&assert_running_return_participants(&contract).await?).into_contract_type();
-    let participant_nodes = build_sandbox_nodes(&participants, &mpc_signer_accounts);
+        (&utils::mpc_contract::assert_running_return_participants(&contract).await?)
+            .into_contract_type();
+    let participant_nodes = common::build_sandbox_nodes(&participants, &mpc_signer_accounts);
 
     // Verify current participants have TEE data
-    assert_eq!(get_tee_accounts(&contract).await?, participant_nodes);
+    assert_eq!(
+        utils::mpc_contract::get_tee_accounts(&contract).await?,
+        participant_nodes
+    );
 
     // Create additional accounts (non-participants) and submit TEE info for them
     const NUM_ADDITIONAL_ACCOUNTS: usize = 2;
     let (mut additional_accounts, additional_participants) =
-        gen_accounts(&worker, NUM_ADDITIONAL_ACCOUNTS).await;
-    let additional_nodes = build_sandbox_nodes(&additional_participants, &additional_accounts);
-    prepay_and_submit_tee_attestations(&contract, &mut additional_accounts, &additional_nodes)
-        .await?;
+        common::gen_accounts(&worker, NUM_ADDITIONAL_ACCOUNTS).await;
+    let additional_nodes =
+        common::build_sandbox_nodes(&additional_participants, &additional_accounts);
+    common::prepay_and_submit_tee_attestations(
+        &contract,
+        &mut additional_accounts,
+        &additional_nodes,
+    )
+    .await?;
 
     // Verify we have TEE data for all accounts before cleanup
-    let tee_participants_before = get_tee_accounts(&contract).await?;
+    let tee_participants_before = utils::mpc_contract::get_tee_accounts(&contract).await?;
     let expected_union = &additional_nodes | &participant_nodes;
     assert_eq!(tee_participants_before, expected_union);
 
@@ -355,7 +363,7 @@ async fn clean_tee_status__should_succeed_when_contract_calls_itself_and_leave_a
     assert!(result.is_success());
 
     // Then: stored attestations are unchanged — vote-only cleanup.
-    let tee_participants_after = get_tee_accounts(&contract).await?;
+    let tee_participants_after = utils::mpc_contract::get_tee_accounts(&contract).await?;
     assert_eq!(tee_participants_after, expected_union);
 
     Ok(())
@@ -385,18 +393,20 @@ async fn clean_invalid_attestations__should_remove_expired_entries() -> Result<(
         .await;
 
     let participants: Participants =
-        (&assert_running_return_participants(&contract).await?).into_contract_type();
-    let participant_nodes = build_sandbox_nodes(&participants, &mpc_signer_accounts);
+        (&utils::mpc_contract::assert_running_return_participants(&contract).await?)
+            .into_contract_type();
+    let participant_nodes = common::build_sandbox_nodes(&participants, &mpc_signer_accounts);
 
     // Submit an attestation from a non-participant that will expire shortly.
-    let (stale_accounts, _stale_participants) = gen_accounts(&worker, 1).await;
+    let (stale_accounts, _stale_participants) = common::gen_accounts(&worker, 1).await;
     let stale_account = &stale_accounts[0];
-    let stale_tls_key: dtos::Ed25519PublicKey = p2p_tls_key().into();
+    let stale_tls_key: dtos::Ed25519PublicKey = attestation::p2p_tls_key().into();
     let block_info = worker.view_block().await?;
     let expiry_timestamp_seconds =
         block_info.timestamp() / 1_000_000_000 + ATTESTATION_EXPIRY_SECONDS;
-    let expiring_attestation = Attestation::Mock(mock_expiring_at(expiry_timestamp_seconds));
-    let submit_result = prepay_and_submit_participant_info(
+    let expiring_attestation =
+        Attestation::Mock(attestation::mock_expiring_at(expiry_timestamp_seconds));
+    let submit_result = utils::mpc_contract::prepay_and_submit_participant_info(
         stale_account,
         &contract,
         &expiring_attestation,
@@ -405,7 +415,7 @@ async fn clean_invalid_attestations__should_remove_expired_entries() -> Result<(
     .await?;
     assert!(submit_result.is_success());
 
-    let before_cleanup = get_tee_accounts(&contract).await?;
+    let before_cleanup = utils::mpc_contract::get_tee_accounts(&contract).await?;
     assert_eq!(before_cleanup.len(), participant_nodes.len() + 1);
 
     // Advance past the expiry.
@@ -418,7 +428,7 @@ async fn clean_invalid_attestations__should_remove_expired_entries() -> Result<(
     assert!(result.is_success());
 
     // Then: the expired entry is evicted while the valid participant entries remain.
-    let after_cleanup = get_tee_accounts(&contract).await?;
+    let after_cleanup = utils::mpc_contract::get_tee_accounts(&contract).await?;
     assert_eq!(after_cleanup, participant_nodes);
 
     Ok(())
@@ -436,7 +446,7 @@ async fn new_hash_and_previous_hashes_under_grace_period_pass_attestation_verifi
         .with_protocols(ALL_PROTOCOLS)
         .build()
         .await;
-    let threshold = assert_running_return_threshold(&contract).await;
+    let threshold = utils::mpc_contract::assert_running_return_threshold(&contract).await;
     let hash_1 = [1; 32];
     let hash_2 = [2; 32];
     let hash_3 = [3; 32];
@@ -451,14 +461,14 @@ async fn new_hash_and_previous_hashes_under_grace_period_pass_attestation_verifi
     for (i, current_hash) in hashes.iter().enumerate() {
         let hash = NodeImageHash::from(*current_hash);
         for account in mpc_signer_accounts.iter().take(threshold.0 as usize) {
-            vote_for_hash(account, &contract, &hash).await?;
+            utils::mpc_contract::vote_for_hash(account, &contract, &hash).await?;
         }
 
         let previous_and_current_approved_hashes = &hashes[..=i];
 
         // One grant covers the whole loop: every iteration re-submits the same TLS key, so only
         // the first stores a new entry.
-        let prepayment = prepay_attestation_grants(
+        let prepayment = utils::mpc_contract::prepay_attestation_grants(
             participant_account_1,
             &contract,
             participant_account_1.id(),
@@ -475,9 +485,9 @@ async fn new_hash_and_previous_hashes_under_grace_period_pass_attestation_verifi
             };
             let attestation = Attestation::Mock(mock_attestation);
 
-            let dummy_tls_key = p2p_tls_key().into();
+            let dummy_tls_key = attestation::p2p_tls_key().into();
 
-            let validation_success = submit_participant_info(
+            let validation_success = utils::mpc_contract::submit_participant_info(
                 participant_account_1,
                 &contract,
                 &attestation,
@@ -509,11 +519,11 @@ async fn get_attestation_returns_none_when_tls_key_is_not_associated_with_an_att
         .await;
 
     let participant_account_1 = &mpc_signer_accounts[0];
-    let tls_key_1 = bogus_ed25519_public_key();
+    let tls_key_1 = primitives::test_utils::bogus_ed25519_public_key();
 
-    let tls_key_2 = bogus_ed25519_public_key();
+    let tls_key_2 = primitives::test_utils::bogus_ed25519_public_key();
 
-    let validation_success = prepay_and_submit_participant_info(
+    let validation_success = utils::mpc_contract::prepay_and_submit_participant_info(
         participant_account_1,
         &contract,
         &Attestation::Mock(MockAttestation::Valid),
@@ -525,9 +535,10 @@ async fn get_attestation_returns_none_when_tls_key_is_not_associated_with_an_att
 
     assert!(validation_success);
 
-    let attestation_for_tls_key_2 = get_participant_attestation(&contract, &tls_key_2)
-        .await
-        .unwrap();
+    let attestation_for_tls_key_2 =
+        utils::mpc_contract::get_participant_attestation(&contract, &tls_key_2)
+            .await
+            .unwrap();
 
     assert_eq!(attestation_for_tls_key_2, None);
 }
@@ -545,9 +556,9 @@ async fn get_attestation_returns_some_when_tls_key_associated_with_an_attestatio
         .await;
 
     let participant_account_1 = &mpc_signer_accounts[0];
-    let tls_key_1 = bogus_ed25519_public_key();
+    let tls_key_1 = primitives::test_utils::bogus_ed25519_public_key();
 
-    let tls_key_2 = bogus_ed25519_public_key();
+    let tls_key_2 = primitives::test_utils::bogus_ed25519_public_key();
     let participant_account_2 = &mpc_signer_accounts[1];
 
     assert_ne!(
@@ -559,9 +570,10 @@ async fn get_attestation_returns_some_when_tls_key_associated_with_an_attestatio
     // as-is (a stored mock's expiry is `min(submitted, now + default window)`) and
     // the two attestations stay distinct.
     let now_seconds = worker.view_block().await.unwrap().timestamp() / 1_000_000_000;
-    let participant_1_attestation = Attestation::Mock(mock_expiring_at(now_seconds + 1_000));
+    let participant_1_attestation =
+        Attestation::Mock(attestation::mock_expiring_at(now_seconds + 1_000));
 
-    let participant_2_mock = mock_expiring_at(now_seconds + 2_000);
+    let participant_2_mock = attestation::mock_expiring_at(now_seconds + 2_000);
     let participant_2_attestation = Attestation::Mock(participant_2_mock.clone());
 
     assert_ne!(
@@ -569,7 +581,7 @@ async fn get_attestation_returns_some_when_tls_key_associated_with_an_attestatio
         "Sanity check failed. Participants can not be equal for this test."
     );
 
-    let validation_success = prepay_and_submit_participant_info(
+    let validation_success = utils::mpc_contract::prepay_and_submit_participant_info(
         participant_account_1,
         &contract,
         &participant_1_attestation,
@@ -580,7 +592,7 @@ async fn get_attestation_returns_some_when_tls_key_associated_with_an_attestatio
     .is_success();
     assert!(validation_success, "Submitting attestation failed.");
 
-    let validation_success = prepay_and_submit_participant_info(
+    let validation_success = utils::mpc_contract::prepay_and_submit_participant_info(
         participant_account_2,
         &contract,
         &participant_2_attestation,
@@ -591,9 +603,10 @@ async fn get_attestation_returns_some_when_tls_key_associated_with_an_attestatio
     .is_success();
     assert!(validation_success, "Submitting attestation failed.");
 
-    let attestation_for_tls_key_2 = get_participant_attestation(&contract, &tls_key_2)
-        .await
-        .unwrap();
+    let attestation_for_tls_key_2 =
+        utils::mpc_contract::get_participant_attestation(&contract, &tls_key_2)
+            .await
+            .unwrap();
 
     assert_eq!(
         attestation_for_tls_key_2.map(|stored| stored.attestation),
@@ -614,15 +627,15 @@ async fn get_attestation_overwrites_when_same_tls_key_is_reused() {
         .await;
 
     let participant_account = &mpc_signer_accounts[0];
-    let tls_key = bogus_ed25519_public_key();
+    let tls_key = primitives::test_utils::bogus_ed25519_public_key();
 
     // Expiries within the default window, so the contract's expiry cap keeps them
     // as-is (a stored mock's expiry is `min(submitted, now + default window)`) and
     // the two attestations stay distinct.
     let now_seconds = worker.view_block().await.unwrap().timestamp() / 1_000_000_000;
-    let first_attestation = Attestation::Mock(mock_expiring_at(now_seconds + 1_000));
+    let first_attestation = Attestation::Mock(attestation::mock_expiring_at(now_seconds + 1_000));
 
-    let second_mock = mock_expiring_at(now_seconds + 2_000);
+    let second_mock = attestation::mock_expiring_at(now_seconds + 2_000);
     let second_attestation = Attestation::Mock(second_mock.clone());
 
     assert_ne!(
@@ -631,7 +644,7 @@ async fn get_attestation_overwrites_when_same_tls_key_is_reused() {
     );
 
     // Submit the first attestation
-    let validation_success = prepay_and_submit_participant_info(
+    let validation_success = utils::mpc_contract::prepay_and_submit_participant_info(
         participant_account,
         &contract,
         &first_attestation,
@@ -643,7 +656,7 @@ async fn get_attestation_overwrites_when_same_tls_key_is_reused() {
     assert!(validation_success, "First attestation submission failed");
 
     // Submit the second attestation with the same TLS key (overwrites the first)
-    let validation_success = submit_participant_info(
+    let validation_success = utils::mpc_contract::submit_participant_info(
         participant_account,
         &contract,
         &second_attestation,
@@ -655,9 +668,10 @@ async fn get_attestation_overwrites_when_same_tls_key_is_reused() {
     assert!(validation_success, "Second attestation submission failed");
 
     // Now the latest attestation should be returned
-    let attestation_for_tls_key = get_participant_attestation(&contract, &tls_key)
-        .await
-        .unwrap();
+    let attestation_for_tls_key =
+        utils::mpc_contract::get_participant_attestation(&contract, &tls_key)
+            .await
+            .unwrap();
 
     assert_eq!(
         attestation_for_tls_key.map(|stored| stored.attestation),
@@ -690,9 +704,9 @@ async fn test_function_allowed_launcher_compose_hashes() -> anyhow::Result<()> {
     );
 
     // Vote in an MPC image hash — no compose hashes yet (no launcher images)
-    let allowed_mpc_image_digest = image_digest();
+    let allowed_mpc_image_digest = attestation::image_digest();
     for account in &mpc_signer_accounts {
-        vote_for_hash(account, &contract, &allowed_mpc_image_digest).await?;
+        utils::mpc_contract::vote_for_hash(account, &contract, &allowed_mpc_image_digest).await?;
     }
     assert_eq!(
         contract
@@ -707,7 +721,7 @@ async fn test_function_allowed_launcher_compose_hashes() -> anyhow::Result<()> {
     // Vote in a launcher image hash — compose hash derived for the existing MPC image
     let launcher_hash = LauncherImageHash::from([0xAA; 32]);
     for account in &mpc_signer_accounts {
-        vote_add_launcher_hash(account, &contract, &launcher_hash).await?;
+        utils::mpc_contract::vote_add_launcher_hash(account, &contract, &launcher_hash).await?;
     }
     assert_eq!(
         contract
@@ -742,7 +756,8 @@ async fn verify_tee__should_stop_signing_without_kicking_out_when_an_attestation
         .build()
         .await;
 
-    let initial_participants = assert_running_return_participants(&contract).await?;
+    let initial_participants =
+        utils::mpc_contract::assert_running_return_participants(&contract).await?;
     let expiry_timestamp =
         worker.view_block().await?.timestamp() / 1_000_000_000 + ATTESTATION_EXPIRY_SECONDS;
     let target_account = &mpc_signer_accounts[PARTICIPANT_COUNT - 1];
@@ -750,10 +765,10 @@ async fn verify_tee__should_stop_signing_without_kicking_out_when_an_attestation
     let target_info = internal_participants
         .info(target_account.id())
         .expect("target participant not found");
-    let submit_success = submit_participant_info(
+    let submit_success = utils::mpc_contract::submit_participant_info(
         target_account,
         &contract,
-        &Attestation::Mock(mock_expiring_at(expiry_timestamp)),
+        &Attestation::Mock(attestation::mock_expiring_at(expiry_timestamp)),
         &target_info.tls_public_key,
     )
     .await?
@@ -781,7 +796,7 @@ async fn verify_tee__should_stop_signing_without_kicking_out_when_an_attestation
     let accepting_requests: bool = verify_result.json()?;
     assert!(!accepting_requests);
 
-    let state_after_verify = get_state(&contract).await;
+    let state_after_verify = utils::mpc_contract::get_state(&contract).await;
     let dtos::ProtocolContractState::Running(running_after) = &state_after_verify else {
         panic!("expected Running state (no resharing), got {state_after_verify:?}");
     };
@@ -833,10 +848,15 @@ async fn prepay_and_submit_a_constrained_mock__should_use_at_most_half_a_grant_f
         .with_protocols(ALL_PROTOCOLS)
         .build()
         .await;
-    let image_hash = image_digest();
+    let image_hash = attestation::image_digest();
     for account in &mpc_signer_accounts {
-        vote_for_hash(account, &contract, &image_hash).await?;
-        vote_add_launcher_hash(account, &contract, &LauncherImageHash::from([0xAA; 32])).await?;
+        utils::mpc_contract::vote_for_hash(account, &contract, &image_hash).await?;
+        utils::mpc_contract::vote_add_launcher_hash(
+            account,
+            &contract,
+            &LauncherImageHash::from([0xAA; 32]),
+        )
+        .await?;
     }
     let [compose_hash] = contract.allowed_launcher_compose_hashes().await?.value[..] else {
         panic!("the launcher and image hashes must derive exactly one compose hash");
@@ -849,18 +869,21 @@ async fn prepay_and_submit_a_constrained_mock__should_use_at_most_half_a_grant_f
         expected_measurements: None,
     });
     let node = worker.dev_create_account().await?;
-    let tls_key = bogus_ed25519_public_key();
-    let config = get_config(&contract).await?;
+    let tls_key = primitives::test_utils::bogus_ed25519_public_key();
+    let config = utils::mpc_contract::get_config(&contract).await?;
     let before = contract.as_account().view_account().await?;
 
     // When
-    let prepayment = prepay_attestation_grants(&node, &contract, node.id(), GRANTS).await?;
+    let prepayment =
+        utils::mpc_contract::prepay_attestation_grants(&node, &contract, node.id(), GRANTS).await?;
     assert!(prepayment.is_success(), "prepayment failed: {prepayment:?}");
-    let submission = submit_participant_info(&node, &contract, &attestation, &tls_key).await?;
+    let submission =
+        utils::mpc_contract::submit_participant_info(&node, &contract, &attestation, &tls_key)
+            .await?;
     assert!(submission.is_success(), "submission failed: {submission:?}");
 
     // Then
-    let remaining = available_attestation_grants(&contract, node.id()).await?;
+    let remaining = utils::mpc_contract::available_attestation_grants(&contract, node.id()).await?;
     assert_eq!(remaining, GRANTS - 1, "the row must outlive the submission");
 
     let after = contract.as_account().view_account().await?;
@@ -896,13 +919,15 @@ async fn submit_participant_info__should_store_a_new_entry_against_a_prepaid_gra
         .build()
         .await;
     let outsider = worker.dev_create_account().await?;
-    let fresh_tls_key = bogus_ed25519_public_key();
+    let fresh_tls_key = primitives::test_utils::bogus_ed25519_public_key();
 
     // When
-    let prepayment = prepay_attestation_grants(&outsider, &contract, outsider.id(), 1).await?;
+    let prepayment =
+        utils::mpc_contract::prepay_attestation_grants(&outsider, &contract, outsider.id(), 1)
+            .await?;
     assert!(prepayment.is_success(), "prepayment failed: {prepayment:?}");
 
-    let result = submit_participant_info(
+    let result = utils::mpc_contract::submit_participant_info(
         &outsider,
         &contract,
         &Attestation::Mock(MockAttestation::Valid),
@@ -915,9 +940,11 @@ async fn submit_participant_info__should_store_a_new_entry_against_a_prepaid_gra
         result.is_success(),
         "zero-deposit submission must succeed: {result:?}"
     );
-    let stored = get_participant_attestation(&contract, &fresh_tls_key).await?;
+    let stored =
+        utils::mpc_contract::get_participant_attestation(&contract, &fresh_tls_key).await?;
     assert!(stored.is_some(), "the entry should be stored on-chain");
-    let remaining = available_attestation_grants(&contract, outsider.id()).await?;
+    let remaining =
+        utils::mpc_contract::available_attestation_grants(&contract, outsider.id()).await?;
     assert_eq!(remaining, 0, "storing a new entry should consume the grant");
     Ok(())
 }
@@ -935,7 +962,7 @@ async fn submit_participant_info__should_reject_an_attached_deposit() -> Result<
         .build()
         .await;
     let outsider = worker.dev_create_account().await?;
-    let fresh_tls_key = bogus_ed25519_public_key();
+    let fresh_tls_key = primitives::test_utils::bogus_ed25519_public_key();
 
     // When
     // TODO(#4741): typed call with a deposit override.
@@ -960,7 +987,8 @@ async fn submit_participant_info__should_reject_an_attached_deposit() -> Result<
         error_msg.contains("doesn't accept deposit"),
         "expected a non-payable rejection, got: {error_msg}"
     );
-    let stored = get_participant_attestation(&contract, &fresh_tls_key).await?;
+    let stored =
+        utils::mpc_contract::get_participant_attestation(&contract, &fresh_tls_key).await?;
     assert!(
         stored.is_none(),
         "nothing should be stored when the submission is rejected"

@@ -1,4 +1,4 @@
-use crate::sandbox::{common::SandboxTestSetup, utils::mpc_contract::get_participants};
+use crate::sandbox::{common::SandboxTestSetup, utils::mpc_contract};
 use near_mpc_contract_interface::method_names;
 use near_mpc_contract_interface::types::{MAX_PARTICIPANT_URL_BYTES, Protocol};
 use near_workspaces::types::NearToken;
@@ -17,7 +17,7 @@ async fn update_participant_url__should_reject_a_url_over_the_byte_limit() -> an
         .with_protocols(&[Protocol::CaitSith])
         .build()
         .await;
-    let participants_before = get_participants(&contract).await?;
+    let participants_before = mpc_contract::get_participants(&contract).await?;
     let oversized_url = "u".repeat(MAX_PARTICIPANT_URL_BYTES + 1);
 
     // When
@@ -36,6 +36,9 @@ async fn update_participant_url__should_reject_a_url_over_the_byte_limit() -> an
         error_msg.contains("Upper bound violation"),
         "expected the url bound to reject the call, got: {error_msg}"
     );
-    assert_eq!(get_participants(&contract).await?, participants_before);
+    assert_eq!(
+        mpc_contract::get_participants(&contract).await?,
+        participants_before
+    );
     Ok(())
 }
