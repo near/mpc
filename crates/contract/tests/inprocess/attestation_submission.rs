@@ -1,13 +1,13 @@
 #![allow(non_snake_case)]
 
 use super::common;
+use mpc_contract::primitives;
 use mpc_contract::{
     MpcContract,
     errors::{Error, InvalidParameters},
     primitives::{
         key_state::EpochId,
         participants::{ParticipantId, ParticipantInfo},
-        test_utils::{create_node, gen_participants, node_for},
         thresholds::{
             GovernanceThreshold, GovernanceThresholdParameters,
             ProposedGovernanceThresholdParameters,
@@ -27,7 +27,7 @@ use near_account_id::AccountId;
 use near_sdk::{NearToken, test_utils::VMContextBuilder, testing_env};
 use rstest::rstest;
 use std::time::Duration;
-use test_utils::attestation::mock_expiring_at;
+use test_utils::attestation;
 
 const SECOND: Duration = Duration::from_secs(1);
 const NANOS_IN_SECOND: u64 = SECOND.as_nanos() as u64;
@@ -96,7 +96,7 @@ impl TestSetupBuilder {
             .contract_protocol_state
             .unwrap_or(DEFAULT_CONTRACT_PROTOCOL_STATE);
 
-        let participants = gen_participants(participant_count);
+        let participants = primitives::test_utils::gen_participants(participant_count);
         let participants_list = participants.participants().clone();
         let parameters =
             GovernanceThresholdParameters::new(participants, GovernanceThreshold::new(threshold))
@@ -216,7 +216,7 @@ impl TestSetup {
         self.participants_list
             .iter()
             .map(|(account_id, _, participant_info)| {
-                create_node(account_id, &participant_info.tls_public_key)
+                primitives::test_utils::create_node(account_id, &participant_info.tls_public_key)
             })
             .collect()
     }
@@ -245,7 +245,7 @@ fn set_system_time(nano_seconds_since_unix_epoch: u64) {
 fn submit_participant_info__should_reject_a_new_entry_without_a_grant() {
     // Given
     let mut setup = TestSetupBuilder::new().build();
-    let newcomer = node_for(&"newcomer.near".parse().unwrap());
+    let newcomer = primitives::test_utils::node_for(&"newcomer.near".parse().unwrap());
 
     // When
     let result =
@@ -270,7 +270,7 @@ fn submit_participant_info__should_reject_a_new_entry_without_a_grant() {
 fn submit_participant_info__should_store_a_new_entry_and_consume_one_grant() {
     // Given
     let mut setup = TestSetupBuilder::new().build();
-    let newcomer = node_for(&"newcomer.near".parse().unwrap());
+    let newcomer = primitives::test_utils::node_for(&"newcomer.near".parse().unwrap());
     setup.prepay_grants(&newcomer.account_id, 1);
     assert_eq!(
         setup
@@ -307,8 +307,8 @@ fn submit_participant_info__should_allow_two_entries_for_two_grants() {
     // Given
     let mut setup = TestSetupBuilder::new().build();
     let account_id: AccountId = "operator-node.near".parse().unwrap();
-    let first = node_for(&account_id);
-    let second = node_for(&account_id);
+    let first = primitives::test_utils::node_for(&account_id);
+    let second = primitives::test_utils::node_for(&account_id);
     setup.prepay_grants(&account_id, 2);
 
     // When
@@ -348,7 +348,7 @@ fn submit_participant_info__should_reject_a_tls_key_owned_by_another_account(
 
     // When: the attacker submits for the owner's TLS key.
     let result = setup.try_submit_attestation_for_node(
-        &create_node(&attacker, &owner.tls_public_key),
+        &primitives::test_utils::create_node(&attacker, &owner.tls_public_key),
         Attestation::Mock(MockAttestation::Valid),
     );
 
@@ -413,12 +413,12 @@ fn clean_invalid_attestations__should_remove_expired_nodes_not_in_use() {
         .with_threshold(THRESHOLD)
         .build();
 
-    let expiring_attestation = Attestation::Mock(mock_expiring_at(EXPIRY_SECONDS));
+    let expiring_attestation = Attestation::Mock(attestation::mock_expiring_at(EXPIRY_SECONDS));
 
     let participant_node = setup.get_participant_nodes()[0].clone();
     setup.submit_attestation_for_node(&participant_node, expiring_attestation.clone());
 
-    let stale_node = node_for(&"stale.near".parse().unwrap());
+    let stale_node = primitives::test_utils::node_for(&"stale.near".parse().unwrap());
     setup.prepay_and_submit_attestation_for_node(&stale_node, expiring_attestation);
 
     const EXPECTED_STORED: usize = PARTICIPANT_COUNT + 1; // original mocks + outsider entry
@@ -791,7 +791,7 @@ fn vote_mpc_node_manifest_digest_works_in_contract_protocol_states(
 fn prepay_attestation_storage__should_let_one_account_fund_another() {
     // Given
     let mut setup = TestSetupBuilder::new().build();
-    let node = node_for(&"node.near".parse().unwrap());
+    let node = primitives::test_utils::node_for(&"node.near".parse().unwrap());
     let operator: AccountId = "operator.near".parse().unwrap();
     let fee = u128::from(setup.contract.config().attestation_storage_fee_millinear);
     testing_env!(common::participant_context_with_deposit(
@@ -839,8 +839,8 @@ fn clean_invalid_attestations__should_return_the_grant_and_let_it_be_reused() {
     const NOW_NS: u64 = 5_000 * NANOS_IN_SECOND;
 
     let mut setup = TestSetupBuilder::new().build();
-    let node = node_for(&"churn.near".parse().unwrap());
-    let expiring = Attestation::Mock(mock_expiring_at(EXPIRY_SECONDS));
+    let node = primitives::test_utils::node_for(&"churn.near".parse().unwrap());
+    let expiring = Attestation::Mock(attestation::mock_expiring_at(EXPIRY_SECONDS));
     setup.prepay_grants(&node.account_id, 1);
     setup.submit_attestation_for_node(&node, expiring);
     assert_eq!(
@@ -866,7 +866,7 @@ fn clean_invalid_attestations__should_return_the_grant_and_let_it_be_reused() {
     );
 
     // And: it can be spent again, with no further prepayment.
-    let replacement = node_for(&node.account_id);
+    let replacement = primitives::test_utils::node_for(&node.account_id);
     let result = setup
         .try_submit_attestation_for_node(&replacement, Attestation::Mock(MockAttestation::Valid));
     assert_matches!(&result, Ok(()));

@@ -1,17 +1,13 @@
 use crate::{
     Participant, ReconstructionThreshold,
     crypto::{
-        hash::{HashOutput, hash},
+        hash::{self, HashOutput},
         random::Randomness,
     },
-    frost::redjubjub::{KeygenOutput, PresignOutput, SignatureOption, sign::sign},
+    frost::redjubjub::{KeygenOutput, PresignOutput, SignatureOption, sign},
 };
 
-use crate::test_utils::{
-    GenProtocol, MockCryptoRng, assert_public_key_invariant, build_frost_key_packages_with_dealer,
-    check_one_coordinator_output, generate_participants, generate_participants_with_random_ids,
-    run_keygen, run_protocol, run_refresh, run_reshare,
-};
+use crate::test_utils::{self, GenProtocol, MockCryptoRng};
 
 use std::error::Error;
 
@@ -64,7 +60,7 @@ pub fn run_sign_with_presign(
             None
         };
         // run the signing scheme
-        let protocol = sign(
+        let protocol = sign::sign(
             &participants_list,
             threshold,
             *participant,
@@ -79,7 +75,7 @@ pub fn run_sign_with_presign(
     if !is_valid_coordinator {
         return Err("Invalid Coordinator".into());
     }
-    Ok(run_protocol(protocols)?)
+    Ok(test_utils::run_protocol(protocols)?)
 }
 
 #[test]
@@ -108,7 +104,7 @@ fn keygen_output__should_be_serializable() {
 #[test]
 fn test_keygen() {
     let mut rng = MockCryptoRng::seed_from_u64(42);
-    let participants = generate_participants(3);
+    let participants = test_utils::generate_participants(3);
     let threshold = 2;
     crate::dkg::test::test_keygen::<C, _>(&participants, threshold, &mut rng);
 }
@@ -116,7 +112,7 @@ fn test_keygen() {
 #[test]
 fn test_refresh() {
     let mut rng = MockCryptoRng::seed_from_u64(42);
-    let participants = generate_participants(3);
+    let participants = test_utils::generate_participants(3);
     let threshold = 2;
     crate::dkg::test::test_refresh::<C, _>(&participants, threshold, &mut rng);
 }
@@ -124,7 +120,7 @@ fn test_refresh() {
 #[test]
 fn test_reshare() {
     let mut rng = MockCryptoRng::seed_from_u64(42);
-    let participants = generate_participants(3);
+    let participants = test_utils::generate_participants(3);
     let threshold0 = 2;
     let threshold1 = 3;
     crate::dkg::test::test_reshare::<C, _>(&participants, threshold0, threshold1, &mut rng);
@@ -133,7 +129,7 @@ fn test_reshare() {
 #[test]
 fn test_keygen_determinism() {
     let mut rng = MockCryptoRng::seed_from_u64(42);
-    let participants = generate_participants(3);
+    let participants = test_utils::generate_participants(3);
     let threshold = 2;
     let result = crate::dkg::test::test_keygen::<C, _>(&participants, threshold, &mut rng);
     insta::assert_json_snapshot!(result);
@@ -142,7 +138,7 @@ fn test_keygen_determinism() {
 #[test]
 fn test_refresh_determinism() {
     let mut rng = MockCryptoRng::seed_from_u64(42);
-    let participants = generate_participants(3);
+    let participants = test_utils::generate_participants(3);
     let threshold = 2;
     let result = crate::dkg::test::test_refresh::<C, _>(&participants, threshold, &mut rng);
     insta::assert_json_snapshot!(result);
@@ -151,7 +147,7 @@ fn test_refresh_determinism() {
 #[test]
 fn test_reshare_determinism() {
     let mut rng = MockCryptoRng::seed_from_u64(42);
-    let participants = generate_participants(3);
+    let participants = test_utils::generate_participants(3);
     let threshold0 = 2;
     let threshold1 = 3;
     let result =
@@ -174,16 +170,16 @@ fn test_reshare_threshold_limits() {
 #[test]
 fn dkg_refresh_sign_test() {
     let mut rng = MockCryptoRng::seed_from_u64(42);
-    let participants = generate_participants_with_random_ids(4, &mut rng);
+    let participants = test_utils::generate_participants_with_random_ids(4, &mut rng);
     let actual_signers = participants.len();
     let threshold = 2;
 
-    let mut key_packages = run_keygen(&participants, threshold, &mut rng);
+    let mut key_packages = test_utils::run_keygen(&participants, threshold, &mut rng);
     // test dkg
     for i in 0..3 {
         let msg = format!("hello_near_{i}");
-        let msg_hash = hash(&msg).unwrap();
-        assert_public_key_invariant(&key_packages);
+        let msg_hash = hash::hash(&msg).unwrap();
+        test_utils::assert_public_key_invariant(&key_packages);
         let coordinator = key_packages[0].0;
         // This internally verifies with the rerandomized public key
         let data = run_sign_with_presign(
@@ -194,25 +190,25 @@ fn dkg_refresh_sign_test() {
             msg_hash,
         )
         .unwrap();
-        check_one_coordinator_output(data, coordinator).unwrap();
-        key_packages = run_refresh(&participants, &key_packages, threshold, &mut rng);
+        test_utils::check_one_coordinator_output(data, coordinator).unwrap();
+        key_packages = test_utils::run_refresh(&participants, &key_packages, threshold, &mut rng);
     }
 }
 
 #[test]
 fn dkg_reshare_more_participants_sign_test() {
     let mut rng = MockCryptoRng::seed_from_u64(42);
-    let mut participants = generate_participants_with_random_ids(4, &mut rng);
+    let mut participants = test_utils::generate_participants_with_random_ids(4, &mut rng);
     let actual_signers = participants.len();
     let mut threshold = 2;
 
     let mut new_participant = participants.clone();
-    let mut key_packages = run_keygen(&participants, threshold, &mut rng);
+    let mut key_packages = test_utils::run_keygen(&participants, threshold, &mut rng);
     // test dkg
     for i in 0..3 {
         let msg = format!("hello_near_{i}");
-        let msg_hash = hash(&msg).unwrap();
-        assert_public_key_invariant(&key_packages);
+        let msg_hash = hash::hash(&msg).unwrap();
+        test_utils::assert_public_key_invariant(&key_packages);
         let coordinator = key_packages[0].0;
         // This internally verifies with the rerandomized public key
         let data = run_sign_with_presign(
@@ -223,12 +219,12 @@ fn dkg_reshare_more_participants_sign_test() {
             msg_hash,
         )
         .unwrap();
-        check_one_coordinator_output(data, coordinator).unwrap();
+        test_utils::check_one_coordinator_output(data, coordinator).unwrap();
 
         new_participant.push(Participant::from(20u32 + i));
 
         let new_threshold = threshold + 1;
-        key_packages = run_reshare(
+        key_packages = test_utils::run_reshare(
             &participants,
             &key_packages[0].1.public_key,
             &key_packages,
@@ -246,17 +242,17 @@ fn dkg_reshare_more_participants_sign_test() {
 #[test]
 fn dkg_reshare_less_participants_sign_test() {
     let mut rng = MockCryptoRng::seed_from_u64(42);
-    let mut participants = generate_participants_with_random_ids(9, &mut rng);
+    let mut participants = test_utils::generate_participants_with_random_ids(9, &mut rng);
     let actual_signers = participants.len();
     let mut threshold = 7;
 
     let mut new_participant = participants.clone();
-    let mut key_packages = run_keygen(&participants, threshold, &mut rng);
+    let mut key_packages = test_utils::run_keygen(&participants, threshold, &mut rng);
     // test dkg
     for i in 0..3 {
         let msg = format!("hello_near_{i}");
-        let msg_hash = hash(&msg).unwrap();
-        assert_public_key_invariant(&key_packages);
+        let msg_hash = hash::hash(&msg).unwrap();
+        test_utils::assert_public_key_invariant(&key_packages);
         let coordinator = key_packages[0].0;
         // This internally verifies with the rerandomized public key
         let data = run_sign_with_presign(
@@ -267,12 +263,12 @@ fn dkg_reshare_less_participants_sign_test() {
             msg_hash,
         )
         .unwrap();
-        check_one_coordinator_output(data, coordinator).unwrap();
+        test_utils::check_one_coordinator_output(data, coordinator).unwrap();
 
         new_participant.pop();
 
         let new_threshold = threshold - 1;
-        key_packages = run_reshare(
+        key_packages = test_utils::run_reshare(
             &participants,
             &key_packages[0].1.public_key,
             &key_packages,
@@ -295,7 +291,8 @@ fn check_presignatures_terms() {
     let threshold = 10;
     let actual_signers = 10;
 
-    let key_packages = build_frost_key_packages_with_dealer(max_signers, threshold, &mut rng);
+    let key_packages =
+        test_utils::build_frost_key_packages_with_dealer(max_signers, threshold, &mut rng);
     // add the presignatures here
     let presignatures =
         run_presign(&key_packages, threshold as usize, actual_signers, rng).unwrap();
@@ -317,7 +314,8 @@ fn check_presignatures_terms_with_less_active_participants() {
     let threshold = 7;
     let actual_signers = 8;
 
-    let key_packages = build_frost_key_packages_with_dealer(max_signers, threshold, &mut rng);
+    let key_packages =
+        test_utils::build_frost_key_packages_with_dealer(max_signers, threshold, &mut rng);
     // add the presignatures here
     let presignatures =
         run_presign(&key_packages, threshold as usize, actual_signers, rng).unwrap();

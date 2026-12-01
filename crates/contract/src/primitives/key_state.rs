@@ -123,7 +123,7 @@ pub mod tests {
             AttemptId, AuthenticatedAccountId, AuthenticatedParticipantId, EpochId, KeyForDomain,
             Keyset,
         },
-        test_utils::{bogus_ed25519_public_key_extended, gen_account_id, gen_threshold_params},
+        test_utils,
     };
     use near_mpc_contract_interface::types::DomainId;
     use near_sdk::{test_utils::VMContextBuilder, testing_env};
@@ -150,8 +150,8 @@ pub mod tests {
     fn test_keyset() {
         let domain_id0 = DomainId(0);
         let domain_id1 = DomainId(3);
-        let key0 = bogus_ed25519_public_key_extended();
-        let key1 = bogus_ed25519_public_key_extended();
+        let key0 = test_utils::bogus_ed25519_public_key_extended();
+        let key1 = test_utils::bogus_ed25519_public_key_extended();
         let keyset = Keyset::new(
             EpochId::new(5),
             vec![
@@ -174,7 +174,7 @@ pub mod tests {
 
     #[test]
     fn test_authenticated_participant_id() {
-        let proposed_parameters = gen_threshold_params(MAX_N);
+        let proposed_parameters = test_utils::gen_threshold_params(MAX_N);
         proposed_parameters
             .validate()
             .expect("Proposed parameters should validate");
@@ -184,7 +184,7 @@ pub mod tests {
             testing_env!(context.build());
             let _ = AuthenticatedParticipantId::new(proposed_parameters.participants()).unwrap();
             let mut context = VMContextBuilder::new();
-            context.signer_account_id(gen_account_id());
+            context.signer_account_id(test_utils::gen_account_id());
             testing_env!(context.build());
             let _ =
                 AuthenticatedParticipantId::new(proposed_parameters.participants()).unwrap_err();
@@ -193,7 +193,7 @@ pub mod tests {
 
     #[test]
     fn test_authenticated_account_id() {
-        let proposed_parameters = gen_threshold_params(MAX_N);
+        let proposed_parameters = test_utils::gen_threshold_params(MAX_N);
         proposed_parameters
             .validate()
             .expect("Proposed parameters should validate");
@@ -203,7 +203,7 @@ pub mod tests {
             testing_env!(context.build());
             let _ = AuthenticatedAccountId::new(proposed_parameters.participants()).unwrap();
             let mut context = VMContextBuilder::new();
-            context.signer_account_id(gen_account_id());
+            context.signer_account_id(test_utils::gen_account_id());
             testing_env!(context.build());
             let _ = AuthenticatedAccountId::new(proposed_parameters.participants()).unwrap_err();
         }

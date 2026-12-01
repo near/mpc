@@ -44,7 +44,6 @@ fn borsh_de<T: borsh::BorshDeserialize>(bytes: &[u8]) -> Result<T, Deserializati
 #[cfg(test)]
 #[expect(non_snake_case)]
 mod tests {
-    use super::{borsh_de, json_de};
 
     #[test]
     fn json_de__should_deserialize_valid_json() {
@@ -52,7 +51,7 @@ mod tests {
         let bytes = serde_json::to_vec(&"hello").unwrap();
 
         // When
-        let value: String = json_de(&bytes).unwrap();
+        let value: String = super::json_de(&bytes).unwrap();
 
         // Then
         assert_eq!(value, "hello");
@@ -64,7 +63,7 @@ mod tests {
         let bytes = b"not json";
 
         // When
-        let result = json_de::<String>(bytes);
+        let result = super::json_de::<String>(bytes);
 
         // Then
         result.unwrap_err();
@@ -76,7 +75,7 @@ mod tests {
         let bytes = borsh::to_vec(&42u64).unwrap();
 
         // When
-        let value: u64 = borsh_de(&bytes).unwrap();
+        let value: u64 = super::borsh_de(&bytes).unwrap();
 
         // Then
         assert_eq!(value, 42);
@@ -88,7 +87,7 @@ mod tests {
         let bytes = [0u8; 3];
 
         // When
-        let result = borsh_de::<u64>(&bytes);
+        let result = super::borsh_de::<u64>(&bytes);
 
         // Then
         result.unwrap_err();

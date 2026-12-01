@@ -1,4 +1,4 @@
-use crate::durable_fs::write_file_durably;
+use crate::durable_fs;
 use derive_more::From;
 use itertools::Itertools;
 use launcher_interface::types::{ApprovedHashes, DockerSha256Digest};
@@ -50,7 +50,7 @@ impl AllowedImageHashesStorage for AllowedImageHashesFile {
         // Durable, not just atomic: after a power loss the launcher must not boot from the previous list.
         let contents = serde_json::to_vec_pretty(&approved_hashes).map_err(io::Error::other)?;
         let file_path = self.file_path.clone();
-        tokio::task::spawn_blocking(move || write_file_durably(&file_path, &contents))
+        tokio::task::spawn_blocking(move || durable_fs::write_file_durably(&file_path, &contents))
             .await
             .map_err(|_| io::Error::other("writing to disk task failed"))??;
 

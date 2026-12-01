@@ -1,5 +1,5 @@
 use crate::sandbox::common::SandboxTestSetup;
-use mpc_contract::primitives::test_utils::bogus_genesis_hash;
+use mpc_contract::primitives::test_utils;
 use near_mpc_contract_interface::types::BlockCount;
 
 #[tokio::test]
@@ -62,5 +62,5 @@ async fn init__should_store_the_genesis_hash() {
     let genesis_hash = contract.genesis_hash().await.unwrap().value;
 
     // Then
-    assert_eq!(genesis_hash, Some(bogus_genesis_hash()));
+    assert_eq!(genesis_hash, Some(test_utils::bogus_genesis_hash()));
 }

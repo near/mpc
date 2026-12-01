@@ -185,8 +185,8 @@ mod tests {
     async fn probe_all_providers__should_classify_the_answer_and_retry_only_transient_failures(
         #[case] replies: Vec<MockReply>,
         #[case] max_retries: u64,
-        #[case] status: ProviderStatus,
-        #[case] tries: usize,
+        #[case] expected_status: ProviderStatus,
+        #[case] expected_tries: usize,
     ) {
         // Given
         let url = "http://mock.invalid/only";
@@ -206,9 +206,13 @@ mod tests {
         // Then
         assert_eq!(
             status_of(&report, ForeignChain::Starknet, PROVIDER_NAME),
-            status
+            expected_status
         );
-        assert_eq!(inspector.calls(), tries, "tries for {status:?}");
+        assert_eq!(
+            inspector.calls(),
+            expected_tries,
+            "tries for {expected_status:?}"
+        );
     }
 
     #[rstest]
@@ -248,15 +252,15 @@ mod tests {
     #[tokio::test]
     async fn probe_all_providers__should_report_a_provider_it_cannot_query(
         #[case] chain: ForeignChain,
-        #[case] expected: &str,
+        #[case] expected_network_fingerprint: &str,
         #[case] provider_config: ForeignChainProviderConfig,
-        #[case] status: ProviderStatus,
+        #[case] expected_status: ProviderStatus,
     ) {
         // Given
         let config = single_chain(
             chain,
             chain_config(
-                Some(expected),
+                Some(expected_network_fingerprint),
                 NonEmptyBTreeMap::new(PROVIDER_NAME.to_string().into(), provider_config),
             ),
         );
@@ -265,7 +269,7 @@ mod tests {
         let report = probe_all_providers(&config, &InspectorFactory).await;
 
         // Then
-        assert_eq!(status_of(&report, chain, PROVIDER_NAME), status);
+        assert_eq!(status_of(&report, chain, PROVIDER_NAME), expected_status);
     }
 
     #[tokio::test]

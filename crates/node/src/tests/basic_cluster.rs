@@ -1,9 +1,8 @@
 use crate::indexer::participants::ContractState;
 use crate::p2p::testing::port_seed;
 use crate::tests::{
-    DEFAULT_BLOCK_TIME, DEFAULT_MAX_PROTOCOL_WAIT_TIME, DEFAULT_MAX_SIGNATURE_WAIT_TIME,
-    IntegrationTestSetup, every_node_owns_triples, request_ckd_and_await_response,
-    request_ckd_pv_and_await_response, request_signature_and_await_response, wait_until,
+    self, DEFAULT_BLOCK_TIME, DEFAULT_MAX_PROTOCOL_WAIT_TIME, DEFAULT_MAX_SIGNATURE_WAIT_TIME,
+    IntegrationTestSetup,
 };
 use crate::tracking::AutoAbortTask;
 use mpc_node_config::TripleBatchSize;
@@ -82,13 +81,13 @@ async fn cluster__should_serve_every_domain_after_keygen() {
         .await
         .expect("timeout waiting for keygen to complete");
 
-    wait_until(
-        || every_node_owns_triples(NUM_PARTICIPANTS),
+    tests::wait_until(
+        || tests::every_node_owns_triples(NUM_PARTICIPANTS),
         "every node to own triples",
     )
     .await;
     assert!(
-        request_signature_and_await_response(
+        tests::request_signature_and_await_response(
             &mut setup.indexer,
             "user0",
             &signature_domain_ecdsa,
@@ -99,7 +98,7 @@ async fn cluster__should_serve_every_domain_after_keygen() {
     );
 
     assert!(
-        request_signature_and_await_response(
+        tests::request_signature_and_await_response(
             &mut setup.indexer,
             "user0",
             &signature_domain_eddsa,
@@ -110,7 +109,7 @@ async fn cluster__should_serve_every_domain_after_keygen() {
     );
 
     assert!(
-        request_ckd_and_await_response(
+        tests::request_ckd_and_await_response(
             &mut setup.indexer,
             "user0",
             &ckd_domain,
@@ -121,7 +120,7 @@ async fn cluster__should_serve_every_domain_after_keygen() {
     );
 
     assert!(
-        request_ckd_pv_and_await_response(
+        tests::request_ckd_pv_and_await_response(
             &mut setup.indexer,
             "user0",
             &ckd_domain,
@@ -180,8 +179,8 @@ async fn cluster__should_generate_triples_with_a_non_default_batch_size() {
 
     // Then
     // a batch only succeeds once every follower accepts its size
-    wait_until(
-        || every_node_owns_triples(NUM_PARTICIPANTS),
+    tests::wait_until(
+        || tests::every_node_owns_triples(NUM_PARTICIPANTS),
         "led triple batches to succeed",
     )
     .await;

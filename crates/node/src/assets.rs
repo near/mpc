@@ -683,8 +683,8 @@ where
 #[expect(non_snake_case)]
 mod tests {
     use super::{ColdQueue, DistributedAssetStorage, DoubleQueue, UniqueId};
-    use crate::assets::clean_db;
-    use crate::async_testing::{MaybeReady, run_future_once};
+    use crate::assets;
+    use crate::async_testing::{self, MaybeReady};
     use crate::db::{DBCol, SecretDB};
     use crate::primitives::ParticipantId;
     use crate::providers::HasParticipants;
@@ -876,7 +876,7 @@ mod tests {
         // Make condition "% 2 == 0" and start taking an element.
         cond_value.store(0, Ordering::Relaxed);
         let fut = queue.take_owned();
-        let MaybeReady::Future(fut) = run_future_once(fut) else {
+        let MaybeReady::Future(fut) = async_testing::run_future_once(fut) else {
             panic!("should not be able to take value when no element meets condition");
         };
         assert_eq!(cond_value_query_count.load(Ordering::Relaxed), 2);
@@ -884,7 +884,7 @@ mod tests {
         // Change the condition to "% 2 == 1". The task that has been waiting for an element
         // does not immediately notice the condition change, until a timer has passed.
         cond_value.store(1, Ordering::Relaxed);
-        let MaybeReady::Future(fut) = run_future_once(fut) else {
+        let MaybeReady::Future(fut) = async_testing::run_future_once(fut) else {
             panic!("should not be able to take value even when cond value changed");
         };
         assert_eq!(cond_value_query_count.load(Ordering::Relaxed), 2);
@@ -898,14 +898,14 @@ mod tests {
         // It will be observed immediately even though the clock has not been advanced.
         cond_value.store(0, Ordering::Relaxed);
         let fut = queue.take_owned();
-        let MaybeReady::Future(fut) = run_future_once(fut) else {
+        let MaybeReady::Future(fut) = async_testing::run_future_once(fut) else {
             panic!("should not be able to take value when no element meets condition");
         };
         assert_eq!(cond_value_query_count.load(Ordering::Relaxed), 4);
 
         // Change the condition without advancing the clock. The waiting task won't notice.
         cond_value.store(1, Ordering::Relaxed);
-        let MaybeReady::Future(fut) = run_future_once(fut) else {
+        let MaybeReady::Future(fut) = async_testing::run_future_once(fut) else {
             panic!("should not be able to take value even when cond value changed");
         };
         assert_eq!(cond_value_query_count.load(Ordering::Relaxed), 4);
@@ -982,7 +982,7 @@ mod tests {
         *alive_participants.lock().unwrap() = first_participants_subset.clone();
         let asset_fut = store.take_owned();
 
-        let MaybeReady::Future(asset_fut) = run_future_once(asset_fut) else {
+        let MaybeReady::Future(asset_fut) = async_testing::run_future_once(asset_fut) else {
             panic!("Cannot take value since set of participants has changed");
         };
 
@@ -1000,7 +1000,7 @@ mod tests {
             )
         );
 
-        let MaybeReady::Future(asset_fut) = run_future_once(asset_fut) else {
+        let MaybeReady::Future(asset_fut) = async_testing::run_future_once(asset_fut) else {
             panic!("Cannot take value since set of participants has changed");
         };
 
@@ -1107,7 +1107,7 @@ mod tests {
 
         // Dequeuing an asset before it's available will block.
         let asset3_fut = store.take_owned();
-        let MaybeReady::Future(asset3_fut) = run_future_once(asset3_fut) else {
+        let MaybeReady::Future(asset3_fut) = async_testing::run_future_once(asset3_fut) else {
             panic!("id3 should not be ready");
         };
 
@@ -1143,11 +1143,11 @@ mod tests {
         let id3 = id1.add_to_counter(2).unwrap();
 
         let asset1_fut = store.take_owned();
-        let MaybeReady::Future(asset1_fut) = run_future_once(asset1_fut) else {
+        let MaybeReady::Future(asset1_fut) = async_testing::run_future_once(asset1_fut) else {
             panic!("nothing should not be ready");
         };
         let asset2_fut = store.take_owned();
-        let MaybeReady::Future(asset2_fut) = run_future_once(asset2_fut) else {
+        let MaybeReady::Future(asset2_fut) = async_testing::run_future_once(asset2_fut) else {
             panic!("nothing should not be ready");
         };
 
@@ -1441,7 +1441,7 @@ mod tests {
 
         // When
         let mut writer = db.update();
-        clean_db::<ParticipantsWithI32>(
+        assets::clean_db::<ParticipantsWithI32>(
             &db,
             &mut writer,
             DBCol::TripleV2,
@@ -1551,7 +1551,7 @@ mod tests {
 
         // When
         let fut = queue.take_owned_matching(vec![3]);
-        let MaybeReady::Future(fut) = run_future_once(fut) else {
+        let MaybeReady::Future(fut) = async_testing::run_future_once(fut) else {
             panic!("should not take a value when no element matches");
         };
 
@@ -1684,14 +1684,16 @@ mod tests {
         // Given
         let clock = FakeClock::default();
         let queue = DoubleQueue::new(clock.clock(), |cond, val| val % 2 == *cond, Arc::new(|| 0));
-        let MaybeReady::Future(take_owned) = run_future_once(queue.take_owned()) else {
+        let MaybeReady::Future(take_owned) = async_testing::run_future_once(queue.take_owned())
+        else {
             panic!("take_owned should park on an empty queue");
         };
         let id = UniqueId::new(ParticipantId::from_raw(42), 123, 456);
         queue.add_owned(id, 2);
 
         // When
-        let MaybeReady::Future(_take_matching) = run_future_once(queue.take_owned_matching(1))
+        let MaybeReady::Future(_take_matching) =
+            async_testing::run_future_once(queue.take_owned_matching(1))
         else {
             panic!("the asset must not satisfy the matching taker's condition");
         };
@@ -1710,10 +1712,12 @@ mod tests {
         // Given
         let clock = FakeClock::default();
         let queue = DoubleQueue::new(clock.clock(), |cond, val| val % 2 == *cond, Arc::new(|| 0));
-        let MaybeReady::Future(take_owned) = run_future_once(queue.take_owned()) else {
+        let MaybeReady::Future(take_owned) = async_testing::run_future_once(queue.take_owned())
+        else {
             panic!("take_owned should park on an empty queue");
         };
-        let MaybeReady::Future(take_matching) = run_future_once(queue.take_owned_matching(1))
+        let MaybeReady::Future(take_matching) =
+            async_testing::run_future_once(queue.take_owned_matching(1))
         else {
             panic!("take_owned_matching should park on an empty queue");
         };
@@ -1721,7 +1725,8 @@ mod tests {
         // When
         let id = UniqueId::new(ParticipantId::from_raw(42), 123, 456);
         queue.add_owned(id, 2);
-        let MaybeReady::Future(_take_matching) = run_future_once(take_matching) else {
+        let MaybeReady::Future(_take_matching) = async_testing::run_future_once(take_matching)
+        else {
             panic!("the asset must not satisfy the matching taker's condition");
         };
 

@@ -2,10 +2,7 @@
 
 pub mod common;
 
-use crate::common::{
-    FixedResponseRpcClient, SequentialResponseMockClientBuilder, any_single_provider, fan_out_of,
-    mock_client_from_fixed_response,
-};
+use crate::common::{FixedResponseRpcClient, SequentialResponseMockClientBuilder};
 use foreign_chain_inspector::Verdict;
 
 use foreign_chain_inspector::{
@@ -17,7 +14,6 @@ use foreign_chain_inspector::{
         inspector::{BitcoinExtractor, BitcoinInspector},
     },
 };
-use foreign_chain_rpc_factory::build_http_client;
 use mpc_node_config::{AuthConfig, ForeignChainProviderConfig};
 
 use foreign_chain_rpc_interfaces::bitcoin::{
@@ -93,7 +89,7 @@ async fn extract_returns_error_when_confirmations_insufficient() {
         confirmations: *confirmations,
     };
 
-    let mock_client = mock_client_from_fixed_response(mock_response);
+    let mock_client = common::mock_client_from_fixed_response(mock_response);
     let inspector = BitcoinInspector::new(mock_client);
 
     // when
@@ -207,12 +203,12 @@ async fn fan_out__should_return_mismatch_when_one_provider_fabricates_a_transact
                 .build(),
         )
     };
-    let fan_out = fan_out_of(vec![honest(), malicious, honest()]);
+    let fan_out = common::fan_out_of(vec![honest(), malicious, honest()]);
 
     // when
     let response = fan_out
         .extract_with_quorum(
-            &any_single_provider(&fan_out),
+            &common::any_single_provider(&fan_out),
             tx_id,
             BlockConfirmations::from(1u64),
             vec![BitcoinExtractor::BlockHash],
@@ -449,7 +445,7 @@ async fn inspector_extracts_block_hash_via_http_rpc_client() {
         });
     });
 
-    let client = build_http_client(&ForeignChainProviderConfig {
+    let client = foreign_chain_rpc_factory::build_http_client(&ForeignChainProviderConfig {
         rpc_url: server.url("/"),
         auth: AuthConfig::None,
     })
@@ -486,7 +482,7 @@ async fn network_fingerprint__should_ask_the_provider_for_the_hash_at_height_zer
             }));
         })
         .await;
-    let client = build_http_client(&ForeignChainProviderConfig {
+    let client = foreign_chain_rpc_factory::build_http_client(&ForeignChainProviderConfig {
         rpc_url: server.url("/"),
         auth: AuthConfig::None,
     })

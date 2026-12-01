@@ -6,25 +6,19 @@ use rand::seq::SliceRandom as _;
 use rand_core::SeedableRng;
 
 mod bench_utils;
-use crate::bench_utils::{
-    MAX_MALICIOUS, PreparedOutputs, RECONSTRUCTION_LOWER_BOUND, SAMPLE_SIZE,
-    analyze_received_sizes, ot_ecdsa_prepare_sign, ot_ecdsa_prepare_triples, participant_rng,
-};
+use crate::bench_utils::{MAX_MALICIOUS, PreparedOutputs, RECONSTRUCTION_LOWER_BOUND, SAMPLE_SIZE};
 
 use threshold_signatures::{
     ecdsa::{
         KeygenOutput, Scalar, SignatureOption, Tweak,
         ot_based_ecdsa::{
             SignArguments, sign,
-            triples::{TriplePub, TripleShare, generate_triple_many},
+            triples::{self, TriplePub, TripleShare},
         },
     },
     participants::Participant,
     protocol::Protocol,
-    test_utils::{
-        MockCryptoRng, Simulator, run_protocol, run_protocol_and_take_snapshots,
-        run_simulated_protocol,
-    },
+    test_utils::{self, MockCryptoRng, Simulator},
 };
 
 type PreparedSimulatedTriples = PreparedOutputs<Vec<(TripleShare, TriplePub)>>;
@@ -50,14 +44,18 @@ fn bench_triples(c: &mut Criterion) {
             b.iter_batched(
                 || prepare_simulated_triples(&setup),
                 |preps| {
-                    run_simulated_protocol(preps.participant, preps.protocol, preps.simulator)
-                        .expect("simulated replay should complete")
+                    test_utils::run_simulated_protocol(
+                        preps.participant,
+                        preps.protocol,
+                        preps.simulator,
+                    )
+                    .expect("simulated replay should complete")
                 },
                 criterion::BatchSize::SmallInput,
             );
         },
     );
-    analyze_received_sizes(&[size], true);
+    bench_utils::analyze_received_sizes(&[size], true);
 }
 
 /// Benches the signing protocol
@@ -66,9 +64,9 @@ fn bench_sign(c: &mut Criterion) {
     let max_malicious = *MAX_MALICIOUS;
 
     let mut rng = MockCryptoRng::seed_from_u64(42);
-    let preps = ot_ecdsa_prepare_triples(num, *RECONSTRUCTION_LOWER_BOUND, &mut rng);
-    let two_triples =
-        run_protocol(preps.protocols).expect("Running triple preparations should succeed");
+    let preps = bench_utils::ot_ecdsa_prepare_triples(num, *RECONSTRUCTION_LOWER_BOUND, &mut rng);
+    let two_triples = test_utils::run_protocol(preps.protocols)
+        .expect("Running triple preparations should succeed");
 
     let setup = setup_sign_snapshot(&two_triples);
     let size = setup.cached_simulator.get_view_size();
@@ -81,14 +79,18 @@ fn bench_sign(c: &mut Criterion) {
             b.iter_batched(
                 || prepare_simulated_sign(&setup),
                 |preps| {
-                    run_simulated_protocol(preps.participant, preps.protocol, preps.simulator)
-                        .expect("simulated replay should complete")
+                    test_utils::run_simulated_protocol(
+                        preps.participant,
+                        preps.protocol,
+                        preps.simulator,
+                    )
+                    .expect("simulated replay should complete")
                 },
                 criterion::BatchSize::SmallInput,
             );
         },
     );
-    analyze_received_sizes(&[size], true);
+    bench_utils::analyze_received_sizes(&[size], true);
 }
 
 criterion_group!(benches, bench_triples, bench_sign);
@@ -105,8 +107,12 @@ struct TriplesSetup {
 fn setup_triples_snapshot(participant_num: usize) -> TriplesSetup {
     let mut rng = MockCryptoRng::seed_from_u64(42);
 
-    let preps = ot_ecdsa_prepare_triples(participant_num, *RECONSTRUCTION_LOWER_BOUND, &mut rng);
-    let (_, protocol_snapshot) = run_protocol_and_take_snapshots(preps.protocols)
+    let preps = bench_utils::ot_ecdsa_prepare_triples(
+        participant_num,
+        *RECONSTRUCTION_LOWER_BOUND,
+        &mut rng,
+    );
+    let (_, protocol_snapshot) = test_utils::run_protocol_and_take_snapshots(preps.protocols)
         .expect("Running protocol with snapshot should not have issues");
 
     // choose the real_participant at random
@@ -116,7 +122,7 @@ fn setup_triples_snapshot(participant_num: usize) -> TriplesSetup {
         .expect("participant list is not empty");
 
     // rebuild the exact rng the real participant used during snapshot capture
-    let real_participant_rng = participant_rng(&preps.seeds, real_participant);
+    let real_participant_rng = bench_utils::participant_rng(&preps.seeds, real_participant);
 
     let cached_simulator = Simulator::new(real_participant, &protocol_snapshot)
         .expect("Simulator should not be empty");
@@ -131,7 +137,7 @@ fn setup_triples_snapshot(participant_num: usize) -> TriplesSetup {
 
 /// Cheap per-sample setup: creates fresh triples protocol and clones the cached simulator
 fn prepare_simulated_triples(setup: &TriplesSetup) -> PreparedSimulatedTriples {
-    let real_protocol = generate_triple_many(
+    let real_protocol = triples::generate_triple_many(
         &setup.participants,
         setup.real_participant,
         *RECONSTRUCTION_LOWER_BOUND,
@@ -164,8 +170,9 @@ struct SignSetup {
 /// Expensive one-time setup for sign: runs the full N-party protocol to capture snapshots
 fn setup_sign_snapshot(two_triples: &[(Participant, Vec<(TripleShare, TriplePub)>)]) -> SignSetup {
     let mut rng = MockCryptoRng::seed_from_u64(40);
-    let preps = ot_ecdsa_prepare_sign(two_triples, *RECONSTRUCTION_LOWER_BOUND, &mut rng);
-    let (_, protocol_snapshot) = run_protocol_and_take_snapshots(preps.protocols)
+    let preps =
+        bench_utils::ot_ecdsa_prepare_sign(two_triples, *RECONSTRUCTION_LOWER_BOUND, &mut rng);
+    let (_, protocol_snapshot) = test_utils::run_protocol_and_take_snapshots(preps.protocols)
         .expect("Running protocol with snapshot should not have issues");
 
     // choose the real_participant being the coordinator

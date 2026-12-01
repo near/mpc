@@ -8,7 +8,6 @@ use serde::{Deserialize, Serialize};
 
 pub use auth::{AuthConfig, PathAuthError, TokenConfig, substitute_path_token};
 pub use embedded::RpcPreset;
-use embedded::embedded_foreign_chains;
 pub use resolve::{
     PairSource, ResolutionDiagnostic, ResolveError, ResolvedForeignChains, SkipReason,
     resolve_with_embedded,

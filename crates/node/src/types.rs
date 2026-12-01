@@ -7,7 +7,7 @@ use near_account_id::AccountId;
 use near_contract_transport::BlockHeight;
 use near_indexer_primitives::CryptoHash;
 use near_mpc_contract_interface::types::{Ed25519PublicKey, Payload, Tweak};
-use near_mpc_crypto_types::kdf::derive_tweak;
+use near_mpc_crypto_types::kdf;
 use near_time::Utc;
 use serde::{Deserialize, Serialize};
 
@@ -130,7 +130,7 @@ impl FromChain<SignatureRequestFromChain> for SignatureRequest {
             id: signature_id,
             receipt_id,
             payload: request.payload,
-            tweak: derive_tweak(&predecessor_id, &request.path),
+            tweak: kdf::derive_tweak(&predecessor_id, &request.path),
             timestamp_nanosec: block.timestamp_nanosec,
             domain: request.domain_id,
         }
