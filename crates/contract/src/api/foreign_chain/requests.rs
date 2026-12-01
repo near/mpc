@@ -213,6 +213,7 @@ mod tests {
     fn make_chains_available(
         contract: &mut MpcContract,
         chains: impl IntoIterator<Item = dtos::ForeignChain>,
+        rng: &mut impl rand::Rng,
     ) {
         let chains: Vec<_> = chains.into_iter().collect();
         for chain in &chains {
@@ -223,6 +224,7 @@ mod tests {
                 contract,
                 &account_id,
                 chains.iter().copied(),
+                rng,
             );
         }
     }
@@ -236,7 +238,7 @@ mod tests {
             dtos::DomainPurpose::ForeignTx,
             &mut rng,
         );
-        make_chains_available(&mut contract, [dtos::ForeignChain::Bitcoin]);
+        make_chains_available(&mut contract, [dtos::ForeignChain::Bitcoin], &mut rng);
         let SharedSecretKey::Secp256k1(secret_key) = secret_key else {
             unreachable!();
         };
@@ -332,7 +334,7 @@ mod tests {
             dtos::DomainPurpose::ForeignTx,
             &mut rng,
         );
-        make_chains_available(&mut contract, [dtos::ForeignChain::Bitcoin]);
+        make_chains_available(&mut contract, [dtos::ForeignChain::Bitcoin], &mut rng);
         testing_env!(context.clone());
         let SharedSecretKey::Secp256k1(secret_key) = secret_key else {
             unreachable!();
@@ -393,7 +395,7 @@ mod tests {
             dtos::DomainPurpose::ForeignTx,
             &mut rng,
         );
-        make_chains_available(&mut contract, [dtos::ForeignChain::Bitcoin]);
+        make_chains_available(&mut contract, [dtos::ForeignChain::Bitcoin], &mut rng);
         testing_env!(context.clone());
         let SharedSecretKey::Secp256k1(secret_key) = secret_key else {
             unreachable!();
@@ -444,7 +446,7 @@ mod tests {
             dtos::DomainPurpose::ForeignTx,
             &mut rng,
         );
-        make_chains_available(&mut contract, [dtos::ForeignChain::Bitcoin]);
+        make_chains_available(&mut contract, [dtos::ForeignChain::Bitcoin], &mut rng);
         testing_env!(context.clone());
         let SharedSecretKey::Secp256k1(secret_key) = secret_key else {
             unreachable!();
@@ -490,7 +492,7 @@ mod tests {
             dtos::DomainPurpose::ForeignTx,
             &mut rng,
         );
-        make_chains_available(&mut contract, [dtos::ForeignChain::Bitcoin]);
+        make_chains_available(&mut contract, [dtos::ForeignChain::Bitcoin], &mut rng);
         testing_env!(context.clone());
         let SharedSecretKey::Secp256k1(secret_key) = secret_key else {
             unreachable!();
@@ -565,7 +567,7 @@ mod tests {
             dtos::DomainPurpose::ForeignTx,
             &mut rng,
         );
-        make_chains_available(&mut contract, [dtos::ForeignChain::Bitcoin]);
+        make_chains_available(&mut contract, [dtos::ForeignChain::Bitcoin], &mut rng);
         testing_env!(context.clone());
         let request_args = dtos::VerifyForeignTransactionRequestArgs {
             domain_id: DomainId::default().0.into(),
@@ -634,7 +636,7 @@ mod tests {
             dtos::DomainPurpose::ForeignTx,
             &mut rng,
         );
-        make_chains_available(&mut contract, [dtos::ForeignChain::Solana]);
+        make_chains_available(&mut contract, [dtos::ForeignChain::Solana], &mut rng);
         testing_env!(context.clone());
 
         // When - requesting Bitcoin which is not in the policy
@@ -656,6 +658,7 @@ mod tests {
                 &mut contract,
                 &account_id,
                 [dtos::ForeignChain::Bitcoin],
+                &mut rng,
             );
         }
         testing_env!(context.clone());
@@ -683,6 +686,7 @@ mod tests {
                 &mut contract,
                 account_id,
                 [dtos::ForeignChain::Bitcoin],
+                &mut rng,
             );
         }
         testing_env!(context.clone());
@@ -709,6 +713,7 @@ mod tests {
                 &mut contract,
                 account_id,
                 [dtos::ForeignChain::Bitcoin],
+                &mut rng,
             );
         }
         testing_env!(context.clone());

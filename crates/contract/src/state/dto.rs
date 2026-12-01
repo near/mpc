@@ -81,6 +81,7 @@ mod tests {
     use crate::state::key_event::tests;
     use crate::state::test_utils;
     use near_mpc_contract_interface::types::{self as dtos, BlockCount};
+    use rand::{SeedableRng, rngs::StdRng};
     use rstest::rstest;
 
     const TIMEOUT_BLOCKS: u64 = 5;
@@ -93,7 +94,8 @@ mod tests {
         #[case] expected_attempt: Option<AttemptId>,
     ) {
         // Given
-        let (mut env, mut state) = test_utils::gen_initializing_state(1, 0);
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut env, mut state) = test_utils::gen_initializing_state(1, 0, &mut rng);
         let (leader, _) = tests::find_leader(&state.generating_key);
         env.set_signer(&leader);
         let key_event_id = KeyEventId::new(

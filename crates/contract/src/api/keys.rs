@@ -102,7 +102,8 @@ mod tests {
     #[test]
     fn current_keyset__should_return_the_running_keyset() {
         // Given
-        let running = test_utils::gen_running_state(2);
+        let mut rng = StdRng::seed_from_u64(42);
+        let running = test_utils::gen_running_state(2, &mut rng);
         let expected = (&running.keyset).into_dto_type();
         let contract =
             MpcContract::new_from_protocol_state(ProtocolContractState::Running(running));
@@ -117,7 +118,8 @@ mod tests {
     #[test]
     fn current_keyset__should_return_the_previous_keyset_while_resharing() {
         // Given
-        let (_env, resharing) = test_utils::gen_resharing_state(2);
+        let mut rng = StdRng::seed_from_u64(42);
+        let (_env, resharing) = test_utils::gen_resharing_state(2, &mut rng);
         let expected = resharing.previous_keyset().into_dto_type();
         let contract =
             MpcContract::new_from_protocol_state(ProtocolContractState::Resharing(resharing));
@@ -131,7 +133,7 @@ mod tests {
 
     #[rstest]
     #[case::not_initialized(ProtocolContractState::NotInitialized)]
-    #[case::initializing(api::test_utils::initializing_state())]
+    #[case::initializing(api::test_utils::initializing_state(&mut StdRng::seed_from_u64(42)))]
     fn current_keyset__should_return_none_without_a_concluded_keyset(
         #[case] state: ProtocolContractState,
     ) {
@@ -170,7 +172,7 @@ mod tests {
         let running = RunningContractState::new(
             domains,
             Keyset::new(EpochId::new(5), keys),
-            primitives::test_utils::gen_threshold_params(30),
+            primitives::test_utils::gen_threshold_params(30, &mut rng),
         );
         let contract =
             MpcContract::new_from_protocol_state(ProtocolContractState::Running(running));

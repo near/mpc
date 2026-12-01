@@ -987,7 +987,7 @@ mod tests {
     use crate::primitives::key_state::{AttemptId, EpochId};
     use crate::primitives::test_utils;
     use crate::primitives::thresholds::GovernanceThreshold;
-    use rand::rngs::OsRng;
+    use rand::{SeedableRng, rngs::StdRng};
     use rstest::rstest;
     use std::assert_matches;
 
@@ -997,7 +997,8 @@ mod tests {
     #[case(dtos::Curve::Bls12381)]
     fn keyset__should_round_trip_through_the_dto(#[case] curve: dtos::Curve) {
         // Given
-        let (public_key, _) = api::test_utils::make_public_key_for_curve(curve, &mut OsRng);
+        let mut rng = StdRng::seed_from_u64(42);
+        let (public_key, _) = api::test_utils::make_public_key_for_curve(curve, &mut rng);
         let internal = Keyset::new(
             EpochId::new(7),
             vec![KeyForDomain {

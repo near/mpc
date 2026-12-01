@@ -8,12 +8,14 @@ use crate::tracking::AutoAbortTask;
 use mpc_primitives::domain::Curve;
 use near_mpc_contract_interface::types::Protocol;
 use near_time::Clock;
+use rand::{SeedableRng, rngs::StdRng};
 
 // Make a cluster of four nodes, test that we can generate keyshares
 // and then produce signatures.
 #[tokio::test]
 #[test_log::test]
 async fn test_basic_multidomain() {
+    let mut rng = StdRng::seed_from_u64(42);
     const NUM_PARTICIPANTS: usize = 4;
     const GOVERNANCE_THRESHOLD: usize = 3;
     const TXN_DELAY_BLOCKS: u64 = 1;
@@ -28,6 +30,7 @@ async fn test_basic_multidomain() {
         TXN_DELAY_BLOCKS,
         port_seed::BASIC_MULTIDOMAIN_TEST,
         std::time::Duration::from_millis(600), // helps to avoid flaky test
+        &mut rng,
     );
 
     // TODO(#1689): in this test it would be desirable to add RobustEcdsa.

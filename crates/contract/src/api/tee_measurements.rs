@@ -268,13 +268,14 @@ mod tests {
     use near_mpc_contract_interface::types as dtos;
     use near_sdk::test_utils::VMContextBuilder;
     use near_sdk::testing_env;
+    use rand::{SeedableRng, rngs::StdRng};
     use rstest::rstest;
     use std::collections::BTreeSet;
 
     #[rstest]
-    #[case(ProtocolContractState::Running(test_utils::gen_running_state(NUM_DOMAINS)))]
-    #[case(ProtocolContractState::Resharing(test_utils::gen_resharing_state(NUM_DOMAINS).1))]
-    #[case(ProtocolContractState::Initializing(test_utils::gen_initializing_state(NUM_DOMAINS, NUM_GENERATED_DOMAINS).1))]
+    #[case(ProtocolContractState::Running(test_utils::gen_running_state(NUM_DOMAINS, &mut StdRng::seed_from_u64(42))))]
+    #[case(ProtocolContractState::Resharing(test_utils::gen_resharing_state(NUM_DOMAINS, &mut StdRng::seed_from_u64(42)).1))]
+    #[case(ProtocolContractState::Initializing(test_utils::gen_initializing_state(NUM_DOMAINS, NUM_GENERATED_DOMAINS, &mut StdRng::seed_from_u64(42)).1))]
     fn test_contract_stores_allowed_hashes(#[case] protocol_state: ProtocolContractState) {
         const CURRENT_BLOCK_TIME_STAMP: u64 = 10;
         let mut contract = MpcContract::new_from_protocol_state(protocol_state);

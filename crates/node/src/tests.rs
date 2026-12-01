@@ -190,6 +190,7 @@ pub struct IntegrationTestSetup {
 impl IntegrationTestSetup {
     /// Generates test node configs and a fake indexer; each config can then be used
     /// to start running the node.
+    #[expect(clippy::too_many_arguments)]
     pub fn new(
         clock: Clock,
         temp_dir: &Path,
@@ -198,13 +199,14 @@ impl IntegrationTestSetup {
         txn_delay_blocks: u64,
         ports: TestPorts,
         block_time: std::time::Duration,
+        rng: &mut impl Rng,
     ) -> IntegrationTestSetup {
         let p2p_configs =
             testing::generate_test_p2p_configs(&participant_accounts, governance_threshold, &ports)
                 .unwrap();
         let participants = p2p_configs[0].0.participants.clone();
         let mut indexer_manager =
-            FakeIndexerManager::new(clock.clone(), txn_delay_blocks, block_time);
+            FakeIndexerManager::new(clock.clone(), txn_delay_blocks, block_time, rng);
 
         let mut configs = Vec::new();
         for (i, (_, p2p_key)) in p2p_configs.into_iter().enumerate() {

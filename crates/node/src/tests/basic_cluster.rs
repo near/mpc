@@ -11,6 +11,7 @@ use near_mpc_contract_interface::types::{
     DomainConfig, DomainPurpose, Protocol, ReconstructionThreshold,
 };
 use near_time::Clock;
+use rand::{SeedableRng, rngs::StdRng};
 
 const NUM_PARTICIPANTS: usize = 4;
 const GOVERNANCE_THRESHOLD: usize = 3;
@@ -20,6 +21,7 @@ const TXN_DELAY_BLOCKS: u64 = 1;
 #[test_log::test]
 #[expect(non_snake_case)]
 async fn cluster__should_serve_every_domain_after_keygen() {
+    let mut rng = StdRng::seed_from_u64(42);
     let temp_dir = tempfile::tempdir().unwrap();
     let mut setup: IntegrationTestSetup = IntegrationTestSetup::new(
         Clock::real(),
@@ -31,6 +33,7 @@ async fn cluster__should_serve_every_domain_after_keygen() {
         TXN_DELAY_BLOCKS,
         port_seed::BASIC_CLUSTER_TEST,
         DEFAULT_BLOCK_TIME,
+        &mut rng,
     );
 
     let signature_domain_ecdsa = DomainConfig {
@@ -136,6 +139,7 @@ async fn cluster__should_serve_every_domain_after_keygen() {
 #[expect(non_snake_case)]
 async fn cluster__should_generate_triples_with_a_non_default_batch_size() {
     // Given
+    let mut rng = StdRng::seed_from_u64(42);
     let temp_dir = tempfile::tempdir().unwrap();
     let mut setup = IntegrationTestSetup::new(
         Clock::real(),
@@ -147,6 +151,7 @@ async fn cluster__should_generate_triples_with_a_non_default_batch_size() {
         TXN_DELAY_BLOCKS,
         port_seed::TRIPLE_BATCH_SIZE_TEST,
         DEFAULT_BLOCK_TIME,
+        &mut rng,
     );
     for node in &mut setup.configs {
         node.config.triple.batch_size = TripleBatchSize::new(8).unwrap();
