@@ -370,14 +370,14 @@ mod tests {
             .collect();
         let mut servers = Vec::new();
         let mut config = ForeignChainsConfig::default();
-        for (chain, expected, answered) in &mainnets {
+        for (chain, expected_network_fingerprint, answered_fingerprint) in &mainnets {
             let server = httpmock::MockServer::start_async().await;
-            mock_jsonrpc(&server, JsonRpcAnswer::Fingerprint(answered)).await;
+            mock_jsonrpc(&server, JsonRpcAnswer::Fingerprint(answered_fingerprint)).await;
             put_chain(
                 &mut config,
                 *chain,
                 chain_config(
-                    Some(expected),
+                    Some(expected_network_fingerprint),
                     one_provider(&format!("{chain:?}"), &server.base_url()),
                 ),
             );
@@ -489,9 +489,9 @@ mod tests {
     #[tokio::test]
     async fn probe_all_providers__should_classify_the_jsonrpc_answer(
         #[case] chain: ForeignChain,
-        #[case] expected: &str,
+        #[case] expected_network_fingerprint: &str,
         #[case] answer: JsonRpcAnswer<'static>,
-        #[case] status: ProviderStatus,
+        #[case] expected_status: ProviderStatus,
     ) {
         // Given
         let server = httpmock::MockServer::start_async().await;
@@ -499,7 +499,7 @@ mod tests {
         let config = single_chain(
             chain,
             chain_config(
-                Some(expected),
+                Some(expected_network_fingerprint),
                 one_provider(PROVIDER_NAME, &server.base_url()),
             ),
         );
@@ -508,7 +508,7 @@ mod tests {
         let report = probe_all_providers(&config, &InspectorFactory).await;
 
         // Then
-        assert_eq!(status_of(&report, chain, PROVIDER_NAME), status);
+        assert_eq!(status_of(&report, chain, PROVIDER_NAME), expected_status);
     }
 
     #[rstest]
@@ -522,12 +522,12 @@ mod tests {
     )]
     #[tokio::test]
     async fn probe_all_providers__should_classify_the_aptos_answer(
-        #[case] answered: u64,
-        #[case] status: ProviderStatus,
+        #[case] answered_chain_id: u64,
+        #[case] expected_status: ProviderStatus,
     ) {
         // Given
         let server = httpmock::MockServer::start_async().await;
-        mock_ledger_info(&server, answered).await;
+        mock_ledger_info(&server, answered_chain_id).await;
         let config = single_chain(
             ForeignChain::Aptos,
             chain_config(
@@ -542,7 +542,7 @@ mod tests {
         // Then
         assert_eq!(
             status_of(&report, ForeignChain::Aptos, PROVIDER_NAME),
-            status
+            expected_status
         );
     }
 
