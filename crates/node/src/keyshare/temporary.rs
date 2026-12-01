@@ -164,6 +164,7 @@ async fn sync_parent_dir_async(path: PathBuf) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use crate::keyshare;
     use crate::keyshare::temporary::TemporaryKeyStorage;
     use crate::keyshare::test_utils;
     use mpc_primitives::EpochId;
@@ -172,10 +173,8 @@ mod tests {
     #[tokio::test]
     async fn test_temporary_key_storage() {
         let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
-        let home_dir = tempfile::tempdir().unwrap();
-        let local_encryption_key = [3; 16].into();
-        let storage =
-            TemporaryKeyStorage::new(home_dir.path().to_path_buf(), local_encryption_key).unwrap();
+        let (cfg, _tempdir) = keyshare::generate_key_storage_config();
+        let storage = TemporaryKeyStorage::new(cfg.home_dir, cfg.local_encryption_key).unwrap();
 
         let key1 = test_utils::generate_dummy_keyshare(1, 2, 1, &mut rng);
         let key2 = test_utils::generate_dummy_keyshare(1, 2, 2, &mut rng);

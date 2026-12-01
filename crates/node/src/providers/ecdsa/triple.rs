@@ -364,7 +364,6 @@ pub fn validate_paired_triple_request(
 mod tests {
     use super::{
         ManyTripleGenerationComputation, PairedTriple, ReconstructionThreshold, TripleBatchSize,
-        TripleStorage,
     };
     use crate::assets;
     use crate::db::{DBCol, SecretDB};
@@ -586,22 +585,6 @@ mod tests {
             .collect())
     }
 
-    fn new_triple_store(
-        db: Arc<SecretDB>,
-        my_participant_id: ParticipantId,
-        reconstruction_threshold: ReconstructionThreshold,
-        participants: Vec<ParticipantId>,
-    ) -> TripleStorage {
-        let client = testing::new_test_client(participants, my_participant_id);
-        TripleStorage::new(
-            near_time::FakeClock::default().clock(),
-            db,
-            client,
-            reconstruction_threshold,
-        )
-        .unwrap()
-    }
-
     /// Snapshot test pinning the on-disk DB key layout for the triple store.
     ///
     /// The exact byte layout is load-bearing: any drift in how
@@ -631,17 +614,17 @@ mod tests {
         let db = SecretDB::new_for_test(dir.path());
         let me = ParticipantId::from_raw(42);
         let participants = vec![me];
-        let store_a = new_triple_store(
-            db.clone(),
+        let store_a = assets::test_utils::new_triple_store(
+            &db,
             me,
             ReconstructionThreshold::new(3),
-            participants.clone(),
+            &participants,
         );
-        let store_b = new_triple_store(
-            db.clone(),
+        let store_b = assets::test_utils::new_triple_store(
+            &db,
             me,
             ReconstructionThreshold::new(7),
-            participants.clone(),
+            &participants,
         );
 
         let id_a = store_a.generate_and_reserve_id();
@@ -667,7 +650,7 @@ mod tests {
         let me = ParticipantId::from_raw(42);
         let participants = vec![me];
         let t = ReconstructionThreshold::new(3);
-        let store = new_triple_store(db.clone(), me, t, participants.clone());
+        let store = assets::test_utils::new_triple_store(&db, me, t, &participants);
         let id = store.generate_and_reserve_id();
 
         // When adding an owned triple.
@@ -690,7 +673,7 @@ mod tests {
         let me = ParticipantId::from_raw(42);
         let participants = vec![me];
         let t = ReconstructionThreshold::new(3);
-        let store = new_triple_store(db.clone(), me, t, participants.clone());
+        let store = assets::test_utils::new_triple_store(&db, me, t, &participants);
         let id = store.generate_and_reserve_id();
         store.add_owned(id, assets::test_utils::make_triple(&participants));
 
