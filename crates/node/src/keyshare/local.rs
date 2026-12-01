@@ -1,3 +1,4 @@
+use super::SecretJson;
 use super::permanent::PermanentKeyStorageBackend;
 use crate::config::AesKey128;
 use crate::db;
@@ -29,7 +30,7 @@ impl LocalPermanentKeyStorageBackend {
 
 #[async_trait::async_trait]
 impl PermanentKeyStorageBackend for LocalPermanentKeyStorageBackend {
-    async fn load(&self) -> anyhow::Result<Option<Vec<u8>>> {
+    async fn load(&self) -> anyhow::Result<Option<SecretJson>> {
         let keyfile = permanent_key_link(&self.home_dir);
         if !keyfile.exists() {
             return Ok(None);
@@ -39,12 +40,12 @@ impl PermanentKeyStorageBackend for LocalPermanentKeyStorageBackend {
             .context("Failed to read key file")?;
         let cipher = Aes128Gcm::new(self.encryption_key.as_bytes().into());
         let decrypted = db::decrypt(&cipher, &data).context("Failed to decrypt key file")?;
-        Ok(Some(decrypted))
+        Ok(Some(decrypted.into()))
     }
 
-    async fn store(&self, data: &[u8], identifier: &str) -> anyhow::Result<()> {
+    async fn store(&self, data: &SecretJson, identifier: &str) -> anyhow::Result<()> {
         let cipher = Aes128Gcm::new(self.encryption_key.as_bytes().into());
-        let encrypted = db::encrypt(&cipher, data);
+        let encrypted = db::encrypt(&cipher, data.as_bytes());
         // Write the new permanent keyshare to a separate file, and then point `key` at it, so
         // that `key` always holds either the old or the new keyshare.
         let keyfile_for_epoch = self.permanent_key_dir.join(identifier);
@@ -111,10 +112,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let storage = open_test_permanent_backend(dir.path()).await;
         assert!(storage.load().await.unwrap().is_none());
-        storage.store(b"123", "id1").await.unwrap();
-        assert_eq!(storage.load().await.unwrap().unwrap(), b"123");
-        storage.store(b"456", "id2").await.unwrap();
-        assert_eq!(storage.load().await.unwrap().unwrap(), b"456");
+        storage.store(&b"123".to_vec().into(), "id1").await.unwrap();
+        assert_eq!(storage.load().await.unwrap().unwrap().as_bytes(), b"123");
+        storage.store(&b"456".to_vec().into(), "id2").await.unwrap();
+        assert_eq!(storage.load().await.unwrap().unwrap().as_bytes(), b"456");
         assert!(std::fs::exists(dir.path().join("permanent_keys/id1")).unwrap());
     }
 
@@ -123,14 +124,14 @@ mod tests {
         // Given
         let dir = tempfile::tempdir().unwrap();
         let storage = open_test_permanent_backend(dir.path()).await;
-        storage.store(b"123", "id1").await.unwrap();
+        storage.store(&b"123".to_vec().into(), "id1").await.unwrap();
         std::fs::write(dir.path().join("key.tmp"), b"stale").unwrap();
 
         // When
-        storage.store(b"456", "id2").await.unwrap();
+        storage.store(&b"456".to_vec().into(), "id2").await.unwrap();
 
         // Then
-        assert_eq!(storage.load().await.unwrap().unwrap(), b"456");
+        assert_eq!(storage.load().await.unwrap().unwrap().as_bytes(), b"456");
         assert!(!std::fs::exists(dir.path().join("key.tmp")).unwrap());
     }
 
@@ -145,14 +146,14 @@ mod tests {
         // Given
         let dir = tempfile::tempdir().unwrap();
         let storage = open_test_permanent_backend(dir.path()).await;
-        storage.store(b"123", "id1").await.unwrap();
-        storage.store(b"456", "id2").await.unwrap();
+        storage.store(&b"123".to_vec().into(), "id1").await.unwrap();
+        storage.store(&b"456".to_vec().into(), "id2").await.unwrap();
 
         // When
         storage.delete_all_except(identifier).await.unwrap();
 
         // Then
         assert_eq!(list_permanent_key_files(dir.path()), expected_files);
-        assert_eq!(storage.load().await.unwrap().unwrap(), b"456");
+        assert_eq!(storage.load().await.unwrap().unwrap().as_bytes(), b"456");
     }
 }
