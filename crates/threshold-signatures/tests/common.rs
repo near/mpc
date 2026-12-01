@@ -4,10 +4,10 @@
     clippy::missing_panics_doc
 )]
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use rand::seq::SliceRandom as _;
-use rand_core::OsRng;
+use rand_core::{RngCore as _, SeedableRng as _};
 use zeroize::Zeroizing;
 
 use threshold_signatures::{
@@ -16,6 +16,7 @@ use threshold_signatures::{
     frost_core::VerifyingKey,
     participants::Participant,
     protocol::{Action, Protocol},
+    test_utils::MockCryptoRng,
 };
 
 pub type GenProtocol<C> = Vec<(Participant, Box<dyn Protocol<Output = C>>)>;
@@ -24,9 +25,12 @@ pub fn generate_participants(number: u32) -> Vec<Participant> {
     (0..number).map(Participant::from).collect::<Vec<_>>()
 }
 
-pub fn choose_coordinator_at_random(participants: &[Participant]) -> Participant {
+pub fn choose_coordinator_at_random(
+    participants: &[Participant],
+    rng: &mut MockCryptoRng,
+) -> Participant {
     *participants
-        .choose(&mut OsRng)
+        .choose(rng)
         .expect("participants list is not empty")
 }
 
@@ -84,7 +88,8 @@ pub fn run_protocol<T>(
 pub fn run_keygen<C: Ciphersuite>(
     participants: &[Participant],
     threshold: ReconstructionThreshold,
-) -> HashMap<Participant, KeygenOutput<C>>
+    rng: &mut MockCryptoRng,
+) -> BTreeMap<Participant, KeygenOutput<C>>
 where
     Element<C>: std::marker::Send,
     Scalar<C>: std::marker::Send,
@@ -92,8 +97,9 @@ where
     let protocols: GenProtocol<KeygenOutput<C>> = participants
         .iter()
         .map(|p| {
+            let rng_p = MockCryptoRng::seed_from_u64(rng.next_u64());
             let protocol: Box<dyn Protocol<Output = KeygenOutput<C>>> = Box::new(
-                threshold_signatures::keygen::<C, _, _>(participants, *p, threshold, OsRng)
+                threshold_signatures::keygen::<C, _, _>(participants, *p, threshold, rng_p)
                     .unwrap(),
             );
             (*p, protocol)
@@ -111,7 +117,8 @@ pub fn run_reshare<C: Ciphersuite>(
     old_threshold: ReconstructionThreshold,
     new_threshold: ReconstructionThreshold,
     new_participants: &[Participant],
-) -> HashMap<Participant, KeygenOutput<C>>
+    rng: &mut MockCryptoRng,
+) -> BTreeMap<Participant, KeygenOutput<C>>
 where
     Element<C>: Send,
     Scalar<C>: Send,
@@ -145,7 +152,7 @@ where
                     new_participants,
                     new_threshold,
                     *p,
-                    OsRng,
+                    MockCryptoRng::seed_from_u64(rng.next_u64()),
                 )
                 .unwrap(),
             );
