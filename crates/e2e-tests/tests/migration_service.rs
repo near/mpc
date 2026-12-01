@@ -18,7 +18,6 @@ use near_mpc_contract_interface::types::{
 };
 use rand::SeedableRng;
 use rstest::rstest;
-use test_port_allocator::reserve_port;
 
 const MIGRATION_PORT_TIMEOUT: Duration = Duration::from_mins(2);
 const MIGRATION_COMPLETION_TIMEOUT: Duration = Duration::from_mins(1);
@@ -75,8 +74,8 @@ impl BackupService {
             .expect("failed to read the node's NEAR config");
         let mut config: serde_json::Value =
             serde_json::from_slice(&config).expect("failed to parse the node's NEAR config");
-        config["rpc"]["addr"] = format!("127.0.0.1:{}", reserve_port()).into();
-        let network_addr = format!("127.0.0.1:{}", reserve_port());
+        config["rpc"]["addr"] = format!("127.0.0.1:{}", test_port_allocator::reserve_port()).into();
+        let network_addr = format!("127.0.0.1:{}", test_port_allocator::reserve_port());
         config["network"]["addr"] = network_addr.clone().into();
         config["network"]["experimental"]["tier3_public_addr"] = network_addr.into();
 

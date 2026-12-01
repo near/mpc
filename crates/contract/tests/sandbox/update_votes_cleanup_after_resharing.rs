@@ -1,13 +1,7 @@
+use crate::sandbox::utils;
 use crate::sandbox::{
     common::SandboxTestSetup,
-    utils::{
-        interface::IntoContractType,
-        mpc_contract::{
-            assert_running_return_participants, assert_running_return_threshold, get_state,
-        },
-        resharing_utils::do_resharing,
-        transactions::execute_async_handle_calls,
-    },
+    utils::{interface::IntoContractType, resharing_utils, transactions},
 };
 use anyhow::Result;
 use mpc_contract::primitives::{
@@ -20,7 +14,7 @@ use near_mpc_contract_interface::types as dtos;
 use near_mpc_contract_interface::types::{
     DomainConfig, DomainPurpose, Protocol, ReconstructionThreshold, Update, UpdateHash,
 };
-use near_mpc_sdk::update::hash;
+use near_mpc_sdk::update;
 use near_workspaces::Account;
 use sha2::Digest;
 use std::collections::{BTreeMap, BTreeSet};
@@ -41,11 +35,12 @@ async fn vote_reshared__should_sweep_contract_update_votes_of_kicked_out_partici
         .await;
 
     let initial_participants: Participants =
-        (&assert_running_return_participants(&contract).await?).into_contract_type();
-    let threshold = assert_running_return_threshold(&contract).await;
+        (&utils::mpc_contract::assert_running_return_participants(&contract).await?)
+            .into_contract_type();
+    let threshold = utils::mpc_contract::assert_running_return_threshold(&contract).await;
 
-    let update_hash = hash(&Update::Code(vec![1u8; 1000]));
-    execute_async_handle_calls(&mpc_signer_accounts[0..2], &contract, |handle| {
+    let update_hash = update::hash(&Update::Code(vec![1u8; 1000]));
+    transactions::execute_async_handle_calls(&mpc_signer_accounts[0..2], &contract, |handle| {
         let update_hash = update_hash.clone();
         async move { handle.vote_contract_update(update_hash).await }
     })
@@ -67,7 +62,7 @@ async fn vote_reshared__should_sweep_contract_update_votes_of_kicked_out_partici
             .map_err(|e| anyhow::anyhow!("{}", e))?;
     let prospective_epoch_id = dtos::EpochId(6);
 
-    do_resharing(
+    resharing_utils::do_resharing(
         &mpc_signer_accounts[1..threshold.0 as usize + 1],
         &contract,
         new_threshold_parameters,
@@ -76,7 +71,8 @@ async fn vote_reshared__should_sweep_contract_update_votes_of_kicked_out_partici
     .await?;
 
     // Then
-    let final_participants = assert_running_return_participants(&contract).await?;
+    let final_participants =
+        utils::mpc_contract::assert_running_return_participants(&contract).await?;
     let votes_after: BTreeMap<ProposalHash, BTreeSet<AccountId>> =
         contract.contract_update_votes().await?.value;
 
@@ -114,11 +110,12 @@ async fn add_domain_votes_from_kicked_out_participants_are_cleared_after_reshari
         .await;
 
     let initial_participants: Participants =
-        (&assert_running_return_participants(&contract).await?).into_contract_type();
-    let threshold = assert_running_return_threshold(&contract).await;
+        (&utils::mpc_contract::assert_running_return_participants(&contract).await?)
+            .into_contract_type();
+    let threshold = utils::mpc_contract::assert_running_return_threshold(&contract).await;
 
     let next_domain_id = {
-        let state: dtos::ProtocolContractState = get_state(&contract).await;
+        let state: dtos::ProtocolContractState = utils::mpc_contract::get_state(&contract).await;
         let dtos::ProtocolContractState::Running(running) = &state else {
             panic!("Expected running state");
         };
@@ -130,7 +127,7 @@ async fn add_domain_votes_from_kicked_out_participants_are_cleared_after_reshari
         reconstruction_threshold: ReconstructionThreshold::new(6),
         purpose: DomainPurpose::Sign,
     }];
-    execute_async_handle_calls(&mpc_signer_accounts[0..2], &contract, |handle| {
+    transactions::execute_async_handle_calls(&mpc_signer_accounts[0..2], &contract, |handle| {
         let domains_to_add = domains_to_add.clone();
         async move { handle.vote_add_domains(domains_to_add).await }
     })
@@ -148,7 +145,7 @@ async fn add_domain_votes_from_kicked_out_participants_are_cleared_after_reshari
             .map_err(|e| anyhow::anyhow!("{}", e))?;
     let prospective_epoch_id = dtos::EpochId(6);
 
-    do_resharing(
+    resharing_utils::do_resharing(
         &mpc_signer_accounts[1..threshold.0 as usize + 1],
         &contract,
         new_threshold_parameters,

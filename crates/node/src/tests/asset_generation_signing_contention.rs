@@ -53,8 +53,7 @@
 use crate::indexer::participants::ContractState;
 use crate::p2p::testing::{NodeTestPorts, port_seed};
 use crate::tests::{
-    DEFAULT_BLOCK_TIME, DEFAULT_MAX_PROTOCOL_WAIT_TIME, IntegrationTestSetup,
-    request_signature_and_await_response,
+    self, DEFAULT_BLOCK_TIME, DEFAULT_MAX_PROTOCOL_WAIT_TIME, IntegrationTestSetup,
 };
 use crate::tracking::AutoAbortTask;
 use mpc_node_config::{TripleBatchSize, TripleConfig};
@@ -239,7 +238,7 @@ async fn measure_signing_latency(
     // Warm up so triples are flowing before we start measuring. (User names
     // must be valid NEAR account IDs: lowercase alphanumeric.)
     for i in 0..WARMUP_SIGNATURES {
-        let _ = request_signature_and_await_response(
+        let _ = tests::request_signature_and_await_response(
             &mut setup.indexer,
             &format!("warmup{i}"),
             &ecdsa_domain,
@@ -250,7 +249,7 @@ async fn measure_signing_latency(
 
     let mut attempts = Vec::with_capacity(MEASURED_SIGNATURES);
     for i in 0..MEASURED_SIGNATURES {
-        let latency = request_signature_and_await_response(
+        let latency = tests::request_signature_and_await_response(
             &mut setup.indexer,
             &format!("user{i}"),
             &ecdsa_domain,

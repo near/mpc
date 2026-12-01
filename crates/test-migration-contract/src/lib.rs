@@ -1,4 +1,4 @@
-use near_sdk::{env::log_str, near};
+use near_sdk::{env, near};
 
 #[derive(Debug)]
 #[near(contract_state)]
@@ -10,7 +10,7 @@ impl Contract {
     #[init(ignore_state)]
     #[handle_result]
     pub fn migrate() -> Result<Self, String> {
-        log_str("Migration called");
+        env::log_str("Migration called");
         Ok(Self {})
     }
 }

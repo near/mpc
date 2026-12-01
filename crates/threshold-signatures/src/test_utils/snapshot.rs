@@ -126,9 +126,7 @@ mod test {
         KeygenOutput, Polynomial, Scalar, SignatureOption, Tweak,
         robust_ecdsa::{SignArguments, sign},
     };
-    use crate::test_utils::{
-        GenProtocol, MockCryptoRng, generate_participants, run_protocol_and_take_snapshots,
-    };
+    use crate::test_utils::{self, GenProtocol, MockCryptoRng};
     use frost_secp256k1::VerifyingKey;
     use k256::ProjectivePoint;
     use rand::RngCore as _;
@@ -195,7 +193,7 @@ mod test {
     fn ecdsa_sign_should_return_same_snapshot_when_executed_twice() {
         let max_malicious = 2;
         let num_participants = 5;
-        let participants = generate_participants(num_participants);
+        let participants = test_utils::generate_participants(num_participants);
 
         let mut rng = MockCryptoRng::seed_from_u64(42u64);
         let f = Polynomial::generate_polynomial(None, max_malicious, &mut rng).unwrap();
@@ -233,7 +231,8 @@ mod test {
                 .unwrap();
                 protocols.push((*p, Box::new(protocol)));
             }
-            let (result, snapshot) = run_protocol_and_take_snapshots(protocols).unwrap();
+            let (result, snapshot) =
+                test_utils::run_protocol_and_take_snapshots(protocols).unwrap();
             results.push(result);
             snapshots.push(snapshot);
         }

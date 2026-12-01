@@ -2,9 +2,8 @@ use crate::indexer::fake::FakeIndexerManager;
 use crate::indexer::participants::ContractState;
 use crate::p2p::testing::port_seed;
 use crate::tests::{
-    DEFAULT_BLOCK_TIME, DEFAULT_MAX_PROTOCOL_WAIT_TIME, DEFAULT_MAX_SIGNATURE_WAIT_TIME,
-    IntegrationTestSetup, every_node_owns_triples, request_verify_foreign_tx_and_await_response,
-    wait_and_assert_registrations, wait_until,
+    self, DEFAULT_BLOCK_TIME, DEFAULT_MAX_PROTOCOL_WAIT_TIME, DEFAULT_MAX_SIGNATURE_WAIT_TIME,
+    IntegrationTestSetup,
 };
 use crate::tracking::AutoAbortTask;
 use httpmock::prelude::*;
@@ -201,7 +200,7 @@ async fn verify_foreign_tx__should_only_be_served_while_chain_is_available() {
 
     // Sanity: the request is served while Ethereum is available.
     assert!(
-        request_verify_foreign_tx_and_await_response(
+        tests::request_verify_foreign_tx_and_await_response(
             &mut setup.indexer,
             "user0",
             &foreign_tx_domain,
@@ -240,7 +239,7 @@ async fn verify_foreign_tx__should_only_be_served_while_chain_is_available() {
 
     // Then
     assert!(
-        request_verify_foreign_tx_and_await_response(
+        tests::request_verify_foreign_tx_and_await_response(
             &mut setup.indexer,
             "user0",
             &foreign_tx_domain,
@@ -326,8 +325,8 @@ async fn must_start_foreign_tx_cluster(
         )
         .await
         .expect("timeout waiting for keygen to complete");
-    wait_until(
-        || every_node_owns_triples(NUM_PARTICIPANTS),
+    tests::wait_until(
+        || tests::every_node_owns_triples(NUM_PARTICIPANTS),
         "every node to own triples",
     )
     .await;
@@ -349,8 +348,12 @@ async fn must_start_foreign_tx_cluster(
 async fn verify_foreign_tx__should_not_be_served_when_local_providers_are_below_the_rpc_quorum() {
     // Given
     let mut cluster = must_start_foreign_tx_cluster(ethereum_whitelist_out_of_reach).await;
-    wait_and_assert_registrations(&cluster.indexer, FOREIGN_TX_CLUSTER_SIZE, &BTreeSet::new())
-        .await;
+    tests::wait_and_assert_registrations(
+        &cluster.indexer,
+        FOREIGN_TX_CLUSTER_SIZE,
+        &BTreeSet::new(),
+    )
+    .await;
     {
         let mut contract = cluster.indexer.contract_mut().await;
         for account in ["test0", "test1", "test2"] {
@@ -364,7 +367,7 @@ async fn verify_foreign_tx__should_not_be_served_when_local_providers_are_below_
         crate::metrics::MPC_NUM_VERIFY_FOREIGN_TX_NO_RPC_QUORUM_REJECTIONS.get();
 
     // When
-    let response = request_verify_foreign_tx_and_await_response(
+    let response = tests::request_verify_foreign_tx_and_await_response(
         &mut cluster.indexer,
         "user0",
         &cluster.domain,

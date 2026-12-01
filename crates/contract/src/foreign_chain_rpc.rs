@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use near_mpc_bounded_collections::NonEmptyBTreeMap;
 use near_mpc_contract_interface::types::{self as dtos, ForeignChain, ProviderConfig, ProviderId};
 use near_mpc_sdk::foreign_chain::validation::{
-    ChainEntryValidationError, ValidatedChainEntry, validate_chain_entry,
+    self, ChainEntryValidationError, ValidatedChainEntry,
 };
 use near_sdk::near;
 use near_sdk::store::IterableMap;
@@ -62,7 +62,7 @@ impl TryFrom<dtos::ChainEntry> for ChainEntry {
     type Error = ChainEntryValidationError;
 
     fn try_from(entry: dtos::ChainEntry) -> Result<Self, Self::Error> {
-        let validated_chain_entry = validate_chain_entry(entry)?;
+        let validated_chain_entry = validation::validate_chain_entry(entry)?;
         Ok(validated_chain_entry.into())
     }
 }
@@ -213,9 +213,7 @@ impl ForeignChainRpcWhitelist {
 #[expect(non_snake_case)]
 mod tests {
     use super::*;
-    use crate::primitives::{
-        key_state::AuthenticatedParticipantId, test_utils::gen_authenticated_participants,
-    };
+    use crate::primitives::{key_state::AuthenticatedParticipantId, test_utils};
     use mpc_primitives::GovernanceThreshold;
     use near_mpc_contract_interface::types::{AuthScheme, ChainRouting};
     use std::assert_matches;
@@ -317,7 +315,7 @@ mod tests {
     #[test]
     fn vote__should_apply_chain_when_all_participants_match() {
         // Given
-        let (participants, auth_ids) = gen_authenticated_participants(2);
+        let (participants, auth_ids) = test_utils::gen_authenticated_participants(2);
         let mut wl = ForeignChainRpcWhitelist::default();
 
         // When
@@ -360,7 +358,7 @@ mod tests {
     fn vote__should_canonicalize_provider_order_for_threshold_comparison() {
         // Two participants submit the same logical set in different orders.
         // Given
-        let (participants, auth_ids) = gen_authenticated_participants(2);
+        let (participants, auth_ids) = test_utils::gen_authenticated_participants(2);
         let mut wl = ForeignChainRpcWhitelist::default();
 
         // When
@@ -385,7 +383,7 @@ mod tests {
     #[test]
     fn vote__should_apply_chains_independently() {
         // Given
-        let (participants, auth_ids) = gen_authenticated_participants(2);
+        let (participants, auth_ids) = test_utils::gen_authenticated_participants(2);
         let mut wl = ForeignChainRpcWhitelist::default();
 
         // When: both participants agree on Ethereum, disagree on Polygon.
@@ -429,7 +427,7 @@ mod tests {
     #[test]
     fn vote__should_overwrite_only_mentioned_chain_slots_on_recast() {
         // Given
-        let (participants, auth_ids) = gen_authenticated_participants(2);
+        let (participants, auth_ids) = test_utils::gen_authenticated_participants(2);
         let mut wl = ForeignChainRpcWhitelist::default();
         let p0 = auth_ids[0].clone();
         wl.vote(
@@ -455,7 +453,7 @@ mod tests {
     #[test]
     fn vote__should_overwrite_same_chain_slot_with_latest_proposal() {
         // Given: p0 has voted Polygon with providers=[alchemy], response quorum=1.
-        let (participants, auth_ids) = gen_authenticated_participants(2);
+        let (participants, auth_ids) = test_utils::gen_authenticated_participants(2);
         let mut wl = ForeignChainRpcWhitelist::default();
         let p0 = auth_ids[0].clone();
         wl.vote(
@@ -496,7 +494,7 @@ mod tests {
     #[test]
     fn vote__should_replace_full_chain_state_on_apply() {
         // Given: chain currently holds [alchemy, ankr].
-        let (participants, auth_ids) = gen_authenticated_participants(2);
+        let (participants, auth_ids) = test_utils::gen_authenticated_participants(2);
         let mut wl = ForeignChainRpcWhitelist::default();
         wl.vote(
             auth_ids[0].clone(),
@@ -537,7 +535,7 @@ mod tests {
 
     #[test]
     fn vote__should_return_err_on_zero_quorum() {
-        let (participants, auth_ids) = gen_authenticated_participants(2);
+        let (participants, auth_ids) = test_utils::gen_authenticated_participants(2);
         let mut wl = ForeignChainRpcWhitelist::default();
         let err = wl
             .vote(
@@ -551,7 +549,7 @@ mod tests {
 
     #[test]
     fn vote__should_return_err_on_quorum_exceeding_providers_len() {
-        let (participants, auth_ids) = gen_authenticated_participants(2);
+        let (participants, auth_ids) = test_utils::gen_authenticated_participants(2);
         let mut wl = ForeignChainRpcWhitelist::default();
         let err = wl
             .vote(
@@ -565,7 +563,7 @@ mod tests {
 
     #[test]
     fn vote__should_return_err_on_path_segment_with_slash() {
-        let (participants, auth_ids) = gen_authenticated_participants(2);
+        let (participants, auth_ids) = test_utils::gen_authenticated_participants(2);
         let mut wl = ForeignChainRpcWhitelist::default();
         let bad = (
             ProviderId("ankr".to_string()),
@@ -595,7 +593,7 @@ mod tests {
 
     #[test]
     fn vote__should_return_err_on_query_param_name_colliding_with_auth_query() {
-        let (participants, auth_ids) = gen_authenticated_participants(2);
+        let (participants, auth_ids) = test_utils::gen_authenticated_participants(2);
         let mut wl = ForeignChainRpcWhitelist::default();
         let bad = (
             ProviderId("drpc".to_string()),
@@ -629,7 +627,7 @@ mod tests {
     #[test]
     fn vote__should_accept_non_colliding_query_param_and_auth_query() {
         // Given
-        let (participants, auth_ids) = gen_authenticated_participants(2);
+        let (participants, auth_ids) = test_utils::gen_authenticated_participants(2);
         let mut wl = ForeignChainRpcWhitelist::default();
         let drpc = || {
             (
@@ -681,7 +679,7 @@ mod tests {
     fn vote__should_not_count_stale_non_participant_votes() {
         // Given: 3 participants; p0 and p1 each vote the same proposal — chain
         // hasn't applied yet (count = 2, threshold = 3).
-        let (participants, auth_ids) = gen_authenticated_participants(3);
+        let (participants, auth_ids) = test_utils::gen_authenticated_participants(3);
         let mut wl = ForeignChainRpcWhitelist::default();
         wl.vote(
             auth_ids[0].clone(),
@@ -719,7 +717,7 @@ mod tests {
     #[test]
     fn clean_non_participant_votes__should_drop_stale_votes() {
         // Given
-        let (participants, auth_ids) = gen_authenticated_participants(3);
+        let (participants, auth_ids) = test_utils::gen_authenticated_participants(3);
         let mut wl = ForeignChainRpcWhitelist::default();
         let p0 = auth_ids[0].clone();
         let p1 = auth_ids[1].clone();

@@ -2,7 +2,7 @@
 
 pub mod common;
 
-use crate::common::{FixedResponseRpcClient, mock_client_from_fixed_response};
+use crate::common::FixedResponseRpcClient;
 
 use base64::Engine as _;
 use foreign_chain_inspector::{
@@ -623,7 +623,7 @@ async fn extract__should_reject_oversized_account_list_before_resolving_it() {
 async fn network_fingerprint__should_report_the_genesis_hash() {
     // Given — Solana mainnet's genesis hash.
     let genesis_hash = "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d";
-    let mock_client = mock_client_from_fixed_response(genesis_hash.to_string());
+    let mock_client = common::mock_client_from_fixed_response(genesis_hash.to_string());
     let inspector = SolanaInspector::new(mock_client);
 
     // When

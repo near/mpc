@@ -4,20 +4,15 @@ use crate::MpcContract;
 use crate::dto_mapping::IntoInterfaceType;
 use crate::errors::Error;
 use crate::foreign_chains_metadata::ForeignChainsMetadata;
+use crate::primitives;
 use crate::primitives::key_state::{AttemptId, EpochId, KeyForDomain, Keyset};
 use crate::primitives::participants::Participants;
-use crate::primitives::test_utils::{
-    NUM_PROTOCOLS, bogus_ed25519_near_public_key, bogus_genesis_hash,
-    bogus_tee_verifier_account_id, gen_participant_url, gen_participants,
-    infer_purpose_from_protocol, node_for,
-};
+use crate::primitives::test_utils::NUM_PROTOCOLS;
 use crate::primitives::thresholds::{
     GovernanceThreshold, GovernanceThresholdParameters, ProposedGovernanceThresholdParameters,
 };
 use crate::state::ProtocolContractState;
-use crate::state::test_utils::{
-    gen_initializing_state, gen_resharing_state, gen_running_state, threshold_voters,
-};
+use crate::state::test_utils;
 use crate::storage_keys::StorageKey;
 use dtos::{
     Attestation, Curve, DomainConfig, DomainId, DomainPurpose, MockAttestation, Protocol,
@@ -112,7 +107,11 @@ pub(crate) fn basic_setup(
         Curve::Edwards25519 => Protocol::Frost,
         Curve::Bls12381 => Protocol::ConfidentialKeyDerivation,
     };
-    basic_setup_with_protocol(protocol, infer_purpose_from_protocol(protocol), rng)
+    basic_setup_with_protocol(
+        protocol,
+        primitives::test_utils::infer_purpose_from_protocol(protocol),
+        rng,
+    )
 }
 
 pub(crate) fn basic_setup_with_protocol(
@@ -141,16 +140,18 @@ pub(crate) fn basic_setup_with_protocol(
         attempt: AttemptId::new(),
     };
     let keyset = Keyset::new(epoch_id, vec![key_for_domain]);
-    let parameters =
-        GovernanceThresholdParameters::new(gen_participants(4), GovernanceThreshold::new(3))
-            .unwrap();
+    let parameters = GovernanceThresholdParameters::new(
+        primitives::test_utils::gen_participants(4),
+        GovernanceThreshold::new(3),
+    )
+    .unwrap();
     let mut contract = MpcContract::init_running(
         domains,
         DomainId(1),
         (&keyset).into_dto_type(),
         (&parameters).into_dto_type(),
-        bogus_tee_verifier_account_id(),
-        bogus_genesis_hash(),
+        primitives::test_utils::bogus_tee_verifier_account_id(),
+        primitives::test_utils::bogus_genesis_hash(),
         None,
     )
     .unwrap();
@@ -187,8 +188,8 @@ pub(crate) fn init_running_with_domain(
         next_domain_id,
         (&keyset).into_dto_type(),
         parameters.into_dto_type(),
-        bogus_tee_verifier_account_id(),
-        bogus_genesis_hash(),
+        primitives::test_utils::bogus_tee_verifier_account_id(),
+        primitives::test_utils::bogus_genesis_hash(),
         None,
     )
     .unwrap()
@@ -236,7 +237,7 @@ pub(crate) fn vote_into_resharing(
     proposal: &ProposedGovernanceThresholdParameters,
 ) {
     let current = contract.protocol_state.threshold_parameters_or_panic();
-    for account_id in threshold_voters(current) {
+    for account_id in test_utils::threshold_voters(current) {
         vote_params(contract, &account_id, proposal).unwrap();
     }
     assert_matches!(contract.protocol_state, ProtocolContractState::Resharing(_));
@@ -266,7 +267,7 @@ pub(crate) fn prepay_and_submit_mock_attestation(
         VMContextBuilder::new()
             .signer_account_id(account_id.clone())
             .predecessor_account_id(account_id.clone())
-            .signer_account_pk(bogus_ed25519_near_public_key())
+            .signer_account_pk(primitives::test_utils::bogus_ed25519_near_public_key())
             .block_timestamp(env::block_timestamp())
             .build()
     );
@@ -315,15 +316,15 @@ pub(crate) fn setup_tee_test_contract(
     num_participants: usize,
     threshold_value: u64,
 ) -> (MpcContract, Participants, AccountId) {
-    let participants = gen_participants(num_participants);
+    let participants = primitives::test_utils::gen_participants(num_participants);
     let first_participant_id = participants.participants()[0].0.clone();
 
     let threshold = GovernanceThreshold::new(threshold_value);
     let parameters = GovernanceThresholdParameters::new(participants.clone(), threshold).unwrap();
     let mut contract = MpcContract::init(
         (&parameters).into_dto_type(),
-        bogus_tee_verifier_account_id(),
-        bogus_genesis_hash(),
+        primitives::test_utils::bogus_tee_verifier_account_id(),
+        primitives::test_utils::bogus_genesis_hash(),
         None,
     )
     .unwrap();
@@ -377,7 +378,7 @@ pub(crate) fn must_attest_new_node(
     contract: &mut MpcContract,
     account_id: &AccountId,
 ) -> dtos::NodeInfo {
-    let node = node_for(account_id);
+    let node = primitives::test_utils::node_for(account_id);
     contract
         .tee_state
         .verify_and_store_mock(
@@ -393,7 +394,7 @@ pub(crate) fn destination_of(node: &dtos::NodeInfo) -> dtos::DestinationNodeInfo
     dtos::DestinationNodeInfo {
         signer_account_pk: node.account_public_key.clone(),
         destination_node_info: dtos::ParticipantInfo {
-            url: gen_participant_url(0),
+            url: primitives::test_utils::gen_participant_url(0),
             tls_public_key: node.tls_public_key.clone(),
         },
     }
@@ -402,7 +403,7 @@ pub(crate) fn destination_of(node: &dtos::NodeInfo) -> dtos::DestinationNodeInfo
 /// Returns a Running contract whose current call has its only participant as signer and
 /// [`FORWARDER_ACCOUNT_ID`] as predecessor.
 pub(crate) fn running_contract_called_by_participant_via_forwarder() -> MpcContract {
-    let running_state = gen_running_state(1);
+    let running_state = test_utils::gen_running_state(1);
     let participant = running_state.parameters.participants().participants()[0]
         .0
         .clone();
@@ -436,11 +437,11 @@ impl MpcContract {
                 StorageKey::ForeignChainMetadata,
                 ForeignChainsMetadata::default(),
             ),
-            tee_verifier_account_id: bogus_tee_verifier_account_id(),
+            tee_verifier_account_id: primitives::test_utils::bogus_tee_verifier_account_id(),
             tee_verifier_votes: Default::default(),
             available_attestation_grants: IterableMap::new(StorageKey::AttestationGrants),
             parameters_votes: Default::default(),
-            genesis_hash: Some(bogus_genesis_hash()),
+            genesis_hash: Some(primitives::test_utils::bogus_genesis_hash()),
             add_domains_votes: Default::default(),
         }
     }
@@ -462,16 +463,16 @@ pub(crate) fn participant_account_ids(contract: &MpcContract) -> Vec<AccountId> 
 }
 
 pub(crate) fn running_state() -> ProtocolContractState {
-    ProtocolContractState::Running(gen_running_state(NUM_DOMAINS))
+    ProtocolContractState::Running(test_utils::gen_running_state(NUM_DOMAINS))
 }
 
 pub(crate) fn resharing_state() -> ProtocolContractState {
-    ProtocolContractState::Resharing(gen_resharing_state(NUM_DOMAINS).1)
+    ProtocolContractState::Resharing(test_utils::gen_resharing_state(NUM_DOMAINS).1)
 }
 
 pub(crate) fn initializing_state() -> ProtocolContractState {
     ProtocolContractState::Initializing(
-        gen_initializing_state(NUM_DOMAINS, NUM_GENERATED_DOMAINS).1,
+        test_utils::gen_initializing_state(NUM_DOMAINS, NUM_GENERATED_DOMAINS).1,
     )
 }
 

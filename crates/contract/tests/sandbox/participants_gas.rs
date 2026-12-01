@@ -11,11 +11,11 @@
 //! [`Participants`]: mpc_contract::primitives::participants::Participants
 
 use crate::sandbox::{
-    common::{candidates, init_contract, init_contract_running, make_threshold_params},
+    common,
     utils::{
-        contract_build::current_contract_with_bench_methods,
+        contract_build,
         sandbox_mpc_contract::{SandboxMpcContract, SandboxMpcContractExt as _},
-        shared_key_utils::new_secp256k1,
+        shared_key_utils,
     },
 };
 use near_account_id::AccountId;
@@ -262,15 +262,15 @@ async fn setup_test_env_running(n_participants: usize) -> TestEnv {
 
 async fn setup_test_env_with_state(n_participants: usize, running_state: bool) -> TestEnv {
     let worker = test_utils::sandbox::start_sandbox().await.unwrap();
-    let wasm = current_contract_with_bench_methods();
+    let wasm = contract_build::current_contract_with_bench_methods();
     let contract = worker.dev_deploy(wasm).await.unwrap();
     let contract = SandboxMpcContract::from_deployed(&worker, contract);
     let account_ids: Vec<AccountId> = (0..n_participants)
         .map(|i| format!("node-{i}.test.near").parse().unwrap())
         .collect();
-    let participants = candidates(Some(account_ids.clone()));
+    let participants = common::candidates(Some(account_ids.clone()));
 
-    let threshold_params = make_threshold_params(&participants);
+    let threshold_params = common::make_threshold_params(&participants);
     if running_state {
         // Create a dummy domain and keyset for running state
         let domain_id = DomainId(0);
@@ -280,7 +280,7 @@ async fn setup_test_env_with_state(n_participants: usize, running_state: bool) -
             reconstruction_threshold: ReconstructionThreshold::new(2),
             purpose: DomainPurpose::Sign,
         };
-        let (dto_pk, _) = new_secp256k1();
+        let (dto_pk, _) = shared_key_utils::new_secp256k1();
         let key = KeyForDomain {
             attempt: AttemptId::new(),
             domain_id,
@@ -289,7 +289,7 @@ async fn setup_test_env_with_state(n_participants: usize, running_state: bool) -
         let keyset = Keyset::new(EpochId::new(1), vec![key]);
         let domains = vec![domain];
         let next_domain_id = DomainId(domains.len() as u64 + 1);
-        init_contract_running(
+        common::init_contract_running(
             &contract,
             domains,
             next_domain_id,
@@ -299,7 +299,7 @@ async fn setup_test_env_with_state(n_participants: usize, running_state: bool) -
         )
         .await;
     } else {
-        init_contract(&contract, threshold_params, None).await;
+        common::init_contract(&contract, threshold_params, None).await;
     }
 
     let caller = worker.root_account().unwrap();
