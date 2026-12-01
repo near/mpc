@@ -32,11 +32,10 @@ if $USE_RUST_LAUNCHER; then
     launcher_docker_compose_nontee.yaml > launcher_docker_compose_nontee_local.yaml
   export RUST_LAUNCHER_IMAGE_NAME
   docker compose -f launcher_docker_compose_nontee_local.yaml up -d
-  sleep 10
-  launcher_logs=$(docker logs --tail 10 "$RUST_LAUNCHER_IMAGE_NAME" 2>&1)
-  if ! echo "$launcher_logs" | grep "MPC launched successfully."; then
+  if ! timeout 300 grep -m1 "MPC launched successfully." \
+    <(docker logs -f "$RUST_LAUNCHER_IMAGE_NAME" 2>&1); then
     echo "Rust MPC launcher image did not start properly"
-    echo "$launcher_logs"
+    docker logs --tail 10 "$RUST_LAUNCHER_IMAGE_NAME" 2>&1
     exit 1
   fi
   CONTAINER_ID=$(docker ps -aqf "name=^mpc-node$")
