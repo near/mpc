@@ -6243,7 +6243,6 @@ dependencies = [
  "tokio",
  "tokio-metrics",
  "tokio-rustls",
- "tokio-stream",
  "tokio-util",
  "tower",
  "tracing",
