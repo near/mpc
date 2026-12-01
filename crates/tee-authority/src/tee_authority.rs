@@ -3,7 +3,6 @@ use backon::{BackoffBuilder, ExponentialBuilder};
 use core::{future::Future, time::Duration};
 use dcap_qvl::http::{HttpClient, HttpResponse};
 use derive_more::{Constructor, From};
-use dstack_sdk::dstack_client::DstackClient;
 use launcher_interface::types::{PccsEndpointConfig, PccsTlsTrust};
 use mpc_attestation::{
     attestation::{Attestation, DstackAttestation, MockAttestation},
@@ -422,7 +421,12 @@ impl TeeAuthority {
             .dstack_endpoint
             .to_str()
             .ok_or(AttestationError::InvalidEndpoint)?;
-        let client = DstackClient::new(Some(endpoint));
+        // TODO(#5428): move to the v1 guest API
+        #[expect(
+            deprecated,
+            reason = "the v1 guest API has no GetQuote, and its Info lacks the TCB info"
+        )]
+        let client = dstack_sdk::dstack_client_v0::DstackClientV0::new(Some(endpoint));
 
         let client_info_response = get_with_dstack_bounds(|| client.info(), "dstack client info")
             .await

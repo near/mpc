@@ -4,7 +4,7 @@ use alloc::string::ToString;
 use alloc::vec::Vec;
 use borsh::{BorshDeserialize, BorshSerialize};
 #[cfg(any(test, feature = "dstack-conversions"))]
-use dstack_sdk_types::dstack::{EventLog as DstackEventLog, TcbInfo as DstackTcbInfo};
+use dstack_sdk_types::dstack_v0::{EventLog as DstackEventLog, TcbInfo as DstackTcbInfo};
 use serde::{Deserialize, Serialize};
 use serde_with::{FromInto, hex::Hex, serde_as};
 
@@ -14,6 +14,8 @@ pub enum ParsingError {
     WrongLength(usize),
     #[error("unexpected character: {0} {1}")]
     UnexpectedHexCharacter(char, usize),
+    #[error("missing field: {0}")]
+    Missing(&'static str),
 }
 
 #[serde_as]
@@ -158,6 +160,7 @@ impl TryFrom<DstackTcbInfo> for TcbInfo {
             rtmr1,
             rtmr2,
             rtmr3,
+            mr_aggregated: _,
             os_image_hash,
             compose_hash,
             device_id,
@@ -177,11 +180,11 @@ impl TryFrom<DstackTcbInfo> for TcbInfo {
         };
 
         Ok(Self {
-            mrtd: mrtd.try_into()?,
-            rtmr0: rtmr0.try_into()?,
-            rtmr1: rtmr1.try_into()?,
-            rtmr2: rtmr2.try_into()?,
-            rtmr3: rtmr3.try_into()?,
+            mrtd: mrtd.ok_or(ParsingError::Missing("mrtd"))?.try_into()?,
+            rtmr0: rtmr0.ok_or(ParsingError::Missing("rtmr0"))?.try_into()?,
+            rtmr1: rtmr1.ok_or(ParsingError::Missing("rtmr1"))?.try_into()?,
+            rtmr2: rtmr2.ok_or(ParsingError::Missing("rtmr2"))?.try_into()?,
+            rtmr3: rtmr3.ok_or(ParsingError::Missing("rtmr3"))?.try_into()?,
             os_image_hash,
             compose_hash: compose_hash.try_into()?,
             device_id: device_id.try_into()?,
@@ -202,6 +205,8 @@ impl TryFrom<DstackEventLog> for EventLog {
             digest,
             event,
             event_payload,
+            version: _,
+            preimage: _,
         } = value;
 
         Ok(Self {
@@ -292,19 +297,23 @@ mod tests {
         )
     }
 
-    #[test]
-    fn TcbInfo__should_fail_tryfrom_DstackTcbInfo() {
+    #[rstest]
+    #[case::wrong_length(Some("aa".to_string()), ParsingError::WrongLength(2))]
+    #[case::missing(None, ParsingError::Missing("mrtd"))]
+    fn TcbInfo__should_fail_tryfrom_DstackTcbInfo(
+        #[case] mrtd: Option<String>,
+        #[case] expected_error: ParsingError,
+    ) {
         // Given
         const TCB_INFO_JSON: &str = include_str!("../assets/tcb_info.json");
         let mut dstack_tcb_info: DstackTcbInfo = serde_json::from_str(TCB_INFO_JSON).unwrap();
-        // One extra char should make the conversion fail
-        dstack_tcb_info.mrtd += "a";
+        dstack_tcb_info.mrtd = mrtd;
 
         // When
         let result: Result<TcbInfo, _> = dstack_tcb_info.try_into();
 
         // Then
-        let _ = result.expect_err("Invalid TCB info should fail conversion");
+        assert_eq!(result.unwrap_err(), expected_error);
     }
 
     #[test]
