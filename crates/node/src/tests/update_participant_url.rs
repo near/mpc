@@ -13,6 +13,7 @@ use near_mpc_contract_interface::types::{
     DomainConfig, DomainPurpose, Protocol, ReconstructionThreshold,
 };
 use near_time::Clock;
+use rand::{SeedableRng, rngs::StdRng};
 
 /// A peer's registered URL becoming unroutable (identity and port unchanged) does not stop the
 /// running network: the change is hot-swapped, so established connections stay up and signing
@@ -21,6 +22,7 @@ use near_time::Clock;
 #[test_log::test]
 async fn update_participant_url__should_keep_signing_when_peer_address_moved_to_dead_address() {
     // Given
+    let mut rng = StdRng::seed_from_u64(42);
     const NUM_PARTICIPANTS: usize = 2;
     const GOVERNANCE_THRESHOLD: usize = 2;
     const TXN_DELAY_BLOCKS: u64 = 1;
@@ -35,6 +37,7 @@ async fn update_participant_url__should_keep_signing_when_peer_address_moved_to_
         TXN_DELAY_BLOCKS,
         port_seed::UPDATE_PARTICIPANT_URL_TEST,
         DEFAULT_BLOCK_TIME,
+        &mut rng,
     );
 
     let domain = DomainConfig {

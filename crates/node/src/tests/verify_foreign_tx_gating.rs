@@ -18,6 +18,7 @@ use near_mpc_contract_interface::types::{
     Protocol, ProviderConfig, ProviderId, ReconstructionThreshold,
 };
 use near_time::Clock;
+use rand::{SeedableRng, rngs::StdRng};
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU64;
 use std::time::Duration;
@@ -147,6 +148,7 @@ fn ethereum_only_config(rpc_url: &str) -> ForeignChainsConfig {
 #[test_log::test]
 #[expect(non_snake_case)]
 async fn verify_foreign_tx__should_only_be_served_while_chain_is_available() {
+    let mut rng = StdRng::seed_from_u64(42);
     const NUM_PARTICIPANTS: usize = 4;
     const THRESHOLD: usize = 3;
     const TXN_DELAY_BLOCKS: u64 = 1;
@@ -165,6 +167,7 @@ async fn verify_foreign_tx__should_only_be_served_while_chain_is_available() {
         TXN_DELAY_BLOCKS,
         port_seed::VERIFY_FOREIGN_TX_GATING_TEST,
         DEFAULT_BLOCK_TIME,
+        &mut rng,
     );
     for config in &mut setup.configs {
         config.config.foreign_chains = ethereum_only_config(&rpc_mock.base_url());
@@ -279,6 +282,7 @@ const FOREIGN_TX_CLUSTER_SIZE: usize = 4;
 /// triples.
 async fn must_start_foreign_tx_cluster(
     whitelist: fn(&str) -> BTreeMap<ForeignChain, ChainEntry>,
+    rng: &mut impl rand::Rng,
 ) -> ForeignTxCluster {
     const NUM_PARTICIPANTS: usize = FOREIGN_TX_CLUSTER_SIZE;
     const THRESHOLD: usize = 3;
@@ -296,6 +300,7 @@ async fn must_start_foreign_tx_cluster(
         TXN_DELAY_BLOCKS,
         port_seed::VERIFY_FOREIGN_TX_RPC_QUORUM_TEST,
         DEFAULT_BLOCK_TIME,
+        rng,
     );
     for config in &mut setup.configs {
         config.config.foreign_chains = ethereum_only_config(&rpc_mock.base_url());
@@ -347,7 +352,9 @@ async fn must_start_foreign_tx_cluster(
 #[expect(non_snake_case)]
 async fn verify_foreign_tx__should_not_be_served_when_local_providers_are_below_the_rpc_quorum() {
     // Given
-    let mut cluster = must_start_foreign_tx_cluster(ethereum_whitelist_out_of_reach).await;
+    let mut rng = StdRng::seed_from_u64(42);
+    let mut cluster =
+        must_start_foreign_tx_cluster(ethereum_whitelist_out_of_reach, &mut rng).await;
     tests::wait_and_assert_registrations(
         &cluster.indexer,
         FOREIGN_TX_CLUSTER_SIZE,

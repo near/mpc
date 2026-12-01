@@ -157,12 +157,17 @@ pub mod tests {
     use crate::state::test_utils;
     use near_account_id::AccountId;
     use near_mpc_contract_interface::types::{BlockCount, DomainId};
+    use rand::{SeedableRng, rngs::StdRng};
     use rstest::rstest;
     use std::collections::BTreeSet;
 
-    fn test_initializing_contract_state_for(num_domains: usize, num_already_generated: usize) {
+    fn test_initializing_contract_state_for(
+        num_domains: usize,
+        num_already_generated: usize,
+        rng: &mut impl rand::Rng,
+    ) {
         let (mut env, mut state) =
-            test_utils::gen_initializing_state(num_domains, num_already_generated);
+            test_utils::gen_initializing_state(num_domains, num_already_generated, rng);
         let candidates: BTreeSet<AccountId> = state
             .generating_key
             .proposed_parameters()
@@ -343,12 +348,14 @@ pub mod tests {
         #[case] domains: usize,
         #[case] num_already_generated: usize,
     ) {
-        test_initializing_contract_state_for(domains, num_already_generated);
+        let mut rng = StdRng::seed_from_u64(42);
+        test_initializing_contract_state_for(domains, num_already_generated, &mut rng);
     }
 
     #[test]
     fn test_cancel_key_generation() {
-        let (mut env, mut state) = test_utils::gen_initializing_state(NUM_PROTOCOLS, 2);
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut env, mut state) = test_utils::gen_initializing_state(NUM_PROTOCOLS, 2, &mut rng);
 
         // Vote for domain #2.
         let leader = tests::find_leader(&state.generating_key);

@@ -148,6 +148,7 @@ pub mod tests {
     use mpc_contract::state::{ProtocolContractState, test_utils};
     use near_account_id::AccountId;
     use near_mpc_crypto_types::Keyset;
+    use rand::{SeedableRng, rngs::StdRng};
 
     use crate::{
         config,
@@ -254,7 +255,8 @@ pub mod tests {
 
     #[test]
     fn test_onboarding_job_participants() {
-        let setup = OnboardingJobConstructorTestSetup::new();
+        let mut rng = StdRng::seed_from_u64(42);
+        let setup = OnboardingJobConstructorTestSetup::new(&mut rng);
         // Being a participant must always result in "Done"
         // initializing
         OnboardingJobConstructorTestCase {
@@ -289,7 +291,8 @@ pub mod tests {
 
     #[test]
     fn test_onboarding_job_inactive() {
-        let setup = OnboardingJobConstructorTestSetup::new();
+        let mut rng = StdRng::seed_from_u64(42);
+        let setup = OnboardingJobConstructorTestSetup::new(&mut rng);
         // An inactive migration for an onboarding participant should always result in a "wait"
         // initializing
         OnboardingJobConstructorTestCase {
@@ -321,7 +324,8 @@ pub mod tests {
     }
     #[test]
     fn test_onboarding_job_active() {
-        let setup = OnboardingJobConstructorTestSetup::new();
+        let mut rng = StdRng::seed_from_u64(42);
+        let setup = OnboardingJobConstructorTestSetup::new(&mut rng);
         // Running with active migration and an onboarding participant result in a "onboarding"
         OnboardingJobConstructorTestCase {
             case: "Running active".into(),
@@ -355,7 +359,8 @@ pub mod tests {
 
     #[test]
     fn test_onboarding_job_non_participant() {
-        let setup = OnboardingJobConstructorTestSetup::new();
+        let mut rng = StdRng::seed_from_u64(42);
+        let setup = OnboardingJobConstructorTestSetup::new(&mut rng);
         // a non-participant must always wait for a state change
         // initializing
         OnboardingJobConstructorTestCase {
@@ -387,7 +392,8 @@ pub mod tests {
     }
     #[test]
     fn test_onboarding_job_invalid() {
-        let setup = OnboardingJobConstructorTestSetup::new();
+        let mut rng = StdRng::seed_from_u64(42);
+        let setup = OnboardingJobConstructorTestSetup::new(&mut rng);
         // invalid must result in Wait:
         OnboardingJobConstructorTestCase {
             case: "Invalid".into(),
@@ -400,7 +406,7 @@ pub mod tests {
     }
 
     impl OnboardingJobConstructorTestSetup {
-        fn new() -> Self {
+        fn new(rng: &mut impl rand::Rng) -> Self {
             let active_migration = MigrationInfo {
                 backup_service_info: None,
                 active_migration: true,
@@ -412,10 +418,10 @@ pub mod tests {
             let non_participant = config::tests::gen_participant();
 
             let onboarding_node_p2p_public_key = non_participant.p2p_public_key;
-            let resharing = make_resharing_contract_case(onboarding_node_p2p_public_key);
+            let resharing = make_resharing_contract_case(onboarding_node_p2p_public_key, rng);
             let (running, running_keyset) =
-                make_running_contract_case(onboarding_node_p2p_public_key);
-            let initializing = make_initializing_contract_case(onboarding_node_p2p_public_key);
+                make_running_contract_case(onboarding_node_p2p_public_key, rng);
+            let initializing = make_initializing_contract_case(onboarding_node_p2p_public_key, rng);
             Self {
                 active_migration,
                 inactive_migration,
@@ -491,9 +497,10 @@ pub mod tests {
     const NUM_DOMAINS: usize = 5;
     pub(crate) fn make_resharing_contract_case(
         onboarding_node_p2p_public_key: VerifyingKey,
+        rng: &mut impl rand::Rng,
     ) -> ContractCase {
         let contract = from_internal_contract_state(
-            &ProtocolContractState::Resharing(test_utils::gen_resharing_state(NUM_DOMAINS).1),
+            &ProtocolContractState::Resharing(test_utils::gen_resharing_state(NUM_DOMAINS, rng).1),
             BLOCK_HEIGHT,
             PORT_OVERRIDE,
         )
@@ -502,8 +509,9 @@ pub mod tests {
     }
     pub(crate) fn make_running_contract_case(
         onboarding_node_p2p_public_key: VerifyingKey,
+        rng: &mut impl rand::Rng,
     ) -> (ContractCase, Keyset) {
-        let running_state = test_utils::gen_running_state(NUM_DOMAINS);
+        let running_state = test_utils::gen_running_state(NUM_DOMAINS, rng);
         let contract = from_internal_contract_state(
             &ProtocolContractState::Running(running_state.clone()),
             BLOCK_HEIGHT,
@@ -518,10 +526,11 @@ pub mod tests {
     }
     pub(crate) fn make_initializing_contract_case(
         onboarding_node_p2p_public_key: VerifyingKey,
+        rng: &mut impl rand::Rng,
     ) -> ContractCase {
         let contract = from_internal_contract_state(
             &ProtocolContractState::Initializing(
-                test_utils::gen_initializing_state(NUM_DOMAINS, 0).1,
+                test_utils::gen_initializing_state(NUM_DOMAINS, 0, rng).1,
             ),
             BLOCK_HEIGHT,
             PORT_OVERRIDE,

@@ -41,9 +41,10 @@ impl Environment {
         block_height: Option<BlockHeight>,
         signer: Option<AccountId>,
         seed: Option<[u8; 32]>,
+        rng: &mut impl Rng,
     ) -> Self {
-        let seed = seed.unwrap_or(primitives::test_utils::gen_seed());
-        let block_height = block_height.unwrap_or(rand::thread_rng().r#gen());
+        let seed = seed.unwrap_or_else(|| primitives::test_utils::gen_seed(rng));
+        let block_height = block_height.unwrap_or_else(|| rng.r#gen());
         let signer = signer.unwrap_or(primitives::test_utils::gen_account_id());
         let env = Environment {
             signer,

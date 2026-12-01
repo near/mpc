@@ -402,8 +402,10 @@ pub(crate) fn destination_of(node: &dtos::NodeInfo) -> dtos::DestinationNodeInfo
 
 /// Returns a Running contract whose current call has its only participant as signer and
 /// [`FORWARDER_ACCOUNT_ID`] as predecessor.
-pub(crate) fn running_contract_called_by_participant_via_forwarder() -> MpcContract {
-    let running_state = test_utils::gen_running_state(1);
+pub(crate) fn running_contract_called_by_participant_via_forwarder(
+    rng: &mut impl rand::Rng,
+) -> MpcContract {
+    let running_state = test_utils::gen_running_state(1, rng);
     let participant = running_state.parameters.participants().participants()[0]
         .0
         .clone();
@@ -462,17 +464,17 @@ pub(crate) fn participant_account_ids(contract: &MpcContract) -> Vec<AccountId> 
         .collect()
 }
 
-pub(crate) fn running_state() -> ProtocolContractState {
-    ProtocolContractState::Running(test_utils::gen_running_state(NUM_DOMAINS))
+pub(crate) fn running_state(rng: &mut impl rand::Rng) -> ProtocolContractState {
+    ProtocolContractState::Running(test_utils::gen_running_state(NUM_DOMAINS, rng))
 }
 
-pub(crate) fn resharing_state() -> ProtocolContractState {
-    ProtocolContractState::Resharing(test_utils::gen_resharing_state(NUM_DOMAINS).1)
+pub(crate) fn resharing_state(rng: &mut impl rand::Rng) -> ProtocolContractState {
+    ProtocolContractState::Resharing(test_utils::gen_resharing_state(NUM_DOMAINS, rng).1)
 }
 
-pub(crate) fn initializing_state() -> ProtocolContractState {
+pub(crate) fn initializing_state(rng: &mut impl rand::Rng) -> ProtocolContractState {
     ProtocolContractState::Initializing(
-        test_utils::gen_initializing_state(NUM_DOMAINS, NUM_GENERATED_DOMAINS).1,
+        test_utils::gen_initializing_state(NUM_DOMAINS, NUM_GENERATED_DOMAINS, rng).1,
     )
 }
 

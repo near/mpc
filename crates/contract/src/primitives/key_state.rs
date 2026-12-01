@@ -127,13 +127,13 @@ pub mod tests {
     };
     use near_mpc_contract_interface::types::DomainId;
     use near_sdk::{test_utils::VMContextBuilder, testing_env};
-    use rand::Rng;
+    use rand::{Rng, SeedableRng, rngs::StdRng};
 
     const MAX_N: usize = 900;
 
     #[test]
     fn test_epoch_id() {
-        let id = rand::thread_rng().r#gen();
+        let id = StdRng::seed_from_u64(42).r#gen();
         let epoch_id = EpochId::new(id);
         assert_eq!(epoch_id.get(), id);
         assert_eq!(epoch_id.next().get(), id + 1);
@@ -174,7 +174,8 @@ pub mod tests {
 
     #[test]
     fn test_authenticated_participant_id() {
-        let proposed_parameters = test_utils::gen_threshold_params(MAX_N);
+        let mut rng = StdRng::seed_from_u64(42);
+        let proposed_parameters = test_utils::gen_threshold_params(MAX_N, &mut rng);
         proposed_parameters
             .validate()
             .expect("Proposed parameters should validate");
@@ -193,7 +194,8 @@ pub mod tests {
 
     #[test]
     fn test_authenticated_account_id() {
-        let proposed_parameters = test_utils::gen_threshold_params(MAX_N);
+        let mut rng = StdRng::seed_from_u64(42);
+        let proposed_parameters = test_utils::gen_threshold_params(MAX_N, &mut rng);
         proposed_parameters
             .validate()
             .expect("Proposed parameters should validate");

@@ -11,6 +11,7 @@ use near_mpc_contract_interface::types::{
     Protocol, ProviderConfig, ProviderId, ReconstructionThreshold,
 };
 use near_time::Clock;
+use rand::{SeedableRng, rngs::StdRng};
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU64;
 
@@ -20,6 +21,7 @@ use std::num::NonZeroU64;
 async fn foreign_chain_configuration_auto_registered_to_contract_on_startup__should_use_local_config()
  {
     // Given
+    let mut rng = StdRng::seed_from_u64(42);
     const GOVERNANCE_THRESHOLD: usize = 2;
     const RECONSTRUCTION_THRESHOLD: usize = 2;
     const TXN_DELAY_BLOCKS: u64 = 1;
@@ -33,6 +35,7 @@ async fn foreign_chain_configuration_auto_registered_to_contract_on_startup__sho
         TXN_DELAY_BLOCKS,
         port_seed::FOREIGN_CHAIN_POLICY_TEST,
         DEFAULT_BLOCK_TIME,
+        &mut rng,
     );
 
     let foreign_chains = solana_only_config();
@@ -87,6 +90,7 @@ async fn foreign_chain_configuration_auto_registered_to_contract_on_startup__sho
 #[expect(non_snake_case)]
 async fn foreign_chains_registrar__should_reregister_after_the_contract_loses_the_registrations() {
     // Given
+    let mut rng = StdRng::seed_from_u64(42);
     const GOVERNANCE_THRESHOLD: usize = 2;
     const RECONSTRUCTION_THRESHOLD: usize = 2;
     const TXN_DELAY_BLOCKS: u64 = 1;
@@ -100,6 +104,7 @@ async fn foreign_chains_registrar__should_reregister_after_the_contract_loses_th
         TXN_DELAY_BLOCKS,
         port_seed::FOREIGN_CHAIN_REREGISTRATION_TEST,
         DEFAULT_BLOCK_TIME,
+        &mut rng,
     );
     for config in &mut setup.configs {
         config.config.foreign_chains = solana_only_config();

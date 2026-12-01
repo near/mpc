@@ -1,3 +1,4 @@
+use rand::{SeedableRng, rngs::StdRng};
 use std::path::PathBuf;
 use std::time::Duration;
 use std::{assert_matches, net::SocketAddr};
@@ -64,6 +65,7 @@ impl MigrationTestNodeInfo {
 #[tokio::test]
 #[test_log::test]
 async fn test_onboarding() {
+    let mut rng = StdRng::seed_from_u64(42);
     const NUM_PARTICIPANTS: usize = 2;
     const GOVERNANCE_THRESHOLD: usize = 2;
     const TXN_DELAY_BLOCKS: u64 = 1;
@@ -80,6 +82,7 @@ async fn test_onboarding() {
         TXN_DELAY_BLOCKS,
         port_seed::ONBOARDING_TEST,
         DEFAULT_BLOCK_TIME,
+        &mut rng,
     );
 
     const PARTING_NODE_ID: usize = 0;

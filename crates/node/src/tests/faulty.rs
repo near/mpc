@@ -11,7 +11,7 @@ use near_mpc_contract_interface::types::{
     DomainConfig, DomainPurpose, Protocol, ReconstructionThreshold,
 };
 use near_time::Clock;
-use rand::Rng;
+use rand::{Rng, SeedableRng, rngs::StdRng};
 
 // Make a cluster of four nodes. Test the following:
 // 1. Shut down one node and confirms that signatures can still be generated.
@@ -20,6 +20,7 @@ use rand::Rng;
 #[tokio::test]
 #[test_log::test]
 async fn test_faulty_cluster() {
+    let mut rng = StdRng::seed_from_u64(42);
     const NUM_PARTICIPANTS: usize = 4;
     const GOVERNANCE_THRESHOLD: usize = 3;
     const TXN_DELAY_BLOCKS: u64 = 1;
@@ -35,6 +36,7 @@ async fn test_faulty_cluster() {
         TXN_DELAY_BLOCKS,
         port_seed::FAULTY_CLUSTER_TEST,
         DEFAULT_BLOCK_TIME,
+        &mut rng,
     );
 
     let domain = DomainConfig {
@@ -79,7 +81,6 @@ async fn test_faulty_cluster() {
     );
 
     // first step: drop one node, and make sure signatures can still be generated
-    let mut rng = rand::thread_rng();
     let to_drop: usize = rng.gen_range(0..NUM_PARTICIPANTS);
     tracing::info!("Bringing down one node #{}", to_drop);
     let disabled1 = setup.indexer.disable(to_drop.into()).await;
@@ -168,6 +169,7 @@ async fn test_faulty_cluster() {
 #[tokio::test]
 #[test_log::test]
 async fn test_indexer_stuck() {
+    let mut rng = StdRng::seed_from_u64(42);
     const NUM_PARTICIPANTS: usize = 4;
     const GOVERNANCE_THRESHOLD: usize = 3;
     const TXN_DELAY_BLOCKS: u64 = 1;
@@ -183,6 +185,7 @@ async fn test_indexer_stuck() {
         TXN_DELAY_BLOCKS,
         port_seed::FAULTY_STUCK_INDEXER_TEST,
         std::time::Duration::from_millis(100),
+        &mut rng,
     );
 
     let domain = DomainConfig {

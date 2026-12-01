@@ -197,11 +197,9 @@ impl Participants {
         }
     }
 
-    pub fn add_random_participants_till_n(&mut self, n: usize) {
-        let mut rng = rand::thread_rng();
+    pub fn add_random_participants_till_n(&mut self, n: usize, rng: &mut impl rand::Rng) {
         while self.len() < n {
-            let (account, pinfo) =
-                crate::primitives::test_utils::gen_participant(rand::Rng::r#gen(&mut rng));
+            let (account, pinfo) = crate::primitives::test_utils::gen_participant(rng.r#gen());
             self.insert(account, pinfo).unwrap();
         }
     }
@@ -249,7 +247,7 @@ pub mod tests {
             test_utils,
         },
     };
-    use rand::Rng;
+    use rand::{Rng, SeedableRng, rngs::StdRng};
 
     #[test]
     fn validate__should_reject_participants_sharing_a_tls_public_key() {
@@ -283,7 +281,8 @@ pub mod tests {
 
     #[test]
     fn test_participants() {
-        let n = rand::thread_rng().gen_range(1..800);
+        let mut rng = StdRng::seed_from_u64(42);
+        let n = rng.gen_range(1..800);
         let expected = test_utils::gen_accounts_and_info(n);
         let mut participants = Participants::new();
         for (idx, (account_id, info)) in expected.iter().enumerate() {

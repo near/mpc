@@ -35,6 +35,7 @@ pub(super) fn register_foreign_chains_config_for(
     contract: &mut MpcContract,
     account_id: &AccountId,
     chains: impl IntoIterator<Item = dtos::ForeignChain>,
+    rng: &mut impl rand::Rng,
 ) {
     let foreign_chains_config: dtos::ForeignChainsConfig =
         chains.into_iter().collect::<BTreeSet<_>>().into();
@@ -47,7 +48,7 @@ pub(super) fn register_foreign_chains_config_for(
         .expect("account must be a participant")
         .tls_public_key
         .clone();
-    let mut env = Environment::new(None, Some(account_id.clone()), None);
+    let mut env = Environment::new(None, Some(account_id.clone()), None, rng);
     env.set_pk(test_utils::must_get_attested_signer_key(contract, &tls_key));
     contract
         .register_foreign_chains_config(foreign_chains_config)
