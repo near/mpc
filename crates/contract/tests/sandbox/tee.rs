@@ -21,7 +21,7 @@ use near_mpc_contract_interface::types::{
 };
 use near_workspaces::types::{KeyType, NearToken, SecretKey};
 use near_workspaces::{AccessKey, Account};
-use rand::SeedableRng;
+use rand::{SeedableRng, rngs::StdRng};
 use test_utils::attestation;
 
 /// Tests the basic code hash voting mechanism including threshold behavior and vote stability.
@@ -29,6 +29,7 @@ use test_utils::attestation;
 /// and additional votes don't change the allowed state or latest hash.
 #[tokio::test]
 async fn test_vote_mpc_node_manifest_digest_basic_threshold_and_stability() -> Result<()> {
+    let mut rng = StdRng::seed_from_u64(42);
     let SandboxTestSetup {
         worker: _worker,
         contract,
@@ -36,7 +37,7 @@ async fn test_vote_mpc_node_manifest_digest_basic_threshold_and_stability() -> R
         ..
     } = SandboxTestSetup::builder()
         .with_protocols(ALL_PROTOCOLS)
-        .build()
+        .build(&mut rng)
         .await;
     let threshold = utils::mpc_contract::assert_running_return_threshold(&contract).await;
 
@@ -81,6 +82,7 @@ async fn test_vote_mpc_node_manifest_digest_basic_threshold_and_stability() -> R
 #[tokio::test]
 async fn test_vote_mpc_node_manifest_digest_approved_hashes_persist_after_vote_changes()
 -> Result<()> {
+    let mut rng = StdRng::seed_from_u64(42);
     let SandboxTestSetup {
         worker: _worker,
         contract,
@@ -88,7 +90,7 @@ async fn test_vote_mpc_node_manifest_digest_approved_hashes_persist_after_vote_c
         ..
     } = SandboxTestSetup::builder()
         .with_protocols(ALL_PROTOCOLS)
-        .build()
+        .build(&mut rng)
         .await;
     let threshold = utils::mpc_contract::assert_running_return_threshold(&contract).await;
     // This is necessary for some parts of the test below
@@ -143,13 +145,14 @@ async fn test_vote_mpc_node_manifest_digest_approved_hashes_persist_after_vote_c
 #[tokio::test]
 async fn test_vote_mpc_node_manifest_digest_doesnt_accept_account_id_not_in_participant_list()
 -> Result<()> {
+    let mut rng = StdRng::seed_from_u64(42);
     let SandboxTestSetup {
         worker, contract, ..
     } = SandboxTestSetup::builder()
         .with_protocols(ALL_PROTOCOLS)
-        .build()
+        .build(&mut rng)
         .await;
-    let random_account = &common::gen_accounts(&worker, 1).await.0[0];
+    let random_account = &common::gen_accounts(&worker, 1, &mut rng).await.0[0];
     let allowed_mpc_image_digest = attestation::image_digest();
 
     let res = random_account
@@ -206,6 +209,7 @@ async fn assert_allowed_docker_image_hashes(
 /// This demonstrates that the submission mechanism itself works when attestation verification passes.
 #[tokio::test]
 async fn test_submit_participant_info_succeeds_with_mock_attestation() -> Result<()> {
+    let mut rng = StdRng::seed_from_u64(42);
     let SandboxTestSetup {
         worker: _worker,
         contract,
@@ -213,7 +217,7 @@ async fn test_submit_participant_info_succeeds_with_mock_attestation() -> Result
         ..
     } = SandboxTestSetup::builder()
         .with_protocols(ALL_PROTOCOLS)
-        .build()
+        .build(&mut rng)
         .await;
     let success = utils::mpc_contract::prepay_and_submit_participant_info(
         &mpc_signer_accounts[0],
@@ -230,6 +234,7 @@ async fn test_submit_participant_info_succeeds_with_mock_attestation() -> Result
 #[tokio::test]
 async fn submit_participant_info__should_accept_zero_deposit_via_function_call_key() -> Result<()> {
     // Given
+    let mut rng = StdRng::seed_from_u64(42);
     let SandboxTestSetup {
         worker,
         contract,
@@ -237,7 +242,7 @@ async fn submit_participant_info__should_accept_zero_deposit_via_function_call_k
         ..
     } = SandboxTestSetup::builder()
         .with_protocols(ALL_PROTOCOLS)
-        .build()
+        .build(&mut rng)
         .await;
 
     let account = &mpc_signer_accounts[0];
@@ -283,11 +288,12 @@ async fn submit_participant_info__should_accept_zero_deposit_via_function_call_k
 /// This verifies the security boundary: only the contract itself should be able to perform internal cleanup operations.
 #[tokio::test]
 async fn test_clean_tee_status_denies_external_account_access() -> Result<()> {
+    let mut rng = StdRng::seed_from_u64(42);
     let SandboxTestSetup {
         worker, contract, ..
     } = SandboxTestSetup::builder()
         .with_protocols(ALL_PROTOCOLS)
-        .build()
+        .build(&mut rng)
         .await;
 
     // Create a new account that's not the contract
@@ -318,6 +324,7 @@ async fn test_clean_tee_status_denies_external_account_access() -> Result<()> {
 async fn clean_tee_status__should_succeed_when_contract_calls_itself_and_leave_attestations_alone()
 -> Result<()> {
     // Given
+    let mut rng = StdRng::seed_from_u64(42);
     let SandboxTestSetup {
         worker,
         contract,
@@ -325,7 +332,7 @@ async fn clean_tee_status__should_succeed_when_contract_calls_itself_and_leave_a
         ..
     } = SandboxTestSetup::builder()
         .with_protocols(ALL_PROTOCOLS)
-        .build()
+        .build(&mut rng)
         .await;
 
     let participants: Participants =
@@ -342,7 +349,7 @@ async fn clean_tee_status__should_succeed_when_contract_calls_itself_and_leave_a
     // Create additional accounts (non-participants) and submit TEE info for them
     const NUM_ADDITIONAL_ACCOUNTS: usize = 2;
     let (mut additional_accounts, additional_participants) =
-        common::gen_accounts(&worker, NUM_ADDITIONAL_ACCOUNTS).await;
+        common::gen_accounts(&worker, NUM_ADDITIONAL_ACCOUNTS, &mut rng).await;
     let additional_nodes =
         common::build_sandbox_nodes(&additional_participants, &additional_accounts);
     common::prepay_and_submit_tee_attestations(
@@ -374,6 +381,7 @@ async fn clean_tee_status__should_succeed_when_contract_calls_itself_and_leave_a
 /// functional cleanup-path coverage previously asserted via `clean_tee_status`.
 #[tokio::test]
 async fn clean_invalid_attestations__should_remove_expired_entries() -> Result<()> {
+    let mut rng = StdRng::seed_from_u64(42);
     // `verify()` at insert time rejects attestations that are already expired, so the
     // expiring attestation is submitted with an expiry a few seconds in the future and
     // the test then fast-forwards past it. 100 blocks is enough that the block
@@ -389,7 +397,7 @@ async fn clean_invalid_attestations__should_remove_expired_entries() -> Result<(
         ..
     } = SandboxTestSetup::builder()
         .with_protocols(ALL_PROTOCOLS)
-        .build()
+        .build(&mut rng)
         .await;
 
     let participants: Participants =
@@ -398,7 +406,7 @@ async fn clean_invalid_attestations__should_remove_expired_entries() -> Result<(
     let participant_nodes = common::build_sandbox_nodes(&participants, &mpc_signer_accounts);
 
     // Submit an attestation from a non-participant that will expire shortly.
-    let (stale_accounts, _stale_participants) = common::gen_accounts(&worker, 1).await;
+    let (stale_accounts, _stale_participants) = common::gen_accounts(&worker, 1, &mut rng).await;
     let stale_account = &stale_accounts[0];
     let stale_tls_key: dtos::Ed25519PublicKey = attestation::p2p_tls_key().into();
     let block_info = worker.view_block().await?;
@@ -437,6 +445,7 @@ async fn clean_invalid_attestations__should_remove_expired_entries() -> Result<(
 #[tokio::test]
 async fn new_hash_and_previous_hashes_under_grace_period_pass_attestation_verification()
 -> Result<()> {
+    let mut rng = StdRng::seed_from_u64(42);
     let SandboxTestSetup {
         worker: _worker,
         contract,
@@ -444,7 +453,7 @@ async fn new_hash_and_previous_hashes_under_grace_period_pass_attestation_verifi
         ..
     } = SandboxTestSetup::builder()
         .with_protocols(ALL_PROTOCOLS)
-        .build()
+        .build(&mut rng)
         .await;
     let threshold = utils::mpc_contract::assert_running_return_threshold(&contract).await;
     let hash_1 = [1; 32];
@@ -508,6 +517,7 @@ async fn new_hash_and_previous_hashes_under_grace_period_pass_attestation_verifi
 
 #[tokio::test]
 async fn get_attestation_returns_none_when_tls_key_is_not_associated_with_an_attestation() {
+    let mut rng = StdRng::seed_from_u64(42);
     let SandboxTestSetup {
         worker: _worker,
         contract,
@@ -515,13 +525,13 @@ async fn get_attestation_returns_none_when_tls_key_is_not_associated_with_an_att
         ..
     } = SandboxTestSetup::builder()
         .with_protocols(ALL_PROTOCOLS)
-        .build()
+        .build(&mut rng)
         .await;
 
     let participant_account_1 = &mpc_signer_accounts[0];
-    let tls_key_1 = primitives::test_utils::bogus_ed25519_public_key();
+    let tls_key_1 = primitives::test_utils::bogus_ed25519_public_key(&mut rng);
 
-    let tls_key_2 = primitives::test_utils::bogus_ed25519_public_key();
+    let tls_key_2 = primitives::test_utils::bogus_ed25519_public_key(&mut rng);
 
     let validation_success = utils::mpc_contract::prepay_and_submit_participant_info(
         participant_account_1,
@@ -545,6 +555,7 @@ async fn get_attestation_returns_none_when_tls_key_is_not_associated_with_an_att
 
 #[tokio::test]
 async fn get_attestation_returns_some_when_tls_key_associated_with_an_attestation() {
+    let mut rng = StdRng::seed_from_u64(42);
     let SandboxTestSetup {
         worker,
         contract,
@@ -552,13 +563,13 @@ async fn get_attestation_returns_some_when_tls_key_associated_with_an_attestatio
         ..
     } = SandboxTestSetup::builder()
         .with_protocols(ALL_PROTOCOLS)
-        .build()
+        .build(&mut rng)
         .await;
 
     let participant_account_1 = &mpc_signer_accounts[0];
-    let tls_key_1 = primitives::test_utils::bogus_ed25519_public_key();
+    let tls_key_1 = primitives::test_utils::bogus_ed25519_public_key(&mut rng);
 
-    let tls_key_2 = primitives::test_utils::bogus_ed25519_public_key();
+    let tls_key_2 = primitives::test_utils::bogus_ed25519_public_key(&mut rng);
     let participant_account_2 = &mpc_signer_accounts[1];
 
     assert_ne!(
@@ -616,6 +627,7 @@ async fn get_attestation_returns_some_when_tls_key_associated_with_an_attestatio
 
 #[tokio::test]
 async fn get_attestation_overwrites_when_same_tls_key_is_reused() {
+    let mut rng = StdRng::seed_from_u64(42);
     let SandboxTestSetup {
         worker,
         contract,
@@ -623,11 +635,11 @@ async fn get_attestation_overwrites_when_same_tls_key_is_reused() {
         ..
     } = SandboxTestSetup::builder()
         .with_protocols(ALL_PROTOCOLS)
-        .build()
+        .build(&mut rng)
         .await;
 
     let participant_account = &mpc_signer_accounts[0];
-    let tls_key = primitives::test_utils::bogus_ed25519_public_key();
+    let tls_key = primitives::test_utils::bogus_ed25519_public_key(&mut rng);
 
     // Expiries within the default window, so the contract's expiry cap keeps them
     // as-is (a stored mock's expiry is `min(submitted, now + default window)`) and
@@ -684,6 +696,7 @@ async fn get_attestation_overwrites_when_same_tls_key_is_reused() {
 /// hash and a launcher image hash are voted in.
 #[tokio::test]
 async fn test_function_allowed_launcher_compose_hashes() -> anyhow::Result<()> {
+    let mut rng = StdRng::seed_from_u64(42);
     let SandboxTestSetup {
         worker: _worker,
         contract,
@@ -691,7 +704,7 @@ async fn test_function_allowed_launcher_compose_hashes() -> anyhow::Result<()> {
         ..
     } = SandboxTestSetup::builder()
         .with_protocols(ALL_PROTOCOLS)
-        .build()
+        .build(&mut rng)
         .await;
 
     assert_eq!(
@@ -740,6 +753,7 @@ async fn test_function_allowed_launcher_compose_hashes() -> anyhow::Result<()> {
 async fn verify_tee__should_stop_signing_without_kicking_out_when_an_attestation_expired()
 -> Result<()> {
     // Given
+    let mut rng = StdRng::seed_from_u64(42);
     const PARTICIPANT_COUNT: usize = 3;
     const ATTESTATION_EXPIRY_SECONDS: u64 = 5;
     // 100 blocks reliably advances the block timestamp past the 5-second expiry window.
@@ -753,7 +767,7 @@ async fn verify_tee__should_stop_signing_without_kicking_out_when_an_attestation
     } = SandboxTestSetup::builder()
         .with_protocols(&[Protocol::CaitSith])
         .with_number_of_participants(PARTICIPANT_COUNT)
-        .build()
+        .build(&mut rng)
         .await;
 
     let initial_participants =
@@ -836,6 +850,7 @@ async fn verify_tee__should_stop_signing_without_kicking_out_when_an_attestation
 async fn prepay_and_submit_a_constrained_mock__should_use_at_most_half_a_grant_fee_of_storage()
 -> Result<()> {
     // Given
+    let mut rng = StdRng::seed_from_u64(42);
     const GRANTS: u32 = 2;
     const BUFFER: u128 = 2;
     const EXPIRY_SECONDS: u64 = 1_000;
@@ -846,7 +861,7 @@ async fn prepay_and_submit_a_constrained_mock__should_use_at_most_half_a_grant_f
         ..
     } = SandboxTestSetup::builder()
         .with_protocols(ALL_PROTOCOLS)
-        .build()
+        .build(&mut rng)
         .await;
     let image_hash = attestation::image_digest();
     for account in &mpc_signer_accounts {
@@ -869,7 +884,7 @@ async fn prepay_and_submit_a_constrained_mock__should_use_at_most_half_a_grant_f
         expected_measurements: None,
     });
     let node = worker.dev_create_account().await?;
-    let tls_key = primitives::test_utils::bogus_ed25519_public_key();
+    let tls_key = primitives::test_utils::bogus_ed25519_public_key(&mut rng);
     let config = utils::mpc_contract::get_config(&contract).await?;
     let before = contract.as_account().view_account().await?;
 
@@ -912,14 +927,15 @@ async fn prepay_and_submit_a_constrained_mock__should_use_at_most_half_a_grant_f
 #[tokio::test]
 async fn submit_participant_info__should_store_a_new_entry_against_a_prepaid_grant() -> Result<()> {
     // Given
+    let mut rng = StdRng::seed_from_u64(42);
     let SandboxTestSetup {
         worker, contract, ..
     } = SandboxTestSetup::builder()
         .with_protocols(ALL_PROTOCOLS)
-        .build()
+        .build(&mut rng)
         .await;
     let outsider = worker.dev_create_account().await?;
-    let fresh_tls_key = primitives::test_utils::bogus_ed25519_public_key();
+    let fresh_tls_key = primitives::test_utils::bogus_ed25519_public_key(&mut rng);
 
     // When
     let prepayment =
@@ -955,14 +971,15 @@ async fn submit_participant_info__should_store_a_new_entry_against_a_prepaid_gra
 #[tokio::test]
 async fn submit_participant_info__should_reject_an_attached_deposit() -> Result<()> {
     // Given
+    let mut rng = StdRng::seed_from_u64(42);
     let SandboxTestSetup {
         worker, contract, ..
     } = SandboxTestSetup::builder()
         .with_protocols(ALL_PROTOCOLS)
-        .build()
+        .build(&mut rng)
         .await;
     let outsider = worker.dev_create_account().await?;
-    let fresh_tls_key = primitives::test_utils::bogus_ed25519_public_key();
+    let fresh_tls_key = primitives::test_utils::bogus_ed25519_public_key(&mut rng);
 
     // When
     // TODO(#4741): typed call with a deposit override.

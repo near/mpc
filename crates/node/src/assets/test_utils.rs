@@ -16,7 +16,6 @@ use mpc_contract::primitives::test_utils;
 use mpc_contract::primitives::thresholds::{GovernanceThreshold, GovernanceThresholdParameters};
 use mpc_primitives::{EpochId, ReconstructionThreshold};
 use near_time::FakeClock;
-use rand::RngCore;
 use rand::rngs::OsRng;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -44,11 +43,13 @@ pub fn triple_v2_key(t: ReconstructionThreshold, id: UniqueId) -> Vec<u8> {
 /// Generates a 4-participant test fixture with threshold 3. Returns the epoch
 /// data, the local participant's ID, and the reconstruction threshold so
 /// callers don't have to restate the magic number alongside the fixture.
-pub fn gen_four_participants() -> (EpochData, ParticipantId, ReconstructionThreshold) {
+pub fn gen_four_participants(
+    rng: &mut impl rand::Rng,
+) -> (EpochData, ParticipantId, ReconstructionThreshold) {
     let reconstruction_threshold = ReconstructionThreshold::new(3);
-    let epoch_id = EpochId::new(rand::thread_rng().next_u64());
+    let epoch_id = EpochId::new(rng.next_u64());
     let parameters = GovernanceThresholdParameters::new(
-        test_utils::gen_participants(4),
+        test_utils::gen_participants(4, rng),
         GovernanceThreshold::new(reconstruction_threshold.value()),
     )
     .unwrap();

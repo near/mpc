@@ -324,7 +324,9 @@ mod tests {
 
     #[test]
     fn test_vote_add_launcher_hash_reaches_threshold() {
-        let (mut contract, participants, _first) = api::test_utils::setup_tee_test_contract(4, 3);
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut contract, participants, _first) =
+            api::test_utils::setup_tee_test_contract(4, 3, &mut rng);
         let participant_list = participants.participants();
         let launcher_hash = make_launcher_hash(0xAA);
 
@@ -364,7 +366,9 @@ mod tests {
 
     #[test]
     fn test_vote_add_launcher_hash_duplicate_vote_is_idempotent() {
-        let (mut contract, participants, _first) = api::test_utils::setup_tee_test_contract(4, 3);
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut contract, participants, _first) =
+            api::test_utils::setup_tee_test_contract(4, 3, &mut rng);
         let participant_list = participants.participants();
         let launcher_hash = make_launcher_hash(0xBB);
 
@@ -392,7 +396,9 @@ mod tests {
 
     #[test]
     fn test_vote_remove_launcher_hash_requires_unanimity() {
-        let (mut contract, participants, _first) = api::test_utils::setup_tee_test_contract(4, 3);
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut contract, participants, _first) =
+            api::test_utils::setup_tee_test_contract(4, 3, &mut rng);
         let participant_list = participants.participants();
         let launcher_hash = make_launcher_hash(0xCC);
         let launcher_hash_2 = make_launcher_hash(0xDD);
@@ -452,7 +458,9 @@ mod tests {
 
     #[test]
     fn test_cannot_remove_last_launcher_hash() {
-        let (mut contract, participants, _first) = api::test_utils::setup_tee_test_contract(4, 3);
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut contract, participants, _first) =
+            api::test_utils::setup_tee_test_contract(4, 3, &mut rng);
         let participant_list = participants.participants();
         let launcher_hash = make_launcher_hash(0xCC);
 
@@ -491,7 +499,9 @@ mod tests {
 
     #[test]
     fn test_vote_add_launcher_hash_derives_compose_hashes() {
-        let (mut contract, participants, _first) = api::test_utils::setup_tee_test_contract(4, 3);
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut contract, participants, _first) =
+            api::test_utils::setup_tee_test_contract(4, 3, &mut rng);
         let participant_list = participants.participants();
         let launcher_hash = make_launcher_hash(0xDD);
 
@@ -537,13 +547,17 @@ mod tests {
 
     #[test]
     fn test_allowed_launcher_image_hashes_view_returns_empty_initially() {
-        let (contract, _participants, _first) = api::test_utils::setup_tee_test_contract(3, 2);
+        let mut rng = StdRng::seed_from_u64(42);
+        let (contract, _participants, _first) =
+            api::test_utils::setup_tee_test_contract(3, 2, &mut rng);
         assert!(contract.allowed_launcher_image_hashes().is_empty());
     }
 
     #[test]
     fn test_vote_add_launcher_hash_clears_votes_on_success() {
-        let (mut contract, participants, _first) = api::test_utils::setup_tee_test_contract(4, 3);
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut contract, participants, _first) =
+            api::test_utils::setup_tee_test_contract(4, 3, &mut rng);
         let participant_list = participants.participants();
         let launcher_hash = make_launcher_hash(0xEE);
 
@@ -588,7 +602,9 @@ mod tests {
     /// 3. After threshold is reached, votes are cleared
     #[test]
     fn test_launcher_hash_votes_view() {
-        let (mut contract, participants, _first) = api::test_utils::setup_tee_test_contract(4, 3);
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut contract, participants, _first) =
+            api::test_utils::setup_tee_test_contract(4, 3, &mut rng);
         let participant_list = participants.participants();
         let launcher_hash = make_launcher_hash(0xCC);
         let expected_proposal = dtos::LauncherVoteAction::Add(launcher_hash).to_proposal_hash();
@@ -657,10 +673,11 @@ mod tests {
     #[test]
     fn mpc_node_manifest_digest_votes__should_list_voters_until_the_threshold_clears_them() {
         // Given
+        let mut rng = StdRng::seed_from_u64(42);
         let num_participants = 4;
         let threshold = 3;
         let (mut contract, participants, _) =
-            api::test_utils::setup_tee_test_contract(num_participants, threshold);
+            api::test_utils::setup_tee_test_contract(num_participants, threshold, &mut rng);
         let participant_list = participants.participants();
         let code_hash = dtos::NodeImageHash::from([0xAB; 32]);
         assert!(contract.mpc_node_manifest_digest_votes().is_empty());
@@ -696,7 +713,9 @@ mod tests {
 
     #[test]
     fn test_new_mpc_image_derives_compose_for_existing_launchers() {
-        let (mut contract, participants, _first) = api::test_utils::setup_tee_test_contract(4, 3);
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut contract, participants, _first) =
+            api::test_utils::setup_tee_test_contract(4, 3, &mut rng);
         let participant_list = participants.participants();
         let launcher_hash = make_launcher_hash(0xAA);
         let block_ts = 1_000_000_000u64;
@@ -766,7 +785,9 @@ mod tests {
     ///    Note: {L2,M1} is NOT present since M1 was expired when L2 was added
     #[test]
     fn test_launcher_compose_lifecycle_with_mpc_expiry() {
-        let (mut contract, participants, _first) = api::test_utils::setup_tee_test_contract(4, 3);
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut contract, participants, _first) =
+            api::test_utils::setup_tee_test_contract(4, 3, &mut rng);
         let participant_list = participants.participants();
         let sec = 1_000_000_000u64;
         let day = 24 * 60 * 60 * sec;
@@ -871,7 +892,9 @@ mod tests {
     /// duplicate measurements are rejected.
     #[test]
     fn test_vote_add_os_measurement_threshold() {
-        let (mut contract, participants, _first) = api::test_utils::setup_tee_test_contract(4, 3);
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut contract, participants, _first) =
+            api::test_utils::setup_tee_test_contract(4, 3, &mut rng);
         let participant_list = participants.participants();
         let measurement = make_measurement(0xAA);
 
@@ -929,7 +952,9 @@ mod tests {
     /// the last measurement cannot be removed.
     #[test]
     fn test_vote_remove_os_measurement_unanimity() {
-        let (mut contract, participants, _first) = api::test_utils::setup_tee_test_contract(4, 3);
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut contract, participants, _first) =
+            api::test_utils::setup_tee_test_contract(4, 3, &mut rng);
         let participant_list = participants.participants();
         let measurement_1 = make_measurement(0xAA);
         let measurement_2 = make_measurement(0xBB);
@@ -986,7 +1011,9 @@ mod tests {
     /// Tests that the last OS measurement cannot be removed.
     #[test]
     fn test_cannot_remove_last_os_measurement() {
-        let (mut contract, participants, _first) = api::test_utils::setup_tee_test_contract(4, 3);
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut contract, participants, _first) =
+            api::test_utils::setup_tee_test_contract(4, 3, &mut rng);
         let participant_list = participants.participants();
         let measurement = make_measurement(0xAA);
 
@@ -1026,7 +1053,9 @@ mod tests {
     /// Tests the os_measurement_votes view method returns correct vote data.
     #[test]
     fn test_os_measurement_votes_view() {
-        let (mut contract, participants, _first) = api::test_utils::setup_tee_test_contract(4, 3);
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut contract, participants, _first) =
+            api::test_utils::setup_tee_test_contract(4, 3, &mut rng);
         let participant_list = participants.participants();
         let measurement = make_measurement(0xCC);
 
@@ -1058,7 +1087,9 @@ mod tests {
     /// with correct field values after adding measurements.
     #[test]
     fn test_allowed_os_measurements_view() {
-        let (mut contract, participants, _first) = api::test_utils::setup_tee_test_contract(4, 3);
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut contract, participants, _first) =
+            api::test_utils::setup_tee_test_contract(4, 3, &mut rng);
         let participant_list = participants.participants();
         let measurement_1 = make_measurement(0xAA);
         let measurement_2 = make_measurement(0xBB);
@@ -1106,7 +1137,9 @@ mod tests {
     /// so a subsequent vote starts from scratch.
     #[test]
     fn test_vote_add_os_measurement_clears_votes_on_success() {
-        let (mut contract, participants, _first) = api::test_utils::setup_tee_test_contract(4, 3);
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut contract, participants, _first) =
+            api::test_utils::setup_tee_test_contract(4, 3, &mut rng);
         let participant_list = participants.participants();
         let measurement = make_measurement(0xAA);
 

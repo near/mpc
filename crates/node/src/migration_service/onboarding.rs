@@ -551,7 +551,7 @@ mod tests {
     #[tokio::test]
     async fn test_start_onboarding_monitoring_task_running() {
         let mut rng = StdRng::seed_from_u64(42);
-        let non_participant = config::tests::gen_participant();
+        let non_participant = config::tests::gen_participant(&mut rng);
         let onboarding_node_p2p_public_key = non_participant.p2p_public_key;
         let (running_state_case, keyset) =
             tests::make_running_contract_case(onboarding_node_p2p_public_key, &mut rng);
@@ -588,7 +588,7 @@ mod tests {
     #[tokio::test]
     async fn test_start_onboarding_monitoring_task_resharing() {
         let mut rng = StdRng::seed_from_u64(42);
-        let non_participant = config::tests::gen_participant();
+        let non_participant = config::tests::gen_participant(&mut rng);
         let onboarding_node_p2p_public_key = non_participant.p2p_public_key;
         let resharing_state_case =
             tests::make_resharing_contract_case(onboarding_node_p2p_public_key, &mut rng);
@@ -609,7 +609,7 @@ mod tests {
     #[tokio::test]
     async fn test_start_onboarding_monitoring_task_initializing() {
         let mut rng = StdRng::seed_from_u64(42);
-        let non_participant = config::tests::gen_participant();
+        let non_participant = config::tests::gen_participant(&mut rng);
         let onboarding_node_p2p_public_key = non_participant.p2p_public_key;
         let initializing_contract_case =
             tests::make_initializing_contract_case(onboarding_node_p2p_public_key, &mut rng);

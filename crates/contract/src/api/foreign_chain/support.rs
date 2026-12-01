@@ -258,7 +258,7 @@ mod tests {
         // Given: a running contract whose participant set does NOT contain `non_participant`.
         let mut rng = StdRng::seed_from_u64(42);
         let (_context, mut contract, _) = api::test_utils::basic_setup(Curve::Secp256k1, &mut rng);
-        let non_participant = test_utils::gen_account_id();
+        let non_participant = test_utils::gen_account_id(&mut rng);
 
         let batch = NonEmptyBTreeMap::new(
             dtos::ForeignChain::Ethereum,
@@ -357,7 +357,7 @@ mod tests {
         );
 
         // Operator 4's new migration node (not yet a participant) covers all 4 chains and registers.
-        let new_node = api::test_utils::must_attest_new_node(&mut contract, operator4);
+        let new_node = api::test_utils::must_attest_new_node(&mut contract, operator4, &mut rng);
         contract.node_migrations.set_destination_node_info(
             operator4.clone(),
             api::test_utils::destination_of(&new_node),
@@ -466,7 +466,7 @@ mod tests {
         );
 
         // When: operator 4 migrates to a new node that supports all 4 chains.
-        let new_node = api::test_utils::must_attest_new_node(&mut contract, operator4);
+        let new_node = api::test_utils::must_attest_new_node(&mut contract, operator4, &mut rng);
         let new_signer_near_pk = near_sdk::PublicKey::from(new_node.account_public_key.clone());
         contract.node_migrations.set_destination_node_info(
             operator4.clone(),
@@ -786,7 +786,7 @@ mod tests {
         // Only 2 supporters will register — below governance threshold but meets domain threshold.
         let mut rng = StdRng::seed_from_u64(42);
         let parameters = GovernanceThresholdParameters::new(
-            test_utils::gen_participants(4),
+            test_utils::gen_participants(4, &mut rng),
             GovernanceThreshold::new(3),
         )
         .unwrap();
@@ -799,7 +799,7 @@ mod tests {
                 purpose: dtos::DomainPurpose::ForeignTx,
             },
         );
-        api::test_utils::prepay_and_attest_all_participants(&mut contract);
+        api::test_utils::prepay_and_attest_all_participants(&mut contract, &mut rng);
         let participants = api::test_utils::participant_account_ids(&contract);
         foreign_chain::test_utils::whitelist_chain(&mut contract, dtos::ForeignChain::Bitcoin);
 
@@ -861,7 +861,7 @@ mod tests {
             .collect();
         let keyset = Keyset::new(EpochId::new(0), keys_for_domains);
         let parameters = GovernanceThresholdParameters::new(
-            test_utils::gen_participants(4),
+            test_utils::gen_participants(4, &mut rng),
             GovernanceThreshold::new(3),
         )
         .unwrap();
@@ -875,7 +875,7 @@ mod tests {
             None,
         )
         .unwrap();
-        api::test_utils::prepay_and_attest_all_participants(&mut contract);
+        api::test_utils::prepay_and_attest_all_participants(&mut contract, &mut rng);
         let participants = api::test_utils::participant_account_ids(&contract);
         foreign_chain::test_utils::whitelist_chain(&mut contract, dtos::ForeignChain::Bitcoin);
 
@@ -928,7 +928,7 @@ mod tests {
             .unwrap()
             .participants()
             .clone();
-        let (joining, joining_info) = test_utils::gen_participant(100);
+        let (joining, joining_info) = test_utils::gen_participant(100, &mut rng);
         all_participants
             .insert(joining.clone(), joining_info.clone())
             .expect("new participant should be inserted");
@@ -943,6 +943,7 @@ mod tests {
             &mut contract,
             &joining,
             joining_info.tls_public_key.clone(),
+            &mut rng,
         )
         .expect("the joining participant's attestation should be accepted");
         api::test_utils::vote_into_resharing(&mut contract, &proposal);
@@ -1014,7 +1015,7 @@ mod tests {
             [dtos::ForeignChain::Bitcoin],
             &mut rng,
         );
-        let destination = api::test_utils::must_attest_new_node(&mut contract, &operator);
+        let destination = api::test_utils::must_attest_new_node(&mut contract, &operator, &mut rng);
         let mut env = Environment::new(None, Some(operator.clone()), None, &mut rng);
         env.set_deposit(MINIMUM_NODE_MANAGEMENT_DEPOSIT);
         contract
@@ -1052,7 +1053,7 @@ mod tests {
             .clone();
         let previous_node_pk =
             api::test_utils::must_get_attested_signer_key(&contract, &previous_tls_key);
-        let destination = api::test_utils::must_attest_new_node(&mut contract, &operator);
+        let destination = api::test_utils::must_attest_new_node(&mut contract, &operator, &mut rng);
         let mut env = Environment::new(None, Some(operator.clone()), None, &mut rng);
         env.set_deposit(MINIMUM_NODE_MANAGEMENT_DEPOSIT);
         contract
@@ -1085,7 +1086,7 @@ mod tests {
         let mut rng = StdRng::seed_from_u64(42);
         let (_context, mut contract, _) = api::test_utils::basic_setup(Curve::Secp256k1, &mut rng);
         let operator = api::test_utils::participant_account_ids(&contract)[0].clone();
-        let second_node = api::test_utils::must_attest_new_node(&mut contract, &operator);
+        let second_node = api::test_utils::must_attest_new_node(&mut contract, &operator, &mut rng);
 
         // When
         let result = register_bitcoin_as(
@@ -1106,8 +1107,8 @@ mod tests {
         // Given
         let mut rng = StdRng::seed_from_u64(42);
         let (_context, mut contract, _) = api::test_utils::basic_setup(Curve::Secp256k1, &mut rng);
-        let non_participant = test_utils::gen_account_id();
-        let node = api::test_utils::must_attest_new_node(&mut contract, &non_participant);
+        let non_participant = test_utils::gen_account_id(&mut rng);
+        let node = api::test_utils::must_attest_new_node(&mut contract, &non_participant, &mut rng);
         contract.node_migrations.set_destination_node_info(
             non_participant.clone(),
             api::test_utils::destination_of(&node),
@@ -1127,22 +1128,23 @@ mod tests {
     }
 
     #[rstest]
-    #[case::operator_key(test_utils::bogus_ed25519_near_public_key())]
-    #[case::non_ed25519_key(
+    #[case::operator_key(test_utils::bogus_ed25519_near_public_key)]
+    #[case::non_ed25519_key(|_: &mut StdRng| {
         near_sdk::PublicKey::from_parts(near_sdk::CurveType::SECP256K1, vec![1; 64]).unwrap()
-    )]
+    })]
     fn register_foreign_chains_config__should_reject_signer_key_of_neither_current_nor_destination_node(
-        #[case] signer_pk: near_sdk::PublicKey,
+        #[case] gen_signer_pk: fn(&mut StdRng) -> near_sdk::PublicKey,
     ) {
         // Given
         let mut rng = StdRng::seed_from_u64(42);
         let (_context, mut contract, _) = api::test_utils::basic_setup(Curve::Secp256k1, &mut rng);
         let operator = api::test_utils::participant_account_ids(&contract)[0].clone();
-        let destination = api::test_utils::must_attest_new_node(&mut contract, &operator);
+        let destination = api::test_utils::must_attest_new_node(&mut contract, &operator, &mut rng);
         contract.node_migrations.set_destination_node_info(
             operator.clone(),
             api::test_utils::destination_of(&destination),
         );
+        let signer_pk = gen_signer_pk(&mut rng);
 
         // When
         let result = register_bitcoin_as(&mut contract, &operator, signer_pk, &mut rng);

@@ -16,6 +16,7 @@ use near_mpc_contract_interface::types::{
 };
 use near_mpc_sdk::update;
 use near_workspaces::Account;
+use rand::{SeedableRng, rngs::StdRng};
 use sha2::Digest;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -24,6 +25,7 @@ use std::collections::{BTreeMap, BTreeSet};
 async fn vote_reshared__should_sweep_contract_update_votes_of_kicked_out_participants() -> Result<()>
 {
     // Given
+    let mut rng = StdRng::seed_from_u64(42);
     let SandboxTestSetup {
         worker: _worker,
         contract,
@@ -31,7 +33,7 @@ async fn vote_reshared__should_sweep_contract_update_votes_of_kicked_out_partici
         ..
     } = SandboxTestSetup::builder()
         .with_protocols(&[Protocol::CaitSith])
-        .build()
+        .build(&mut rng)
         .await;
 
     let initial_participants: Participants =
@@ -99,6 +101,7 @@ async fn vote_reshared__should_sweep_contract_update_votes_of_kicked_out_partici
 #[tokio::test]
 async fn add_domain_votes_from_kicked_out_participants_are_cleared_after_resharing() -> Result<()> {
     // Given
+    let mut rng = StdRng::seed_from_u64(42);
     let SandboxTestSetup {
         worker: _worker,
         contract,
@@ -106,7 +109,7 @@ async fn add_domain_votes_from_kicked_out_participants_are_cleared_after_reshari
         ..
     } = SandboxTestSetup::builder()
         .with_protocols(&[Protocol::CaitSith])
-        .build()
+        .build(&mut rng)
         .await;
 
     let initial_participants: Participants =

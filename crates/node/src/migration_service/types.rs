@@ -159,13 +159,14 @@ pub mod tests {
 
     #[test]
     fn test_migration_get_pk_backup_service() {
+        let mut rng = StdRng::seed_from_u64(42);
         let empty = MigrationInfo {
             backup_service_info: None,
             active_migration: true,
         };
         assert!(empty.get_pk_backup_service().is_none());
 
-        let public_key = primitives::test_utils::bogus_ed25519_public_key();
+        let public_key = primitives::test_utils::bogus_ed25519_public_key(&mut rng);
         let pk_converted: ed25519_dalek::VerifyingKey = (&public_key).try_into().unwrap();
         let backup_service_info = Some(BackupServiceInfo { public_key });
         let populated = MigrationInfo {
@@ -177,10 +178,11 @@ pub mod tests {
 
     #[test]
     fn test_migration_status_constructor_empty() {
+        let mut rng = StdRng::seed_from_u64(42);
         let state = ContractMigrationInfo::default();
-        let (account_id, _) = primitives::test_utils::gen_participant(0);
+        let (account_id, _) = primitives::test_utils::gen_participant(0, &mut rng);
         let p2p_public_key = ed25519_dalek::VerifyingKey::try_from(
-            &primitives::test_utils::bogus_ed25519_public_key(),
+            &primitives::test_utils::bogus_ed25519_public_key(&mut rng),
         )
         .unwrap();
 
@@ -191,10 +193,12 @@ pub mod tests {
 
     #[test]
     fn test_migration_status_constructor_populated() {
+        let mut rng = StdRng::seed_from_u64(42);
         let mut state = ContractMigrationInfo::default();
-        let (account_id_0, participant_info_0) = primitives::test_utils::gen_participant(0);
-        let (account_id_1, _) = primitives::test_utils::gen_participant(1);
-        let signer_account_pk = primitives::test_utils::bogus_ed25519_public_key();
+        let (account_id_0, participant_info_0) =
+            primitives::test_utils::gen_participant(0, &mut rng);
+        let (account_id_1, _) = primitives::test_utils::gen_participant(1, &mut rng);
+        let signer_account_pk = primitives::test_utils::bogus_ed25519_public_key(&mut rng);
         let participant_tls_public_key = participant_info_0.tls_public_key.clone();
         let destination_node_info = DestinationNodeInfo {
             signer_account_pk: signer_account_pk.clone(),
@@ -202,7 +206,7 @@ pub mod tests {
         };
 
         let backup_service_info = BackupServiceInfo {
-            public_key: primitives::test_utils::bogus_ed25519_public_key(),
+            public_key: primitives::test_utils::bogus_ed25519_public_key(&mut rng),
         };
         state.insert(
             account_id_1.clone(),
@@ -415,7 +419,7 @@ pub mod tests {
                 backup_service_info: None,
                 active_migration: false,
             };
-            let non_participant = config::tests::gen_participant();
+            let non_participant = config::tests::gen_participant(rng);
 
             let onboarding_node_p2p_public_key = non_participant.p2p_public_key;
             let resharing = make_resharing_contract_case(onboarding_node_p2p_public_key, rng);

@@ -228,9 +228,10 @@ mod tests {
     fn contract_with_stale_votes(
         env: &mut Environment,
         state: ProtocolContractState,
+        rng: &mut impl rand::Rng,
     ) -> (MpcContract, Vec<AccountId>, Vec<AccountId>) {
         let (mut contract, participants) = api::test_utils::contract_with_participants(state);
-        let former_set = primitives::test_utils::gen_participants(threshold(&contract));
+        let former_set = primitives::test_utils::gen_participants(threshold(&contract), rng);
         let former: Vec<AccountId> = former_set
             .participants()
             .iter()
@@ -303,7 +304,7 @@ mod tests {
         let state = gen_state(&mut rng);
         let mut env = Environment::new(None, None, None, &mut rng);
         let mut contract = MpcContract::new_from_protocol_state(state);
-        env.set_signer(&primitives::test_utils::gen_account_id());
+        env.set_signer(&primitives::test_utils::gen_account_id(&mut rng));
 
         // When
         let _ = contract.submit_contract_update(code_update());
@@ -450,7 +451,7 @@ mod tests {
         let mut rng = StdRng::seed_from_u64(42);
         let state = gen_state(&mut rng);
         let mut env = Environment::new(None, None, None, &mut rng);
-        let (mut contract, participants, _) = contract_with_stale_votes(&mut env, state);
+        let (mut contract, participants, _) = contract_with_stale_votes(&mut env, state, &mut rng);
         let threshold = threshold(&contract);
 
         // When
@@ -505,7 +506,7 @@ mod tests {
         let state = gen_state(&mut rng);
         let mut env = Environment::new(None, None, None, &mut rng);
         let mut contract = MpcContract::new_from_protocol_state(state);
-        let outsider = primitives::test_utils::gen_account_id();
+        let outsider = primitives::test_utils::gen_account_id(&mut rng);
         env.set_signer(&outsider);
 
         // When
@@ -593,7 +594,7 @@ mod tests {
         let state = gen_state(&mut rng);
         let mut env = Environment::new(None, None, None, &mut rng);
         let mut contract = MpcContract::new_from_protocol_state(state);
-        let outsider = primitives::test_utils::gen_account_id();
+        let outsider = primitives::test_utils::gen_account_id(&mut rng);
         env.set_signer(&outsider);
 
         // When
@@ -631,7 +632,8 @@ mod tests {
         let mut rng = StdRng::seed_from_u64(42);
         let state = gen_state(&mut rng);
         let mut env = Environment::new(None, None, None, &mut rng);
-        let (mut contract, participants, former) = contract_with_stale_votes(&mut env, state);
+        let (mut contract, participants, former) =
+            contract_with_stale_votes(&mut env, state, &mut rng);
         let all_voters: Vec<AccountId> = former
             .iter()
             .chain(std::iter::once(&participants[0]))
@@ -644,7 +646,7 @@ mod tests {
         let caller = match caller_kind {
             CallerKind::ContractItself => env::current_account_id(),
             CallerKind::Participant => participants[0].clone(),
-            CallerKind::Outsider => primitives::test_utils::gen_account_id(),
+            CallerKind::Outsider => primitives::test_utils::gen_account_id(&mut rng),
         };
 
         // When

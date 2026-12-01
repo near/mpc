@@ -193,7 +193,7 @@ pub mod tests {
                 let _ = state
                     .vote_pk(
                         first_key_event_id,
-                        primitives::test_utils::bogus_ed25519_public_key_extended(),
+                        primitives::test_utils::bogus_ed25519_public_key_extended(rng),
                     )
                     .unwrap_err();
                 let _ = state.vote_abort(first_key_event_id).unwrap_err();
@@ -218,11 +218,11 @@ pub mod tests {
 
             // check that randos can't vote.
             for _ in 0..20 {
-                env.set_signer(&primitives::test_utils::gen_account_id());
+                env.set_signer(&primitives::test_utils::gen_account_id(rng));
                 let _ = state
                     .vote_pk(
                         key_event,
-                        primitives::test_utils::bogus_ed25519_public_key_extended(),
+                        primitives::test_utils::bogus_ed25519_public_key_extended(rng),
                     )
                     .unwrap_err();
                 let _ = state.vote_abort(key_event).unwrap_err();
@@ -236,7 +236,7 @@ pub mod tests {
                 let _ = state
                     .vote_pk(
                         key_event,
-                        primitives::test_utils::bogus_ed25519_public_key_extended(),
+                        primitives::test_utils::bogus_ed25519_public_key_extended(rng),
                     )
                     .unwrap_err();
                 let _ = state.vote_abort(key_event).unwrap_err();
@@ -272,7 +272,7 @@ pub mod tests {
                     let _ = state
                         .vote_pk(
                             bad_key_event,
-                            primitives::test_utils::bogus_ed25519_public_key_extended(),
+                            primitives::test_utils::bogus_ed25519_public_key_extended(rng),
                         )
                         .unwrap_err();
                     let _ = state.vote_abort(bad_key_event).unwrap_err();
@@ -285,7 +285,7 @@ pub mod tests {
                 env.set_signer(account);
                 let res = state.vote_pk(
                     key_event,
-                    primitives::test_utils::bogus_ed25519_public_key_extended(),
+                    primitives::test_utils::bogus_ed25519_public_key_extended(rng),
                 );
                 // the first vote goes through, the second vote resets the instance; the third and subsequent ones fail.
                 if j < 2 {
@@ -312,7 +312,7 @@ pub mod tests {
                 .start(key_event.next_attempt(), BlockCount::from(0))
                 .unwrap();
             let key_event = state.generating_key.current_key_event_id().unwrap();
-            let pk = primitives::test_utils::bogus_ed25519_public_key_extended();
+            let pk = primitives::test_utils::bogus_ed25519_public_key_extended(rng);
             for (i, c) in candidates.clone().into_iter().enumerate() {
                 env.set_signer(&c);
                 assert!(resulting_running_state.is_none());
@@ -369,7 +369,7 @@ pub mod tests {
             .start(first_key_event_id, BlockCount::from(0))
             .unwrap();
 
-        let pk = primitives::test_utils::bogus_ed25519_public_key_extended();
+        let pk = primitives::test_utils::bogus_ed25519_public_key_extended(&mut rng);
         let participants = state
             .generating_key
             .proposed_parameters()

@@ -20,7 +20,7 @@ use near_account_id::AccountId;
 use near_mpc_contract_interface::method_names;
 use near_mpc_contract_interface::types::Protocol;
 use near_workspaces::types::NearToken;
-use rand::SeedableRng;
+use rand::{SeedableRng, rngs::StdRng};
 
 const SIGNATURE_TIMEOUT_BLOCKS: u64 = 200;
 const NUM_BLOCKS_BETWEEN_REQUESTS: u64 = 2;
@@ -35,7 +35,7 @@ async fn test_contract_request_all_schemes() -> anyhow::Result<()> {
         keys,
     } = SandboxTestSetup::builder()
         .with_protocols(ALL_PROTOCOLS)
-        .build()
+        .build(&mut rng)
         .await;
     let attested_account = &mpc_signer_accounts[0];
 
@@ -76,7 +76,7 @@ async fn test_contract_request_timeout_all_schemes() -> anyhow::Result<()> {
         ..
     } = SandboxTestSetup::builder()
         .with_protocols(ALL_PROTOCOLS)
-        .build()
+        .build(&mut rng)
         .await;
 
     for key in &keys {
@@ -95,6 +95,7 @@ async fn test_contract_request_timeout_all_schemes() -> anyhow::Result<()> {
 
 #[tokio::test]
 async fn test_contract_success_refund_all_schemes() -> anyhow::Result<()> {
+    let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
     let SandboxTestSetup {
         worker,
         contract,
@@ -102,9 +103,8 @@ async fn test_contract_success_refund_all_schemes() -> anyhow::Result<()> {
         keys,
     } = SandboxTestSetup::builder()
         .with_protocols(ALL_PROTOCOLS)
-        .build()
+        .build(&mut rng)
         .await;
-    let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
     let attested_account = &mpc_signer_accounts[0];
 
     let alice = worker.dev_create_account().await?;
@@ -138,6 +138,7 @@ async fn test_contract_success_refund_all_schemes() -> anyhow::Result<()> {
 
 #[tokio::test]
 async fn test_contract_fail_refund_all_schemes() -> anyhow::Result<()> {
+    let mut rng = rand::rngs::StdRng::from_seed([2u8; 32]);
     let SandboxTestSetup {
         worker,
         contract,
@@ -145,9 +146,8 @@ async fn test_contract_fail_refund_all_schemes() -> anyhow::Result<()> {
         ..
     } = SandboxTestSetup::builder()
         .with_protocols(ALL_PROTOCOLS)
-        .build()
+        .build(&mut rng)
         .await;
-    let mut rng = rand::rngs::StdRng::from_seed([2u8; 32]);
     let alice = worker.dev_create_account().await?;
     let balance = alice.view_account().await?.balance;
     let mut contract_balance = contract.as_account().view_account().await?.balance;
@@ -179,6 +179,7 @@ async fn test_contract_fail_refund_all_schemes() -> anyhow::Result<()> {
 
 #[tokio::test]
 async fn test_contract_request_deposits_all_schemes() -> anyhow::Result<()> {
+    let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
     let SandboxTestSetup {
         worker: _worker,
         contract,
@@ -186,9 +187,8 @@ async fn test_contract_request_deposits_all_schemes() -> anyhow::Result<()> {
         keys,
     } = SandboxTestSetup::builder()
         .with_protocols(ALL_PROTOCOLS)
-        .build()
+        .build(&mut rng)
         .await;
-    let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
     let attested_account = &mpc_signer_accounts[0];
     let predecessor_id = contract.id();
 
@@ -247,6 +247,7 @@ async fn test_contract_request_deposits_all_schemes() -> anyhow::Result<()> {
 
 #[tokio::test]
 async fn test_sign_v1_compatibility() -> anyhow::Result<()> {
+    let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
     let SandboxTestSetup {
         worker: _worker,
         contract,
@@ -254,9 +255,8 @@ async fn test_sign_v1_compatibility() -> anyhow::Result<()> {
         keys,
     } = SandboxTestSetup::builder()
         .with_protocols(&[Protocol::CaitSith])
-        .build()
+        .build(&mut rng)
         .await;
-    let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
     let key = &keys[0];
     const LEGACY_KEY_VERSION: u64 = 0; // this is the first cait-sith domain in the contract
     const NUM_MSGS: usize = 5;
@@ -301,6 +301,7 @@ async fn test_sign_v1_compatibility() -> anyhow::Result<()> {
 
 #[tokio::test]
 async fn test_contract_initialization() -> anyhow::Result<()> {
+    let mut rng = StdRng::seed_from_u64(42);
     let (worker, contract) = common::init().await;
     let contract = SandboxMpcContract::from_deployed(&worker, contract);
     let init_with = |parameters| {
@@ -324,9 +325,12 @@ async fn test_contract_initialization() -> anyhow::Result<()> {
     );
 
     let proposed_parameters: near_mpc_contract_interface::types::GovernanceThresholdParameters =
-        GovernanceThresholdParameters::new(common::candidates(None), GovernanceThreshold::new(3))
-            .unwrap()
-            .into();
+        GovernanceThresholdParameters::new(
+            common::candidates(None, &mut rng),
+            GovernanceThreshold::new(3),
+        )
+        .unwrap()
+        .into();
     let result = init_with(proposed_parameters.clone()).await?;
     assert!(
         result.is_success(),
@@ -353,7 +357,7 @@ async fn test_contract_ckd_pv_request() -> anyhow::Result<()> {
         keys,
     } = SandboxTestSetup::builder()
         .with_protocols(&[Protocol::ConfidentialKeyDerivation])
-        .build()
+        .build(&mut rng)
         .await;
     let attested_account = &mpc_signer_accounts[0];
 
@@ -388,7 +392,7 @@ async fn test_ckd_gas_regression() -> anyhow::Result<()> {
         keys,
     } = SandboxTestSetup::builder()
         .with_protocols(&[Protocol::ConfidentialKeyDerivation])
-        .build()
+        .build(&mut rng)
         .await;
     let attested_account = &mpc_signer_accounts[0];
 

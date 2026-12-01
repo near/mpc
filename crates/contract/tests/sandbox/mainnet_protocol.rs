@@ -19,7 +19,7 @@ async fn contract__should_serve_requests_at_mainnet_protocol_version() {
     } = SandboxTestSetup::builder()
         .with_protocols(ALL_PROTOCOLS)
         .at_protocol_version(MAINNET_PROTOCOL_VERSION)
-        .build()
+        .build(&mut rng)
         .await;
     let user = common::create_account_given_id(&worker, "alice".parse().unwrap())
         .await

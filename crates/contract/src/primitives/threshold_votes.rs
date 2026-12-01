@@ -91,7 +91,7 @@ mod tests {
         // Given
         let mut rng = StdRng::seed_from_u64(42);
         let current = GovernanceThresholdParameters::new(
-            primitives::test_utils::gen_participants(3),
+            primitives::test_utils::gen_participants(3, &mut rng),
             GovernanceThreshold::new(2),
         )
         .unwrap();
@@ -127,8 +127,8 @@ mod tests {
         let mut rng = StdRng::seed_from_u64(42);
         let mut participants = Participants::default();
         let (p0, p1) = (
-            primitives::test_utils::gen_participant(0),
-            primitives::test_utils::gen_participant(1),
+            primitives::test_utils::gen_participant(0, &mut rng),
+            primitives::test_utils::gen_participant(1, &mut rng),
         );
         participants.insert(p0.0.clone(), p0.1).unwrap();
         participants.insert(p1.0.clone(), p1.1).unwrap();
@@ -173,8 +173,8 @@ mod tests {
         let mut rng = StdRng::seed_from_u64(42);
         let mut old_participants = Participants::default();
         let (p0, p1) = (
-            primitives::test_utils::gen_participant(0),
-            primitives::test_utils::gen_participant(1),
+            primitives::test_utils::gen_participant(0, &mut rng),
+            primitives::test_utils::gen_participant(1, &mut rng),
         );
         old_participants.insert(p0.0.clone(), p0.1.clone()).unwrap();
         old_participants.insert(p1.0.clone(), p1.1.clone()).unwrap();
@@ -198,8 +198,8 @@ mod tests {
 
         let mut new_participants = Participants::default();
         let (p2, p3) = (
-            primitives::test_utils::gen_participant(2),
-            primitives::test_utils::gen_participant(3),
+            primitives::test_utils::gen_participant(2, &mut rng),
+            primitives::test_utils::gen_participant(3, &mut rng),
         );
         new_participants.insert(p2.0.clone(), p2.1).unwrap();
         new_participants.insert(p3.0, p3.1).unwrap();
@@ -223,7 +223,7 @@ mod tests {
         // Given
         let mut rng = StdRng::seed_from_u64(42);
         let current = GovernanceThresholdParameters::new(
-            primitives::test_utils::gen_participants(4),
+            primitives::test_utils::gen_participants(4, &mut rng),
             GovernanceThreshold::new(3),
         )
         .unwrap();
@@ -252,11 +252,12 @@ mod tests {
         // Given
         let mut rng = StdRng::seed_from_u64(42);
         let current = GovernanceThresholdParameters::new(
-            primitives::test_utils::gen_participants(3),
+            primitives::test_utils::gen_participants(3, &mut rng),
             GovernanceThreshold::new(2),
         )
         .unwrap();
-        let outsiders = primitives::test_utils::gen_participants(current.participants().len());
+        let outsiders =
+            primitives::test_utils::gen_participants(current.participants().len(), &mut rng);
         let proposal = primitives::test_utils::gen_proposed_threshold_params(30, &mut rng);
         let mut votes = GovernanceThresholdParametersVotes::default();
 
