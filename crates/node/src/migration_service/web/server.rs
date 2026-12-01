@@ -323,11 +323,7 @@ mod tests {
         tempfile::TempDir,
     ) {
         let (import_keyshares_sender, import_keyshares_receiver) = watch::channel(vec![]);
-        let (config, tempdir) = keyshare::generate_key_storage_config();
-        let keyshare_storage = config
-            .create()
-            .await
-            .expect("keyshare storage should be creatable in a temp dir");
+        let (keyshare_storage, tempdir) = keyshare::generate_key_storage().await;
         (
             WebServerState {
                 import_keyshares_sender,

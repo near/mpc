@@ -520,7 +520,6 @@ pub mod tests {
 
     use super::KeyshareStorage;
     use crate::keyshare;
-    use crate::keyshare::local::LocalPermanentKeyStorageBackend;
     use crate::keyshare::permanent::PermanentKeyStorageBackend;
     use crate::keyshare::test_utils;
     use crate::keyshare::{Keyshare, test_utils::KeysetBuilder};
@@ -1292,12 +1291,7 @@ pub mod tests {
         // Given
         let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
         let (storage_config, _tempdir) = super::generate_key_storage_config();
-        let backend = LocalPermanentKeyStorageBackend::new(
-            storage_config.home_dir.clone(),
-            storage_config.local_encryption_key.clone(),
-        )
-        .await
-        .unwrap();
+        let backend = test_utils::open_test_permanent_backend(&storage_config.home_dir).await;
         let older = KeysetBuilder::new_populated(0, 1, &mut rng);
         let latest = KeysetBuilder::new_populated(1, 1, &mut rng);
         for keyset in [&older, &latest] {
