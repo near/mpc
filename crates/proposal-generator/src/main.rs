@@ -5,7 +5,7 @@
 
 use anyhow::Context as _;
 use clap::Parser;
-use proposal_generator::{ProposalConfig, build_payload};
+use proposal_generator::ProposalConfig;
 use std::path::PathBuf;
 
 #[derive(Parser)]
@@ -21,6 +21,6 @@ fn main() -> anyhow::Result<()> {
         .with_context(|| format!("reading {}", args.config.display()))?;
     let config: ProposalConfig =
         toml::from_str(&raw).with_context(|| format!("parsing {}", args.config.display()))?;
-    println!("{}", build_payload(config)?);
+    println!("{}", proposal_generator::build_payload(config)?);
     Ok(())
 }

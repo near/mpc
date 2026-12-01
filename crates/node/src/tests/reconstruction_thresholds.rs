@@ -6,16 +6,15 @@
 use crate::indexer::fake::FakeIndexerManager;
 use crate::indexer::participants::ContractState;
 use crate::p2p::testing::port_seed;
-use crate::tests::common::{ckd_domain, sign_domain};
+use crate::tests::common;
 use crate::tests::{
-    DEFAULT_BLOCK_TIME, DEFAULT_MAX_PROTOCOL_WAIT_TIME, IntegrationTestSetup,
-    request_ckd_and_await_response, request_ckd_pv_and_await_response,
-    request_signature_and_await_response,
+    self, DEFAULT_BLOCK_TIME, DEFAULT_MAX_PROTOCOL_WAIT_TIME, IntegrationTestSetup,
 };
 use crate::tracking::AutoAbortTask;
 use mpc_primitives::domain::{Curve, DomainId};
 use near_mpc_contract_interface::types::{DomainConfig, Protocol, ReconstructionThreshold};
 use near_time::Clock;
+use rand::{SeedableRng, rngs::StdRng};
 
 /// Shared budget for both assertions: the negative window must exceed the worst-case positive
 /// latency, else [`assert_cannot_sign`] could pass merely because a capable domain was slow.
@@ -39,9 +38,11 @@ async fn request_and_await_response(
 ) -> Option<std::time::Duration> {
     match Curve::from(domain.protocol) {
         Curve::Secp256k1 | Curve::Edwards25519 => {
-            request_signature_and_await_response(indexer, user, domain, budget).await
+            tests::request_signature_and_await_response(indexer, user, domain, budget).await
         }
-        Curve::Bls12381 => request_ckd_and_await_response(indexer, user, domain, budget).await,
+        Curve::Bls12381 => {
+            tests::request_ckd_and_await_response(indexer, user, domain, budget).await
+        }
     }
 }
 
@@ -94,11 +95,22 @@ async fn assert_availability(
         let user = format!("user_{stage}_{}", domain.id.0);
         let response = match Curve::from(domain.protocol) {
             Curve::Bls12381 => {
-                request_ckd_pv_and_await_response(indexer, &user, domain, REQUEST_WAIT_BUDGET).await
+                tests::request_ckd_pv_and_await_response(
+                    indexer,
+                    &user,
+                    domain,
+                    REQUEST_WAIT_BUDGET,
+                )
+                .await
             }
             Curve::Secp256k1 | Curve::Edwards25519 => {
-                request_signature_and_await_response(indexer, &user, domain, REQUEST_WAIT_BUDGET)
-                    .await
+                tests::request_signature_and_await_response(
+                    indexer,
+                    &user,
+                    domain,
+                    REQUEST_WAIT_BUDGET,
+                )
+                .await
             }
         };
         let t = domain.reconstruction_threshold.value();
@@ -125,6 +137,7 @@ async fn assert_availability(
 async fn per_domain_reconstruction_threshold__should_gate_signing_availability_when_nodes_go_offline()
  {
     // Given a 5-node cluster with three domains at distinct thresholds.
+    let mut rng = StdRng::seed_from_u64(42);
     const NUM_PARTICIPANTS: usize = 5;
     const GOVERNANCE_THRESHOLD: usize = 3;
     const TXN_DELAY_BLOCKS: u64 = 1;
@@ -139,16 +152,17 @@ async fn per_domain_reconstruction_threshold__should_gate_signing_availability_w
         TXN_DELAY_BLOCKS,
         port_seed::RECONSTRUCTION_THRESHOLD_AVAILABILITY_TEST,
         DEFAULT_BLOCK_TIME,
+        &mut rng,
     );
 
     // Online signers needed: low 2, high 4, robust (RobustEcdsa, 2t-1) 5, ckd_low 2,
     // ckd_high 4, frost 4. Frost/CKD are gated by `t` like CaitSith.
-    let low = sign_domain(0, Protocol::CaitSith, 2);
-    let high = sign_domain(1, Protocol::CaitSith, 4);
-    let robust = sign_domain(2, Protocol::RobustEcdsa, 3);
-    let ckd_low = ckd_domain(3, 2);
-    let ckd_high = ckd_domain(4, 4);
-    let frost = sign_domain(5, Protocol::Frost, 4);
+    let low = common::sign_domain(0, Protocol::CaitSith, 2);
+    let high = common::sign_domain(1, Protocol::CaitSith, 4);
+    let robust = common::sign_domain(2, Protocol::RobustEcdsa, 3);
+    let ckd_low = common::ckd_domain(3, 2);
+    let ckd_high = common::ckd_domain(4, 4);
+    let frost = common::sign_domain(5, Protocol::Frost, 4);
     let domains = vec![
         low.clone(),
         high.clone(),
@@ -257,6 +271,7 @@ impl ResharedDomain {
 #[expect(non_snake_case)]
 async fn resharing__should_apply_updated_thresholds_while_preserving_unchanged_ones() {
     // Given a cluster starting with 5 of an eventual 6 participants.
+    let mut rng = StdRng::seed_from_u64(42);
     const NUM_PARTICIPANTS: usize = 6;
     // Must be valid for 5 and 6 participants alike, i.e. within `[ceil(3n/5), n]` for both.
     const GOVERNANCE_THRESHOLD: usize = 4;
@@ -272,16 +287,19 @@ async fn resharing__should_apply_updated_thresholds_while_preserving_unchanged_o
         TXN_DELAY_BLOCKS,
         port_seed::RECONSTRUCTION_THRESHOLD_RESHARING_TEST,
         DEFAULT_BLOCK_TIME,
+        &mut rng,
     );
 
     // Every domain starts at t=3, which the RobustEcdsa one can only sign with all `2t - 1 = 5`
     // initial participants.
-    let caitsith_kept = ResharedDomain::kept(sign_domain(0, Protocol::CaitSith, 3));
-    let caitsith_updated = ResharedDomain::updated(sign_domain(1, Protocol::CaitSith, 3), 2);
-    let frost_updated = ResharedDomain::updated(sign_domain(2, Protocol::Frost, 3), 2);
-    let ckd_kept = ResharedDomain::kept(ckd_domain(3, 3));
-    let ckd_updated = ResharedDomain::updated(ckd_domain(4, 3), 2);
-    let robust_updated = ResharedDomain::updated(sign_domain(5, Protocol::RobustEcdsa, 3), 2);
+    let caitsith_kept = ResharedDomain::kept(common::sign_domain(0, Protocol::CaitSith, 3));
+    let caitsith_updated =
+        ResharedDomain::updated(common::sign_domain(1, Protocol::CaitSith, 3), 2);
+    let frost_updated = ResharedDomain::updated(common::sign_domain(2, Protocol::Frost, 3), 2);
+    let ckd_kept = ResharedDomain::kept(common::ckd_domain(3, 3));
+    let ckd_updated = ResharedDomain::updated(common::ckd_domain(4, 3), 2);
+    let robust_updated =
+        ResharedDomain::updated(common::sign_domain(5, Protocol::RobustEcdsa, 3), 2);
     let domains = [
         &caitsith_kept,
         &caitsith_updated,

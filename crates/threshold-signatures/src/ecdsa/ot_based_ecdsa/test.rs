@@ -1,16 +1,12 @@
 use super::{
     SignArguments, sign,
-    triples::{TriplePub, TripleShare, generate_triple_many},
+    triples::{self, TriplePub, TripleShare},
 };
-use crate::test_utils::{
-    GenProtocol, MockCryptoRng, assert_public_key_invariant, check_one_coordinator_output,
-    deal_triple, generate_participants, generate_participants_with_random_ids, run_keygen,
-    run_protocol, run_refresh, run_reshare,
-};
+use crate::test_utils::{self, GenProtocol, MockCryptoRng};
 use crate::{Participant, protocol::Protocol};
 
-use crate::crypto::hash::test::scalar_hash_secp256k1;
-use crate::ecdsa::{KeygenOutput, Secp256K1Sha256, SignatureOption, Tweak, x_coordinate};
+use crate::crypto::hash::test;
+use crate::ecdsa::{KeygenOutput, Secp256K1Sha256, SignatureOption, Tweak};
 
 use k256::{PublicKey, ecdsa::VerifyingKey, ecdsa::signature::Verifier};
 use rand::seq::SliceRandom as _;
@@ -25,8 +21,8 @@ fn run_sign_and_verify(
     rng: &mut MockCryptoRng,
 ) {
     let participants: Vec<Participant> = key_packages.iter().map(|(p, _)| *p).collect();
-    let triple0 = deal_triple(rng, &participants, threshold.into()).unwrap();
-    let triple1 = deal_triple(rng, &participants, threshold.into()).unwrap();
+    let triple0 = test_utils::deal_triple(rng, &participants, threshold.into()).unwrap();
+    let triple1 = test_utils::deal_triple(rng, &participants, threshold.into()).unwrap();
     run_sign_with_triples_and_verify(key_packages, triple0, triple1, threshold, msg, rng);
 }
 
@@ -41,7 +37,7 @@ fn run_sign_with_triples_and_verify(
     msg: &[u8],
     rng: &mut MockCryptoRng,
 ) {
-    let msg_hash = scalar_hash_secp256k1(msg);
+    let msg_hash = test::scalar_hash_secp256k1(msg);
     let tweak = Tweak::new(frost_core::random_nonzero::<Secp256K1Sha256, _>(rng));
     let participants: Vec<Participant> = key_packages.iter().map(|(p, _)| *p).collect();
     let coordinator = *participants
@@ -66,15 +62,19 @@ fn run_sign_with_triples_and_verify(
         .unwrap();
         protocols.push((*p, Box::new(protocol)));
     }
-    let signature =
-        check_one_coordinator_output(run_protocol(protocols).unwrap(), coordinator).unwrap();
+    let signature = test_utils::check_one_coordinator_output(
+        test_utils::run_protocol(protocols).unwrap(),
+        coordinator,
+    )
+    .unwrap();
 
     let derived_public_key = tweak
         .derive_verifying_key(&key_packages[0].1.public_key)
         .to_element()
         .to_affine();
     let signature =
-        ecdsa::Signature::from_scalars(x_coordinate(&signature.big_r), signature.s).unwrap();
+        ecdsa::Signature::from_scalars(crate::ecdsa::x_coordinate(&signature.big_r), signature.s)
+            .unwrap();
     VerifyingKey::from(&PublicKey::from_affine(derived_public_key).unwrap())
         .verify(msg, &signature)
         .unwrap();
@@ -83,14 +83,14 @@ fn run_sign_with_triples_and_verify(
 #[test]
 fn test_refresh() {
     let mut rng = MockCryptoRng::seed_from_u64(42);
-    let participants = generate_participants(11);
+    let participants = test_utils::generate_participants(11);
     let max_malicious = 5;
     let threshold = max_malicious + 1;
-    let keys = run_keygen(&participants, threshold, &mut rng);
-    assert_public_key_invariant(&keys);
+    let keys = test_utils::run_keygen(&participants, threshold, &mut rng);
+    test_utils::assert_public_key_invariant(&keys);
     // run refresh on these
-    let key_packages = run_refresh(&participants, &keys, threshold, &mut rng);
-    assert_public_key_invariant(&key_packages);
+    let key_packages = test_utils::run_refresh(&participants, &keys, threshold, &mut rng);
+    test_utils::assert_public_key_invariant(&key_packages);
 
     run_sign_and_verify(&key_packages, threshold, b"hello world", &mut rng);
 }
@@ -98,10 +98,10 @@ fn test_refresh() {
 #[test]
 fn test_reshare_sign_more_participants() {
     let mut rng = MockCryptoRng::seed_from_u64(42);
-    let participants = generate_participants(5);
+    let participants = test_utils::generate_participants(5);
     let threshold = 3;
-    let result0 = run_keygen(&participants, threshold, &mut rng);
-    assert_public_key_invariant(&result0);
+    let result0 = test_utils::run_keygen(&participants, threshold, &mut rng);
+    test_utils::assert_public_key_invariant(&result0);
 
     let pub_key = result0[2].1.public_key;
 
@@ -111,7 +111,7 @@ fn test_reshare_sign_more_participants() {
     new_participant.push(Participant::from(31u32));
     new_participant.push(Participant::from(32u32));
     new_participant.push(Participant::from(33u32));
-    let key_packages = run_reshare(
+    let key_packages = test_utils::run_reshare(
         &participants,
         &pub_key,
         &result0,
@@ -120,7 +120,7 @@ fn test_reshare_sign_more_participants() {
         &new_participant,
         &mut rng,
     );
-    assert_public_key_invariant(&key_packages);
+    test_utils::assert_public_key_invariant(&key_packages);
 
     run_sign_and_verify(&key_packages, new_threshold, b"hello world", &mut rng);
 }
@@ -128,10 +128,10 @@ fn test_reshare_sign_more_participants() {
 #[test]
 fn test_reshare_sign_less_participants() {
     let mut rng = MockCryptoRng::seed_from_u64(42);
-    let participants = generate_participants(5);
+    let participants = test_utils::generate_participants(5);
     let threshold = 4;
-    let result0 = run_keygen(&participants, threshold, &mut rng);
-    assert_public_key_invariant(&result0);
+    let result0 = test_utils::run_keygen(&participants, threshold, &mut rng);
+    test_utils::assert_public_key_invariant(&result0);
 
     let pub_key = result0[2].1.public_key;
 
@@ -139,7 +139,7 @@ fn test_reshare_sign_less_participants() {
     let new_threshold = 3;
     let mut new_participant = participants.clone();
     new_participant.pop();
-    let key_packages = run_reshare(
+    let key_packages = test_utils::run_reshare(
         &participants,
         &pub_key,
         &result0,
@@ -148,7 +148,7 @@ fn test_reshare_sign_less_participants() {
         &new_participant,
         &mut rng,
     );
-    assert_public_key_invariant(&key_packages);
+    test_utils::assert_public_key_invariant(&key_packages);
 
     run_sign_and_verify(&key_packages, new_threshold, b"hello world", &mut rng);
 }
@@ -156,11 +156,11 @@ fn test_reshare_sign_less_participants() {
 #[test]
 fn test_e2e() {
     let mut rng = MockCryptoRng::seed_from_u64(42);
-    let participants = generate_participants(3);
+    let participants = test_utils::generate_participants(3);
     let threshold = 3;
 
-    let key_packages = run_keygen(&participants, threshold, &mut rng);
-    assert_public_key_invariant(&key_packages);
+    let key_packages = test_utils::run_keygen(&participants, threshold, &mut rng);
+    test_utils::assert_public_key_invariant(&key_packages);
 
     run_sign_and_verify(&key_packages, threshold, b"hello world", &mut rng);
 }
@@ -169,11 +169,12 @@ fn test_e2e() {
 fn test_e2e_random_identifiers() {
     let mut rng = MockCryptoRng::seed_from_u64(42);
     let participants_count = 3;
-    let participants = generate_participants_with_random_ids(participants_count, &mut rng);
+    let participants =
+        test_utils::generate_participants_with_random_ids(participants_count, &mut rng);
     let threshold = 3;
 
-    let key_packages = run_keygen(&participants, threshold, &mut rng);
-    assert_public_key_invariant(&key_packages);
+    let key_packages = test_utils::run_keygen(&participants, threshold, &mut rng);
+    test_utils::assert_public_key_invariant(&key_packages);
 
     run_sign_and_verify(&key_packages, threshold, b"hello world", &mut rng);
 }
@@ -195,11 +196,12 @@ fn split_even_odd<T: Clone>(v: Vec<T>) -> (Vec<T>, Vec<T>) {
 fn test_robustness() {
     let mut rng = MockCryptoRng::seed_from_u64(42);
     let participants_count = 7;
-    let mut participants = generate_participants_with_random_ids(participants_count, &mut rng);
+    let mut participants =
+        test_utils::generate_participants_with_random_ids(participants_count, &mut rng);
     let threshold = 4;
 
-    let mut key_packages = run_keygen(&participants.clone(), threshold, &mut rng);
-    assert_public_key_invariant(&key_packages);
+    let mut key_packages = test_utils::run_keygen(&participants.clone(), threshold, &mut rng);
+    test_utils::assert_public_key_invariant(&key_packages);
 
     // Now remove a participant
     // You can remove the same index because both participants and key_packages are sorted in the same way
@@ -211,12 +213,12 @@ fn test_robustness() {
     // Generate triples with 6 participants
     for &p in &participants {
         let rng_p = MockCryptoRng::seed_from_u64(rng.next_u64());
-        let protocol = generate_triple_many(&participants, p, threshold, 2, rng_p);
+        let protocol = triples::generate_triple_many(&participants, p, threshold, 2, rng_p);
         let protocol = protocol.unwrap();
         protocols.push((p, Box::new(protocol)));
     }
 
-    let two_triples = run_protocol(protocols).unwrap();
+    let two_triples = test_utils::run_protocol(protocols).unwrap();
     let (shares, pubs): (Vec<_>, Vec<_>) = two_triples.into_iter().flat_map(|(_, vec)| vec).unzip();
     // split shares into shares0 and shares 1 and pubs into pubs0 and pubs1
     let (mut shares0, mut shares1) = split_even_odd(shares);

@@ -9,7 +9,7 @@ use crate::{
     HasPollInterval, ObservedState, SerializedObservation, TransportError, ViewArgs, ViewContract,
     views::{
         deserialize::Deserializer,
-        view_call::{ViewCall, deserialize_res},
+        view_call::{self, ViewCall},
     },
 };
 
@@ -46,7 +46,7 @@ where
 {
     pub(super) fn update_cache(&mut self) {
         let last_observed = self.last_observed.borrow_and_update().clone();
-        let res = deserialize_res(last_observed, self.deserializer);
+        let res = view_call::deserialize_res(last_observed, self.deserializer);
         self.cached = res;
     }
 }
@@ -57,7 +57,10 @@ where
 {
     fn clone(&self) -> Self {
         let mut last_observed = self.last_observed.clone();
-        let cached = deserialize_res(last_observed.borrow_and_update().clone(), self.deserializer);
+        let cached = view_call::deserialize_res(
+            last_observed.borrow_and_update().clone(),
+            self.deserializer,
+        );
         Self {
             cached,
             last_observed,
@@ -89,7 +92,7 @@ where
         sender,
         cancel_token.clone(),
     ));
-    let cached = deserialize_res(observed_state, view_call.deserializer);
+    let cached = view_call::deserialize_res(observed_state, view_call.deserializer);
 
     Subscription {
         cached,
@@ -170,7 +173,7 @@ mod tests {
         HasPollInterval, Json, ObservedState, SerializedObservation, ViewArgs,
         mock::{Call, MockViewContract, MockViewError},
         views::{
-            monitoring::{Subscription, make_monitoring_task, modify, monitor},
+            monitoring::{self, Subscription},
             view_call::ViewCall,
         },
     };
@@ -227,7 +230,7 @@ mod tests {
             to_modify.clone()
         };
 
-        let changed = modify(&mut to_modify, update_value);
+        let changed = monitoring::modify(&mut to_modify, update_value);
 
         assert_eq!(changed, expected_changed, "case: {name}");
         match (to_modify, expected) {
@@ -472,7 +475,7 @@ mod tests {
             call.contract_id,
             ViewArgs::new(call.method_name, call.args),
         );
-        let task = make_monitoring_task(view_call).await;
+        let task = monitoring::make_monitoring_task(view_call).await;
 
         (viewer, task)
     }
@@ -491,7 +494,7 @@ mod tests {
 
         let cancel = CancellationToken::new();
 
-        let _handle = tokio::spawn(monitor(
+        let _handle = tokio::spawn(monitoring::monitor(
             viewer.clone(),
             call.contract_id.clone(),
             ViewArgs::new(call.method_name, call.args),

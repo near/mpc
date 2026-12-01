@@ -105,7 +105,7 @@ impl TeeVerifierVotes {
 #[expect(non_snake_case)]
 mod tests {
     use super::*;
-    use crate::primitives::test_utils::{gen_authenticated_participants, gen_participants};
+    use crate::primitives::test_utils;
     use mpc_primitives::GovernanceThreshold;
 
     fn proposal(account: &str, hash_byte: u8) -> VerifierChangeProposal {
@@ -124,7 +124,7 @@ mod tests {
 
     impl Voting {
         fn with_threshold(governance_threshold: u64) -> Self {
-            let (participants, voters) = gen_authenticated_participants(3);
+            let (participants, voters) = test_utils::gen_authenticated_participants(3);
             let params = GovernanceThresholdParameters::new_unvalidated(
                 participants.clone(),
                 GovernanceThreshold::new(governance_threshold),
@@ -297,7 +297,7 @@ mod tests {
         );
 
         // When retaining against an empty set (no current participants)
-        voting.votes.retain(&gen_participants(0));
+        voting.votes.retain(&test_utils::gen_participants(0));
         // Then all votes are dropped
         assert_eq!(voting.votes.pending(), BTreeMap::new());
     }

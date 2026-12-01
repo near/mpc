@@ -5,9 +5,8 @@ use crate::{
         key_state::{AuthenticatedAccountId, AuthenticatedParticipantId},
         participants::{ParticipantInfo, ParticipantUrl, Participants},
         thresholds::{
-            GovernanceThreshold, GovernanceThresholdParameters,
-            ProposedGovernanceThresholdParameters, governance_threshold_lower_relative_bound,
-            governance_threshold_upper_relative_bound,
+            self, GovernanceThreshold, GovernanceThresholdParameters,
+            ProposedGovernanceThresholdParameters,
         },
     },
 };
@@ -19,7 +18,7 @@ use near_mpc_contract_interface::types::{
     ReconstructionThreshold,
 };
 use near_sdk::{test_utils::VMContextBuilder, testing_env};
-use rand::{Rng, SeedableRng, distributions::Uniform, rngs::StdRng};
+use rand::{Rng, distributions::Uniform};
 use std::collections::BTreeMap;
 
 const ALL_PROTOCOLS: [Protocol; 4] = [
@@ -200,21 +199,19 @@ pub fn gen_authenticated_participants(n: usize) -> (Participants, Vec<Authentica
     (participants, auth_ids)
 }
 
-pub fn gen_seed() -> [u8; 32] {
-    let mut rng = rand::thread_rng();
+pub fn gen_seed(rng: &mut impl Rng) -> [u8; 32] {
     let mut seed = [0u8; 32];
     rng.fill(&mut seed);
     seed
 }
 
-pub fn gen_threshold_params(max_n: usize) -> GovernanceThresholdParameters {
+pub fn gen_threshold_params(max_n: usize, rng: &mut impl Rng) -> GovernanceThresholdParameters {
     // Lower bound is 3 (not 2) so the produced parameters are compatible with
     // every protocol — `RobustEcdsa` requires `n >= 2t - 1`, which forces
     // `n >= 3` even at the minimum `t = 2`.
-    let mut rng = StdRng::seed_from_u64(42);
     let n: usize = rng.gen_range(3..max_n + 1);
-    let k_min = governance_threshold_lower_relative_bound(n as u64) as usize;
-    let k_max = governance_threshold_upper_relative_bound(n as u64) as usize;
+    let k_min = thresholds::governance_threshold_lower_relative_bound(n as u64) as usize;
+    let k_max = thresholds::governance_threshold_upper_relative_bound(n as u64) as usize;
     let k = rng.gen_range(k_min..k_max + 1);
     GovernanceThresholdParameters::new(gen_participants(n), GovernanceThreshold::new(k as u64))
         .unwrap()
@@ -223,8 +220,11 @@ pub fn gen_threshold_params(max_n: usize) -> GovernanceThresholdParameters {
 /// Like [`gen_threshold_params`] but wrapped as a proposal with an empty
 /// (no-change) set of per-domain threshold updates — the shape
 /// `vote_new_parameters` accepts.
-pub fn gen_proposed_threshold_params(max_n: usize) -> ProposedGovernanceThresholdParameters {
-    ProposedGovernanceThresholdParameters::new(gen_threshold_params(max_n), BTreeMap::new())
+pub fn gen_proposed_threshold_params(
+    max_n: usize,
+    rng: &mut impl Rng,
+) -> ProposedGovernanceThresholdParameters {
+    ProposedGovernanceThresholdParameters::new(gen_threshold_params(max_n, rng), BTreeMap::new())
 }
 
 /// Infer a default purpose from the protocol.

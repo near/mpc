@@ -59,26 +59,26 @@ impl MpcLeaderCentricComputation<KeygenOutput> for KeyGenerationComputation {
 
 #[cfg(test)]
 mod tests {
+    use crate::network;
     use crate::network::computation::MpcLeaderCentricComputation;
-    use crate::network::testing::run_test_clients;
     use crate::network::wire_format::EcdsaTaskId;
     use crate::network::{MeshNetworkClient, NetworkTaskChannel};
     use crate::providers::ecdsa::KeygenOutput;
     use crate::providers::ecdsa::key_generation::KeyGenerationComputation;
-    use crate::tests::into_participant_ids;
-    use crate::tracking::testing::start_root_task_with_periodic_dump;
+    use crate::tests;
+    use crate::tracking::testing;
     use mpc_primitives::domain::DomainId;
     use near_mpc_contract_interface::types::{AttemptId, EpochId, KeyEventId};
     use std::sync::Arc;
     use threshold_signatures::ReconstructionThreshold;
-    use threshold_signatures::test_utils::generate_participants;
+    use threshold_signatures::test_utils;
     use tokio::sync::mpsc;
 
     #[tokio::test]
     async fn test_key_generation() {
-        start_root_task_with_periodic_dump(async move {
-            let results = run_test_clients(
-                into_participant_ids(&generate_participants(4)),
+        testing::start_root_task_with_periodic_dump(async move {
+            let results = network::testing::run_test_clients(
+                tests::into_participant_ids(&test_utils::generate_participants(4)),
                 run_keygen_client,
             )
             .await

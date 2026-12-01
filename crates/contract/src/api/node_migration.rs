@@ -1,7 +1,7 @@
 //! Node migration: registering a backup service, starting and concluding a
 //! migration to new hardware, and updating a participant's URL.
 
-use crate::api::common::require_deposit;
+use crate::api::common;
 use crate::dto_mapping::{IntoContractType, TryIntoContractType};
 use crate::errors::{self, Error, InvalidParameters, InvalidState};
 use crate::primitives::key_state::Keyset;
@@ -51,7 +51,7 @@ impl MpcContract {
             .into());
         }
         // Checked after the participant/state validation so those errors take precedence.
-        require_deposit(MINIMUM_NODE_MANAGEMENT_DEPOSIT, &account_id);
+        common::require_deposit(MINIMUM_NODE_MANAGEMENT_DEPOSIT, &account_id);
         self.node_migrations
             .set_backup_service_info(account_id, backup_service_info);
         Ok(())
@@ -107,7 +107,7 @@ impl MpcContract {
             .into());
         }
         // Checked after the participant/state validation so those errors take precedence.
-        require_deposit(MINIMUM_NODE_MANAGEMENT_DEPOSIT, &account_id);
+        common::require_deposit(MINIMUM_NODE_MANAGEMENT_DEPOSIT, &account_id);
         assert_migration_destination_allowed(
             running_state.participants(),
             &self.tee_state,
@@ -130,7 +130,7 @@ impl MpcContract {
     pub fn cancel_node_migration(&mut self) -> Result<(), Error> {
         let account_id = Self::assert_caller_is_signer();
         log!("cancel_node_migration: signer={:?}", account_id);
-        require_deposit(MINIMUM_NODE_MANAGEMENT_DEPOSIT, &account_id);
+        common::require_deposit(MINIMUM_NODE_MANAGEMENT_DEPOSIT, &account_id);
         if self.node_migrations.remove_migration(&account_id).is_none() {
             return Err(errors::NodeMigrationError::MigrationNotFound.into());
         }
@@ -165,7 +165,7 @@ impl MpcContract {
             tls_public_key: existing_info.tls_public_key.clone(),
         };
         // Checked after the participant/state validation so those errors take precedence.
-        require_deposit(MINIMUM_NODE_MANAGEMENT_DEPOSIT, &account_id);
+        common::require_deposit(MINIMUM_NODE_MANAGEMENT_DEPOSIT, &account_id);
         running_state.update_participant_info(account_id, new_info)
     }
 
@@ -376,29 +376,27 @@ pub const MINIMUM_NODE_MANAGEMENT_DEPOSIT: NearToken =
 #[expect(non_snake_case)]
 mod tests {
     use super::*;
-    use crate::api::test_utils::{NUM_DOMAINS, destination_of, must_attest_new_node};
+    use crate::api;
+    use crate::api::test_utils::NUM_DOMAINS;
     use crate::dto_mapping::IntoInterfaceType;
     use crate::errors::NodeMigrationError;
+    use crate::primitives;
     use crate::primitives::participants::ParticipantId;
-    use crate::primitives::test_utils::{
-        bogus_ed25519_public_key, create_node, gen_account_id, node_for,
-    };
+    use crate::state;
     use crate::state::key_event::tests::Environment;
-    use crate::state::test_utils::{
-        gen_initializing_state, gen_resharing_state, gen_running_state,
-    };
-    use crate::tee::test_utils::{NANOS_PER_SECOND, set_block_secs};
+    use crate::tee::test_utils::{self, NANOS_PER_SECOND};
     use mpc_attestation::attestation::{
         MOCK_EXPIRATION_DURATION_SECONDS, MockAttestation as MpcMockAttestation,
     };
     use near_mpc_contract_interface::types::{BackupServiceInfo, DestinationNodeInfo};
     use near_sdk::{test_utils::VMContextBuilder, testing_env};
+    use rand::{SeedableRng, rngs::StdRng};
     use rstest::rstest;
     use std::panic;
     use std::{assert_matches, collections::BTreeMap};
 
-    fn running_contract() -> (MpcContract, Keyset, Participants) {
-        let running_state = gen_running_state(NUM_DOMAINS);
+    fn running_contract(rng: &mut impl rand::Rng) -> (MpcContract, Keyset, Participants) {
+        let running_state = state::test_utils::gen_running_state(NUM_DOMAINS, rng);
         let keyset = running_state.keyset().clone();
         let participants = running_state.participants().clone();
         let contract =
@@ -419,22 +417,26 @@ mod tests {
 
     #[test]
     fn test_start_node_migration_failure_not_participant() {
-        let (mut contract, _, _) = running_contract();
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut contract, _, _) = running_contract(&mut rng);
 
         // sanity check
         assert!(contract.migration_info().is_empty());
 
-        let non_participant = gen_account_id();
-        Environment::new(None, Some(non_participant), None);
+        let non_participant = primitives::test_utils::gen_account_id();
+        Environment::new(None, Some(non_participant), None, &mut rng);
 
-        let res = contract.start_node_migration(destination_of(&node_for(&gen_account_id())));
+        let res = contract.start_node_migration(api::test_utils::destination_of(
+            &primitives::test_utils::node_for(&primitives::test_utils::gen_account_id()),
+        ));
         let _ = res.expect_err("Non-participants should not start node migrations");
         assert!(contract.migration_info().is_empty());
     }
 
     #[test]
     fn test_start_node_migration_success() {
-        let (mut contract, _, _) = running_contract();
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut contract, _, _) = running_contract(&mut rng);
 
         // sanity check
         assert!(contract.migration_info().is_empty());
@@ -446,7 +448,7 @@ mod tests {
             running.participants().clone()
         };
         let mut expected_migration_state = BTreeMap::new();
-        let mut test_env = Environment::new(None, None, None);
+        let mut test_env = Environment::new(None, None, None, &mut rng);
         test_env.set_deposit(MINIMUM_NODE_MANAGEMENT_DEPOSIT);
         for (account_id, _, _) in participants.participants() {
             test_env.set_signer(account_id);
@@ -455,8 +457,9 @@ mod tests {
                 migration_info(&contract, account_id),
                 (account_id.clone(), None, None)
             );
-            let destination_node_info =
-                destination_of(&must_attest_new_node(&mut contract, account_id));
+            let destination_node_info = api::test_utils::destination_of(
+                &api::test_utils::must_attest_new_node(&mut contract, account_id),
+            );
             let res = contract.start_node_migration(destination_node_info.clone());
             res.expect("Participant should be able to start node migration");
             let expected_res = (account_id.clone(), None, Some(destination_node_info));
@@ -471,7 +474,9 @@ mod tests {
 
     fn test_start_migration_node_failure_not_running(mut contract: MpcContract) {
         assert!(contract.migration_info().is_empty());
-        let res = contract.start_node_migration(destination_of(&node_for(&gen_account_id())));
+        let res = contract.start_node_migration(api::test_utils::destination_of(
+            &primitives::test_utils::node_for(&primitives::test_utils::gen_account_id()),
+        ));
         assert_matches!(
             res.unwrap_err(),
             Error::InvalidState(InvalidState::ProtocolStateNotRunning)
@@ -481,24 +486,30 @@ mod tests {
 
     #[test]
     fn test_start_node_migration_failure_initializing() {
-        let initializing_state =
-            ProtocolContractState::Initializing(gen_initializing_state(NUM_DOMAINS, 0).1);
+        let mut rng = StdRng::seed_from_u64(42);
+        let initializing_state = ProtocolContractState::Initializing(
+            state::test_utils::gen_initializing_state(NUM_DOMAINS, 0, &mut rng).1,
+        );
         let contract = MpcContract::new_from_protocol_state(initializing_state);
         test_start_migration_node_failure_not_running(contract);
     }
 
     #[test]
     fn test_start_node_migration_failure_resharing() {
-        let resharing_state = ProtocolContractState::Resharing(gen_resharing_state(NUM_DOMAINS).1);
+        let mut rng = StdRng::seed_from_u64(42);
+        let resharing_state = ProtocolContractState::Resharing(
+            state::test_utils::gen_resharing_state(NUM_DOMAINS, &mut rng).1,
+        );
         let contract = MpcContract::new_from_protocol_state(resharing_state);
         test_start_migration_node_failure_not_running(contract);
     }
 
     #[test]
     fn cancel_node_migration__should_reject_when_no_migration_info_is_found() {
-        let (mut contract, _, participants) = running_contract();
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut contract, _, participants) = running_contract(&mut rng);
         let (account_id, _, _) = participants.participants()[0].clone();
-        let mut test_env = Environment::new(None, Some(account_id.clone()), None);
+        let mut test_env = Environment::new(None, Some(account_id.clone()), None, &mut rng);
         test_env.set_deposit(NearToken::from_yoctonear(1));
         assert!(contract.migration_info().is_empty());
         assert_matches!(
@@ -509,12 +520,14 @@ mod tests {
 
     #[test]
     fn cancel_node_migration__should_cancel_node_migration() {
-        let (mut contract, _, participants) = running_contract();
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut contract, _, participants) = running_contract(&mut rng);
         let (account_id, _, _) = participants.participants()[0].clone();
-        let mut test_env = Environment::new(None, Some(account_id.clone()), None);
+        let mut test_env = Environment::new(None, Some(account_id.clone()), None, &mut rng);
         test_env.set_deposit(NearToken::from_yoctonear(2));
-        let destination_node_info =
-            destination_of(&must_attest_new_node(&mut contract, &account_id));
+        let destination_node_info = api::test_utils::destination_of(
+            &api::test_utils::must_attest_new_node(&mut contract, &account_id),
+        );
         contract
             .start_node_migration(destination_node_info.clone())
             .expect("participant should be able to start node migration");
@@ -532,15 +545,18 @@ mod tests {
         assert!(contract.migration_info().is_empty());
     }
 
-    fn test_register_backup_service_fail_non_participant(mut contract: MpcContract) {
+    fn test_register_backup_service_fail_non_participant(
+        mut contract: MpcContract,
+        rng: &mut impl rand::Rng,
+    ) {
         // sanity check
         assert!(contract.migration_info().is_empty());
         let backup_service_info = BackupServiceInfo {
-            public_key: bogus_ed25519_public_key(),
+            public_key: primitives::test_utils::bogus_ed25519_public_key(),
         };
 
-        let non_participant = gen_account_id();
-        Environment::new(None, Some(non_participant), None);
+        let non_participant = primitives::test_utils::gen_account_id();
+        Environment::new(None, Some(non_participant), None, rng);
         let res = contract.register_backup_service(backup_service_info);
         assert_matches!(
             res.unwrap_err(),
@@ -551,33 +567,40 @@ mod tests {
 
     #[test]
     fn test_register_backup_service_fail_non_participant_running() {
-        let (contract, _, _) = running_contract();
-        test_register_backup_service_fail_non_participant(contract);
+        let mut rng = StdRng::seed_from_u64(42);
+        let (contract, _, _) = running_contract(&mut rng);
+        test_register_backup_service_fail_non_participant(contract, &mut rng);
     }
 
     #[test]
     fn test_register_backup_service_fail_non_participant_initializing() {
-        let initializing_state =
-            ProtocolContractState::Initializing(gen_initializing_state(NUM_DOMAINS, 0).1);
+        let mut rng = StdRng::seed_from_u64(42);
+        let initializing_state = ProtocolContractState::Initializing(
+            state::test_utils::gen_initializing_state(NUM_DOMAINS, 0, &mut rng).1,
+        );
         let contract = MpcContract::new_from_protocol_state(initializing_state);
-        test_register_backup_service_fail_non_participant(contract);
+        test_register_backup_service_fail_non_participant(contract, &mut rng);
     }
 
     #[test]
     fn test_register_backup_service_fail_non_participant_resharnig() {
-        let resharing_state = ProtocolContractState::Resharing(gen_resharing_state(NUM_DOMAINS).1);
+        let mut rng = StdRng::seed_from_u64(42);
+        let resharing_state = ProtocolContractState::Resharing(
+            state::test_utils::gen_resharing_state(NUM_DOMAINS, &mut rng).1,
+        );
         let contract = MpcContract::new_from_protocol_state(resharing_state);
-        test_register_backup_service_fail_non_participant(contract);
+        test_register_backup_service_fail_non_participant(contract, &mut rng);
     }
 
     fn test_register_backup_service_success(
         participants: &Participants,
         mut contract: MpcContract,
+        rng: &mut impl rand::Rng,
     ) {
         // sanity check
         assert!(contract.migration_info().is_empty());
         let mut expected_migration_state = BTreeMap::new();
-        let mut test_env = Environment::new(None, None, None);
+        let mut test_env = Environment::new(None, None, None, rng);
         test_env.set_deposit(MINIMUM_NODE_MANAGEMENT_DEPOSIT);
         for (account_id, _, _) in participants.participants() {
             test_env.set_signer(account_id);
@@ -587,7 +610,7 @@ mod tests {
                 (account_id.clone(), None, None)
             );
             let backup_service_info = BackupServiceInfo {
-                public_key: bogus_ed25519_public_key(),
+                public_key: primitives::test_utils::bogus_ed25519_public_key(),
             };
             let res = contract.register_backup_service(backup_service_info.clone());
             res.expect("Participant should be able to register backup service");
@@ -603,13 +626,15 @@ mod tests {
 
     #[test]
     fn test_register_backup_service_success_running() {
-        let (contract, _, participants) = running_contract();
-        test_register_backup_service_success(&participants, contract);
+        let mut rng = StdRng::seed_from_u64(42);
+        let (contract, _, participants) = running_contract(&mut rng);
+        test_register_backup_service_success(&participants, contract, &mut rng);
     }
 
     #[test]
     fn test_register_backup_service_success_resharing() {
-        let resharing_state = gen_resharing_state(NUM_DOMAINS).1;
+        let mut rng = StdRng::seed_from_u64(42);
+        let resharing_state = state::test_utils::gen_resharing_state(NUM_DOMAINS, &mut rng).1;
         let participants = resharing_state
             .resharing_key
             .proposed_parameters()
@@ -617,12 +642,14 @@ mod tests {
             .clone();
         let resharing_state = ProtocolContractState::Resharing(resharing_state);
         let contract = MpcContract::new_from_protocol_state(resharing_state);
-        test_register_backup_service_success(&participants, contract);
+        test_register_backup_service_success(&participants, contract, &mut rng);
     }
 
     #[test]
     fn test_register_backup_service_success_initializing() {
-        let initializing_state = gen_initializing_state(NUM_DOMAINS, 0).1;
+        let mut rng = StdRng::seed_from_u64(42);
+        let initializing_state =
+            state::test_utils::gen_initializing_state(NUM_DOMAINS, 0, &mut rng).1;
         let participants = initializing_state
             .generating_key
             .proposed_parameters()
@@ -630,29 +657,33 @@ mod tests {
             .clone();
         let initializing_state = ProtocolContractState::Initializing(initializing_state);
         let contract = MpcContract::new_from_protocol_state(initializing_state);
-        test_register_backup_service_success(&participants, contract);
+        test_register_backup_service_success(&participants, contract, &mut rng);
     }
 
     #[test]
     #[should_panic(expected = "Attached deposit is lower than required")]
     fn start_node_migration__should_reject_when_no_deposit_attached() {
         // Given
-        let (mut contract, _, participants) = running_contract();
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut contract, _, participants) = running_contract(&mut rng);
         let account_id = participants.participants()[0].0.clone();
-        let mut test_env = Environment::new(None, Some(account_id), None);
+        let mut test_env = Environment::new(None, Some(account_id), None, &mut rng);
         test_env.set_deposit(NearToken::ZERO);
 
         // panics via `require_deposit` before the migration is stored
         // When, Then
-        let _ = contract.start_node_migration(destination_of(&node_for(&gen_account_id())));
+        let _ = contract.start_node_migration(api::test_utils::destination_of(
+            &primitives::test_utils::node_for(&primitives::test_utils::gen_account_id()),
+        ));
     }
 
     #[test]
     #[should_panic(expected = "Attached deposit is lower than required")]
     fn cancel_node_migration__should_reject_when_no_deposit_attached() {
-        let (mut contract, _, participants) = running_contract();
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut contract, _, participants) = running_contract(&mut rng);
         let (account_id, _, _) = participants.participants()[0].clone();
-        let _ = Environment::new(None, Some(account_id.clone()), None);
+        let _ = Environment::new(None, Some(account_id.clone()), None, &mut rng);
         let _ = contract.cancel_node_migration();
     }
 
@@ -660,12 +691,13 @@ mod tests {
     #[should_panic(expected = "Attached deposit is lower than required")]
     fn register_backup_service__should_reject_when_no_deposit_attached() {
         // Given
-        let (mut contract, _, participants) = running_contract();
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut contract, _, participants) = running_contract(&mut rng);
         let account_id = participants.participants()[0].0.clone();
-        let mut test_env = Environment::new(None, Some(account_id), None);
+        let mut test_env = Environment::new(None, Some(account_id), None, &mut rng);
         test_env.set_deposit(NearToken::ZERO);
         let backup_service_info = BackupServiceInfo {
-            public_key: bogus_ed25519_public_key(),
+            public_key: primitives::test_utils::bogus_ed25519_public_key(),
         };
 
         // panics via `require_deposit` before the backup service is stored
@@ -675,10 +707,12 @@ mod tests {
 
     #[test]
     fn test_conclude_node_migration_success() {
-        let (mut contract, keyset, participants) = running_contract();
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut contract, keyset, participants) = running_contract(&mut rng);
         for (account_id, expected_participant_id, _) in participants.participants() {
-            let attested_node = node_for(account_id);
-            let expected_info = destination_of(&attested_node).destination_node_info;
+            let attested_node = primitives::test_utils::node_for(account_id);
+            let expected_info =
+                api::test_utils::destination_of(&attested_node).destination_node_info;
             let setup = ConcludeNodeMigrationTestSetup {
                 is_migration_started: true,
                 attested_node,
@@ -688,20 +722,21 @@ mod tests {
                     expected_info.into_contract_type(),
                 )),
             };
-            setup.run(&mut contract, &keyset);
+            setup.run(&mut contract, &keyset, &mut rng);
         }
         assert!(contract.node_migrations.get_all().is_empty());
     }
 
     #[test]
     fn test_conclude_node_migration_migration_not_found() {
-        let (mut contract, keyset, participants) = running_contract();
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut contract, keyset, participants) = running_contract(&mut rng);
         for (account_id, expected_participant_id, expected_participant_info) in
             participants.participants()
         {
             let setup = ConcludeNodeMigrationTestSetup {
                 is_migration_started: false,
-                attested_node: node_for(account_id),
+                attested_node: primitives::test_utils::node_for(account_id),
                 expected_error_check: Some(|k| {
                     matches!(
                         k,
@@ -713,20 +748,21 @@ mod tests {
                     expected_participant_info.clone(),
                 )),
             };
-            setup.run(&mut contract, &keyset);
+            setup.run(&mut contract, &keyset, &mut rng);
         }
     }
 
     #[test]
     fn test_conclude_node_migration_keyset_mismatch() {
-        let (mut contract, mut keyset, participants) = running_contract();
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut contract, mut keyset, participants) = running_contract(&mut rng);
         keyset.epoch_id = keyset.epoch_id.next();
         for (account_id, expected_participant_id, expected_participant_info) in
             participants.participants()
         {
             let setup = ConcludeNodeMigrationTestSetup {
                 is_migration_started: true,
-                attested_node: node_for(account_id),
+                attested_node: primitives::test_utils::node_for(account_id),
                 expected_error_check: Some(|k| {
                     matches!(
                         k,
@@ -738,35 +774,39 @@ mod tests {
                     expected_participant_info.clone(),
                 )),
             };
-            setup.run(&mut contract, &keyset);
+            setup.run(&mut contract, &keyset, &mut rng);
         }
     }
 
     #[test]
     fn test_conclude_node_migration_not_participant() {
-        let (mut contract, keyset, _) = running_contract();
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut contract, keyset, _) = running_contract(&mut rng);
         let setup = ConcludeNodeMigrationTestSetup {
             is_migration_started: true,
-            attested_node: node_for(&gen_account_id()),
+            attested_node: primitives::test_utils::node_for(
+                &primitives::test_utils::gen_account_id(),
+            ),
             expected_error_check: Some(|k| {
                 matches!(k, Error::InvalidState(InvalidState::NotParticipant { .. }))
             }),
             expected_post_call_info: None,
         };
-        setup.run(&mut contract, &keyset);
+        setup.run(&mut contract, &keyset, &mut rng);
     }
 
     fn test_conclude_node_migration_failure_not_running(
         participants: &Participants,
         contract: &mut MpcContract,
         keyset: &Keyset,
+        rng: &mut impl rand::Rng,
     ) {
         for (account_id, expected_participant_id, expected_participant_info) in
             participants.participants()
         {
             let setup = ConcludeNodeMigrationTestSetup {
                 is_migration_started: true,
-                attested_node: node_for(account_id),
+                attested_node: primitives::test_utils::node_for(account_id),
                 expected_error_check: Some(|k| {
                     matches!(
                         k,
@@ -778,13 +818,14 @@ mod tests {
                     expected_participant_info.clone(),
                 )),
             };
-            setup.run(contract, keyset);
+            setup.run(contract, keyset, rng);
         }
     }
 
     #[test]
     fn test_conclude_node_migration_failure_resharing() {
-        let (_, resharing_state) = gen_resharing_state(NUM_DOMAINS);
+        let mut rng = StdRng::seed_from_u64(42);
+        let (_, resharing_state) = state::test_utils::gen_resharing_state(NUM_DOMAINS, &mut rng);
 
         let keyset = resharing_state.previous_running_state.keyset().clone();
         let participants = resharing_state
@@ -793,12 +834,18 @@ mod tests {
             .clone();
         let resharing_state = ProtocolContractState::Resharing(resharing_state);
         let mut contract = MpcContract::new_from_protocol_state(resharing_state);
-        test_conclude_node_migration_failure_not_running(&participants, &mut contract, &keyset);
+        test_conclude_node_migration_failure_not_running(
+            &participants,
+            &mut contract,
+            &keyset,
+            &mut rng,
+        );
     }
 
     #[test]
     fn test_conclude_node_migration_failure_initializing() {
-        let (_, initializing) = gen_initializing_state(NUM_DOMAINS, 0);
+        let mut rng = StdRng::seed_from_u64(42);
+        let (_, initializing) = state::test_utils::gen_initializing_state(NUM_DOMAINS, 0, &mut rng);
 
         let keyset = Keyset::new(
             initializing.generating_key.epoch_id(),
@@ -811,7 +858,12 @@ mod tests {
             .clone();
         let initializing_state = ProtocolContractState::Initializing(initializing);
         let mut contract = MpcContract::new_from_protocol_state(initializing_state);
-        test_conclude_node_migration_failure_not_running(&participants, &mut contract, &keyset);
+        test_conclude_node_migration_failure_not_running(
+            &participants,
+            &mut contract,
+            &keyset,
+            &mut rng,
+        );
     }
 
     struct ConcludeNodeMigrationTestSetup {
@@ -826,7 +878,7 @@ mod tests {
             if self.is_migration_started {
                 contract.node_migrations.set_destination_node_info(
                     self.attested_node.account_id.clone(),
-                    destination_of(&self.attested_node),
+                    api::test_utils::destination_of(&self.attested_node),
                 );
             }
             let insertion_result = contract.tee_state.verify_and_store_mock(
@@ -837,10 +889,10 @@ mod tests {
             assert_eq!(insertion_result, Ok(true));
         }
 
-        pub fn run(&self, contract: &mut MpcContract, keyset: &Keyset) {
+        pub fn run(&self, contract: &mut MpcContract, keyset: &Keyset, rng: &mut impl rand::Rng) {
             self.setup(contract);
             let account_id = &self.attested_node.account_id;
-            let mut test_env = Environment::new(None, None, None);
+            let mut test_env = Environment::new(None, None, None, rng);
             test_env.set_signer(account_id);
             test_env.set_pk(self.attested_node.account_public_key.clone().into());
 
@@ -879,12 +931,16 @@ mod tests {
     #[test]
     fn start_node_migration__should_reject_a_tls_key_held_by_another_participant() {
         // Given
-        let (mut contract, _, participants) = running_contract();
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut contract, _, participants) = running_contract(&mut rng);
         let (account_id, _, _) = participants.participants()[0].clone();
         let victim_tls_key = participants.participants()[1].2.tls_public_key.clone();
-        let mut test_env = Environment::new(None, Some(account_id.clone()), None);
+        let mut test_env = Environment::new(None, Some(account_id.clone()), None, &mut rng);
         test_env.set_deposit(MINIMUM_NODE_MANAGEMENT_DEPOSIT);
-        let destination = destination_of(&create_node(&account_id, &victim_tls_key));
+        let destination = api::test_utils::destination_of(&primitives::test_utils::create_node(
+            &account_id,
+            &victim_tls_key,
+        ));
 
         // When
         let result = contract.start_node_migration(destination);
@@ -903,11 +959,15 @@ mod tests {
     #[test]
     fn start_node_migration__should_reject_a_destination_reusing_the_callers_current_tls_key() {
         // Given
-        let (mut contract, _, participants) = running_contract();
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut contract, _, participants) = running_contract(&mut rng);
         let (account_id, _, own_info) = participants.participants()[0].clone();
-        let mut test_env = Environment::new(None, Some(account_id.clone()), None);
+        let mut test_env = Environment::new(None, Some(account_id.clone()), None, &mut rng);
         test_env.set_deposit(MINIMUM_NODE_MANAGEMENT_DEPOSIT);
-        let destination = destination_of(&create_node(&account_id, &own_info.tls_public_key));
+        let destination = api::test_utils::destination_of(&primitives::test_utils::create_node(
+            &account_id,
+            &own_info.tls_public_key,
+        ));
 
         // When
         let result = contract.start_node_migration(destination);
@@ -927,13 +987,17 @@ mod tests {
     fn conclude_node_migration__should_reject_a_destination_reusing_the_callers_current_tls_key() {
         // Given: a migration whose destination carries the caller's own registered TLS key,
         // stored directly so the `start_node_migration` guard is bypassed.
-        let (mut contract, keyset, participants) = running_contract();
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut contract, keyset, participants) = running_contract(&mut rng);
         let (account_id, participant_id, own_info) = participants.participants()[0].clone();
 
         // When, Then
         let setup = ConcludeNodeMigrationTestSetup {
             is_migration_started: true,
-            attested_node: create_node(&account_id, &own_info.tls_public_key),
+            attested_node: primitives::test_utils::create_node(
+                &account_id,
+                &own_info.tls_public_key,
+            ),
             expected_error_check: Some(|k| {
                 matches!(
                     k,
@@ -942,15 +1006,15 @@ mod tests {
             }),
             expected_post_call_info: Some((participant_id, own_info)),
         };
-        setup.run(&mut contract, &keyset);
+        setup.run(&mut contract, &keyset, &mut rng);
     }
 
     fn unstored_node(_: &mut MpcContract) -> dtos::NodeInfo {
-        node_for(&gen_account_id())
+        primitives::test_utils::node_for(&primitives::test_utils::gen_account_id())
     }
 
     fn node_of_another_account(contract: &mut MpcContract) -> dtos::NodeInfo {
-        must_attest_new_node(contract, &gen_account_id())
+        api::test_utils::must_attest_new_node(contract, &primitives::test_utils::gen_account_id())
     }
 
     fn destination_node_not_found(_: &dtos::NodeInfo) -> NodeMigrationError {
@@ -972,11 +1036,12 @@ mod tests {
         #[case] expected_error: fn(&dtos::NodeInfo) -> NodeMigrationError,
     ) {
         // Given
-        let (mut contract, _, participants) = running_contract();
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut contract, _, participants) = running_contract(&mut rng);
         let (account_id, _, _) = participants.participants()[0].clone();
         let node = destination_node(&mut contract);
-        let destination = destination_of(&node);
-        let mut test_env = Environment::new(None, Some(account_id.clone()), None);
+        let destination = api::test_utils::destination_of(&node);
+        let mut test_env = Environment::new(None, Some(account_id.clone()), None, &mut rng);
         test_env.set_deposit(MINIMUM_NODE_MANAGEMENT_DEPOSIT);
 
         // When
@@ -993,10 +1058,11 @@ mod tests {
     #[test]
     fn start_node_migration__should_reject_a_destination_node_with_an_expired_attestation() {
         // Given
-        let (mut contract, _, participants) = running_contract();
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut contract, _, participants) = running_contract(&mut rng);
         let (account_id, _, _) = participants.participants()[0].clone();
-        set_block_secs(0);
-        let node = must_attest_new_node(&mut contract, &account_id);
+        test_utils::set_block_secs(0);
+        let node = api::test_utils::must_attest_new_node(&mut contract, &account_id);
         testing_env!(
             VMContextBuilder::new()
                 .signer_account_id(account_id.clone())
@@ -1007,7 +1073,7 @@ mod tests {
         );
 
         // When
-        let result = contract.start_node_migration(destination_of(&node));
+        let result = contract.start_node_migration(api::test_utils::destination_of(&node));
 
         // Then
         assert_matches!(
@@ -1023,15 +1089,16 @@ mod tests {
     #[test]
     fn start_node_migration__should_reject_a_signer_key_other_than_the_attested_one() {
         // Given
-        let (mut contract, _, participants) = running_contract();
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut contract, _, participants) = running_contract(&mut rng);
         let (account_id, _, _) = participants.participants()[0].clone();
-        let node = must_attest_new_node(&mut contract, &account_id);
-        let other_signer_key = bogus_ed25519_public_key();
+        let node = api::test_utils::must_attest_new_node(&mut contract, &account_id);
+        let other_signer_key = primitives::test_utils::bogus_ed25519_public_key();
         let destination = DestinationNodeInfo {
             signer_account_pk: other_signer_key.clone(),
-            ..destination_of(&node)
+            ..api::test_utils::destination_of(&node)
         };
-        let mut test_env = Environment::new(None, Some(account_id.clone()), None);
+        let mut test_env = Environment::new(None, Some(account_id.clone()), None, &mut rng);
         test_env.set_deposit(MINIMUM_NODE_MANAGEMENT_DEPOSIT);
 
         // When
@@ -1055,14 +1122,15 @@ mod tests {
     #[test]
     fn conclude_node_migration__should_reject_a_tls_key_held_by_another_participant() {
         // Given
-        let (mut contract, keyset, participants) = running_contract();
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut contract, keyset, participants) = running_contract(&mut rng);
         let (account_id, participant_id, own_info) = participants.participants()[0].clone();
         let victim_tls_key = participants.participants()[1].2.tls_public_key.clone();
 
         // When, Then
         let setup = ConcludeNodeMigrationTestSetup {
             is_migration_started: true,
-            attested_node: create_node(&account_id, &victim_tls_key),
+            attested_node: primitives::test_utils::create_node(&account_id, &victim_tls_key),
             expected_error_check: Some(|k| {
                 matches!(
                     k,
@@ -1071,7 +1139,7 @@ mod tests {
             }),
             expected_post_call_info: Some((participant_id, own_info)),
         };
-        setup.run(&mut contract, &keyset);
+        setup.run(&mut contract, &keyset, &mut rng);
     }
 
     #[rstest]
@@ -1082,15 +1150,16 @@ mod tests {
         #[case] expected_error: fn(&dtos::NodeInfo) -> NodeMigrationError,
     ) {
         // Given
-        let (mut contract, keyset, participants) = running_contract();
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut contract, keyset, participants) = running_contract(&mut rng);
         let (account_id, participant_id, own_info) = participants.participants()[0].clone();
-        must_attest_new_node(&mut contract, &account_id);
+        api::test_utils::must_attest_new_node(&mut contract, &account_id);
         let node = destination_node(&mut contract);
-        let destination = destination_of(&node);
+        let destination = api::test_utils::destination_of(&node);
         contract
             .node_migrations
             .set_destination_node_info(account_id.clone(), destination.clone());
-        let mut test_env = Environment::new(None, Some(account_id.clone()), None);
+        let mut test_env = Environment::new(None, Some(account_id.clone()), None, &mut rng);
         test_env.set_pk(destination.signer_account_pk.into());
 
         // When
@@ -1110,16 +1179,18 @@ mod tests {
 
     #[test]
     pub fn test_cleanup_orphaned_node_migrations() {
-        let (mut contract, _, participants) = running_contract();
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut contract, _, participants) = running_contract(&mut rng);
         let mut expected_vals = BTreeMap::new();
         for (account_id, _, _) in participants.participants() {
-            let destination_node_info = destination_of(&node_for(account_id));
+            let destination_node_info =
+                api::test_utils::destination_of(&primitives::test_utils::node_for(account_id));
 
             contract
                 .node_migrations
                 .set_destination_node_info(account_id.clone(), destination_node_info.clone());
             let backup_service_info = BackupServiceInfo {
-                public_key: bogus_ed25519_public_key(),
+                public_key: primitives::test_utils::bogus_ed25519_public_key(),
             };
             contract
                 .node_migrations
@@ -1129,15 +1200,17 @@ mod tests {
                 (Some(backup_service_info), Some(destination_node_info)),
             );
         }
-        let destination_node_info = destination_of(&node_for(&gen_account_id()));
+        let destination_node_info = api::test_utils::destination_of(
+            &primitives::test_utils::node_for(&primitives::test_utils::gen_account_id()),
+        );
 
-        let non_participant_account_id = gen_account_id();
+        let non_participant_account_id = primitives::test_utils::gen_account_id();
         contract.node_migrations.set_destination_node_info(
             non_participant_account_id.clone(),
             destination_node_info.clone(),
         );
         let backup_service_info = BackupServiceInfo {
-            public_key: bogus_ed25519_public_key(),
+            public_key: primitives::test_utils::bogus_ed25519_public_key(),
         };
         contract
             .node_migrations

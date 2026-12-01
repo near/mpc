@@ -1,7 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 mod common;
 
-use common::{choose_coordinator_at_random, generate_participants, run_keygen, run_reshare};
 use std::collections::HashMap;
 
 use rand_core::{OsRng, RngCore};
@@ -18,7 +17,7 @@ use threshold_signatures::{
 // Note: This is required to use Scalar::from_repr
 use elliptic_curve::ff::PrimeField;
 
-use crate::common::{GenProtocol, run_protocol};
+use crate::common::GenProtocol;
 
 type C = Secp256K1Sha256;
 type KeygenOutput = threshold_signatures::KeygenOutput<C>;
@@ -52,7 +51,7 @@ fn run_sign(
         protocols.push((p, Box::new(protocol)));
     }
 
-    run_protocol(protocols)
+    common::run_protocol(protocols)
         .unwrap()
         .into_iter()
         .find_map(|(p, signature)| (p == coordinator).then_some(signature).flatten())
@@ -61,10 +60,10 @@ fn run_sign(
 
 #[test]
 fn test_run_sign() {
-    let participants = generate_participants(11);
+    let participants = common::generate_participants(11);
     let max_malicious = 5;
     let threshold = max_malicious + 1;
-    let keys = run_keygen(&participants, threshold.into());
+    let keys = common::run_keygen(&participants, threshold.into());
     let public_key = keys.get(&participants[0]).unwrap().public_key;
     assert_eq!(keys.len(), participants.len());
 
@@ -80,7 +79,7 @@ fn test_run_sign() {
             .into_option()
             .expect("Couldn't construct k256 point"),
     );
-    let coordinator = choose_coordinator_at_random(&participants);
+    let coordinator = common::choose_coordinator_at_random(&participants);
 
     let signature = run_sign(
         keys.clone(),
@@ -99,7 +98,7 @@ fn test_run_sign() {
     new_participants.push(Participant::from(20u32));
     let new_threshold = 6;
 
-    let new_keys = run_reshare(
+    let new_keys = common::run_reshare(
         &participants,
         &public_key,
         participant_keys.as_slice(),

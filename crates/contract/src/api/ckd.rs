@@ -2,7 +2,7 @@
 
 use crate::crypto_shared::types::PublicKeyExtended;
 use crate::errors::{Error, InvalidState, TeeError};
-use crate::primitives::ckd::{app_public_key_check, ckd_output_check};
+use crate::primitives;
 use crate::{MpcContract, MpcContractExt, pending_requests};
 use near_mpc_contract_interface::method_names;
 use near_mpc_contract_interface::types as dtos;
@@ -48,7 +48,10 @@ impl MpcContract {
         match &request.app_public_key {
             dtos::CKDAppPublicKey::AppPublicKey(_) => {}
             dtos::CKDAppPublicKey::AppPublicKeyPV(pk) => {
-                require!(app_public_key_check(pk), "app public key check failed");
+                require!(
+                    primitives::ckd::app_public_key_check(pk),
+                    "app public key check failed"
+                );
             }
         }
 
@@ -102,7 +105,12 @@ impl MpcContract {
             dtos::CKDAppPublicKey::AppPublicKey(_) => {}
             dtos::CKDAppPublicKey::AppPublicKeyPV(app_pk) => {
                 require!(
-                    ckd_output_check(&request.app_id, &response, app_pk, &public_key),
+                    primitives::ckd::ckd_output_check(
+                        &request.app_id,
+                        &response,
+                        app_pk,
+                        &public_key
+                    ),
                     "CKD output check failed"
                 );
             }
@@ -165,11 +173,9 @@ pub(crate) const MINIMUM_CKD_REQUEST_DEPOSIT: NearToken = NearToken::from_yocton
 #[expect(non_snake_case)]
 mod tests {
     use super::*;
-    use crate::api::test_utils::{
-        SharedSecretKey, basic_setup, basic_setup_with_protocol, submit_valid_attestations,
-        with_active_participant_and_attested_context,
-    };
-    use crate::primitives::test_utils::bogus_ed25519_near_public_key;
+    use crate::api;
+    use crate::api::test_utils::SharedSecretKey;
+    use crate::primitives::test_utils;
     use crate::state::ProtocolContractState;
     use dtos::{
         Attestation, CKDRequest, CKDRequestArgs, CKDResponse, Curve, DomainPurpose,
@@ -180,8 +186,7 @@ mod tests {
     use near_mpc_contract_interface::types::CKDAppPublicKey;
     use near_sdk::test_utils::VMContextBuilder;
     use near_sdk::{AccountId, testing_env};
-    use rand::SeedableRng;
-    use rand::rngs::OsRng;
+    use rand::{SeedableRng, rngs::StdRng};
     use rand_core::CryptoRngCore;
     use rstest::rstest;
     use std::panic;
@@ -200,12 +205,16 @@ mod tests {
         (scalar, dtos::CKDAppPublicKeyPV { pk1, pk2 })
     }
 
-    pub fn compute_ckd_pv_response(msk: &ckd::Scalar, request: &CKDRequest) -> CKDResponse {
+    pub fn compute_ckd_pv_response(
+        msk: &ckd::Scalar,
+        request: &CKDRequest,
+        rng: &mut impl CryptoRngCore,
+    ) -> CKDResponse {
         let public_key = ckd::ElementG2::generator() * msk;
         let public_key = ckd::VerifyingKey::new(public_key);
         let app_pk = ckd::ElementG1::try_from(request.app_public_key.g1_public_key()).unwrap();
         let big_s = ckd::hash_app_id_with_pk(&public_key, request.app_id.as_ref()) * msk;
-        let y = ckd::Scalar::random(OsRng);
+        let y = ckd::Scalar::random(rng);
         let big_y = ckd::ElementG1::generator() * y;
         let big_c = big_s + app_pk * y;
 
@@ -217,7 +226,9 @@ mod tests {
 
     #[test]
     fn respond_ckd__should_succeed_when_response_is_valid_and_request_exists() {
-        let (context, mut contract, _secret_key) = basic_setup(Curve::Bls12381, &mut OsRng);
+        let mut rng = StdRng::seed_from_u64(42);
+        let (context, mut contract, _secret_key) =
+            api::test_utils::basic_setup(Curve::Bls12381, &mut rng);
         let app_public_key: dtos::Bls12381G1PublicKey =
             "bls12381g1:6KtVVcAAGacrjNGePN8bp3KV6fYGrw1rFsyc7cVJCqR16Zc2ZFg3HX3hSZxSfv1oH6"
                 .parse()
@@ -241,7 +252,7 @@ mod tests {
             big_c: dtos::Bls12381G1PublicKey([2u8; 48]),
         };
 
-        with_active_participant_and_attested_context(&contract);
+        api::test_utils::with_active_participant_and_attested_context(&contract);
 
         match contract.respond_ckd(ckd_request.clone(), response.clone()) {
             Ok(_) => {
@@ -258,7 +269,8 @@ mod tests {
     #[test]
     fn respond_ckd_pv__should_succeed_when_response_is_valid_and_request_exists() {
         let mut rng = rand::rngs::StdRng::from_seed([42u8; 32]);
-        let (context, mut contract, secret_key) = basic_setup(Curve::Bls12381, &mut rng);
+        let (context, mut contract, secret_key) =
+            api::test_utils::basic_setup(Curve::Bls12381, &mut rng);
         let SharedSecretKey::Bls12381(secret_key) = secret_key else {
             unreachable!();
         };
@@ -279,9 +291,9 @@ mod tests {
         contract.request_app_private_key(request);
         contract.get_pending_ckd_request(&ckd_request).unwrap();
 
-        let response = compute_ckd_pv_response(&secret_key, &ckd_request);
+        let response = compute_ckd_pv_response(&secret_key, &ckd_request, &mut rng);
 
-        with_active_participant_and_attested_context(&contract);
+        api::test_utils::with_active_participant_and_attested_context(&contract);
 
         match contract.respond_ckd(ckd_request.clone(), response.clone()) {
             Ok(_) => {
@@ -299,7 +311,8 @@ mod tests {
     #[should_panic(expected = "app public key check failed")]
     fn request_ckd_pv__should_reject_mismatched_app_public_key() {
         let mut rng = rand::rngs::StdRng::from_seed([42u8; 32]);
-        let (_context, mut contract, _secret_key) = basic_setup(Curve::Bls12381, &mut rng);
+        let (_context, mut contract, _secret_key) =
+            api::test_utils::basic_setup(Curve::Bls12381, &mut rng);
 
         // Generate pk1 and pk2 from different scalars so the pairing check fails
         let scalar1 = ckd::Scalar::random(&mut rng);
@@ -319,7 +332,8 @@ mod tests {
     #[should_panic(expected = "CKD output check failed")]
     fn respond_ckd_pv__should_reject_invalid_response() {
         let mut rng = rand::rngs::StdRng::from_seed([42u8; 32]);
-        let (context, mut contract, secret_key) = basic_setup(Curve::Bls12381, &mut rng);
+        let (context, mut contract, secret_key) =
+            api::test_utils::basic_setup(Curve::Bls12381, &mut rng);
         let SharedSecretKey::Bls12381(secret_key) = secret_key else {
             unreachable!();
         };
@@ -340,18 +354,20 @@ mod tests {
         contract.request_app_private_key(request);
 
         // Compute a valid response then tamper with big_c
-        let mut response = compute_ckd_pv_response(&secret_key, &ckd_request);
+        let mut response = compute_ckd_pv_response(&secret_key, &ckd_request, &mut rng);
         response.big_c = dtos::Bls12381G1PublicKey::from(
             &(ckd::ElementG1::generator() * ckd::Scalar::random(&mut rng)),
         );
 
-        with_active_participant_and_attested_context(&contract);
+        api::test_utils::with_active_participant_and_attested_context(&contract);
         let _ = contract.respond_ckd(ckd_request, response);
     }
 
     #[test]
     fn test_ckd_timeout() {
-        let (context, mut contract, _secret_key) = basic_setup(Curve::Bls12381, &mut OsRng);
+        let mut rng = StdRng::seed_from_u64(42);
+        let (context, mut contract, _secret_key) =
+            api::test_utils::basic_setup(Curve::Bls12381, &mut rng);
         let app_public_key: dtos::Bls12381G1PublicKey =
             "bls12381g1:6KtVVcAAGacrjNGePN8bp3KV6fYGrw1rFsyc7cVJCqR16Zc2ZFg3HX3hSZxSfv1oH6"
                 .parse()
@@ -387,7 +403,7 @@ mod tests {
         // Given
         let mut rng = rand::rngs::StdRng::from_seed([42u8; 32]);
         let (_context, mut contract, _sk) =
-            basic_setup_with_protocol(Protocol::CaitSith, purpose, &mut rng);
+            api::test_utils::basic_setup_with_protocol(Protocol::CaitSith, purpose, &mut rng);
 
         // When
         contract.request_app_private_key(CKDRequestArgs {
@@ -401,8 +417,10 @@ mod tests {
 
     #[test]
     fn test_respond_ckd_fails_for_attested_non_participant() {
+        let mut rng = StdRng::seed_from_u64(42);
         // --- Step 1: Setup standard contract with Bls domain and threshold=2 ---
-        let (context, mut contract, _secret_key) = basic_setup(Curve::Bls12381, &mut OsRng);
+        let (context, mut contract, _secret_key) =
+            api::test_utils::basic_setup(Curve::Bls12381, &mut rng);
 
         // Submit valid attestations for all participants (so contract is in Running state)
         // 2. Extract participants list (we have 4 by default)
@@ -411,7 +429,7 @@ mod tests {
             _ => panic!("Contract should be in Running state"),
         };
 
-        submit_valid_attestations(&mut contract, &participants, &[0, 1, 2]);
+        api::test_utils::submit_valid_attestations(&mut contract, &participants, &[0, 1, 2]);
 
         // --- Step 2: Create a valid CKD request by a legitimate participant ---
         let app_public_key: dtos::Bls12381G1PublicKey =
@@ -443,7 +461,7 @@ mod tests {
 
         // --- Step 3: Attested outsider (not a participant) joins ---
         let outsider_id: AccountId = "outsider.near".parse().unwrap();
-        let tls_key = bogus_ed25519_near_public_key();
+        let tls_key = test_utils::bogus_ed25519_near_public_key();
         let dto_public_key = dtos::Ed25519PublicKey::try_from(&tls_key).unwrap();
 
         // A new entry consumes a grant; stand in for the operator's prepayment.
@@ -463,7 +481,7 @@ mod tests {
             .unwrap();
 
         // --- Step 4: Verify that a participant can still respond successfully ---
-        with_active_participant_and_attested_context(&contract); // sets env to a real attested participant
+        api::test_utils::with_active_participant_and_attested_context(&contract); // sets env to a real attested participant
 
         let valid_response = CKDResponse {
             big_y: dtos::Bls12381G1PublicKey([1u8; 48]),

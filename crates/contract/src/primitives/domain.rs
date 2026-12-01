@@ -288,16 +288,10 @@ impl AddDomainsVotes {
 #[cfg(test)]
 #[expect(non_snake_case)]
 pub mod tests {
-    use super::{
-        AddDomainsVotes, DomainConfig, DomainId, DomainPurpose, DomainRegistry, Protocol,
-        is_valid_protocol_for_purpose, validate_domain_purpose,
-        validate_domain_reconstruction_threshold,
-    };
+    use super::{AddDomainsVotes, DomainConfig, DomainId, DomainPurpose, DomainRegistry, Protocol};
     use crate::errors::{DomainError, Error};
     use crate::primitives::proposal_hash::ToProposalHash;
-    use crate::primitives::test_utils::{
-        gen_authenticated_participants, gen_participants, infer_purpose_from_protocol,
-    };
+    use crate::primitives::test_utils;
     use near_mpc_contract_interface::types::{ParticipantCount, ReconstructionThreshold};
     use rstest::rstest;
     use std::collections::{BTreeMap, BTreeSet};
@@ -419,7 +413,7 @@ pub mod tests {
         #[case] protocol: Protocol,
         #[case] expected: DomainPurpose,
     ) {
-        assert_eq!(infer_purpose_from_protocol(protocol), expected);
+        assert_eq!(test_utils::infer_purpose_from_protocol(protocol), expected);
     }
 
     #[rstest]
@@ -440,7 +434,10 @@ pub mod tests {
         #[case] protocol: Protocol,
         #[case] expected: bool,
     ) {
-        assert_eq!(is_valid_protocol_for_purpose(purpose, protocol), expected);
+        assert_eq!(
+            super::is_valid_protocol_for_purpose(purpose, protocol),
+            expected
+        );
     }
 
     #[rstest]
@@ -464,7 +461,7 @@ pub mod tests {
             reconstruction_threshold: ReconstructionThreshold::new(2),
             purpose,
         };
-        assert_eq!(validate_domain_purpose(&domain).is_ok(), expected_ok);
+        assert_eq!(super::validate_domain_purpose(&domain).is_ok(), expected_ok);
     }
 
     fn sample_proposal() -> Vec<DomainConfig> {
@@ -479,7 +476,7 @@ pub mod tests {
     #[test]
     fn vote__should_accept_once_every_participant_voted() {
         // Given
-        let (participants, auth_ids) = gen_authenticated_participants(3);
+        let (participants, auth_ids) = test_utils::gen_authenticated_participants(3);
         let proposal = sample_proposal();
         let mut votes = AddDomainsVotes::default();
 
@@ -496,7 +493,7 @@ pub mod tests {
     #[test]
     fn vote__should_not_count_votes_from_dropped_participants() {
         // Given: a stale vote from a participant no longer in the set
-        let (participants, auth_ids) = gen_authenticated_participants(3);
+        let (participants, auth_ids) = test_utils::gen_authenticated_participants(3);
         let proposal = sample_proposal();
         let mut votes = AddDomainsVotes::default();
         votes.vote(&proposal, auth_ids[2].clone(), &participants);
@@ -515,7 +512,7 @@ pub mod tests {
     #[test]
     fn retain_votes__should_keep_only_current_participants_votes() {
         // Given: three of four participants voted
-        let (participants, auth_ids) = gen_authenticated_participants(4);
+        let (participants, auth_ids) = test_utils::gen_authenticated_participants(4);
         let proposal = sample_proposal();
         let mut votes = AddDomainsVotes::default();
         for auth_id in &auth_ids[..3] {
@@ -539,13 +536,13 @@ pub mod tests {
     #[test]
     fn retain_votes__should_drop_all_votes_when_no_voter_remains() {
         // Given
-        let (participants, auth_ids) = gen_authenticated_participants(4);
+        let (participants, auth_ids) = test_utils::gen_authenticated_participants(4);
         let proposal = sample_proposal();
         let mut votes = AddDomainsVotes::default();
         for auth_id in &auth_ids[..3] {
             votes.vote(&proposal, auth_id.clone(), &participants);
         }
-        let current = gen_participants(0);
+        let current = test_utils::gen_participants(0);
 
         // When
         votes.retain_votes(|p| current.is_participant(p));
@@ -557,7 +554,7 @@ pub mod tests {
     #[test]
     fn retain_votes__should_preserve_different_proposals() {
         // Given
-        let (participants, auth_ids) = gen_authenticated_participants(4);
+        let (participants, auth_ids) = test_utils::gen_authenticated_participants(4);
         let proposal_a = vec![DomainConfig {
             id: DomainId(0),
             protocol: Protocol::CaitSith,
@@ -781,7 +778,8 @@ pub mod tests {
         let domain = sign_domain(Protocol::RobustEcdsa, 3);
 
         // When
-        let result = validate_domain_reconstruction_threshold(&domain, ParticipantCount::new(5));
+        let result =
+            super::validate_domain_reconstruction_threshold(&domain, ParticipantCount::new(5));
 
         // Then
         result.unwrap();
@@ -794,8 +792,9 @@ pub mod tests {
         let domain = sign_domain(Protocol::RobustEcdsa, 3);
 
         // When
-        let err = validate_domain_reconstruction_threshold(&domain, ParticipantCount::new(4))
-            .unwrap_err();
+        let err =
+            super::validate_domain_reconstruction_threshold(&domain, ParticipantCount::new(4))
+                .unwrap_err();
 
         // Then
         assert_eq!(
@@ -815,7 +814,8 @@ pub mod tests {
         let domain = sign_domain(Protocol::CaitSith, 4);
 
         // When
-        let result = validate_domain_reconstruction_threshold(&domain, ParticipantCount::new(4));
+        let result =
+            super::validate_domain_reconstruction_threshold(&domain, ParticipantCount::new(4));
 
         // Then
         result.unwrap();

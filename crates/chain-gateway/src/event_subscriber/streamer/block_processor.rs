@@ -7,7 +7,7 @@ use near_indexer_primitives::{
 };
 
 use crate::{
-    account_id_compat::from_near_internal,
+    account_id_compat,
     errors::ChainGatewayError,
     event_subscriber::{
         block_events::{
@@ -188,7 +188,7 @@ impl BlockEvents {
             return;
         };
 
-        let predecessor_id = match from_near_internal(&receipt.predecessor_id) {
+        let predecessor_id = match account_id_compat::from_near_internal(&receipt.predecessor_id) {
             Ok(predecessor_id) => predecessor_id,
             Err(err) => {
                 tracing::error!(

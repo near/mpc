@@ -29,11 +29,10 @@ pub use crypto::polynomials::{
 };
 use zeroize::{ZeroizeOnDrop, Zeroizing};
 
-use crate::dkg::{assert_key_invariants, assert_reshare_keys_invariants, do_keygen, do_reshare};
 use crate::errors::InitializationError;
 use crate::participants::Participant;
 use crate::protocol::Protocol;
-use crate::protocol::internal::{Comms, make_protocol};
+use crate::protocol::internal::{self, Comms};
 pub use crate::thresholds::{MaxMalicious, ReconstructionThreshold};
 use rand_core::CryptoRngCore;
 use std::marker::Send;
@@ -120,9 +119,9 @@ where
     R: CryptoRngCore + Send + 'static,
 {
     let comms = Comms::with_buffer_capacity(DKG_MAX_INCOMING_BUFFER_ENTRIES);
-    let participants = assert_key_invariants(participants, me, threshold)?;
-    let fut = do_keygen::<C>(comms.shared_channel(), participants, me, threshold, rng);
-    Ok(make_protocol(comms, fut))
+    let participants = dkg::assert_key_invariants(participants, me, threshold)?;
+    let fut = dkg::do_keygen::<C>(comms.shared_channel(), participants, me, threshold, rng);
+    Ok(internal::make_protocol(comms, fut))
 }
 
 /// Performs the key reshare protocol
@@ -145,7 +144,7 @@ where
 {
     let comms = Comms::with_buffer_capacity(DKG_MAX_INCOMING_BUFFER_ENTRIES);
     let threshold = new_threshold;
-    let (participants, old_participants) = assert_reshare_keys_invariants::<C>(
+    let (participants, old_participants) = dkg::assert_reshare_keys_invariants::<C>(
         new_participants,
         me,
         threshold,
@@ -153,7 +152,7 @@ where
         old_threshold,
         old_participants,
     )?;
-    let fut = do_reshare(
+    let fut = dkg::do_reshare(
         comms.shared_channel(),
         participants,
         me,
@@ -163,7 +162,7 @@ where
         old_participants,
         rng,
     );
-    Ok(make_protocol(comms, fut))
+    Ok(internal::make_protocol(comms, fut))
 }
 
 /// Performs the refresh protocol
@@ -189,7 +188,7 @@ where
     // NOTE: this equality must be kept, as changing the threshold during `key refresh`
     // might lead to insecure scenarios. For more information see https://github.com/ZcashFoundation/frost/security/advisories/GHSA-wgq8-vr6r-mqxm
     let threshold = old_threshold;
-    let (participants, old_participants) = assert_reshare_keys_invariants::<C>(
+    let (participants, old_participants) = dkg::assert_reshare_keys_invariants::<C>(
         old_participants,
         me,
         threshold,
@@ -197,7 +196,7 @@ where
         threshold,
         old_participants,
     )?;
-    let fut = do_reshare(
+    let fut = dkg::do_reshare(
         comms.shared_channel(),
         participants,
         me,
@@ -207,7 +206,7 @@ where
         old_participants,
         rng,
     );
-    Ok(make_protocol(comms, fut))
+    Ok(internal::make_protocol(comms, fut))
 }
 
 #[cfg(test)]

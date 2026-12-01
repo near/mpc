@@ -4,17 +4,13 @@ use rand::RngCore;
 use rand_core::SeedableRng;
 
 mod bench_utils;
-use bench_utils::ed25519_build_presign_protocols;
 
 use threshold_signatures::{
     ReconstructionThreshold,
     frost::eddsa,
     participants::Participant,
     protocol::Protocol,
-    test_utils::{
-        BenchConfig, LatencyModel, MockCryptoRng, SimulationMetrics, bench_simulation,
-        generate_participants_with_random_ids, run_simulation,
-    },
+    test_utils::{self, BenchConfig, LatencyModel, MockCryptoRng, SimulationMetrics},
 };
 
 fn main() {
@@ -33,7 +29,7 @@ fn main() {
 
     let mut setup_rng = MockCryptoRng::seed_from_u64(42);
     let participants =
-        generate_participants_with_random_ids(config.num_participants, &mut setup_rng);
+        test_utils::generate_participants_with_random_ids(config.num_participants, &mut setup_rng);
     let coordinator = participants[0];
     let message = b"test message for eddsa signing benchmark".to_vec();
 
@@ -59,7 +55,7 @@ fn main() {
         );
     });
 
-    bench_simulation(
+    test_utils::bench_simulation(
         "frost_v1",
         &|| {
             let mut rng = MockCryptoRng::seed_from_u64(42);
@@ -76,7 +72,7 @@ fn main() {
         config.samples,
     );
 
-    bench_simulation(
+    test_utils::bench_simulation(
         "frost_v2: presign",
         &|| {
             let mut rng = MockCryptoRng::seed_from_u64(77);
@@ -101,7 +97,7 @@ fn main() {
         &mut presign_rng,
     );
 
-    bench_simulation(
+    test_utils::bench_simulation(
         "frost_v2: sign",
         &|| {
             run_sign_v2(
@@ -126,8 +122,8 @@ fn run_presign(
     rng: &mut MockCryptoRng,
 ) -> (Vec<(Participant, eddsa::PresignOutput)>, SimulationMetrics) {
     let (protocols, _seeds) =
-        ed25519_build_presign_protocols(participants, key_packages, threshold, rng);
-    run_simulation(protocols, latency)
+        bench_utils::ed25519_build_presign_protocols(participants, key_packages, threshold, rng);
+    test_utils::run_simulation(protocols, latency)
 }
 
 fn run_sign_v1(
@@ -157,7 +153,7 @@ fn run_sign_v1(
         .expect("sign_v1 should succeed");
         protocols.push((*p, Box::new(protocol) as Box<dyn Protocol<Output = _>>));
     }
-    let (results, metrics) = run_simulation(protocols, latency);
+    let (results, metrics) = test_utils::run_simulation(protocols, latency);
     assert_eq!(results.len(), participants.len());
     assert!(results.iter().any(|(_, sig)| sig.is_some()));
     metrics
@@ -189,7 +185,7 @@ fn run_sign_v2(
         .expect("sign_v2 should succeed");
         protocols.push((*p, Box::new(protocol) as Box<dyn Protocol<Output = _>>));
     }
-    let (results, metrics) = run_simulation(protocols, latency);
+    let (results, metrics) = test_utils::run_simulation(protocols, latency);
     assert_eq!(results.len(), participants.len());
     assert!(results.iter().any(|(_, sig)| sig.is_some()));
     metrics

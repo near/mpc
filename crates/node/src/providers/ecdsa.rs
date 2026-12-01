@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 pub use triple::TripleStorage;
 
-use crate::assets::metrics::{TRIPLE_GAUGES, report_store};
+use crate::assets::metrics::{self, TRIPLE_GAUGES};
 use crate::config::{MpcConfig, ParticipantsConfig};
 use crate::db::SecretDB;
 use crate::metrics::tokio_task_metrics::ECDSA_TASK_MONITORS;
@@ -92,7 +92,7 @@ impl EcdsaSignatureProvider {
     /// labelled by their `t`.
     pub fn report_asset_metrics(&self) {
         for (t, store) in &self.triple_stores {
-            report_store(&TRIPLE_GAUGES, t.value(), store);
+            metrics::report_store(&TRIPLE_GAUGES, t.value(), store);
         }
     }
 
