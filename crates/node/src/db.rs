@@ -224,6 +224,7 @@ impl SecretDBUpdate {
 #[expect(non_snake_case)]
 mod tests {
     use super::*;
+    use crate::keyshare::test_utils;
     use std::assert_matches;
 
     #[test]
@@ -303,7 +304,6 @@ mod tests {
     fn secret_db__should_be_able_to_open_db_with_unknown_column_families() {
         // Given
         let dir = tempfile::tempdir().expect("tempdir should be created");
-        let key = [1; 16];
         {
             let mut options = rocksdb::Options::default();
             options.create_if_missing(true);
@@ -313,7 +313,7 @@ mod tests {
         }
 
         // When
-        let result = SecretDB::new(dir.path(), &key.into());
+        let result = SecretDB::new(dir.path(), &test_utils::test_local_encryption_key());
 
         // Then
         assert_matches!(result, Ok(_));

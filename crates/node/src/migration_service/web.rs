@@ -16,33 +16,30 @@ mod tests {
     use rand::rngs::{OsRng, StdRng};
     use serial_test::serial;
 
-    use super::test_utils::setup;
+    use super::test_utils;
     use crate::keyshare::{Keyshare, test_utils::KeysetBuilder};
     use crate::metrics;
-    use crate::migration_service::web::client::{
-        connect_to_web_server, make_hello_request, make_keyshare_get_request,
-        make_set_keyshares_request,
-    };
+    use crate::migration_service::web::client;
     use crate::{migration_service::types::MigrationInfo, p2p::testing::port_seed};
 
     #[tokio::test]
     async fn test_web_success_hello_world() {
-        let test_setup = setup(port_seed::MIGRATION_WEBSERVER_SUCCESS_TEST).await;
+        let test_setup = test_utils::setup(port_seed::MIGRATION_WEBSERVER_SUCCESS_TEST).await;
 
-        let mut send_request = connect_to_web_server(
+        let mut send_request = client::connect_to_web_server(
             &test_setup.client_key,
             &test_setup.target_address,
             &test_setup.server_key.verifying_key(),
         )
         .await
         .unwrap();
-        let res = make_hello_request(&mut send_request).await.unwrap();
+        let res = client::make_hello_request(&mut send_request).await.unwrap();
         assert_eq!("Hello, world!", res);
     }
 
     #[tokio::test]
     async fn test_web_failure() {
-        let test_setup = setup(port_seed::MIGRATION_WEBSERVER_FAILURE_TEST).await;
+        let test_setup = test_utils::setup(port_seed::MIGRATION_WEBSERVER_FAILURE_TEST).await;
         let wrong_backup_service_info = MigrationInfo {
             backup_service_info: Some(BackupServiceInfo {
                 public_key: SigningKey::generate(&mut OsRng).to_bytes().into(),
@@ -56,7 +53,7 @@ mod tests {
 
         // the handshake will still pass. it is only after we try to send data that we realize the
         // server closed the connection.
-        let mut send_request = connect_to_web_server(
+        let mut send_request = client::connect_to_web_server(
             &test_setup.client_key,
             &test_setup.target_address,
             &test_setup.server_key.verifying_key(),
@@ -64,16 +61,17 @@ mod tests {
         .await
         .unwrap();
 
-        let res = make_hello_request(&mut send_request).await;
+        let res = client::make_hello_request(&mut send_request).await;
         let _ = res.expect_err("Hello request should fail after server closes connection");
     }
 
     #[tokio::test]
     async fn test_web_success_get_keyshares() {
         let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
-        let test_setup = setup(port_seed::MIGRATION_WEBSERVER_SUCCESS_TEST_GET_KEYSHARES).await;
+        let test_setup =
+            test_utils::setup(port_seed::MIGRATION_WEBSERVER_SUCCESS_TEST_GET_KEYSHARES).await;
 
-        let mut send_request = connect_to_web_server(
+        let mut send_request = client::connect_to_web_server(
             &test_setup.client_key,
             &test_setup.target_address,
             &test_setup.server_key.verifying_key(),
@@ -81,7 +79,7 @@ mod tests {
         .await
         .unwrap();
         let keyset_dto: near_mpc_contract_interface::types::Keyset = KeysetBuilder::new(1).keyset();
-        let res = make_keyshare_get_request(
+        let res = client::make_keyshare_get_request(
             &mut send_request,
             &keyset_dto,
             &test_setup.backup_encryption_key,
@@ -105,7 +103,7 @@ mod tests {
             .await
             .unwrap();
         let keyset_dto: near_mpc_contract_interface::types::Keyset = keyset_builder.keyset();
-        let res = make_keyshare_get_request(
+        let res = client::make_keyshare_get_request(
             &mut send_request,
             &keyset_dto,
             &test_setup.backup_encryption_key,
@@ -122,8 +120,8 @@ mod tests {
         // Given
         let mut rng = StdRng::seed_from_u64(42);
         let epoch_id = 5;
-        let test_setup = setup(port_seed::MIGRATION_WEBSERVER_BACKUP_SERVED_TEST).await;
-        let mut send_request = connect_to_web_server(
+        let test_setup = test_utils::setup(port_seed::MIGRATION_WEBSERVER_BACKUP_SERVED_TEST).await;
+        let mut send_request = client::connect_to_web_server(
             &test_setup.client_key,
             &test_setup.target_address,
             &test_setup.server_key.verifying_key(),
@@ -141,7 +139,7 @@ mod tests {
             .unwrap();
 
         // When
-        make_keyshare_get_request(
+        client::make_keyshare_get_request(
             &mut send_request,
             &keyset_dto,
             &test_setup.backup_encryption_key,
@@ -162,8 +160,8 @@ mod tests {
     #[expect(non_snake_case)]
     async fn migration_web_server__should_not_record_backup_served_for_an_empty_keyset() {
         // Given
-        let test_setup = setup(port_seed::MIGRATION_WEBSERVER_EMPTY_KEYSET_TEST).await;
-        let mut send_request = connect_to_web_server(
+        let test_setup = test_utils::setup(port_seed::MIGRATION_WEBSERVER_EMPTY_KEYSET_TEST).await;
+        let mut send_request = client::connect_to_web_server(
             &test_setup.client_key,
             &test_setup.target_address,
             &test_setup.server_key.verifying_key(),
@@ -174,7 +172,7 @@ mod tests {
         let timestamp_before = metrics::MPC_LAST_BACKUP_SERVED_TIMESTAMP_SECONDS.get();
 
         // When
-        let keyshares = make_keyshare_get_request(
+        let keyshares = client::make_keyshare_get_request(
             &mut send_request,
             &KeysetBuilder::new(5).keyset(),
             &test_setup.backup_encryption_key,
@@ -197,8 +195,9 @@ mod tests {
     async fn migration_web_server__should_not_record_backup_served_for_a_keyset_it_does_not_hold() {
         // Given
         let mut rng = StdRng::seed_from_u64(42);
-        let test_setup = setup(port_seed::MIGRATION_WEBSERVER_BACKUP_NOT_SERVED_TEST).await;
-        let mut send_request = connect_to_web_server(
+        let test_setup =
+            test_utils::setup(port_seed::MIGRATION_WEBSERVER_BACKUP_NOT_SERVED_TEST).await;
+        let mut send_request = client::connect_to_web_server(
             &test_setup.client_key,
             &test_setup.target_address,
             &test_setup.server_key.verifying_key(),
@@ -218,7 +217,7 @@ mod tests {
         let timestamp_before = metrics::MPC_LAST_BACKUP_SERVED_TIMESTAMP_SECONDS.get();
 
         // When
-        let res = make_keyshare_get_request(
+        let res = client::make_keyshare_get_request(
             &mut send_request,
             &requested,
             &test_setup.backup_encryption_key,
@@ -238,9 +237,10 @@ mod tests {
     #[tokio::test]
     async fn test_web_success_set_keyshares() {
         let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
-        let mut test_setup = setup(port_seed::MIGRATION_WEBSERVER_SUCCESS_TEST_SET_KEYSHARES).await;
+        let mut test_setup =
+            test_utils::setup(port_seed::MIGRATION_WEBSERVER_SUCCESS_TEST_SET_KEYSHARES).await;
 
-        let mut send_request = connect_to_web_server(
+        let mut send_request = client::connect_to_web_server(
             &test_setup.client_key,
             &test_setup.target_address,
             &test_setup.server_key.verifying_key(),
@@ -256,7 +256,7 @@ mod tests {
         assert_eq!(expected, received);
 
         let keyset_builder = KeysetBuilder::new_populated(0, 8, &mut rng);
-        make_set_keyshares_request(
+        client::make_set_keyshares_request(
             &mut send_request,
             keyset_builder.keyshares(),
             &test_setup.backup_encryption_key,
@@ -273,16 +273,17 @@ mod tests {
 
     #[tokio::test]
     async fn test_cancellation_if_migration_info_changes() {
-        let test_setup = setup(port_seed::MIGRATION_WEBSERVER_CHANGE_MIGRATION_INFO).await;
+        let test_setup =
+            test_utils::setup(port_seed::MIGRATION_WEBSERVER_CHANGE_MIGRATION_INFO).await;
 
-        let mut send_request = connect_to_web_server(
+        let mut send_request = client::connect_to_web_server(
             &test_setup.client_key,
             &test_setup.target_address,
             &test_setup.server_key.verifying_key(),
         )
         .await
         .unwrap();
-        let res = make_hello_request(&mut send_request).await.unwrap();
+        let res = client::make_hello_request(&mut send_request).await.unwrap();
         assert_eq!("Hello, world!", res);
         let wrong_backup_service_info = MigrationInfo {
             backup_service_info: Some(BackupServiceInfo {
@@ -294,7 +295,7 @@ mod tests {
             .migration_state_sender
             .send(wrong_backup_service_info)
             .unwrap();
-        let _ = make_hello_request(&mut send_request)
+        let _ = client::make_hello_request(&mut send_request)
             .await
             .expect_err("Hello request should fail after migration info changes");
     }

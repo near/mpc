@@ -8,13 +8,10 @@ use std::env;
 use rand_core::SeedableRng;
 
 mod bench_utils;
-use bench_utils::ot_run_triples;
 
 use threshold_signatures::{
     ReconstructionThreshold,
-    test_utils::{
-        BenchConfig, MockCryptoRng, bench_simulation, generate_participants_with_random_ids,
-    },
+    test_utils::{self, BenchConfig, MockCryptoRng},
 };
 
 const DEFAULT_BATCH_SIZES: [usize; 6] = [2, 4, 8, 16, 32, 64];
@@ -32,20 +29,20 @@ fn main() {
 
     let mut setup_rng = MockCryptoRng::seed_from_u64(42);
     let participants =
-        generate_participants_with_random_ids(config.num_participants, &mut setup_rng);
+        test_utils::generate_participants_with_random_ids(config.num_participants, &mut setup_rng);
     let threshold = ReconstructionThreshold::from(participants.len());
 
     config.warmup(&|| {
         let mut rng = MockCryptoRng::seed_from_u64(55);
-        ot_run_triples(&participants, threshold, 2, &config.latency, &mut rng);
+        bench_utils::ot_run_triples(&participants, threshold, 2, &config.latency, &mut rng);
     });
 
     for batch_size in batch_sizes_from_env() {
-        bench_simulation(
+        test_utils::bench_simulation(
             &format!("triples, batch {batch_size}"),
             &|| {
                 let mut rng = MockCryptoRng::seed_from_u64(55);
-                ot_run_triples(
+                bench_utils::ot_run_triples(
                     &participants,
                     threshold,
                     batch_size,

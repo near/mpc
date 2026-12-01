@@ -8,7 +8,7 @@ use ed25519_dalek::SigningKey;
 use near_contract_transport::{Json, ObservedState, ViewArgs, ViewContract};
 use tokio_util::sync::CancellationToken;
 
-use super::accounts::{Contract, TestAccount, compiled_test_contract_wasm, test_contract};
+use super::accounts::{self, Contract, TestAccount};
 use super::node::{LocalNode, LocalNodeBuilder};
 
 pub struct Localnet {
@@ -77,7 +77,7 @@ impl LocalnetBuilder {
     pub async fn build(self) -> Localnet {
         let validator_home = make_test_home_dir("validator.near");
         let observer_home = make_test_home_dir("observer.near");
-        let contract = test_contract(
+        let contract = accounts::test_contract(
             self.contract_id
                 .unwrap_or("default-contract-name.near".parse().unwrap()),
         );
@@ -85,7 +85,7 @@ impl LocalnetBuilder {
         // Start a validator node (this is what the MPC node calls the "near indexer node").
         let mut validator = LocalNodeBuilder::new("validator", validator_home)
             .with_consensus_min_peers(1)
-            .with_contract(contract.clone(), &compiled_test_contract_wasm());
+            .with_contract(contract.clone(), &accounts::compiled_test_contract_wasm());
 
         if let Some(test_account) = self.test_account.clone() {
             validator = validator.with_account(test_account);

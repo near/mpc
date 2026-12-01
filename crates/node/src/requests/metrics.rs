@@ -1,4 +1,3 @@
-use prometheus::{exponential_buckets, linear_buckets};
 use std::sync::LazyLock;
 
 pub static MPC_PENDING_CKDS_QUEUE_SIZE: LazyLock<prometheus::IntGauge> = LazyLock::new(|| {
@@ -67,9 +66,9 @@ pub static MPC_PENDING_VERIFY_FOREIGN_TXS_QUEUE_FINALIZED_RESPONSES_INDEXED_TOTA
 pub static VERIFY_FOREIGN_TXS_REQUEST_RESPONSE_LATENCY_BLOCKS: LazyLock<prometheus::Histogram> =
     LazyLock::new(|| {
         // High resolution for 1-9 blocks
-        let mut buckets = linear_buckets(1.0, 1.0, 9).unwrap();
+        let mut buckets = prometheus::linear_buckets(1.0, 1.0, 9).unwrap();
         // 10, 15, 22.5, 33.75, 50, ..., 256, 384
-        let exponential_buckets = exponential_buckets(10.0, 1.5, 91).unwrap();
+        let exponential_buckets = prometheus::exponential_buckets(10.0, 1.5, 91).unwrap();
         buckets.extend(exponential_buckets);
 
         prometheus::register_histogram!(
@@ -84,7 +83,7 @@ pub static VERIFY_FOREIGN_TXS_REQUEST_RESPONSE_LATENCY_SECONDS: LazyLock<prometh
             "mpc_verify_foreign_txs_request_response_latency_seconds",
             "The duration, in seconds, between when a verify foreign tx request is seen and when the corresponding response is seen.",
             // 2s - 3s - 4.5s .... - 115s
-            exponential_buckets(2.0, 1.5, 10).unwrap()
+            prometheus::exponential_buckets(2.0, 1.5, 10).unwrap()
             ).unwrap()
     });
 pub static MPC_PENDING_CKDS_QUEUE_FINALIZED_RESPONSES_INDEXED: LazyLock<prometheus::IntCounter> =
@@ -131,9 +130,9 @@ pub static MPC_PENDING_CKDS_QUEUE_ATTEMPTS_GENERATED: LazyLock<prometheus::IntCo
 pub static CKD_REQUEST_RESPONSE_LATENCY_BLOCKS: LazyLock<prometheus::Histogram> = LazyLock::new(
     || {
         // High resolution for 1-9 blocks
-        let mut buckets = linear_buckets(1.0, 1.0, 9).unwrap();
+        let mut buckets = prometheus::linear_buckets(1.0, 1.0, 9).unwrap();
         // 10, 15, 22.5, 33.75, 50, ..., 256, 384
-        let exponential_buckets = exponential_buckets(10.0, 1.5, 91).unwrap();
+        let exponential_buckets = prometheus::exponential_buckets(10.0, 1.5, 91).unwrap();
         buckets.extend(exponential_buckets);
 
         prometheus::register_histogram!(
@@ -149,7 +148,7 @@ pub static CKD_REQUEST_RESPONSE_LATENCY_SECONDS: LazyLock<prometheus::Histogram>
             "mpc_ckd_request_response_latency_seconds",
             "The duration, in seconds, between when a ckd request is seen and when the corresponding response is seen.",
             // 2s - 3s - 4.5s .... - 115s
-            exponential_buckets(2.0, 1.5, 10).unwrap()
+            prometheus::exponential_buckets(2.0, 1.5, 10).unwrap()
             ).unwrap()
     },
 );
@@ -208,9 +207,9 @@ pub static MPC_PENDING_SIGNATURES_QUEUE_ATTEMPTS_GENERATED: LazyLock<prometheus:
 pub static SIGNATURE_REQUEST_RESPONSE_LATENCY_BLOCKS: LazyLock<prometheus::Histogram> =
     LazyLock::new(|| {
         // High resolution for 1-9 blocks
-        let mut buckets = linear_buckets(1.0, 1.0, 9).unwrap();
+        let mut buckets = prometheus::linear_buckets(1.0, 1.0, 9).unwrap();
         // 10, 15, 22.5, 33.75, 50, ..., 256, 384
-        let exponential_buckets = exponential_buckets(10.0, 1.5, 91).unwrap();
+        let exponential_buckets = prometheus::exponential_buckets(10.0, 1.5, 91).unwrap();
         buckets.extend(exponential_buckets);
 
         prometheus::register_histogram!(
@@ -225,7 +224,7 @@ pub static SIGNATURE_REQUEST_RESPONSE_LATENCY_SECONDS: LazyLock<prometheus::Hist
             "mpc_signature_request_response_latency_seconds",
             "The duration, in seconds, between when a signature request is seen and when the corresponding response is seen.",
             // 2s - 3s - 4.5s .... - 115s
-            exponential_buckets(2.0, 1.5, 10).unwrap()
+            prometheus::exponential_buckets(2.0, 1.5, 10).unwrap()
             ).unwrap()
     });
 

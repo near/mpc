@@ -1,11 +1,11 @@
 #![allow(non_snake_case)]
 
-use crate::indexer::fake::participant_info_from_config;
+use crate::indexer::fake;
 use crate::indexer::participants::ContractState;
 use crate::p2p::testing::port_seed;
 use crate::tests::{
-    DEFAULT_BLOCK_TIME, DEFAULT_MAX_PROTOCOL_WAIT_TIME, DEFAULT_MAX_SIGNATURE_WAIT_TIME,
-    IntegrationTestSetup, request_signature_and_await_response,
+    self, DEFAULT_BLOCK_TIME, DEFAULT_MAX_PROTOCOL_WAIT_TIME, DEFAULT_MAX_SIGNATURE_WAIT_TIME,
+    IntegrationTestSetup,
 };
 use crate::tracking::AutoAbortTask;
 use mpc_primitives::domain::DomainId;
@@ -13,6 +13,7 @@ use near_mpc_contract_interface::types::{
     DomainConfig, DomainPurpose, Protocol, ReconstructionThreshold,
 };
 use near_time::Clock;
+use rand::{SeedableRng, rngs::StdRng};
 
 /// A peer's registered URL becoming unroutable (identity and port unchanged) does not stop the
 /// running network: the change is hot-swapped, so established connections stay up and signing
@@ -21,6 +22,7 @@ use near_time::Clock;
 #[test_log::test]
 async fn update_participant_url__should_keep_signing_when_peer_address_moved_to_dead_address() {
     // Given
+    let mut rng = StdRng::seed_from_u64(42);
     const NUM_PARTICIPANTS: usize = 2;
     const GOVERNANCE_THRESHOLD: usize = 2;
     const TXN_DELAY_BLOCKS: u64 = 1;
@@ -35,6 +37,7 @@ async fn update_participant_url__should_keep_signing_when_peer_address_moved_to_
         TXN_DELAY_BLOCKS,
         port_seed::UPDATE_PARTICIPANT_URL_TEST,
         DEFAULT_BLOCK_TIME,
+        &mut rng,
     );
 
     let domain = DomainConfig {
@@ -66,7 +69,7 @@ async fn update_participant_url__should_keep_signing_when_peer_address_moved_to_
         .expect("timeout waiting for keygen to complete");
 
     assert!(
-        request_signature_and_await_response(
+        tests::request_signature_and_await_response(
             &mut setup.indexer,
             "user0",
             &domain,
@@ -81,12 +84,12 @@ async fn update_participant_url__should_keep_signing_when_peer_address_moved_to_
     moved_info.address = "192.0.2.1".to_string();
     setup.indexer.contract_mut().await.update_participant_info(
         moved_info.near_account_id.clone(),
-        participant_info_from_config(&moved_info),
+        fake::participant_info_from_config(&moved_info),
     );
 
     // Then
     assert!(
-        request_signature_and_await_response(
+        tests::request_signature_and_await_response(
             &mut setup.indexer,
             "user1",
             &domain,
