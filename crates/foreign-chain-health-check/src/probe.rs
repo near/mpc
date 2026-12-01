@@ -151,12 +151,16 @@ mod tests {
     use near_mpc_bounded_collections::NonEmptyBTreeMap;
     use rstest::rstest;
     use std::assert_matches;
+    use std::num::NonZeroU64;
 
     #[tokio::test]
     async fn probe_all_providers__should_report_a_provider_on_the_expected_network_as_healthy() {
         // Given
         let url = "http://mock.invalid/only";
-        let config = starknet_only(chain_config(Some(MAINNET), one_provider("publicnode", url)));
+        let config = single_chain(
+            ForeignChain::Starknet,
+            chain_config(Some(MAINNET), one_provider("publicnode", url)),
+        );
         let inspector = MockInspector::new([answering(MAINNET)]);
         let inspectors = MockInspectors::new([(url, inspector.clone())]);
 
@@ -175,7 +179,10 @@ mod tests {
     async fn probe_all_providers__should_report_a_provider_on_another_network_as_wrong_network() {
         // Given
         let url = "http://mock.invalid/only";
-        let config = starknet_only(chain_config(Some(MAINNET), one_provider("publicnode", url)));
+        let config = single_chain(
+            ForeignChain::Starknet,
+            chain_config(Some(MAINNET), one_provider("publicnode", url)),
+        );
         let inspectors = MockInspectors::new([(url, MockInspector::new([answering(SEPOLIA)]))]);
 
         // When
@@ -195,11 +202,18 @@ mod tests {
     async fn probe_all_providers__should_normalize_the_reported_fingerprint_before_comparing() {
         // Given
         let server = httpmock::MockServer::start_async().await;
-        mock_fingerprint(&server, PADDED_UPPERCASE_MAINNET).await;
-        let config = starknet_only(chain_config(
-            Some(MAINNET),
-            one_provider("publicnode", &server.base_url()),
-        ));
+        mock_jsonrpc(
+            &server,
+            JsonRpcAnswer::Fingerprint(PADDED_UPPERCASE_MAINNET),
+        )
+        .await;
+        let config = single_chain(
+            ForeignChain::Starknet,
+            chain_config(
+                Some(MAINNET),
+                one_provider("publicnode", &server.base_url()),
+            ),
+        );
 
         // When
         let report = probe_all_providers(&config, &InspectorFactory).await;
@@ -216,18 +230,18 @@ mod tests {
      {
         // Given
         let server = httpmock::MockServer::start_async().await;
-        let mock = mock_fingerprint(&server, MAINNET).await;
-        let config = starknet_only(chain_config(
-            None,
-            one_provider("publicnode", &server.base_url()),
-        ));
+        let mock = mock_jsonrpc(&server, JsonRpcAnswer::Fingerprint(MAINNET)).await;
+        let config = single_chain(
+            ForeignChain::Starknet,
+            chain_config(None, one_provider(PROVIDER_NAME, &server.base_url())),
+        );
 
         // When
         let report = probe_all_providers(&config, &InspectorFactory).await;
 
         // Then
         assert_eq!(
-            status_of(&report, ForeignChain::Starknet, "publicnode"),
+            status_of(&report, ForeignChain::Starknet, PROVIDER_NAME),
             ProviderStatus::MissingExpectedFingerprint
         );
         mock.assert_calls_async(0).await;
@@ -236,10 +250,10 @@ mod tests {
     #[tokio::test]
     async fn probe_all_providers__should_report_an_unreachable_provider() {
         // Given
-        let config = starknet_only(chain_config(
-            Some(MAINNET),
-            one_provider("publicnode", CLOSED_PORT_URL),
-        ));
+        let config = single_chain(
+            ForeignChain::Starknet,
+            chain_config(Some(MAINNET), one_provider("publicnode", CLOSED_PORT_URL)),
+        );
 
         // When
         let report = probe_all_providers(&config, &InspectorFactory).await;
@@ -256,10 +270,13 @@ mod tests {
         // Given
         let url = "http://mock.invalid/only";
         let inspector = MockInspector::new([MockReply::refusal(std::time::Duration::ZERO)]);
-        let config = starknet_only(with_retries(
-            chain_config(Some(MAINNET), one_provider("keyed", url)),
-            3,
-        ));
+        let config = single_chain(
+            ForeignChain::Starknet,
+            ForeignChainConfig {
+                max_retries: NonZeroU64::new(3).unwrap(),
+                ..chain_config(Some(MAINNET), one_provider("keyed", url))
+            },
+        );
         let inspectors = MockInspectors::new([(url, inspector.clone())]);
 
         // When
@@ -277,11 +294,14 @@ mod tests {
     async fn probe_all_providers__should_report_a_provider_answering_with_a_jsonrpc_error() {
         // Given
         let server = httpmock::MockServer::start_async().await;
-        mock_unsupported_method(&server).await;
-        let config = starknet_only(chain_config(
-            Some(MAINNET),
-            one_provider("publicnode", &server.base_url()),
-        ));
+        mock_jsonrpc(&server, JsonRpcAnswer::UnsupportedMethod).await;
+        let config = single_chain(
+            ForeignChain::Starknet,
+            chain_config(
+                Some(MAINNET),
+                one_provider("publicnode", &server.base_url()),
+            ),
+        );
 
         // When
         let report = probe_all_providers(&config, &InspectorFactory).await;
@@ -297,11 +317,14 @@ mod tests {
     async fn probe_all_providers__should_report_a_provider_answering_with_an_unusable_body() {
         // Given
         let server = httpmock::MockServer::start_async().await;
-        mock_non_jsonrpc_body(&server).await;
-        let config = starknet_only(chain_config(
-            Some(MAINNET),
-            one_provider("publicnode", &server.base_url()),
-        ));
+        mock_jsonrpc(&server, JsonRpcAnswer::NotJsonRpc).await;
+        let config = single_chain(
+            ForeignChain::Starknet,
+            chain_config(
+                Some(MAINNET),
+                one_provider("publicnode", &server.base_url()),
+            ),
+        );
 
         // When
         let report = probe_all_providers(&config, &InspectorFactory).await;
@@ -317,7 +340,10 @@ mod tests {
     async fn probe_all_providers__should_report_a_provider_that_does_not_answer_in_time() {
         // Given
         let url = "http://mock.invalid/slow";
-        let config = starknet_only(chain_config(Some(MAINNET), one_provider("slow", url)));
+        let config = single_chain(
+            ForeignChain::Starknet,
+            chain_config(Some(MAINNET), one_provider("slow", url)),
+        );
         let inspectors = MockInspectors::new([(url, MockInspector::new([MockReply::Hang]))]);
 
         // When
@@ -334,11 +360,14 @@ mod tests {
     async fn probe_all_providers__should_normalize_the_configured_fingerprint_before_comparing() {
         // Given
         let server = httpmock::MockServer::start_async().await;
-        mock_fingerprint(&server, MAINNET).await;
-        let config = starknet_only(chain_config(
-            Some(PADDED_UPPERCASE_MAINNET),
-            one_provider("publicnode", &server.base_url()),
-        ));
+        mock_jsonrpc(&server, JsonRpcAnswer::Fingerprint(MAINNET)).await;
+        let config = single_chain(
+            ForeignChain::Starknet,
+            chain_config(
+                Some(PADDED_UPPERCASE_MAINNET),
+                one_provider("publicnode", &server.base_url()),
+            ),
+        );
 
         // When
         let report = probe_all_providers(&config, &InspectorFactory).await;
@@ -353,22 +382,25 @@ mod tests {
     #[tokio::test]
     async fn probe_all_providers__should_report_a_provider_whose_auth_token_does_not_resolve() {
         // Given
-        let config = starknet_only(chain_config(
-            Some(MAINNET),
-            NonEmptyBTreeMap::new(
-                "keyed".to_string().into(),
-                ForeignChainProviderConfig {
-                    rpc_url: CLOSED_PORT_URL.to_string(),
-                    auth: AuthConfig::Header {
-                        name: http::HeaderName::from_static("authorization"),
-                        scheme: Some("Bearer".to_string()),
-                        token: TokenConfig::Env {
-                            env: "PROBE_TEST_TOKEN_THAT_IS_NOT_SET".to_string(),
+        let config = single_chain(
+            ForeignChain::Starknet,
+            chain_config(
+                Some(MAINNET),
+                NonEmptyBTreeMap::new(
+                    "keyed".to_string().into(),
+                    ForeignChainProviderConfig {
+                        rpc_url: CLOSED_PORT_URL.to_string(),
+                        auth: AuthConfig::Header {
+                            name: http::HeaderName::from_static("authorization"),
+                            scheme: Some("Bearer".to_string()),
+                            token: TokenConfig::Env {
+                                env: "PROBE_TEST_TOKEN_THAT_IS_NOT_SET".to_string(),
+                            },
                         },
                     },
-                },
+                ),
             ),
-        ));
+        );
 
         // When
         let report = probe_all_providers(&config, &InspectorFactory).await;
@@ -383,10 +415,13 @@ mod tests {
     #[tokio::test]
     async fn probe_all_providers__should_report_a_provider_whose_client_cannot_be_built() {
         // Given
-        let config = starknet_only(chain_config(
-            Some(MAINNET),
-            one_provider("wrong-scheme", "ws://127.0.0.1:9"),
-        ));
+        let config = single_chain(
+            ForeignChain::Starknet,
+            chain_config(
+                Some(MAINNET),
+                one_provider("wrong-scheme", "ws://127.0.0.1:9"),
+            ),
+        );
 
         // When
         let report = probe_all_providers(&config, &InspectorFactory).await;
@@ -402,10 +437,13 @@ mod tests {
     async fn probe_all_providers__should_report_each_provider_of_a_chain_separately() {
         // Given
         let server = httpmock::MockServer::start_async().await;
-        mock_fingerprint(&server, MAINNET).await;
+        mock_jsonrpc(&server, JsonRpcAnswer::Fingerprint(MAINNET)).await;
         let mut providers = one_provider("healthy", &server.base_url());
         providers.insert("broken".to_string().into(), provider(CLOSED_PORT_URL));
-        let config = starknet_only(chain_config(Some(MAINNET), providers));
+        let config = single_chain(
+            ForeignChain::Starknet,
+            chain_config(Some(MAINNET), providers),
+        );
 
         // When
         let report = probe_all_providers(&config, &InspectorFactory).await;
@@ -431,17 +469,20 @@ mod tests {
     #[tokio::test]
     async fn probe_all_providers__should_report_a_chain_with_no_inspector_as_not_implemented() {
         // Given
-        let config = sui_only(chain_config(
-            Some(ANY_FINGERPRINT),
-            one_provider("publicnode", CLOSED_PORT_URL),
-        ));
+        let config = single_chain(
+            ForeignChain::Sui,
+            chain_config(
+                Some(ANY_FINGERPRINT),
+                one_provider(PROVIDER_NAME, CLOSED_PORT_URL),
+            ),
+        );
 
         // When
         let report = probe_all_providers(&config, &NoInspectors).await;
 
         // Then
         assert_eq!(
-            status_of(&report, ForeignChain::Sui, "publicnode"),
+            status_of(&report, ForeignChain::Sui, PROVIDER_NAME),
             ProviderStatus::ProbeNotImplemented
         );
     }
@@ -450,7 +491,7 @@ mod tests {
     async fn probe_all_providers__should_report_every_configured_chain_under_its_own_chain() {
         // Given
         let server = httpmock::MockServer::start_async().await;
-        mock_fingerprint(&server, MAINNET).await;
+        mock_jsonrpc(&server, JsonRpcAnswer::Fingerprint(MAINNET)).await;
         let config = ForeignChainsConfig {
             starknet: Some(chain_config(
                 Some(MAINNET),
@@ -486,7 +527,7 @@ mod tests {
         let mut config = ForeignChainsConfig::default();
         for mainnet in EVM_MAINNETS {
             let server = httpmock::MockServer::start_async().await;
-            mock_fingerprint(&server, &mainnet.answered()).await;
+            mock_jsonrpc(&server, JsonRpcAnswer::Fingerprint(&mainnet.answered())).await;
             put_chain(
                 &mut config,
                 mainnet.chain,
@@ -524,7 +565,7 @@ mod tests {
         let mut config = ForeignChainsConfig::default();
         for (chain, genesis_hash) in expected {
             let server = httpmock::MockServer::start_async().await;
-            mock_fingerprint(&server, genesis_hash).await;
+            mock_jsonrpc(&server, JsonRpcAnswer::Fingerprint(genesis_hash)).await;
             put_chain(
                 &mut config,
                 chain,
@@ -556,10 +597,8 @@ mod tests {
         let mainnet = SOLANA_MAINNET;
         let devnet = SOLANA_DEVNET;
         let server = httpmock::MockServer::start_async().await;
-        mock_fingerprint(&server, devnet).await;
-        let mut config = ForeignChainsConfig::default();
-        put_chain(
-            &mut config,
+        mock_jsonrpc(&server, JsonRpcAnswer::Fingerprint(devnet)).await;
+        let config = single_chain(
             ForeignChain::Solana,
             chain_config(
                 Some(mainnet),
@@ -585,10 +624,8 @@ mod tests {
      {
         // Given
         let server = httpmock::MockServer::start_async().await;
-        mock_fingerprint(&server, "0x14a34").await;
-        let mut config = ForeignChainsConfig::default();
-        put_chain(
-            &mut config,
+        mock_jsonrpc(&server, JsonRpcAnswer::Fingerprint("0x14a34")).await;
+        let config = single_chain(
             ForeignChain::Base,
             chain_config(Some("8453"), one_provider("publicnode", &server.base_url())),
         );
@@ -610,11 +647,14 @@ mod tests {
     async fn probe_all_providers__should_report_bitcoin_on_its_genesis_block_as_healthy() {
         // Given
         let server = httpmock::MockServer::start_async().await;
-        mock_fingerprint(&server, BITCOIN_MAINNET).await;
-        let config = bitcoin_only(chain_config(
-            Some(BITCOIN_MAINNET),
-            one_provider("publicnode", &server.base_url()),
-        ));
+        mock_jsonrpc(&server, JsonRpcAnswer::Fingerprint(BITCOIN_MAINNET)).await;
+        let config = single_chain(
+            ForeignChain::Bitcoin,
+            chain_config(
+                Some(BITCOIN_MAINNET),
+                one_provider("publicnode", &server.base_url()),
+            ),
+        );
 
         // When
         let report = probe_all_providers(&config, &InspectorFactory).await;
@@ -630,11 +670,14 @@ mod tests {
     async fn probe_all_providers__should_report_bitcoin_on_another_network_as_wrong_network() {
         // Given
         let server = httpmock::MockServer::start_async().await;
-        mock_fingerprint(&server, BITCOIN_TESTNET3).await;
-        let config = bitcoin_only(chain_config(
-            Some(BITCOIN_MAINNET),
-            one_provider("publicnode", &server.base_url()),
-        ));
+        mock_jsonrpc(&server, JsonRpcAnswer::Fingerprint(BITCOIN_TESTNET3)).await;
+        let config = single_chain(
+            ForeignChain::Bitcoin,
+            chain_config(
+                Some(BITCOIN_MAINNET),
+                one_provider("publicnode", &server.base_url()),
+            ),
+        );
 
         // When
         let report = probe_all_providers(&config, &InspectorFactory).await;
@@ -654,13 +697,13 @@ mod tests {
         // Given
         let server = httpmock::MockServer::start_async().await;
         mock_ledger_info(&server, APTOS_MAINNET).await;
-        let config = ForeignChainsConfig {
-            aptos: Some(chain_config(
+        let config = single_chain(
+            ForeignChain::Aptos,
+            chain_config(
                 Some(&APTOS_MAINNET.to_string()),
                 one_provider(PROVIDER_NAME, &server.base_url()),
-            )),
-            ..Default::default()
-        };
+            ),
+        );
 
         // When
         let report = probe_all_providers(&config, &InspectorFactory).await;
@@ -677,13 +720,13 @@ mod tests {
         // Given
         let server = httpmock::MockServer::start_async().await;
         mock_ledger_info(&server, APTOS_TESTNET).await;
-        let config = ForeignChainsConfig {
-            aptos: Some(chain_config(
+        let config = single_chain(
+            ForeignChain::Aptos,
+            chain_config(
                 Some(&APTOS_MAINNET.to_string()),
                 one_provider(PROVIDER_NAME, &server.base_url()),
-            )),
-            ..Default::default()
-        };
+            ),
+        );
 
         // When
         let report = probe_all_providers(&config, &InspectorFactory).await;
@@ -726,10 +769,10 @@ mod tests {
     ) {
         // Given
         let server = sui_answering(answer).await;
-        let config = sui_only(chain_config(
-            Some(SUI_MAINNET),
-            one_provider(PROVIDER_NAME, &server.url),
-        ));
+        let config = single_chain(
+            ForeignChain::Sui,
+            chain_config(Some(SUI_MAINNET), one_provider(PROVIDER_NAME, &server.url)),
+        );
 
         // When
         let report = probe_all_providers(&config, &InspectorFactory).await;
@@ -744,10 +787,13 @@ mod tests {
     #[tokio::test]
     async fn probe_all_providers__should_report_an_unreachable_sui_provider() {
         // Given
-        let config = sui_only(chain_config(
-            Some(SUI_MAINNET),
-            one_provider(PROVIDER_NAME, CLOSED_PORT_URL),
-        ));
+        let config = single_chain(
+            ForeignChain::Sui,
+            chain_config(
+                Some(SUI_MAINNET),
+                one_provider(PROVIDER_NAME, CLOSED_PORT_URL),
+            ),
+        );
 
         // When
         let report = probe_all_providers(&config, &InspectorFactory).await;
@@ -767,10 +813,13 @@ mod tests {
             MockReply::transient(std::time::Duration::from_millis(10)),
             MockReply::transient(std::time::Duration::from_millis(10)),
         ]);
-        let config = starknet_only(with_retries(
-            chain_config(Some(MAINNET), one_provider("keyed", url)),
-            2,
-        ));
+        let config = single_chain(
+            ForeignChain::Starknet,
+            ForeignChainConfig {
+                max_retries: NonZeroU64::new(2).unwrap(),
+                ..chain_config(Some(MAINNET), one_provider("keyed", url))
+            },
+        );
         let inspectors = MockInspectors::new([(url, inspector.clone())]);
 
         // When
@@ -793,18 +842,21 @@ mod tests {
         // Given
         let server = httpmock::MockServer::start_async().await;
         let flood = "n".repeat(5_000);
-        mock_fingerprint(&server, &flood).await;
-        let config = starknet_only(chain_config(
-            Some(MAINNET),
-            one_provider("publicnode", &server.base_url()),
-        ));
+        mock_jsonrpc(&server, JsonRpcAnswer::Fingerprint(&flood)).await;
+        let config = single_chain(
+            ForeignChain::Starknet,
+            chain_config(
+                Some(MAINNET),
+                one_provider(PROVIDER_NAME, &server.base_url()),
+            ),
+        );
 
         // When
         let report = probe_all_providers(&config, &InspectorFactory).await;
 
         // Then
         let ProviderStatus::WrongNetwork { observed, .. } =
-            status_of(&report, ForeignChain::Starknet, "publicnode")
+            status_of(&report, ForeignChain::Starknet, PROVIDER_NAME)
         else {
             panic!("expected the flood to read as the wrong network");
         };
@@ -846,22 +898,25 @@ mod tests {
     async fn probe_all_providers__should_keep_auth_material_out_of_the_report() {
         // Given
         let server = httpmock::MockServer::start_async().await;
-        mock_fingerprint(&server, SEPOLIA).await;
-        let config = starknet_only(chain_config(
-            Some(MAINNET),
-            NonEmptyBTreeMap::new(
-                "keyed".to_string().into(),
-                ForeignChainProviderConfig {
-                    rpc_url: format!("{}/v2/API_KEY", server.base_url()),
-                    auth: AuthConfig::Path {
-                        placeholder: "API_KEY".to_string(),
-                        token: TokenConfig::Val {
-                            val: "super-secret".to_string(),
+        mock_jsonrpc(&server, JsonRpcAnswer::Fingerprint(SEPOLIA)).await;
+        let config = single_chain(
+            ForeignChain::Starknet,
+            chain_config(
+                Some(MAINNET),
+                NonEmptyBTreeMap::new(
+                    "keyed".to_string().into(),
+                    ForeignChainProviderConfig {
+                        rpc_url: format!("{}/v2/API_KEY", server.base_url()),
+                        auth: AuthConfig::Path {
+                            placeholder: "API_KEY".to_string(),
+                            token: TokenConfig::Val {
+                                val: "super-secret".to_string(),
+                            },
                         },
                     },
-                },
+                ),
             ),
-        ));
+        );
 
         // When
         let report = probe_all_providers(&config, &InspectorFactory).await;
