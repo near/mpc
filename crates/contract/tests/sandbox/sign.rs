@@ -1,14 +1,10 @@
 use crate::sandbox::{
-    common::{SandboxTestSetup, candidates, create_account_given_id, init},
+    common::{self, SandboxTestSetup},
     utils::{
         consts::ALL_PROTOCOLS,
         sandbox_mpc_contract::{SandboxMpcContract, SandboxMpcContractExt as _},
         shared_key_utils::SharedSecretKey,
-        sign_utils::{
-            CKDRequestTest, DomainResponseTest, await_request_in_contract_queue,
-            gen_secp_256k1_sign_test, submit_ckd_response_measure_gas, submit_signature_response,
-            verify_timeout,
-        },
+        sign_utils::{self, CKDRequestTest, DomainResponseTest},
     },
 };
 use anyhow::Context;
@@ -16,7 +12,7 @@ use mpc_contract::{
     errors,
     primitives::{
         participants::Participants,
-        test_utils::{bogus_genesis_hash, bogus_tee_verifier_account_id},
+        test_utils,
         thresholds::{GovernanceThreshold, GovernanceThresholdParameters},
     },
 };
@@ -52,7 +48,7 @@ async fn test_contract_request_all_schemes() -> anyhow::Result<()> {
     ];
 
     for predecessor_id in account_ids {
-        let alice = create_account_given_id(&worker, predecessor_id)
+        let alice = common::create_account_given_id(&worker, predecessor_id)
             .await
             .unwrap()
             .unwrap();
@@ -92,7 +88,7 @@ async fn test_contract_request_timeout_all_schemes() -> anyhow::Result<()> {
             .submit_request_ensure_included(&alice, &contract)
             .await?;
         worker.fast_forward(SIGNATURE_TIMEOUT_BLOCKS).await.unwrap();
-        verify_timeout(status).await.unwrap();
+        sign_utils::verify_timeout(status).await.unwrap();
     }
     Ok(())
 }
@@ -163,7 +159,7 @@ async fn test_contract_fail_refund_all_schemes() -> anyhow::Result<()> {
             .await?;
         worker.fast_forward(SIGNATURE_TIMEOUT_BLOCKS).await.unwrap();
         // we do not respond, sign will fail due to timeout
-        verify_timeout(status).await?;
+        sign_utils::verify_timeout(status).await?;
 
         let new_balance = alice.view_account().await?.balance;
         let new_contract_balance = contract.as_account().view_account().await?.balance;
@@ -272,7 +268,8 @@ async fn test_sign_v1_compatibility() -> anyhow::Result<()> {
     let predecessor_id = contract.id();
 
     for _ in 0..NUM_MSGS {
-        let req = gen_secp_256k1_sign_test(&mut rng, key.domain_id(), predecessor_id, sk);
+        let req =
+            sign_utils::gen_secp_256k1_sign_test(&mut rng, key.domain_id(), predecessor_id, sk);
 
         let status = contract
             .as_account()
@@ -290,11 +287,13 @@ async fn test_sign_v1_compatibility() -> anyhow::Result<()> {
             .await?;
         dbg!(&status);
 
-        await_request_in_contract_queue(contract.get_pending_request(req.response.request.clone()))
-            .await?;
+        sign_utils::await_request_in_contract_queue(
+            contract.get_pending_request(req.response.request.clone()),
+        )
+        .await?;
 
         // Call `respond` as if we are the MPC network itself.
-        submit_signature_response(&req.response, &contract, attested_account).await?;
+        sign_utils::submit_signature_response(&req.response, &contract, attested_account).await?;
         req.verify_execution_outcome(status).await?;
     }
     Ok(())
@@ -302,13 +301,13 @@ async fn test_sign_v1_compatibility() -> anyhow::Result<()> {
 
 #[tokio::test]
 async fn test_contract_initialization() -> anyhow::Result<()> {
-    let (worker, contract) = init().await;
+    let (worker, contract) = common::init().await;
     let contract = SandboxMpcContract::from_deployed(&worker, contract);
     let init_with = |parameters| {
         contract.init(
             parameters,
-            bogus_tee_verifier_account_id(),
-            bogus_genesis_hash(),
+            test_utils::bogus_tee_verifier_account_id(),
+            test_utils::bogus_genesis_hash(),
             None,
         )
     };
@@ -325,7 +324,7 @@ async fn test_contract_initialization() -> anyhow::Result<()> {
     );
 
     let proposed_parameters: near_mpc_contract_interface::types::GovernanceThresholdParameters =
-        GovernanceThresholdParameters::new(candidates(None), GovernanceThreshold::new(3))
+        GovernanceThresholdParameters::new(common::candidates(None), GovernanceThreshold::new(3))
             .unwrap()
             .into();
     let result = init_with(proposed_parameters.clone()).await?;
@@ -407,7 +406,12 @@ async fn test_ckd_gas_regression() -> anyhow::Result<()> {
         .await?;
     let legacy_respond_gas = match &legacy_test {
         DomainResponseTest::CKD(inner) => {
-            submit_ckd_response_measure_gas(&inner.response, &contract, attested_account).await?
+            sign_utils::submit_ckd_response_measure_gas(
+                &inner.response,
+                &contract,
+                attested_account,
+            )
+            .await?
         }
         _ => unreachable!(),
     };
@@ -424,7 +428,12 @@ async fn test_ckd_gas_regression() -> anyhow::Result<()> {
         .await?;
     let pv_respond_gas = match &pv_test {
         DomainResponseTest::CKD(inner) => {
-            submit_ckd_response_measure_gas(&inner.response, &contract, attested_account).await?
+            sign_utils::submit_ckd_response_measure_gas(
+                &inner.response,
+                &contract,
+                attested_account,
+            )
+            .await?
         }
         _ => unreachable!(),
     };

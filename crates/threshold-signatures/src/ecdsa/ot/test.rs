@@ -7,8 +7,8 @@ use crate::test_utils::MockCryptoRng;
 
 use crate::errors::ProtocolError;
 use crate::participants::Participant;
-use crate::protocol::internal::{Comms, make_protocol};
-use crate::test_utils::run_two_party_protocol;
+use crate::protocol::internal::{self, Comms};
+use crate::test_utils;
 
 /// Run the batch random OT protocol between two parties.
 pub fn run_batch_random_ot()
@@ -19,15 +19,15 @@ pub fn run_batch_random_ot()
     let comms_s = Comms::with_buffer_capacity(usize::MAX);
     let comms_r = Comms::with_buffer_capacity(usize::MAX);
 
-    run_two_party_protocol(
+    test_utils::run_two_party_protocol(
         s,
         r,
-        &mut make_protocol(comms_s.clone(), {
+        &mut internal::make_protocol(comms_s.clone(), {
             let y = super::base::co15::batch_random_ot_sender_helper(&mut rng);
             let chan = comms_s.private_channel(s, r);
             async move { super::base::co15::batch_random_ot_sender(chan, &y).await }
         }),
-        &mut make_protocol(comms_r.clone(), {
+        &mut internal::make_protocol(comms_r.clone(), {
             let (delta, x) = super::base::co15::batch_random_ot_receiver_random_helper(&mut rng);
             let chan = comms_r.private_channel(r, s);
             async move {

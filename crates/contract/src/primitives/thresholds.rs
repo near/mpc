@@ -292,18 +292,17 @@ impl ProposedGovernanceThresholdParameters {
 #[cfg(test)]
 #[expect(non_snake_case)]
 mod tests {
+    use crate::primitives;
     use crate::{
         errors::{Error, InvalidCandidateSet, InvalidThreshold},
         primitives::{
             participants::{ParticipantId, Participants},
-            test_utils::{gen_participant, gen_participants, gen_threshold_params},
             thresholds::{
-                GovernanceThreshold, GovernanceThresholdParameters,
-                ProposedGovernanceThresholdParameters, governance_threshold_lower_relative_bound,
-                governance_threshold_upper_relative_bound,
+                self, GovernanceThreshold, GovernanceThresholdParameters,
+                ProposedGovernanceThresholdParameters,
             },
         },
-        state::test_utils::gen_valid_params_proposal,
+        state::test_utils,
     };
     use near_mpc_contract_interface::types::{DomainId, ParticipantCount, ReconstructionThreshold};
     use rand::Rng;
@@ -321,8 +320,8 @@ mod tests {
     #[test]
     fn test_validate_governance_threshold() {
         let n = rand::thread_rng().gen_range(2..600) as u64;
-        let min_threshold = governance_threshold_lower_relative_bound(n);
-        let max_threshold = governance_threshold_upper_relative_bound(n);
+        let min_threshold = thresholds::governance_threshold_lower_relative_bound(n);
+        let max_threshold = thresholds::governance_threshold_upper_relative_bound(n);
         for k in 0..min_threshold {
             let _ = GovernanceThresholdParameters::validate_governance_threshold(
                 ParticipantCount::new(n),
@@ -350,10 +349,12 @@ mod tests {
     #[test]
     fn test_threshold_parameters_constructor() {
         let n: usize = rand::thread_rng().gen_range(2..600);
-        let min_threshold = governance_threshold_lower_relative_bound(n as u64) as usize;
-        let max_threshold = governance_threshold_upper_relative_bound(n as u64) as usize;
+        let min_threshold =
+            thresholds::governance_threshold_lower_relative_bound(n as u64) as usize;
+        let max_threshold =
+            thresholds::governance_threshold_upper_relative_bound(n as u64) as usize;
 
-        let participants = gen_participants(n);
+        let participants = primitives::test_utils::gen_participants(n);
         for k in 1..min_threshold {
             let invalid_threshold = GovernanceThreshold::new(k as u64);
             let _ = GovernanceThresholdParameters::new(participants.clone(), invalid_threshold)
@@ -393,8 +394,8 @@ mod tests {
         // The relative upper cap is clamped up to the ceil(0.6n) lower bound, so the
         // feasible window must always hold at least one valid threshold.
         for n in 2..=12u64 {
-            let lower = governance_threshold_lower_relative_bound(n);
-            let upper = governance_threshold_upper_relative_bound(n);
+            let lower = thresholds::governance_threshold_lower_relative_bound(n);
+            let upper = thresholds::governance_threshold_upper_relative_bound(n);
             assert!(upper >= lower, "empty window at n={n}: [{lower}, {upper}]");
             // The clamped boundary value must validate.
             GovernanceThresholdParameters::validate_governance_threshold(
@@ -444,14 +445,14 @@ mod tests {
     #[test]
     fn test_validate_incoming_proposal() {
         // Valid proposals should validate.
-        let params = gen_threshold_params(10);
-        let proposal = gen_valid_params_proposal(&params);
+        let params = primitives::test_utils::gen_threshold_params(10);
+        let proposal = test_utils::gen_valid_params_proposal(&params);
         params
             .validate_incoming_proposal(proposal.parameters())
             .expect("Valid proposal should validate");
 
         // Random proposals should not validate.
-        let proposal = gen_threshold_params(10);
+        let proposal = primitives::test_utils::gen_threshold_params(10);
         let _ = params.validate_incoming_proposal(&proposal).unwrap_err();
 
         // Proposal with threshold number of shared participants should be allowed.
@@ -472,9 +473,11 @@ mod tests {
 
         // Proposal with less than threshold number of shared participants should not be allowed.
         // Use a fixed-size set to ensure the threshold arithmetic is predictable.
-        let large_params =
-            GovernanceThresholdParameters::new(gen_participants(10), GovernanceThreshold::new(6))
-                .unwrap();
+        let large_params = GovernanceThresholdParameters::new(
+            primitives::test_utils::gen_participants(10),
+            GovernanceThreshold::new(6),
+        )
+        .unwrap();
         let mut new_participants = large_params.participants.subset(0..5); // 5 < threshold of 6
         new_participants.add_random_participants_till_n(10);
         let proposal = GovernanceThresholdParameters::new_unvalidated(
@@ -500,9 +503,11 @@ mod tests {
 
     #[test]
     fn test_proposal_participant_id_changed() {
-        let params =
-            GovernanceThresholdParameters::new(gen_participants(5), GovernanceThreshold::new(3))
-                .unwrap();
+        let params = GovernanceThresholdParameters::new(
+            primitives::test_utils::gen_participants(5),
+            GovernanceThreshold::new(3),
+        )
+        .unwrap();
 
         // Take an existing participant and change their ID
         let (account, old_id, info) = params.participants.participants()[0].clone();
@@ -533,13 +538,15 @@ mod tests {
 
     #[test]
     fn test_proposal_participant_info_changed() {
-        let params =
-            GovernanceThresholdParameters::new(gen_participants(5), GovernanceThreshold::new(3))
-                .unwrap();
+        let params = GovernanceThresholdParameters::new(
+            primitives::test_utils::gen_participants(5),
+            GovernanceThreshold::new(3),
+        )
+        .unwrap();
 
         // Take an existing participant and change their info
         let (account, id, _) = params.participants.participants()[0].clone();
-        let (_, changed_info) = gen_participant(999);
+        let (_, changed_info) = primitives::test_utils::gen_participant(999);
 
         let mut new_participants_vec: Vec<_> = params
             .participants
@@ -564,15 +571,17 @@ mod tests {
 
     #[test]
     fn test_proposal_new_participant_reuses_old_id() {
-        let params =
-            GovernanceThresholdParameters::new(gen_participants(5), GovernanceThreshold::new(3))
-                .unwrap();
+        let params = GovernanceThresholdParameters::new(
+            primitives::test_utils::gen_participants(5),
+            GovernanceThreshold::new(3),
+        )
+        .unwrap();
 
         // Remove one old participant and add a new one that reuses their ID.
         // This way the proposal passes basic validate() (no duplicates), but
         // validate_incoming_proposal detects the ID reuse.
         let (existing_account, reused_id, _) = params.participants.participants()[0].clone();
-        let (new_account, new_info) = gen_participant(999);
+        let (new_account, new_info) = primitives::test_utils::gen_participant(999);
 
         // Keep participants 1..5 (skip participant 0), then add new account with reused id 0
         let mut new_participants_vec: Vec<_> = params
@@ -602,13 +611,16 @@ mod tests {
     fn test_proposal_non_contiguous_new_ids_fail() {
         // Test that the lowest new id equals to the `next_id` of the previous set.
         // Use a high threshold so adding one participant doesn't violate the 60% rule.
-        let params =
-            GovernanceThresholdParameters::new(gen_participants(5), GovernanceThreshold::new(5))
-                .unwrap();
+        let params = GovernanceThresholdParameters::new(
+            primitives::test_utils::gen_participants(5),
+            GovernanceThreshold::new(5),
+        )
+        .unwrap();
 
         let wrong_id = params.participants.next_id().0 + 1;
 
-        let (account_id, participant_info) = gen_participant(wrong_id as usize);
+        let (account_id, participant_info) =
+            primitives::test_utils::gen_participant(wrong_id as usize);
 
         let mut tampered_participants = params.participants.clone();
         tampered_participants
@@ -628,9 +640,11 @@ mod tests {
 
     #[test]
     fn test_proposal_non_unique_ids() {
-        let params =
-            GovernanceThresholdParameters::new(gen_participants(5), GovernanceThreshold::new(5))
-                .unwrap();
+        let params = GovernanceThresholdParameters::new(
+            primitives::test_utils::gen_participants(5),
+            GovernanceThreshold::new(5),
+        )
+        .unwrap();
 
         // Create proposal with duplicate participants (doubled list)
         let tampered_participants = Participants::init(
@@ -662,14 +676,16 @@ mod tests {
      {
         // Given: a proposal adding one participant that carries an existing participant's TLS
         // key. Ids and accounts stay unique, so only the TLS-key rule can reject it.
-        let params =
-            GovernanceThresholdParameters::new(gen_participants(5), GovernanceThreshold::new(5))
-                .unwrap();
+        let params = GovernanceThresholdParameters::new(
+            primitives::test_utils::gen_participants(5),
+            GovernanceThreshold::new(5),
+        )
+        .unwrap();
         let existing_tls_key = params.participants.participants()[0]
             .2
             .tls_public_key
             .clone();
-        let (new_account, mut new_info) = gen_participant(999);
+        let (new_account, mut new_info) = primitives::test_utils::gen_participant(999);
         new_info.tls_public_key = existing_tls_key;
 
         let mut tampered_participants = params.participants.clone();
@@ -689,9 +705,11 @@ mod tests {
 
     #[test]
     fn test_remove_only() {
-        let params =
-            GovernanceThresholdParameters::new(gen_participants(5), GovernanceThreshold::new(3))
-                .unwrap();
+        let params = GovernanceThresholdParameters::new(
+            primitives::test_utils::gen_participants(5),
+            GovernanceThreshold::new(3),
+        )
+        .unwrap();
 
         let new_participants = params
             .participants
@@ -707,9 +725,11 @@ mod tests {
     #[test]
     fn test_simultaneous_remove_and_insert() {
         let n = 5;
-        let params =
-            GovernanceThresholdParameters::new(gen_participants(n), GovernanceThreshold::new(3))
-                .unwrap();
+        let params = GovernanceThresholdParameters::new(
+            primitives::test_utils::gen_participants(n),
+            GovernanceThreshold::new(3),
+        )
+        .unwrap();
 
         let mut new_participants = params.participants.clone();
         new_participants.add_random_participants_till_n(n + 2);
@@ -726,14 +746,16 @@ mod tests {
     fn test_new_participant_id_too_high() {
         // When proposal's next_id is higher than max_id + 1, it should fail with
         // NewParticipantIdsTooHigh.
-        let params =
-            GovernanceThresholdParameters::new(gen_participants(5), GovernanceThreshold::new(5))
-                .unwrap();
+        let params = GovernanceThresholdParameters::new(
+            primitives::test_utils::gen_participants(5),
+            GovernanceThreshold::new(5),
+        )
+        .unwrap();
         let next_id = params.participants.next_id();
 
         // Add one new participant with the correct next_id, but set the proposal's
         // next_id too high (skipping an ID).
-        let (new_account, new_info) = gen_participant(999);
+        let (new_account, new_info) = primitives::test_utils::gen_participant(999);
         let mut new_participants_vec: Vec<_> = params.participants.participants().to_vec();
         new_participants_vec.push((new_account, next_id, new_info));
 
@@ -754,7 +776,7 @@ mod tests {
     #[test]
     fn proposed_threshold_parameters__should_expose_parameters_threshold_and_updates() {
         // Given a proposal carrying per-domain reconstruction-threshold updates
-        let params = gen_threshold_params(10);
+        let params = primitives::test_utils::gen_threshold_params(10);
         let mut updates = BTreeMap::new();
         updates.insert(DomainId(0), ReconstructionThreshold::new(3));
         updates.insert(DomainId(2), ReconstructionThreshold::new(4));
@@ -771,7 +793,7 @@ mod tests {
     #[test]
     fn proposed_threshold_parameters__should_round_trip_per_domain_thresholds_through_borsh() {
         // Given a proposal with a populated per-domain threshold map
-        let params = gen_threshold_params(10);
+        let params = primitives::test_utils::gen_threshold_params(10);
         let mut updates = BTreeMap::new();
         updates.insert(DomainId(0), ReconstructionThreshold::new(3));
         updates.insert(DomainId(2), ReconstructionThreshold::new(4));

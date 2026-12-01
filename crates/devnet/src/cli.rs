@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use anyhow::Context;
 use near_account_id::AccountId;
 
-use crate::types::load_config;
+use crate::types;
 
 #[derive(clap::Parser)]
 pub enum Cli {
@@ -17,7 +17,7 @@ pub enum Cli {
 
 impl Cli {
     pub async fn run(self) {
-        let config = load_config().await;
+        let config = types::load_config().await;
         match self {
             Cli::Mpc(cmd) => {
                 let name = cmd.name;

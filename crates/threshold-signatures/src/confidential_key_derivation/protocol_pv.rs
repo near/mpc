@@ -1,15 +1,13 @@
 use crate::Protocol;
-use crate::confidential_key_derivation::ciphersuite::{
-    BLS12381SHA256, check_valid_point_g1, check_valid_point_g2, multi_miller_loop, pairing_eq,
-};
+use crate::confidential_key_derivation::ciphersuite::{self, BLS12381SHA256};
 use crate::confidential_key_derivation::{
-    AppId, CKDOutput, CKDOutputOption, ElementG1, ElementG2, KeygenOutput, PublicVerificationKey,
-    Scalar, VerifyingKey, hash_app_id_with_pk,
+    self, AppId, CKDOutput, CKDOutputOption, ElementG1, ElementG2, KeygenOutput,
+    PublicVerificationKey, Scalar, VerifyingKey,
 };
 use crate::errors::{InitializationError, ProtocolError};
 use crate::participants::{Participant, ParticipantList};
-use crate::protocol::helpers::recv_from_others;
-use crate::protocol::internal::{Comms, SharedChannel, make_protocol};
+use crate::protocol::helpers;
+use crate::protocol::internal::{self, Comms, SharedChannel};
 
 use elliptic_curve::{Field as _, Group as _};
 use rand_core::CryptoRngCore;
@@ -27,7 +25,7 @@ fn do_ckd_participant(
     rng: &mut impl CryptoRngCore,
 ) -> Result<CKDOutputOption, ProtocolError> {
     // H(pk || app_id) when H is a random oracle
-    let hash_point = hash_app_id_with_pk(&key_pair.public_key, app_id);
+    let hash_point = confidential_key_derivation::hash_app_id_with_pk(&key_pair.public_key, app_id);
     let (norm_big_y, norm_big_c) =
         compute_signature_share(participants, me, key_pair, &hash_point, app_pk, rng)?;
     let waitpoint = chan.next_waitpoint();
@@ -46,7 +44,7 @@ async fn do_ckd_coordinator(
     rng: &mut impl CryptoRngCore,
 ) -> Result<CKDOutputOption, ProtocolError> {
     // H(pk || app_id) when H is a random oracle
-    let hash_point = hash_app_id_with_pk(&key_pair.public_key, app_id);
+    let hash_point = confidential_key_derivation::hash_app_id_with_pk(&key_pair.public_key, app_id);
 
     let (mut norm_big_y, mut norm_big_c) =
         compute_signature_share(&participants, me, key_pair, &hash_point, app_pk, rng)?;
@@ -55,7 +53,7 @@ async fn do_ckd_coordinator(
     let waitpoint = chan.next_waitpoint();
 
     for (_, participant_output) in
-        recv_from_others::<CKDOutput>(&chan, waitpoint, &participants, me).await?
+        helpers::recv_from_others::<CKDOutput>(&chan, waitpoint, &participants, me).await?
     {
         norm_big_y += participant_output.big_y();
         norm_big_c += participant_output.big_c();
@@ -144,7 +142,7 @@ where
         app_pk,
         rng,
     );
-    Ok(make_protocol(comms, fut))
+    Ok(internal::make_protocol(comms, fut))
 }
 
 /// Depending on whether the current participant is a coordinator or not,
@@ -225,10 +223,12 @@ fn aggregated_output_check(
     public_key: &VerifyingKey,
     hash_point: &ElementG1,
 ) -> bool {
-    if !check_valid_point_g1(output.big_c.into()) || !check_valid_point_g1(output.big_y.into()) {
+    if !ciphersuite::check_valid_point_g1(output.big_c.into())
+        || !ciphersuite::check_valid_point_g1(output.big_y.into())
+    {
         return false;
     }
-    multi_miller_loop(&[
+    ciphersuite::multi_miller_loop(&[
         (output.big_c, -ElementG2::generator()),
         (output.big_y, app_pk.pk2),
         (*hash_point, public_key.to_element()),
@@ -237,10 +237,12 @@ fn aggregated_output_check(
 
 /// Check that `e(app_pk1, g2) = e(g1, app_pk2)`
 fn app_public_key_check(app_pk: &PublicVerificationKey) -> bool {
-    if !check_valid_point_g1(app_pk.pk1.into()) || !check_valid_point_g2(app_pk.pk2.into()) {
+    if !ciphersuite::check_valid_point_g1(app_pk.pk1.into())
+        || !ciphersuite::check_valid_point_g2(app_pk.pk2.into())
+    {
         return false;
     }
-    pairing_eq(
+    ciphersuite::pairing_eq(
         &(app_pk.pk1, ElementG2::generator()),
         &(ElementG1::generator(), app_pk.pk2),
     )
@@ -250,11 +252,7 @@ fn app_public_key_check(app_pk: &PublicVerificationKey) -> bool {
 mod test {
     use super::*;
     use super::{CKD_MAX_INCOMING_COORDINATOR_ENTRIES, CKD_MAX_INCOMING_PARTICIPANT_ENTRIES};
-    use crate::confidential_key_derivation::hash_app_id_with_pk;
-    use crate::test_utils::{
-        MockCryptoRng, assert_buffer_capacity, expected_buffer_by_role, generate_ckd_app_package,
-        generate_participants, generate_test_keys, make_keygen_output, run_ckd_pv,
-    };
+    use crate::test_utils::{self, MockCryptoRng};
     use rand::{SeedableRng, seq::SliceRandom as _};
     use rstest::rstest;
 
@@ -262,29 +260,30 @@ mod test {
     fn test_ckd() {
         let mut rng = MockCryptoRng::seed_from_u64(42);
 
-        let (app_id, app_sk, app_pk) = generate_ckd_app_package(&mut rng);
+        let (app_id, app_sk, app_pk) = test_utils::generate_ckd_app_package(&mut rng);
 
-        let participants = generate_participants(3);
+        let participants = test_utils::generate_participants(3);
         let coordinator = *participants
             .choose(&mut rng)
             .expect("participant list is not empty");
 
-        let (f, pk) = generate_test_keys(participants.len() - 1, &mut rng);
+        let (f, pk) = test_utils::generate_test_keys(participants.len() - 1, &mut rng);
         let msk = f.eval_at_zero().unwrap().0;
 
         let key_packages: Vec<_> = participants
             .iter()
-            .map(|p| (*p, make_keygen_output(&f, &pk, *p)))
+            .map(|p| (*p, test_utils::make_keygen_output(&f, &pk, *p)))
             .collect();
 
         let ckd_output =
-            run_ckd_pv(&key_packages, coordinator, &app_id, &app_pk, &mut rng).unwrap();
+            test_utils::run_ckd_pv(&key_packages, coordinator, &app_id, &app_pk, &mut rng).unwrap();
 
         // compute msk . H(pk, app_id)
         let confidential_key = ckd_output.unmask(app_sk);
 
         // H(pk || app_id) * msk
-        let expected_confidential_key = hash_app_id_with_pk(&pk, &app_id) * msk;
+        let expected_confidential_key =
+            confidential_key_derivation::hash_app_id_with_pk(&pk, &app_id) * msk;
 
         assert_eq!(
             confidential_key, expected_confidential_key,
@@ -300,19 +299,19 @@ mod test {
     fn test_ckd_buffer_entries(#[case] num_participants: usize, #[case] threshold: usize) {
         // Given
         let mut rng = MockCryptoRng::seed_from_u64(42);
-        let (app_id, _, app_pk) = generate_ckd_app_package(&mut rng);
+        let (app_id, _, app_pk) = test_utils::generate_ckd_app_package(&mut rng);
 
-        let participants = generate_participants(num_participants);
+        let participants = test_utils::generate_participants(num_participants);
         let coordinator = participants[0];
 
-        let (f, pk) = generate_test_keys(threshold - 1, &mut rng);
+        let (f, pk) = test_utils::generate_test_keys(threshold - 1, &mut rng);
 
         // When + Then
-        assert_buffer_capacity(
+        test_utils::assert_buffer_capacity(
             &participants,
             &mut rng,
             |comms, p_list, p, rng_p| {
-                let key_pair = make_keygen_output(&f, &pk, p);
+                let key_pair = test_utils::make_keygen_output(&f, &pk, p);
                 run_ckd_protocol(
                     comms.shared_channel(),
                     coordinator,
@@ -324,7 +323,7 @@ mod test {
                     rng_p,
                 )
             },
-            expected_buffer_by_role(
+            test_utils::expected_buffer_by_role(
                 coordinator,
                 CKD_MAX_INCOMING_COORDINATOR_ENTRIES,
                 CKD_MAX_INCOMING_PARTICIPANT_ENTRIES,

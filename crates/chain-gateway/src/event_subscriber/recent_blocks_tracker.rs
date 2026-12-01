@@ -573,7 +573,7 @@ impl Debug for RecentBlocksTracker {
 pub mod test_utils {
     use super::super::block_events::BlockContext;
     use super::{BlockCount, BlockStatus, BlockStatusHandle, RecentBlocksTracker};
-    use near_indexer::near_primitives::hash::hash;
+    use near_indexer::near_primitives::hash;
     use near_indexer_primitives::CryptoHash;
     use std::collections::HashSet;
     use std::fmt::Write;
@@ -620,7 +620,7 @@ pub mod test_utils {
                         .chain(b"parent")
                         .copied()
                         .collect::<Vec<_>>();
-                    hash(&bytes)
+                    hash::hash(&bytes)
                 }
             };
 
@@ -635,7 +635,7 @@ pub mod test_utils {
                         .chain(b"last_final_block")
                         .copied()
                         .collect::<Vec<_>>();
-                    hash(&bytes)
+                    hash::hash(&bytes)
                 }
             };
 
@@ -670,7 +670,7 @@ pub mod test_utils {
                 .copied()
                 .collect::<Vec<_>>();
             let block = Arc::new(TestBlock {
-                hash: hash(&hash_seed),
+                hash: hash::hash(&hash_seed),
                 timestamp_nanosec: self.timestamp_nanosec + 1000000,
                 height,
                 parent: Some(self.clone()),
@@ -698,7 +698,7 @@ pub mod test_utils {
                 .copied()
                 .collect();
             let block = Arc::new(TestBlock {
-                hash: hash(&hash_seed),
+                hash: hash::hash(&hash_seed),
                 timestamp_nanosec: 42,
                 height,
                 parent: None,

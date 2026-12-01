@@ -6,11 +6,9 @@
 use crate::indexer::fake::FakeIndexerManager;
 use crate::indexer::participants::ContractState;
 use crate::p2p::testing::port_seed;
-use crate::tests::common::{ckd_domain, sign_domain};
+use crate::tests::common;
 use crate::tests::{
-    DEFAULT_BLOCK_TIME, DEFAULT_MAX_PROTOCOL_WAIT_TIME, IntegrationTestSetup,
-    request_ckd_and_await_response, request_ckd_pv_and_await_response,
-    request_signature_and_await_response,
+    self, DEFAULT_BLOCK_TIME, DEFAULT_MAX_PROTOCOL_WAIT_TIME, IntegrationTestSetup,
 };
 use crate::tracking::AutoAbortTask;
 use mpc_primitives::domain::{Curve, DomainId};
@@ -39,9 +37,11 @@ async fn request_and_await_response(
 ) -> Option<std::time::Duration> {
     match Curve::from(domain.protocol) {
         Curve::Secp256k1 | Curve::Edwards25519 => {
-            request_signature_and_await_response(indexer, user, domain, budget).await
+            tests::request_signature_and_await_response(indexer, user, domain, budget).await
         }
-        Curve::Bls12381 => request_ckd_and_await_response(indexer, user, domain, budget).await,
+        Curve::Bls12381 => {
+            tests::request_ckd_and_await_response(indexer, user, domain, budget).await
+        }
     }
 }
 
@@ -94,11 +94,22 @@ async fn assert_availability(
         let user = format!("user_{stage}_{}", domain.id.0);
         let response = match Curve::from(domain.protocol) {
             Curve::Bls12381 => {
-                request_ckd_pv_and_await_response(indexer, &user, domain, REQUEST_WAIT_BUDGET).await
+                tests::request_ckd_pv_and_await_response(
+                    indexer,
+                    &user,
+                    domain,
+                    REQUEST_WAIT_BUDGET,
+                )
+                .await
             }
             Curve::Secp256k1 | Curve::Edwards25519 => {
-                request_signature_and_await_response(indexer, &user, domain, REQUEST_WAIT_BUDGET)
-                    .await
+                tests::request_signature_and_await_response(
+                    indexer,
+                    &user,
+                    domain,
+                    REQUEST_WAIT_BUDGET,
+                )
+                .await
             }
         };
         let t = domain.reconstruction_threshold.value();
@@ -143,12 +154,12 @@ async fn per_domain_reconstruction_threshold__should_gate_signing_availability_w
 
     // Online signers needed: low 2, high 4, robust (RobustEcdsa, 2t-1) 5, ckd_low 2,
     // ckd_high 4, frost 4. Frost/CKD are gated by `t` like CaitSith.
-    let low = sign_domain(0, Protocol::CaitSith, 2);
-    let high = sign_domain(1, Protocol::CaitSith, 4);
-    let robust = sign_domain(2, Protocol::RobustEcdsa, 3);
-    let ckd_low = ckd_domain(3, 2);
-    let ckd_high = ckd_domain(4, 4);
-    let frost = sign_domain(5, Protocol::Frost, 4);
+    let low = common::sign_domain(0, Protocol::CaitSith, 2);
+    let high = common::sign_domain(1, Protocol::CaitSith, 4);
+    let robust = common::sign_domain(2, Protocol::RobustEcdsa, 3);
+    let ckd_low = common::ckd_domain(3, 2);
+    let ckd_high = common::ckd_domain(4, 4);
+    let frost = common::sign_domain(5, Protocol::Frost, 4);
     let domains = vec![
         low.clone(),
         high.clone(),
@@ -276,12 +287,14 @@ async fn resharing__should_apply_updated_thresholds_while_preserving_unchanged_o
 
     // Every domain starts at t=3, which the RobustEcdsa one can only sign with all `2t - 1 = 5`
     // initial participants.
-    let caitsith_kept = ResharedDomain::kept(sign_domain(0, Protocol::CaitSith, 3));
-    let caitsith_updated = ResharedDomain::updated(sign_domain(1, Protocol::CaitSith, 3), 2);
-    let frost_updated = ResharedDomain::updated(sign_domain(2, Protocol::Frost, 3), 2);
-    let ckd_kept = ResharedDomain::kept(ckd_domain(3, 3));
-    let ckd_updated = ResharedDomain::updated(ckd_domain(4, 3), 2);
-    let robust_updated = ResharedDomain::updated(sign_domain(5, Protocol::RobustEcdsa, 3), 2);
+    let caitsith_kept = ResharedDomain::kept(common::sign_domain(0, Protocol::CaitSith, 3));
+    let caitsith_updated =
+        ResharedDomain::updated(common::sign_domain(1, Protocol::CaitSith, 3), 2);
+    let frost_updated = ResharedDomain::updated(common::sign_domain(2, Protocol::Frost, 3), 2);
+    let ckd_kept = ResharedDomain::kept(common::ckd_domain(3, 3));
+    let ckd_updated = ResharedDomain::updated(common::ckd_domain(4, 3), 2);
+    let robust_updated =
+        ResharedDomain::updated(common::sign_domain(5, Protocol::RobustEcdsa, 3), 2);
     let domains = [
         &caitsith_kept,
         &caitsith_updated,

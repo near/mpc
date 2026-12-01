@@ -8,7 +8,7 @@ use crate::crypto::ciphersuite::Ciphersuite;
 use crate::errors::ProtocolError;
 use crate::participants::Participant;
 
-use super::{PolynomialCommitment, batch_compute_lagrange_coefficients};
+use super::PolynomialCommitment;
 
 /// Polynomial structure of non-empty or non-zero coefficients
 /// Represents a polynomial with coefficients in the scalar field of the curve.
@@ -156,7 +156,8 @@ impl<C: Ciphersuite> Polynomial<C> {
         }
 
         // Compute the Lagrange coefficients in batch
-        let lagrange_coefficients = batch_compute_lagrange_coefficients::<C>(identifiers, point)?;
+        let lagrange_coefficients =
+            super::batch_compute_lagrange_coefficients::<C>(identifiers, point)?;
 
         // Compute y = f(point) via polynomial interpolation of these points of f
         for (lagrange_coefficient, share) in lagrange_coefficients.iter().zip(shares) {

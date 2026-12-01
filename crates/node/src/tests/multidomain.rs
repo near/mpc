@@ -1,9 +1,8 @@
 use crate::indexer::participants::ContractState;
 use crate::p2p::testing::port_seed;
-use crate::tests::common::{ckd_domain, sign_domain};
+use crate::tests::common;
 use crate::tests::{
-    DEFAULT_MAX_PROTOCOL_WAIT_TIME, DEFAULT_MAX_SIGNATURE_WAIT_TIME, IntegrationTestSetup,
-    request_ckd_and_await_response, request_signature_and_await_response,
+    self, DEFAULT_MAX_PROTOCOL_WAIT_TIME, DEFAULT_MAX_SIGNATURE_WAIT_TIME, IntegrationTestSetup,
 };
 use crate::tracking::AutoAbortTask;
 use mpc_primitives::domain::Curve;
@@ -35,9 +34,9 @@ async fn test_basic_multidomain() {
     // That requires having NUM_PARTICIPANTS = 5 and GOVERNANCE_THRESHOLD = 5
     // which makes this test too slow to pass in CI, which should be fixed
     let mut domains = vec![
-        sign_domain(0, Protocol::CaitSith, 3),
-        sign_domain(1, Protocol::Frost, 3),
-        ckd_domain(2, 3),
+        common::sign_domain(0, Protocol::CaitSith, 3),
+        common::sign_domain(1, Protocol::Frost, 3),
+        common::ckd_domain(2, 3),
     ];
 
     {
@@ -66,7 +65,7 @@ async fn test_basic_multidomain() {
         match Curve::from(domain.protocol) {
             Curve::Secp256k1 | Curve::Edwards25519 => {
                 assert!(
-                    request_signature_and_await_response(
+                    tests::request_signature_and_await_response(
                         &mut setup.indexer,
                         &format!("user{}", domain.id.0),
                         domain,
@@ -78,7 +77,7 @@ async fn test_basic_multidomain() {
             }
             Curve::Bls12381 => {
                 assert!(
-                    request_ckd_and_await_response(
+                    tests::request_ckd_and_await_response(
                         &mut setup.indexer,
                         &format!("user{}", domain.id.0),
                         domain,
@@ -91,9 +90,9 @@ async fn test_basic_multidomain() {
         }
     }
     let new_domains = vec![
-        sign_domain(3, Protocol::Frost, 3),
-        sign_domain(4, Protocol::CaitSith, 3),
-        ckd_domain(5, 3),
+        common::sign_domain(3, Protocol::Frost, 3),
+        common::sign_domain(4, Protocol::CaitSith, 3),
+        common::ckd_domain(5, 3),
     ];
 
     {
@@ -123,7 +122,7 @@ async fn test_basic_multidomain() {
         match Curve::from(domain.protocol) {
             Curve::Secp256k1 | Curve::Edwards25519 => {
                 assert!(
-                    request_signature_and_await_response(
+                    tests::request_signature_and_await_response(
                         &mut setup.indexer,
                         &format!("user{}", domain.id.0),
                         domain,
@@ -135,7 +134,7 @@ async fn test_basic_multidomain() {
             }
             Curve::Bls12381 => {
                 assert!(
-                    request_ckd_and_await_response(
+                    tests::request_ckd_and_await_response(
                         &mut setup.indexer,
                         &format!("user{}", domain.id.0),
                         domain,
@@ -174,7 +173,7 @@ async fn test_basic_multidomain() {
         match Curve::from(domain.protocol) {
             Curve::Secp256k1 | Curve::Edwards25519 => {
                 assert!(
-                    request_signature_and_await_response(
+                    tests::request_signature_and_await_response(
                         &mut setup.indexer,
                         &format!("user{}", domain.id.0),
                         domain,
@@ -186,7 +185,7 @@ async fn test_basic_multidomain() {
             }
             Curve::Bls12381 => {
                 assert!(
-                    request_ckd_and_await_response(
+                    tests::request_ckd_and_await_response(
                         &mut setup.indexer,
                         &format!("user{}", domain.id.0),
                         domain,

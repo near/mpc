@@ -45,7 +45,7 @@ pub fn x_coordinate(
 mod tests {
     use super::*;
     use curve25519_dalek::Scalar;
-    use near_mpc_contract_interface::types::kdf::derive_tweak;
+    use near_mpc_contract_interface::types::kdf;
     use rand::rngs::OsRng;
     use rand::{Rng, SeedableRng};
     use threshold_signatures::frost::eddsa::KeygenOutput;
@@ -83,7 +83,7 @@ mod tests {
             public_key,
         };
 
-        let tweak = derive_tweak(&"hello".parse().unwrap(), "my-path");
+        let tweak = kdf::derive_tweak(&"hello".parse().unwrap(), "my-path");
         let derived_keygen_output = derive_keygen_output(&keygen_output, tweak.as_bytes());
 
         let derived_public_key =
@@ -114,7 +114,7 @@ mod tests {
     fn test_derive_key_secp256k1_has_not_changed() {
         // given
         let random_bytes: [u8; 32] = rand::rngs::StdRng::from_seed([42u8; 32]).r#gen();
-        let tweak = derive_tweak(&"hello".parse().unwrap(), "my-path");
+        let tweak = kdf::derive_tweak(&"hello".parse().unwrap(), "my-path");
         let scalar = k256::Scalar::from_repr(random_bytes.into()).unwrap();
         let public_key_element = k256::ProjectivePoint::GENERATOR * scalar;
 
@@ -130,7 +130,7 @@ mod tests {
     fn test_derive_public_key_edwards_point_ed25519_has_not_changed() {
         // given
         let random_bytes: [u8; 32] = rand::rngs::StdRng::from_seed([42u8; 32]).r#gen();
-        let tweak = derive_tweak(&"hello".parse().unwrap(), "my-path");
+        let tweak = kdf::derive_tweak(&"hello".parse().unwrap(), "my-path");
         let scalar = Scalar::from_bytes_mod_order(random_bytes);
         let public_key_element = Ed25519Group::generator() * scalar;
 

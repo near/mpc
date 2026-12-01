@@ -1,7 +1,4 @@
-use crate::common::{
-    MAINNET_PROTOCOL_PORT_SEED, generate_ckd_app_public_key, must_get_payload_for_domain,
-    must_setup_cluster,
-};
+use crate::common::{self, MAINNET_PROTOCOL_PORT_SEED};
 
 use near_mpc_contract_interface::types::DomainPurpose;
 use rand::{SeedableRng, rngs::StdRng};
@@ -11,7 +8,7 @@ use rand::{SeedableRng, rngs::StdRng};
 #[ignore = "pinned to mainnet's protocol; runs in the Mainnet protocol compatibility CI job"]
 async fn mpc_cluster__should_serve_requests_at_mainnet_protocol_version() {
     // Given
-    let (cluster, running) = must_setup_cluster(MAINNET_PROTOCOL_PORT_SEED, |c| {
+    let (cluster, running) = common::must_setup_cluster(MAINNET_PROTOCOL_PORT_SEED, |c| {
         c.sandbox_protocol_version = Some(test_utils::MAINNET_PROTOCOL_VERSION);
     })
     .await;
@@ -24,7 +21,7 @@ async fn mpc_cluster__should_serve_requests_at_mainnet_protocol_version() {
             DomainPurpose::Sign => cluster
                 .send_sign_request(
                     domain.id,
-                    must_get_payload_for_domain(domain, &mut rng),
+                    common::must_get_payload_for_domain(domain, &mut rng),
                     cluster.default_user_account(),
                 )
                 .await
@@ -32,7 +29,7 @@ async fn mpc_cluster__should_serve_requests_at_mainnet_protocol_version() {
             DomainPurpose::CKD => cluster
                 .send_ckd_request(
                     domain.id,
-                    generate_ckd_app_public_key(&mut rng),
+                    common::generate_ckd_app_public_key(&mut rng),
                     cluster.default_user_account(),
                 )
                 .await

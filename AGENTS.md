@@ -150,6 +150,11 @@ If type `A` references type `B`, declare `A` before `B`. This applies to new cod
 
 See `docs/development/engineering-standards.md` §Declare referencing types first.
 
+### Function Imports
+Import the module, not the function: `use std::mem;` then `mem::take(..)`, not `use std::mem::take;`. A bare call then always refers to a function in the current module. This includes small std functions. Macros, `pub use` re-exports, `use super::*` in test modules and generated code are exempt.
+
+See `docs/development/engineering-standards.md` §Qualify calls to top-level functions.
+
 ### File Size
 Aim for less than 500 lines per hand-written source file, and never go past 1,000. Generated files, snapshots and lockfiles are exempt. When a change would take a file over 1,000 lines, split the file by topic first. If a file you work on is already over 1,000 lines, point it out to the engineer, but do not split it unless asked.
 

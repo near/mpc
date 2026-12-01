@@ -248,9 +248,7 @@ mod test {
     use super::*;
     use crate::errors::ProtocolError;
     use crate::participants::Participant;
-    use crate::test_utils::{
-        MockCryptoRng, generate_participants, generate_participants_with_random_ids,
-    };
+    use crate::test_utils::{self, MockCryptoRng};
     use frost_core::Field;
     use frost_core::keys::CoefficientCommitment;
     use frost_secp256k1::{Secp256K1Group, Secp256K1ScalarField, Secp256K1Sha256};
@@ -538,7 +536,7 @@ mod test {
             .expect("Generation must not fail with overwhealming probability");
 
         // evaluate polynomial on 6 different points
-        let participants = generate_participants(degree + 1);
+        let participants = test_utils::generate_participants(degree + 1);
 
         let shares = participants
             .iter()
@@ -621,7 +619,7 @@ mod test {
 
         let compoly = poly.commit_polynomial().unwrap();
         // evaluate polynomial on 6 different points
-        let participants = generate_participants(degree + 1);
+        let participants = test_utils::generate_participants(degree + 1);
 
         let shares = participants
             .iter()
@@ -744,7 +742,7 @@ mod test {
     #[test]
     fn test_compute_lagrange_coefficient_cubic_polynomial() {
         let mut rng = MockCryptoRng::seed_from_u64(42);
-        let points = generate_participants_with_random_ids(5, &mut rng)
+        let points = test_utils::generate_participants_with_random_ids(5, &mut rng)
             .iter()
             .map(Participant::scalar::<C>)
             .collect::<Vec<_>>();
@@ -815,7 +813,7 @@ mod test {
     fn test_lagrange_computation_equivalence() {
         let mut rng = MockCryptoRng::seed_from_u64(42);
         let degree = 10;
-        let participants = generate_participants(degree + 1);
+        let participants = test_utils::generate_participants(degree + 1);
 
         let ids = participants
             .iter()
@@ -874,7 +872,7 @@ mod test {
         let mut rng = MockCryptoRng::seed_from_u64(42);
         for participants in 2..20 {
             for degree in 1..participants {
-                let participants = generate_participants(participants);
+                let participants = test_utils::generate_participants(participants);
 
                 let ids = participants
                     .iter()
@@ -922,7 +920,7 @@ mod test {
         let mut rng = MockCryptoRng::seed_from_u64(42);
         for participants in 2..20 {
             for degree in 1..participants {
-                let participants = generate_participants(participants);
+                let participants = test_utils::generate_participants(participants);
 
                 let ids = participants
                     .iter()

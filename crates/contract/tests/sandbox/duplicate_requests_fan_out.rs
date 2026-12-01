@@ -9,13 +9,10 @@ use crate::sandbox::{
     common::SandboxTestSetup,
     utils::{
         consts::ALL_PROTOCOLS,
-        contract_build::parallel_contract,
+        contract_build,
         sandbox_mpc_contract::{SandboxMpcContract, SandboxMpcContractExt as _},
         shared_key_utils::SharedSecretKey,
-        sign_utils::{
-            create_response_ckd, create_response_ed25519, create_response_secp256k1,
-            submit_ckd_response, submit_signature_response,
-        },
+        sign_utils,
     },
 };
 use elliptic_curve::Group;
@@ -64,7 +61,9 @@ async fn respond__should_drain_saturated_fan_out_queue() -> anyhow::Result<()> {
         .build()
         .await;
     let attested = &mpc_signer_accounts[0];
-    let parallel = worker.dev_deploy(parallel_contract()).await?;
+    let parallel = worker
+        .dev_deploy(contract_build::parallel_contract())
+        .await?;
     let parallel_id: AccountId = parallel.id().clone();
 
     // When: for each protocol / key pair, stack `MAX_PENDING_REQUEST_FAN_OUT` identical
@@ -81,8 +80,13 @@ async fn respond__should_drain_saturated_fan_out_queue() -> anyhow::Result<()> {
 
         let statuses = match (&key.domain_config.protocol, &key.domain_secret_key) {
             (Protocol::CaitSith | Protocol::RobustEcdsa, SharedSecretKey::Secp256k1(sk)) => {
-                let (payload, request, response) =
-                    create_response_secp256k1(domain_id, &parallel_id, &scheme_tag, "", sk);
+                let (payload, request, response) = sign_utils::create_response_secp256k1(
+                    domain_id,
+                    &parallel_id,
+                    &scheme_tag,
+                    "",
+                    sk,
+                );
                 let response_args = SignatureRespondArgs { request, response };
                 let sign_args = SignRequestArgs {
                     payload,
@@ -100,8 +104,13 @@ async fn respond__should_drain_saturated_fan_out_queue() -> anyhow::Result<()> {
                 .await?
             }
             (Protocol::Frost, SharedSecretKey::Ed25519(sk)) => {
-                let (payload, request, response) =
-                    create_response_ed25519(domain_id, &parallel_id, &scheme_tag, "", sk);
+                let (payload, request, response) = sign_utils::create_response_ed25519(
+                    domain_id,
+                    &parallel_id,
+                    &scheme_tag,
+                    "",
+                    sk,
+                );
                 let response_args = SignatureRespondArgs { request, response };
                 let sign_args = SignRequestArgs {
                     payload,
@@ -120,8 +129,13 @@ async fn respond__should_drain_saturated_fan_out_queue() -> anyhow::Result<()> {
             }
             (Protocol::ConfidentialKeyDerivation, SharedSecretKey::Bls12381(sk)) => {
                 let app_pk = make_app_public_key(domain_id.0 + 1);
-                let (request, response) =
-                    create_response_ckd(&parallel_id, &app_pk, &domain_id, sk, &scheme_tag);
+                let (request, response) = sign_utils::create_response_ckd(
+                    &parallel_id,
+                    &app_pk,
+                    &domain_id,
+                    sk,
+                    &scheme_tag,
+                );
                 let response_args = CKDRespondArgs { request, response };
                 let ckd_args = CKDRequestArgs {
                     derivation_path: scheme_tag,
@@ -177,7 +191,7 @@ async fn run_sign_fan_out(
         u32::from(MAX_PENDING_REQUEST_FAN_OUT),
     )
     .await?;
-    submit_signature_response(response_args, contract, attested).await?;
+    sign_utils::submit_signature_response(response_args, contract, attested).await?;
     Ok(statuses)
 }
 
@@ -276,7 +290,7 @@ async fn run_ckd_fan_out(
         u32::from(MAX_PENDING_REQUEST_FAN_OUT),
     )
     .await?;
-    submit_ckd_response(response_args, contract, attested).await?;
+    sign_utils::submit_ckd_response(response_args, contract, attested).await?;
     Ok(statuses)
 }
 

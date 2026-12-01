@@ -27,8 +27,8 @@ use crate::metrics::{
     ECDSA_PROTOCOL_SCHEME_LABEL, MPC_LED_COMPUTATION_DURATION_SECONDS, SUCCEEDED_OUTCOME_LABEL,
     TRIPLE_GENERATION_TASK_LABEL,
 };
-use crate::migration_service::spawn_recovery_server_and_run_onboarding;
-use crate::p2p::testing::{TestPorts, generate_test_p2p_configs};
+use crate::migration_service;
+use crate::p2p::testing::{self, TestPorts};
 use mpc_node_config::{
     CKDConfig, ConfigFile, ForeignChainsConfig, IndexerConfig, KeygenConfig, SignatureConfig,
     SyncMode, TripleBatchSize, TripleConfig,
@@ -36,9 +36,9 @@ use mpc_node_config::{
 
 use crate::primitives::ParticipantId;
 use crate::tests::common::MockTransactionSender;
-use crate::tracking::{self, AutoAbortTask, start_root_task};
+use crate::tracking::{self, AutoAbortTask};
+use crate::web;
 use crate::web::recent_transactions::SharedRecentTransactions;
-use crate::web::{start_web_server, static_web_data};
 use mpc_primitives::domain::{Curve, Protocol};
 use near_account_id::AccountId;
 use near_indexer_primitives::CryptoHash;
@@ -50,7 +50,7 @@ use near_time::Clock;
 use rand::{Rng, RngCore};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
-use tokio::time::timeout;
+use tokio::time;
 
 pub mod common;
 
@@ -119,11 +119,11 @@ impl OneNodeTestConfig {
                 let (_, dummy_migration_state_receiver) = watch::channel((0, Default::default()));
                 // The fake indexer never records, so the buffer stays empty.
                 // TODO(#3522): wire it into the fake indexer and assert on it.
-                let web_server = start_web_server(
+                let web_server = web::start_web_server(
                     root_task.into(),
                     debug_request_sender.clone(),
                     self.config.web_ui,
-                    static_web_data(&self.secrets, None),
+                    web::static_web_data(&self.secrets, None),
                     dummy_protocol_state_receiver,
                     dummy_migration_state_receiver,
                     self.config.clone(),
@@ -145,7 +145,7 @@ impl OneNodeTestConfig {
                         .expect("require keystore for integration tests"),
                 ));
 
-                spawn_recovery_server_and_run_onboarding(
+                migration_service::spawn_recovery_server_and_run_onboarding(
                     self.config.migration_web_ui,
                     (&self.secrets).into(),
                     self.config.my_near_account_id.clone(),
@@ -170,7 +170,7 @@ impl OneNodeTestConfig {
                 };
                 coordinator.run().await
             };
-            start_root_task(&format!("root for {}", my_account_id), root_future)
+            tracking::start_root_task(&format!("root for {}", my_account_id), root_future)
                 .0
                 .await?;
             Ok(())
@@ -200,7 +200,8 @@ impl IntegrationTestSetup {
         block_time: std::time::Duration,
     ) -> IntegrationTestSetup {
         let p2p_configs =
-            generate_test_p2p_configs(&participant_accounts, governance_threshold, &ports).unwrap();
+            testing::generate_test_p2p_configs(&participant_accounts, governance_threshold, &ports)
+                .unwrap();
         let participants = p2p_configs[0].0.participants.clone();
         let mut indexer_manager =
             FakeIndexerManager::new(clock.clone(), txn_delay_blocks, block_time);
@@ -322,7 +323,7 @@ pub async fn request_signature_and_await_response(
     indexer.request_signature(request.clone());
     let start_time = std::time::Instant::now();
     loop {
-        match timeout(timeout_sec, indexer.next_response()).await {
+        match time::timeout(timeout_sec, indexer.next_response()).await {
             Ok(signature) => {
                 if signature.request.payload != request.request.payload {
                     // This can legitimately happen when multiple nodes submit responses
@@ -425,7 +426,7 @@ async fn do_request_ckd_and_await_response(
     indexer.request_ckd(request.clone());
     let start_time = std::time::Instant::now();
     loop {
-        match timeout(timeout_sec, indexer.next_response_ckd()).await {
+        match time::timeout(timeout_sec, indexer.next_response_ckd()).await {
             Ok(ckd_response_args) => {
                 if ckd_response_args.request.app_id != request.request.app_id {
                     // This can legitimately happen when multiple nodes submit responses
@@ -510,7 +511,7 @@ pub async fn request_verify_foreign_tx_and_await_response(
     indexer.request_verify_foreign_tx(request.clone());
     let start_time = std::time::Instant::now();
     loop {
-        match timeout(timeout_sec, indexer.next_response_verify_foreign_tx()).await {
+        match time::timeout(timeout_sec, indexer.next_response_verify_foreign_tx()).await {
             Ok(verify_foreign_tx_response_args) => {
                 if verify_foreign_tx_response_args.request.request != request.request.request {
                     // This can legitimately happen when multiple nodes submit responses

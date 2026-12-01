@@ -1,17 +1,14 @@
 // TODO(#1686): split this file
 use crate::sandbox::{
-    common::{
-        SandboxTestSetup, gen_account, gen_participant_info,
-        generate_participant_and_submit_attestation,
-    },
+    common::{self, SandboxTestSetup},
     utils::{
+        self,
         consts::{ALL_PROTOCOLS, PARTICIPANT_LEN},
-        initializing_utils::{start_keygen_instance, vote_add_domains, vote_public_key},
+        initializing_utils,
         interface::IntoContractType,
-        mpc_contract::get_state,
-        resharing_utils::{conclude_resharing, vote_cancel_reshaing, vote_new_parameters},
+        resharing_utils,
         sandbox_mpc_contract::SandboxMpcContract,
-        transactions::{CallMpcContract, execute_async_handle_calls},
+        transactions::{self, CallMpcContract},
     },
 };
 use dtos::{
@@ -19,7 +16,7 @@ use dtos::{
     RunningContractState,
 };
 use mpc_contract::primitives::{
-    test_utils::infer_purpose_from_protocol,
+    self,
     thresholds::{
         GovernanceThreshold, GovernanceThresholdParameters, ProposedGovernanceThresholdParameters,
     },
@@ -42,7 +39,7 @@ async fn test_keygen() -> anyhow::Result<()> {
         .with_protocols(ALL_PROTOCOLS)
         .build()
         .await;
-    let init_state = get_state(&contract).await;
+    let init_state = utils::mpc_contract::get_state(&contract).await;
     let ProtocolContractState::Running(ref init_running) = init_state else {
         panic!("expected running state");
     };
@@ -51,7 +48,7 @@ async fn test_keygen() -> anyhow::Result<()> {
     let protocol = Protocol::Frost;
 
     // vote to add the domain and verify we enter initializing state
-    vote_add_domains(
+    initializing_utils::vote_add_domains(
         &contract,
         &mpc_signer_accounts,
         &[DomainConfig {
@@ -63,7 +60,7 @@ async fn test_keygen() -> anyhow::Result<()> {
     )
     .await
     .unwrap();
-    let state = get_state(&contract).await;
+    let state = utils::mpc_contract::get_state(&contract).await;
     let ProtocolContractState::Initializing(ref init) = state else {
         panic!("expected initializing state");
     };
@@ -88,13 +85,13 @@ async fn test_keygen() -> anyhow::Result<()> {
         domain_id,
         attempt_id: AttemptId(0),
     };
-    start_keygen_instance(&contract, &mpc_signer_accounts, key_event_id)
+    initializing_utils::start_keygen_instance(&contract, &mpc_signer_accounts, key_event_id)
         .await
         .unwrap();
     let public_key: dtos::PublicKey = "ed25519:J75xXmF7WUPS3xCm3hy2tgwLCKdYM1iJd4BWF8sWVnae"
         .parse()
         .unwrap();
-    vote_public_key(
+    initializing_utils::vote_public_key(
         &contract,
         &mpc_signer_accounts,
         key_event_id,
@@ -104,7 +101,7 @@ async fn test_keygen() -> anyhow::Result<()> {
     .unwrap();
 
     // ensure the protocol resumed running state and the public key was added
-    let state = get_state(&contract).await;
+    let state = utils::mpc_contract::get_state(&contract).await;
     let ProtocolContractState::Running(ref running) = state else {
         panic!("expected running state");
     };
@@ -143,7 +140,7 @@ async fn test_cancel_keygen() -> anyhow::Result<()> {
         .with_protocols(ALL_PROTOCOLS)
         .build()
         .await;
-    let init_state = get_state(&contract).await;
+    let init_state = utils::mpc_contract::get_state(&contract).await;
     let ProtocolContractState::Running(ref init_running) = init_state else {
         panic!("expected running state");
     };
@@ -160,20 +157,20 @@ async fn test_cancel_keygen() -> anyhow::Result<()> {
         };
 
         // vote to start key generation
-        vote_add_domains(
+        initializing_utils::vote_add_domains(
             &contract,
             &mpc_signer_accounts,
             &[DomainConfig {
                 id: next_domain_id.into(),
                 protocol: *protocol,
                 reconstruction_threshold,
-                purpose: infer_purpose_from_protocol(*protocol),
+                purpose: primitives::test_utils::infer_purpose_from_protocol(*protocol),
             }],
         )
         .await
         .unwrap();
 
-        let state = get_state(&contract).await;
+        let state = utils::mpc_contract::get_state(&contract).await;
         let ProtocolContractState::Initializing(ref init) = state else {
             panic!("expected initializing state");
         };
@@ -200,7 +197,7 @@ async fn test_cancel_keygen() -> anyhow::Result<()> {
         assert_eq!(&expected_domain, found);
 
         // send threshold votes to abort key generation
-        execute_async_handle_calls(
+        transactions::execute_async_handle_calls(
             &mpc_signer_accounts[0..threshold],
             &contract,
             |handle| async move {
@@ -213,7 +210,7 @@ async fn test_cancel_keygen() -> anyhow::Result<()> {
         .unwrap();
 
         // ensure we return to running state and that no key was registered
-        let state = get_state(&contract).await;
+        let state = utils::mpc_contract::get_state(&contract).await;
         let ProtocolContractState::Running(ref running) = state else {
             panic!("expected running state");
         };
@@ -266,11 +263,11 @@ async fn test_resharing() -> anyhow::Result<()> {
             .0
             + 1,
     );
-    conclude_resharing(&contract, &all_accounts, prospective_epoch_id)
+    resharing_utils::conclude_resharing(&contract, &all_accounts, prospective_epoch_id)
         .await
         .unwrap();
 
-    let state: ProtocolContractState = get_state(&contract).await;
+    let state: ProtocolContractState = utils::mpc_contract::get_state(&contract).await;
     match state {
         ProtocolContractState::Running(state) => {
             assert_eq!(
@@ -305,7 +302,7 @@ async fn test_repropose_resharing() -> anyhow::Result<()> {
     let prospective_epoch_id = dtos::EpochId(prospective_epoch_id.0 + 1);
     let proposal: GovernanceThresholdParameters =
         (&initial_running_state.parameters).into_contract_type();
-    vote_new_parameters(
+    resharing_utils::vote_new_parameters(
         &contract,
         prospective_epoch_id.0,
         &proposal,
@@ -314,7 +311,7 @@ async fn test_repropose_resharing() -> anyhow::Result<()> {
     .await
     .unwrap();
 
-    let state: ProtocolContractState = get_state(&contract).await;
+    let state: ProtocolContractState = utils::mpc_contract::get_state(&contract).await;
     match state {
         ProtocolContractState::Resharing(state) => {
             let state_params: GovernanceThresholdParameters =
@@ -352,7 +349,7 @@ async fn setup_resharing_state(
         .build()
         .await;
 
-    let state: ProtocolContractState = get_state(&contract).await;
+    let state: ProtocolContractState = utils::mpc_contract::get_state(&contract).await;
     let ProtocolContractState::Running(initial_running_state) = state else {
         panic!("State is not running: {:#?}", state)
     };
@@ -363,7 +360,7 @@ async fn setup_resharing_state(
 
     // Add a new participant
     let (new_account, new_account_id, new_participant_info) =
-        generate_participant_and_submit_attestation(&worker, &contract).await;
+        common::generate_participant_and_submit_attestation(&worker, &contract).await;
     let new_accounts = vec![new_account];
 
     new_participants
@@ -382,7 +379,7 @@ async fn setup_resharing_state(
             .0
             + 1,
     );
-    vote_new_parameters(
+    resharing_utils::vote_new_parameters(
         &contract,
         prospective_epoch_id.0,
         &proposal,
@@ -392,7 +389,7 @@ async fn setup_resharing_state(
     .unwrap();
 
     // Verify we're in resharing state
-    match get_state(&contract).await {
+    match utils::mpc_contract::get_state(&contract).await {
         ProtocolContractState::Resharing(state) => {
             assert_eq!(
                 state.resharing_key.parameters,
@@ -444,7 +441,7 @@ async fn test_cancel_resharing_vote_is_idempotent(
     }
 
     // Verify still in resharing state - multiple votes from same account don't count
-    let state = get_state(&contract).await;
+    let state = utils::mpc_contract::get_state(&contract).await;
     assert!(
         matches!(state, ProtocolContractState::Resharing(_)),
         "Contract should still be in resharing state. A threshold number of unique votes have not been cast."
@@ -452,12 +449,15 @@ async fn test_cancel_resharing_vote_is_idempotent(
 
     // Now vote with remaining accounts to reach threshold
     // account_1 already voted once, so we need (threshold - 1) more unique votes
-    vote_cancel_reshaing(&contract, &persistent_participants[1..initial_threshold])
-        .await
-        .unwrap();
+    resharing_utils::vote_cancel_reshaing(
+        &contract,
+        &persistent_participants[1..initial_threshold],
+    )
+    .await
+    .unwrap();
 
     // Check that state transitions back to running
-    let new_state: ProtocolContractState = get_state(&contract).await;
+    let new_state: ProtocolContractState = utils::mpc_contract::get_state(&contract).await;
     let ProtocolContractState::Running(mut found) = new_state else {
         panic!("expected running state");
     };
@@ -495,7 +495,7 @@ async fn test_cancel_resharing_requires_threshold_votes(
     let initial_threshold = initial_running_state.parameters.threshold.0 as usize;
 
     // Vote with less than threshold (threshold - 1)
-    vote_cancel_reshaing(
+    resharing_utils::vote_cancel_reshaing(
         &contract,
         &persistent_participants[0..initial_threshold - 1],
     )
@@ -503,7 +503,7 @@ async fn test_cancel_resharing_requires_threshold_votes(
     .unwrap();
 
     // Verify still in resharing state (not cancelled yet)
-    let state: ProtocolContractState = get_state(&contract).await;
+    let state: ProtocolContractState = utils::mpc_contract::get_state(&contract).await;
     assert!(
         matches!(state, ProtocolContractState::Resharing(_)),
         "Should still be in resharing state with insufficient votes"
@@ -517,7 +517,7 @@ async fn test_cancel_resharing_requires_threshold_votes(
     assert!(result.is_success(), "{result:#?}");
 
     // Verify transition back to running state
-    let state: ProtocolContractState = get_state(&contract).await;
+    let state: ProtocolContractState = utils::mpc_contract::get_state(&contract).await;
     assert!(
         matches!(state, ProtocolContractState::Running(_)),
         "Should transition to running state after threshold votes"
@@ -568,11 +568,14 @@ async fn test_cancel_resharing_reverts_to_previous_running_state(
     let initial_threshold = initial_running_state.parameters.threshold.0 as usize;
 
     // Vote for cancellation with threshold of previous running participants
-    vote_cancel_reshaing(&contract, &persistent_participants[0..initial_threshold])
-        .await
-        .unwrap();
+    resharing_utils::vote_cancel_reshaing(
+        &contract,
+        &persistent_participants[0..initial_threshold],
+    )
+    .await
+    .unwrap();
     // Check that state transitions back to running
-    let new_state = get_state(&contract).await;
+    let new_state = utils::mpc_contract::get_state(&contract).await;
 
     let ProtocolContractState::Running(mut new_running_state) = new_state else {
         panic!(
@@ -622,7 +625,7 @@ async fn test_cancelled_epoch_cannot_be_reused(
     let initial_epoch_id = initial_running_state.keyset.epoch_id;
 
     // Cancel the resharing
-    vote_cancel_reshaing(
+    resharing_utils::vote_cancel_reshaing(
         &contract,
         &persistent_participants[0..initial_threshold.0 as usize],
     )
@@ -633,7 +636,7 @@ async fn test_cancelled_epoch_cannot_be_reused(
     let prospective_epoch_id = dtos::EpochId(cancelled_epoch_id.0 + 1);
 
     // Verify state tracks cancelled epoch
-    let state = get_state(&contract).await;
+    let state = utils::mpc_contract::get_state(&contract).await;
     if let ProtocolContractState::Running(running_state) = state {
         assert_eq!(
             running_state.previously_cancelled_resharing_epoch_id,
@@ -659,7 +662,7 @@ async fn test_cancelled_epoch_cannot_be_reused(
     }
 
     // Verify we can initiate resharing with the next epoch ID
-    vote_new_parameters(
+    resharing_utils::vote_new_parameters(
         &contract,
         prospective_epoch_id.0,
         &threshold_parameters,
@@ -669,7 +672,7 @@ async fn test_cancelled_epoch_cannot_be_reused(
     .unwrap();
 
     // Verify successful transition to resharing with correct epoch
-    let state = get_state(&contract).await;
+    let state = utils::mpc_contract::get_state(&contract).await;
     match state {
         ProtocolContractState::Resharing(resharing_contract_state) => {
             assert_eq!(
@@ -706,7 +709,7 @@ async fn test_successful_resharing_after_cancellation_clears_cancelled_epoch_id(
     let initial_epoch_id = initial_running_state.keyset.epoch_id;
 
     // Step 1: Cancel the resharing
-    vote_cancel_reshaing(
+    resharing_utils::vote_cancel_reshaing(
         &contract,
         &persistent_participants[0..initial_threshold.0 as usize],
     )
@@ -717,7 +720,7 @@ async fn test_successful_resharing_after_cancellation_clears_cancelled_epoch_id(
     let prospective_epoch_id = dtos::EpochId(cancelled_epoch_id.0 + 1);
 
     // Verify cancellation tracked
-    let state: ProtocolContractState = get_state(&contract).await;
+    let state: ProtocolContractState = utils::mpc_contract::get_state(&contract).await;
     if let ProtocolContractState::Running(running_state) = state {
         assert_eq!(
             running_state.previously_cancelled_resharing_epoch_id,
@@ -727,7 +730,7 @@ async fn test_successful_resharing_after_cancellation_clears_cancelled_epoch_id(
     }
 
     // Step 2: Initiate new resharing with next epoch ID
-    vote_new_parameters(
+    resharing_utils::vote_new_parameters(
         &contract,
         prospective_epoch_id.0,
         &threshold_parameters,
@@ -737,7 +740,7 @@ async fn test_successful_resharing_after_cancellation_clears_cancelled_epoch_id(
     .unwrap();
 
     // Verify in resharing state
-    let state: ProtocolContractState = get_state(&contract).await;
+    let state: ProtocolContractState = utils::mpc_contract::get_state(&contract).await;
     match state {
         ProtocolContractState::Resharing(resharing_state) => {
             assert_eq!(resharing_state.resharing_key.epoch_id, prospective_epoch_id);
@@ -748,12 +751,12 @@ async fn test_successful_resharing_after_cancellation_clears_cancelled_epoch_id(
     // Step 3: Start reshare instance
     let mut all_participants = persistent_participants;
     all_participants.extend_from_slice(&new_participant_accounts);
-    conclude_resharing(&contract, &all_participants, prospective_epoch_id)
+    resharing_utils::conclude_resharing(&contract, &all_participants, prospective_epoch_id)
         .await
         .unwrap();
 
     // Step 5: Verify final state
-    let state: ProtocolContractState = get_state(&contract).await;
+    let state: ProtocolContractState = utils::mpc_contract::get_state(&contract).await;
     match state {
         ProtocolContractState::Running(running_state) => {
             assert_eq!(
@@ -788,7 +791,7 @@ async fn vote_new_parameters_errors_if_new_participant_is_missing_valid_attestat
         .build()
         .await;
 
-    let state = get_state(&contract).await;
+    let state = utils::mpc_contract::get_state(&contract).await;
     let ProtocolContractState::Running(ref running_state) = state else {
         panic!("expected running state");
     };
@@ -797,8 +800,8 @@ async fn vote_new_parameters_errors_if_new_participant_is_missing_valid_attestat
     let mut proposed_participants: mpc_contract::primitives::participants::Participants =
         (&running_state.parameters.participants).into_contract_type();
 
-    let (new_account, new_account_id) = gen_account(&worker).await;
-    let new_participant_info = gen_participant_info();
+    let (new_account, new_account_id) = common::gen_account(&worker).await;
+    let new_participant_info = common::gen_participant_info();
 
     // Add the new participant to the participant set, and propose this to the contract.
     proposed_participants
@@ -837,7 +840,7 @@ async fn vote_new_parameters_errors_if_new_participant_is_missing_valid_attestat
         );
     }
 
-    let state: ProtocolContractState = get_state(&contract).await;
+    let state: ProtocolContractState = utils::mpc_contract::get_state(&contract).await;
 
     assert_matches!(
         state,
