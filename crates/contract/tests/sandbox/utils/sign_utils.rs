@@ -24,7 +24,7 @@ use near_mpc_contract_interface::types::{
 use near_mpc_sdk::sign::{Ed25519Signature, K256Signature};
 use near_mpc_sdk::sign::{SignRequestArgs, SignRequestBuilder, SignatureRequestResponse};
 use near_workspaces::{Account, Worker, network::Sandbox, operations::TransactionStatus};
-use rand::{Rng, rngs::OsRng};
+use rand::Rng;
 use rand_core::CryptoRngCore;
 use sha2::Sha256;
 use signature::DigestSigner;
@@ -202,6 +202,7 @@ impl CKDRequestTest {
         let derivation_path = gen_ckd_derivation_path(rng);
         let app_public_key = shared_key_utils::generate_random_app_public_key(rng);
         let (request, response) = create_response_ckd(
+            rng,
             predecessor_id,
             &app_public_key,
             &domain_id,
@@ -313,6 +314,7 @@ pub async fn await_request_in_contract_queue(
 
 /// Derives a confidential key following <https://github.com/near/threshold-signatures/blob/main/docs/confidential_key_derivation.md>
 pub fn create_response_ckd(
+    rng: &mut impl CryptoRngCore,
     account_id: &AccountId,
     app_public_key: &dtos::Bls12381G1PublicKey,
     domain_id: &DomainId,
@@ -333,7 +335,7 @@ pub fn create_response_ckd(
     let msk = key_package.private_share.to_scalar();
 
     let big_s = ckd::hash_app_id_with_pk(&key_package.public_key, app_id.as_ref()) * msk;
-    let y = ckd::Scalar::random(OsRng);
+    let y = ckd::Scalar::random(rng);
     let big_y = ckd::ElementG1::generator() * y;
     let big_c = big_s + app_pk * y;
 
@@ -440,6 +442,7 @@ pub fn create_response_secp256k1(
 }
 
 pub fn create_response_ed25519(
+    rng: &mut impl CryptoRngCore,
     domain_id: DomainId,
     predecessor_id: &AccountId,
     msg: &str,
@@ -460,7 +463,7 @@ pub fn create_response_ed25519(
             .unwrap();
 
     let signature: [u8; 64] = derived_signing_key
-        .sign(OsRng, &payload)
+        .sign(rng, &payload)
         .serialize()
         .unwrap()
         .try_into()
@@ -498,7 +501,7 @@ pub struct PendingCKDRequest {
 }
 
 fn gen_ed25519_sign_test(
-    rng: &mut impl Rng,
+    rng: &mut impl CryptoRngCore,
     domain_id: DomainId,
     predecessor_id: &AccountId,
     sk: &eddsa::KeygenOutput,
@@ -506,7 +509,7 @@ fn gen_ed25519_sign_test(
     let msg: String = rng.r#gen::<usize>().to_string();
     let path: String = rng.r#gen::<usize>().to_string();
     let (payload, request, response) =
-        create_response_ed25519(domain_id, predecessor_id, &msg, &path, sk);
+        create_response_ed25519(rng, domain_id, predecessor_id, &msg, &path, sk);
     let args = SignRequestBuilder::new()
         .with_path(path)
         .with_payload(near_mpc_sdk::sign::Payload::Eddsa(

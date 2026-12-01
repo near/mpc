@@ -255,7 +255,7 @@ async fn submit_participant_info__should_accept_zero_deposit_via_function_call_k
         .expect("participant must exist");
     let attestation = Attestation::Mock(MockAttestation::Valid);
 
-    let fc_sk = SecretKey::from_random(KeyType::ED25519);
+    let fc_sk = SecretKey::from_seed(KeyType::ED25519, "function-call-key");
     account
         .batch(account.id())
         .add_key(

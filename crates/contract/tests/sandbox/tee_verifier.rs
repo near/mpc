@@ -48,7 +48,7 @@ struct VerifiedFixture {
     submitter: Account,
 }
 
-async fn setup(rng: &mut impl rand::Rng) -> SandboxTestSetup {
+async fn setup(rng: &mut impl rand_core::CryptoRngCore) -> SandboxTestSetup {
     SandboxTestSetup::builder()
         .with_protocols(ALL_PROTOCOLS)
         .build(rng)
@@ -138,13 +138,13 @@ async fn prepay_grant_from_separate_payer(
     submitter_funds(&setup.contract, beneficiary).await
 }
 
-async fn setup_verified_fixture(rng: &mut impl rand::Rng) -> VerifiedFixture {
+async fn setup_verified_fixture(rng: &mut impl rand_core::CryptoRngCore) -> VerifiedFixture {
     setup_fixture(Some(attestation::launcher_compose_digest()), rng).await
 }
 
 async fn setup_fixture(
     allowed_compose_hash: Option<LauncherDockerComposeHash>,
-    rng: &mut impl rand::Rng,
+    rng: &mut impl rand_core::CryptoRngCore,
 ) -> VerifiedFixture {
     let setup = SandboxTestSetup::builder()
         .with_protocols(ALL_PROTOCOLS)
@@ -665,9 +665,12 @@ async fn submit_participant_info__should_resume_requests_within_the_resolve_veri
             },
         )
         .unwrap();
-    let domain_key =
-        init_running_with_sign_domain(&contract, common::make_threshold_params(&participants))
-            .await;
+    let domain_key = init_running_with_sign_domain(
+        &contract,
+        common::make_threshold_params(&participants),
+        &mut rng,
+    )
+    .await;
     common::prepay_and_submit_attestations(&contract, &accounts, &attested_participants).await;
     let setup = SandboxTestSetup {
         worker,
@@ -707,19 +710,20 @@ async fn submit_participant_info__should_resume_requests_within_the_resolve_veri
         resolve_outcome.gas_burnt,
     );
     // Nobody responds, so the request stays pending; only its admission to the queue matters.
-    let _pending_request =
-        DomainResponseTest::new(&mut StdRng::seed_from_u64(42), &domain_key, submitter.id())
-            .submit_request_ensure_included(&submitter, &setup.contract)
-            .await
-            .expect("the contract should accept requests once every participant has attested");
+    let _pending_request = DomainResponseTest::new(&mut rng, &domain_key, submitter.id())
+        .submit_request_ensure_included(&submitter, &setup.contract)
+        .await
+        .expect("the contract should accept requests once every participant has attested");
 }
 
 /// Initializes `contract` as Running with `parameters` and a single CaitSith Sign domain.
 async fn init_running_with_sign_domain(
     contract: &SandboxMpcContract,
     parameters: GovernanceThresholdParameters,
+    rng: &mut impl rand_core::CryptoRngCore,
 ) -> DomainKey {
-    let (public_key, secret_key) = shared_key_utils::make_key_for_domain(dtos::Curve::Secp256k1);
+    let (public_key, secret_key) =
+        shared_key_utils::make_key_for_domain(dtos::Curve::Secp256k1, rng);
     let domain_config = dtos::DomainConfig {
         id: dtos::DomainId(0),
         protocol: dtos::Protocol::CaitSith,

@@ -107,6 +107,7 @@ async fn respond__should_drain_saturated_fan_out_queue() -> anyhow::Result<()> {
             }
             (Protocol::Frost, SharedSecretKey::Ed25519(sk)) => {
                 let (payload, request, response) = sign_utils::create_response_ed25519(
+                    &mut rng,
                     domain_id,
                     &parallel_id,
                     &scheme_tag,
@@ -132,6 +133,7 @@ async fn respond__should_drain_saturated_fan_out_queue() -> anyhow::Result<()> {
             (Protocol::ConfidentialKeyDerivation, SharedSecretKey::Bls12381(sk)) => {
                 let app_pk = make_app_public_key(domain_id.0 + 1);
                 let (request, response) = sign_utils::create_response_ckd(
+                    &mut rng,
                     &parallel_id,
                     &app_pk,
                     &domain_id,
