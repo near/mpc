@@ -15,6 +15,7 @@ use crate::p2p;
 use crate::p2p::testing::port_seed;
 use crate::primitives::UniqueId;
 use crate::tracking::{AutoAbortTask, testing};
+use rand::{SeedableRng, rngs::StdRng};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -44,12 +45,14 @@ const SAMPLE_INTERVAL: Duration = Duration::from_millis(200);
 #[ignore = "timing-sensitive experiment for #4764; run manually with --run-ignored"]
 #[expect(non_snake_case)]
 async fn slow_peer_link__should_keep_peer_alive_while_bulk_traffic_saturates_it() {
+    let mut rng = StdRng::seed_from_u64(42);
     testing::start_root_task_with_periodic_dump(async move {
         // Given
         let mut configs = p2p::testing::generate_test_p2p_configs(
             &["test0".parse().unwrap(), "test1".parse().unwrap()],
             2,
             &port_seed::SLOW_PEER_LINK_TEST,
+            &mut rng,
         )
         .unwrap();
         let p0 = configs[0].0.my_participant_id;

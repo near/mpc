@@ -97,7 +97,8 @@ async fn test_key_resharing_simple(
                     &mut setup.indexer,
                     "user1",
                     &domain,
-                    DEFAULT_MAX_SIGNATURE_WAIT_TIME
+                    DEFAULT_MAX_SIGNATURE_WAIT_TIME,
+                    &mut rng
                 )
                 .await
                 .is_some()
@@ -109,7 +110,8 @@ async fn test_key_resharing_simple(
                     &mut setup.indexer,
                     "user1",
                     &domain,
-                    DEFAULT_MAX_SIGNATURE_WAIT_TIME
+                    DEFAULT_MAX_SIGNATURE_WAIT_TIME,
+                    &mut rng
                 )
                 .await
                 .is_some()
@@ -145,7 +147,8 @@ async fn test_key_resharing_simple(
                     &mut setup.indexer,
                     "user1",
                     &domain,
-                    DEFAULT_MAX_SIGNATURE_WAIT_TIME
+                    DEFAULT_MAX_SIGNATURE_WAIT_TIME,
+                    &mut rng
                 )
                 .await
                 .is_some()
@@ -157,7 +160,8 @@ async fn test_key_resharing_simple(
                     &mut setup.indexer,
                     "user1",
                     &domain,
-                    DEFAULT_MAX_SIGNATURE_WAIT_TIME
+                    DEFAULT_MAX_SIGNATURE_WAIT_TIME,
+                    &mut rng
                 )
                 .await
                 .is_some()
@@ -235,7 +239,8 @@ async fn test_key_resharing_multistage() {
             &mut setup.indexer,
             "user0",
             &domain,
-            DEFAULT_MAX_SIGNATURE_WAIT_TIME
+            DEFAULT_MAX_SIGNATURE_WAIT_TIME,
+            &mut rng
         )
         .await
         .is_some()
@@ -271,7 +276,8 @@ async fn test_key_resharing_multistage() {
             &mut setup.indexer,
             "user1",
             &domain,
-            DEFAULT_MAX_SIGNATURE_WAIT_TIME
+            DEFAULT_MAX_SIGNATURE_WAIT_TIME,
+            &mut rng
         )
         .await
         .is_some()
@@ -304,7 +310,8 @@ async fn test_key_resharing_multistage() {
             &mut setup.indexer,
             "user2",
             &domain,
-            DEFAULT_MAX_SIGNATURE_WAIT_TIME
+            DEFAULT_MAX_SIGNATURE_WAIT_TIME,
+            &mut rng
         )
         .await
         .is_some()
@@ -340,7 +347,8 @@ async fn test_key_resharing_multistage() {
             &mut setup.indexer,
             "user1",
             &domain,
-            DEFAULT_MAX_SIGNATURE_WAIT_TIME
+            DEFAULT_MAX_SIGNATURE_WAIT_TIME,
+            &mut rng
         )
         .await
         .is_some()
@@ -377,7 +385,8 @@ async fn test_key_resharing_multistage() {
             &mut setup.indexer,
             "user1",
             &domain,
-            DEFAULT_MAX_SIGNATURE_WAIT_TIME
+            DEFAULT_MAX_SIGNATURE_WAIT_TIME,
+            &mut rng
         )
         .await
         .is_some()
@@ -462,6 +471,7 @@ async fn test_signature_requests_in_resharing_are_processed() {
         "user0",
         &domain,
         DEFAULT_MAX_SIGNATURE_WAIT_TIME,
+        &mut rng,
     )
     .await
     .expect("Timed out generating the first signature");
@@ -496,6 +506,7 @@ async fn test_signature_requests_in_resharing_are_processed() {
         "user1",
         &domain,
         DEFAULT_MAX_SIGNATURE_WAIT_TIME,
+        &mut rng,
     )
     .await
     .expect("Signature requests during resharing are processed.");
@@ -521,6 +532,7 @@ async fn test_signature_requests_in_resharing_are_processed() {
         "user1",
         &domain,
         DEFAULT_MAX_SIGNATURE_WAIT_TIME,
+        &mut rng,
     )
     .await
     .expect("Signature request in running should be processed.");

@@ -378,6 +378,7 @@ mod tests {
     use futures::{FutureExt, StreamExt, stream};
     use mpc_primitives::domain::{DomainId, Protocol};
     use near_mpc_contract_interface::types::{DomainConfig, DomainPurpose};
+    use rand::{SeedableRng, rngs::StdRng};
     use rstest::rstest;
     use std::collections::{BTreeSet, HashMap};
     use std::sync::Arc;
@@ -610,6 +611,7 @@ mod tests {
     #[expect(non_snake_case)]
     fn triple_storage__should_isolate_per_t_stores() {
         // Given two per-`t` stores backed by the same DB.
+        let mut rng = StdRng::seed_from_u64(42);
         let dir = tempfile::tempdir().unwrap();
         let db = SecretDB::new_for_test(dir.path());
         let me = ParticipantId::from_raw(42);
@@ -628,9 +630,15 @@ mod tests {
         );
 
         let id_a = store_a.generate_and_reserve_id();
-        store_a.add_owned(id_a, assets::test_utils::make_triple(&participants));
+        store_a.add_owned(
+            id_a,
+            assets::test_utils::make_triple(&participants, &mut rng),
+        );
         let id_b = store_b.generate_and_reserve_id();
-        store_b.add_owned(id_b, assets::test_utils::make_triple(&participants));
+        store_b.add_owned(
+            id_b,
+            assets::test_utils::make_triple(&participants, &mut rng),
+        );
 
         // When taking from `t = 3`.
         let (taken_id, _) = store_a.take_owned().now_or_never().unwrap();
@@ -645,6 +653,7 @@ mod tests {
     #[expect(non_snake_case)]
     fn triple_storage_add_owned__should_write_to_triple_v2_column() {
         // Given a TripleStorage for `t = 3`.
+        let mut rng = StdRng::seed_from_u64(42);
         let dir = tempfile::tempdir().unwrap();
         let db = SecretDB::new_for_test(dir.path());
         let me = ParticipantId::from_raw(42);
@@ -654,7 +663,7 @@ mod tests {
         let id = store.generate_and_reserve_id();
 
         // When adding an owned triple.
-        store.add_owned(id, assets::test_utils::make_triple(&participants));
+        store.add_owned(id, assets::test_utils::make_triple(&participants, &mut rng));
 
         // Then it is persisted under the per-`t` TripleV2 key.
         assert!(
@@ -668,6 +677,7 @@ mod tests {
     #[expect(non_snake_case)]
     fn triple_storage_take_owned__should_delete_from_triple_v2_column() {
         // Given a triple present in the per-`t` TripleV2 column.
+        let mut rng = StdRng::seed_from_u64(42);
         let dir = tempfile::tempdir().unwrap();
         let db = SecretDB::new_for_test(dir.path());
         let me = ParticipantId::from_raw(42);
@@ -675,7 +685,7 @@ mod tests {
         let t = ReconstructionThreshold::new(3);
         let store = assets::test_utils::new_triple_store(&db, me, t, &participants);
         let id = store.generate_and_reserve_id();
-        store.add_owned(id, assets::test_utils::make_triple(&participants));
+        store.add_owned(id, assets::test_utils::make_triple(&participants, &mut rng));
 
         // When the triple is consumed.
         let _ = store.take_owned().now_or_never().unwrap();

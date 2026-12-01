@@ -5,7 +5,7 @@ use crate::config::AesKey128;
 use crate::home_paths;
 use mpc_primitives::{EpochId, KeyEventId, domain::DomainId};
 use near_mpc_crypto_types::{KeyForDomain, Keyset};
-use rand::{CryptoRng, RngCore, SeedableRng};
+use rand::{CryptoRng, Rng, RngCore, SeedableRng};
 use std::path::Path;
 use threshold_signatures::ecdsa::KeygenOutput;
 use threshold_signatures::frost_secp256k1::Secp256K1Sha256;
@@ -153,7 +153,7 @@ impl KeysetBuilder {
     ) -> Self {
         let mut res = KeysetBuilder::new(epoch_id);
         for domain_id in 0..num_keys {
-            let attempt_id: u64 = rand::random();
+            let attempt_id: u64 = rng.r#gen();
             let keyshare = generate_dummy_keyshare(epoch_id, domain_id, attempt_id, rng);
             res.add_keyshare(keyshare);
         }
