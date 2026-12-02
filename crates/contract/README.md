@@ -209,10 +209,6 @@ A change is accepted by the contract once at least `threshold` (the current thre
 }
 ```
 
-### Refreshing the keys
-
-A key refresh reshares every key onto the unchanged participant set and thresholds, so that keyshares of earlier epochs stop being useful (see [proactive security](../threshold-signatures/docs/proactive-security.md)). Once `key_refresh_period_seconds` (30 days by default) have passed since the last completed resharing, any single participant can start one with `trigger_key_refresh`; no vote is needed. From there on it is an ordinary resharing, which the nodes complete and participants can cancel with `vote_cancel_resharing`, except that pending `vote_new_parameters` votes survive it. `last_reshared_timestamp_seconds` returns when the last resharing completed.
-
 ### Adding a Key
 
 To generate a new threshold signature key, all participants must vote for it to be added via `vote_add_domains`. Only votes from existing participants will be accepted.
@@ -246,6 +242,12 @@ To generate a new threshold signature key, all participants must vote for it to 
 ```
 
 `reconstruction_threshold` is the per-domain `t` in t-of-n key reconstruction; it must satisfy `2 <= t <= n` against the current participant count. `RobustEcdsa` domains additionally require the honest-majority bound `2t - 1 <= n`.
+
+### Refreshing the keys
+
+A key refresh reshares every key onto the unchanged participant set and thresholds, so that keyshares of earlier epochs stop being useful (see [proactive security](../threshold-signatures/docs/proactive-security.md)). Once `key_refresh_period_seconds` (30 days by default) have passed since the last completed resharing, any single participant can start one with `trigger_key_refresh`; no vote is needed. From there on it is an ordinary resharing, which the nodes complete and participants can cancel with `vote_cancel_resharing`, except that pending `vote_new_parameters` votes survive it. `last_reshared_timestamp_seconds` returns when the last resharing completed.
+
+A cancelled refresh stays due, so any participant can trigger it again right away. A refresh also bumps the epoch, so a node migration that is still pending when it completes has to be redone with a fresh backup.
 
 ### Deployment
 
