@@ -33,8 +33,8 @@ pub enum AttestationError {
     #[error("TDX quote generation failed: {0:#}")]
     QuoteGeneration(#[source] anyhow::Error),
 
-    #[error("dstack attestation decoding failed: {0:#}")]
-    AttestationDecode(#[source] anyhow::Error),
+    #[error("dstack attestation decoding failed: {0}")]
+    AttestationDecode(#[source] rmp_serde::decode::Error),
 
     #[error("collateral fetch failed: {0}")]
     CollateralFetch(#[source] AllPccsEndpointsFailed),
@@ -439,8 +439,7 @@ impl TeeAuthority {
 
         let VersionedAttestation {
             platform: PlatformEvidence::Tdx { quote, event_log },
-        } = rmp_serde::from_slice(&attestation)
-            .map_err(|e| AttestationError::AttestationDecode(e.into()))?;
+        } = rmp_serde::from_slice(&attestation).map_err(AttestationError::AttestationDecode)?;
         let tcb_info = dstack::tcb_info(info, &quote, event_log)
             .map_err(AttestationError::TcbInfoConversion)?;
 

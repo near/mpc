@@ -4,8 +4,6 @@ use dstack_sdk::dstack_client_v1::InfoResponse;
 use mpc_attestation::{EventLog, TcbInfo};
 use serde::Deserialize;
 
-/// The MessagePack attestation that [`DstackClient::attest`](dstack_sdk::DstackClient::attest)
-/// returns, reduced to its TDX evidence.
 #[derive(Deserialize)]
 pub(crate) struct VersionedAttestation {
     pub(crate) platform: PlatformEvidence,
@@ -83,7 +81,7 @@ mod tests {
     use serde_json::json;
     use test_utils::attestation::LATEST;
 
-    /// The asset is dstack's capture of a `/v1/Attest` response on TDX hardware.
+    /// The asset is dstack's capture of a `/v1/Attest` response on TDX hardware
     #[test]
     fn VersionedAttestation__should_decode_an_event_log_that_replays_to_the_quote_rtmr3() {
         // Given
