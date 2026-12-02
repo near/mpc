@@ -99,7 +99,7 @@ You can also use the example `.env` files under `configs/`:
 # Override Python path only
 ./deploy-launcher.sh --python-exec python3
 
-# Override both base path (the directory holding vmm/: <dstack checkout>/dstack from v0.6) and Python path
+# Override both base path and Python path
 ./deploy-launcher.sh \
   --base-path /opt/mpc/dstack/dstack \
   --python-exec python3

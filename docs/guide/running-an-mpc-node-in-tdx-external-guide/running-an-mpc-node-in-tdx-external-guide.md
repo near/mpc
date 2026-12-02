@@ -157,7 +157,6 @@ All steps below assume the current user is `mpc` and the current directory is
    cd dstack
    git checkout 350a0a73ffdb6041bda69118f13d81591870b565 # dstack v0.6.5
 
-   # From v0.6, the code is under dstack/ in the repo
    cargo build --release --manifest-path dstack/Cargo.toml -p dstack-vmm -p supervisor
    mkdir -p vmm-data
    cp dstack/target/release/dstack-vmm vmm-data/
