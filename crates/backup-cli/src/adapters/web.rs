@@ -1,7 +1,7 @@
 use std::net::SocketAddr;
 
 use axum::extract::State;
-use axum::{Json, Router, routing::get};
+use axum::{Json, Router, routing};
 use near_mpc_contract_interface::types::EpochId;
 use prometheus::{Encoder as _, IntGauge, Registry, TextEncoder};
 use serde::Serialize;
@@ -36,9 +36,9 @@ pub async fn spawn_web_server(
 
 fn router(status: BackupStatusReceiver) -> Router {
     Router::new()
-        .route("/health", get(health))
-        .route("/status", get(serve_status))
-        .route("/metrics", get(serve_metrics))
+        .route("/health", routing::get(health))
+        .route("/status", routing::get(serve_status))
+        .route("/metrics", routing::get(serve_metrics))
         .with_state(status)
 }
 

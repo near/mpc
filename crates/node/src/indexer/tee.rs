@@ -10,7 +10,7 @@ use near_mpc_contract_interface::types::{
 };
 use tokio::sync::watch;
 
-use crate::tee::attestation_freshness_metrics::record_stored_attestation;
+use crate::tee::attestation_freshness_metrics;
 
 const TEE_STATE_REFRESH_INTERVAL: Duration = Duration::from_secs(1);
 const MIN_BACKOFF_DURATION: Duration = Duration::from_secs(1);
@@ -105,7 +105,9 @@ pub async fn monitor_my_attestation<V: ViewContract + Clone + Send + Sync + 'sta
         contract
             .get_attestation(&tls_public_key)
             .await
-            .inspect(|observed| record_stored_attestation(observed.value.as_ref()))
+            .inspect(|observed| {
+                attestation_freshness_metrics::record_stored_attestation(observed.value.as_ref())
+            })
     };
 
     monitor_tee_state(sender, &fetcher).await

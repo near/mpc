@@ -1,21 +1,15 @@
 #![allow(clippy::unwrap_used)]
 mod common;
 
-use common::{
-    GenProtocol, choose_coordinator_at_random, generate_participants, run_keygen, run_protocol,
-    run_reshare,
-};
+use common::GenProtocol;
 
 use rand_core::OsRng;
 
 use threshold_signatures::{
     self, ReconstructionThreshold,
-    frost::eddsa::{
-        Ed25519Sha512, PresignOutput, SignatureOption,
-        sign::{sign_v1, sign_v2},
-    },
+    frost::eddsa::{Ed25519Sha512, PresignOutput, SignatureOption, sign},
     participants::Participant,
-    test_utils::frost_run_presignature,
+    test_utils,
 };
 
 type C = Ed25519Sha512;
@@ -31,7 +25,7 @@ fn run_sign_v1(
 
     let participants_list: Vec<Participant> = participants.iter().map(|(p, _)| *p).collect();
     for (p, keygen_output) in participants {
-        let protocol = sign_v1(
+        let protocol = sign::sign_v1(
             &participants_list,
             threshold,
             *p,
@@ -45,7 +39,7 @@ fn run_sign_v1(
         protocols.push((*p, Box::new(protocol)));
     }
 
-    run_protocol(protocols).unwrap()
+    common::run_protocol(protocols).unwrap()
 }
 
 fn run_sign_v2(
@@ -62,7 +56,7 @@ fn run_sign_v2(
         participants.iter().zip(presig.iter())
     {
         assert_eq!(p, participant_redundancy);
-        let protocol = sign_v2(
+        let protocol = sign::sign_v2(
             &participants_list,
             threshold,
             *p,
@@ -76,19 +70,19 @@ fn run_sign_v2(
         protocols.push((*p, Box::new(protocol)));
     }
 
-    run_protocol(protocols).unwrap()
+    common::run_protocol(protocols).unwrap()
 }
 
 #[test]
 fn test_run_sign_v1() {
-    let participants = generate_participants(5);
+    let participants = common::generate_participants(5);
     let threshold = 4;
-    let keys = run_keygen::<C>(&participants, threshold.into());
+    let keys = common::run_keygen::<C>(&participants, threshold.into());
     assert_eq!(keys.len(), participants.len());
     let public_key = keys.get(&participants[0]).unwrap().public_key;
 
     let msg_hash = *b"hello world";
-    let coordinator = choose_coordinator_at_random(&participants);
+    let coordinator = common::choose_coordinator_at_random(&participants);
     let participant_keys = keys.into_iter().collect::<Vec<_>>();
     let all_sigs = run_sign_v1(
         threshold.into(),
@@ -112,7 +106,7 @@ fn test_run_sign_v1() {
     new_participants.push(Participant::from(20u32));
     let new_threshold = 5;
 
-    let new_keys = run_reshare(
+    let new_keys = common::run_reshare(
         &participants,
         &public_key,
         participant_keys.as_slice(),
@@ -127,12 +121,13 @@ fn test_run_sign_v1() {
 
 #[test]
 fn test_run_presign() {
-    let participants = generate_participants(5);
+    let participants = common::generate_participants(5);
     let threshold = 4;
     let actual_signers = 4;
-    let keys = run_keygen::<C>(&participants, threshold.into());
+    let keys = common::run_keygen::<C>(&participants, threshold.into());
     let keys: Vec<(Participant, KeygenOutput)> = keys.into_iter().collect();
-    let presign = frost_run_presignature(&keys, threshold, actual_signers, OsRng).unwrap();
+    let presign =
+        test_utils::frost_run_presignature(&keys, threshold, actual_signers, OsRng).unwrap();
     for (i, (p1, presig1)) in presign.iter().enumerate() {
         for (p2, presig2) in presign.iter().skip(i + 1) {
             assert_ne!(p1, p2);
@@ -144,10 +139,10 @@ fn test_run_presign() {
 
 #[test]
 fn test_run_sign_v2() {
-    let participants = generate_participants(5);
+    let participants = common::generate_participants(5);
     let threshold = 4;
     let actual_signers = 4;
-    let keys = run_keygen::<C>(&participants, threshold.into());
+    let keys = common::run_keygen::<C>(&participants, threshold.into());
     let mut keys: Vec<(Participant, KeygenOutput)> = keys.into_iter().collect();
     keys.sort_by_key(|(participant, _)| *participant);
 
@@ -155,12 +150,13 @@ fn test_run_sign_v2() {
     // take away last participant
     keys.pop();
     let msg_hash = *b"hello world";
-    let presign = frost_run_presignature(&keys, threshold, actual_signers, OsRng).unwrap();
+    let presign =
+        test_utils::frost_run_presignature(&keys, threshold, actual_signers, OsRng).unwrap();
     let active_participants: Vec<Participant> = presign
         .iter()
         .map(|(participant, _)| *participant)
         .collect();
-    let coordinator = choose_coordinator_at_random(&active_participants);
+    let coordinator = common::choose_coordinator_at_random(&active_participants);
 
     let participant_keys = keys.into_iter().collect::<Vec<_>>();
     let all_sigs = run_sign_v2(

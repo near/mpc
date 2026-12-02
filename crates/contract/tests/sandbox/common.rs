@@ -1,28 +1,21 @@
 use crate::sandbox::utils::{
+    self,
     consts::PARTICIPANT_LEN,
-    contract_build::current_contract,
-    initializing_utils::{start_keygen_instance, vote_add_domains, vote_public_key},
-    mpc_contract::{
-        assert_running_return_threshold, attestation_storage_fee, get_state,
-        prepay_and_submit_participant_info, submit_participant_info,
-    },
+    initializing_utils,
     sandbox_mpc_contract::{SandboxMpcContract, SandboxMpcContractExt as _},
-    shared_key_utils::{DomainKey, make_key_for_domain},
-    sign_utils::{PendingSignRequest, make_and_submit_requests},
-    transactions::{CallMpcContract, execute_async_handle_calls},
+    shared_key_utils::{self, DomainKey},
+    sign_utils::{self, PendingSignRequest},
+    transactions::{self, CallMpcContract},
 };
 use digest::Digest;
 use dtos::ProtocolContractState;
 use k256::ecdsa::SigningKey;
+use mpc_contract::primitives;
 use mpc_contract::{
     crypto_shared::types::PublicKeyExtended,
     primitives::{
         key_state::{AttemptId, EpochId},
         participants::{ParticipantInfo, Participants},
-        test_utils::{
-            bogus_ed25519_public_key, bogus_genesis_hash, bogus_tee_verifier_account_id,
-            infer_purpose_from_protocol,
-        },
         thresholds::{
             GovernanceThreshold, GovernanceThresholdParameters,
             ProposedGovernanceThresholdParameters,
@@ -64,14 +57,14 @@ pub async fn create_account_given_id(
     worker.create_root_account_subaccount(account_id, sk).await
 }
 
-pub fn gen_participant_info() -> ParticipantInfo {
+pub fn gen_participant_info(rng: &mut impl rand::Rng) -> ParticipantInfo {
     ParticipantInfo {
         url: "127.0.0.1".try_into().unwrap(),
-        tls_public_key: bogus_ed25519_public_key(),
+        tls_public_key: primitives::test_utils::bogus_ed25519_public_key(rng),
     }
 }
 
-pub fn candidates(names: Option<Vec<AccountId>>) -> Participants {
+pub fn candidates(names: Option<Vec<AccountId>>, rng: &mut impl rand::Rng) -> Participants {
     let mut participants: Participants = Participants::new();
     let names = names.unwrap_or_else(|| {
         vec![
@@ -82,7 +75,7 @@ pub fn candidates(names: Option<Vec<AccountId>>) -> Participants {
     });
 
     for account_id in names {
-        let _ = participants.insert(account_id.clone(), gen_participant_info());
+        let _ = participants.insert(account_id.clone(), gen_participant_info(rng));
     }
     participants
 }
@@ -94,7 +87,11 @@ pub async fn gen_account(worker: &Worker<Sandbox>) -> (Account, AccountId) {
 }
 
 /// Create `amount` accounts and return them along with the candidate info.
-pub async fn gen_accounts(worker: &Worker<Sandbox>, amount: usize) -> (Vec<Account>, Participants) {
+pub async fn gen_accounts(
+    worker: &Worker<Sandbox>,
+    amount: usize,
+    rng: &mut impl rand::Rng,
+) -> (Vec<Account>, Participants) {
     let mut accounts = Vec::with_capacity(amount);
     let mut account_ids = Vec::with_capacity(amount);
     for _ in 0..amount {
@@ -102,13 +99,16 @@ pub async fn gen_accounts(worker: &Worker<Sandbox>, amount: usize) -> (Vec<Accou
         accounts.push(account);
         account_ids.push(account_id);
     }
-    let candidates = candidates(Some(account_ids));
+    let candidates = candidates(Some(account_ids), rng);
     (accounts, candidates)
 }
 
 pub async fn init() -> (SandboxWorker, Contract) {
     let worker = test_utils::sandbox::start_sandbox().await.unwrap();
-    let contract = worker.dev_deploy(current_contract()).await.unwrap();
+    let contract = worker
+        .dev_deploy(utils::contract_build::current_contract())
+        .await
+        .unwrap();
     (worker, contract)
 }
 
@@ -127,8 +127,8 @@ pub async fn init_contract(
     let result = contract
         .init(
             params.into(),
-            bogus_tee_verifier_account_id(),
-            bogus_genesis_hash(),
+            primitives::test_utils::bogus_tee_verifier_account_id(),
+            primitives::test_utils::bogus_genesis_hash(),
             init_config,
         )
         .await
@@ -152,8 +152,8 @@ pub async fn init_contract_running(
             next_domain_id,
             keyset,
             dtos::GovernanceThresholdParameters::from(params),
-            bogus_tee_verifier_account_id(),
-            bogus_genesis_hash(),
+            primitives::test_utils::bogus_tee_verifier_account_id(),
+            primitives::test_utils::bogus_genesis_hash(),
             init_config,
         )
         .await
@@ -176,7 +176,7 @@ impl SandboxTestSetup {
             foreign_tx: false,
             number_of_participants: PARTICIPANT_LEN,
             init_config: None,
-            contract_wasm: current_contract,
+            contract_wasm: utils::contract_build::current_contract,
             protocol_version: None,
         }
     }
@@ -240,7 +240,7 @@ impl SandboxTestSetupBuilder {
         self
     }
 
-    pub async fn build(self) -> SandboxTestSetup {
+    pub async fn build(self, rng: &mut impl CryptoRngCore) -> SandboxTestSetup {
         let worker = match self.protocol_version {
             Some(version) => test_utils::sandbox::start_sandbox_at_protocol(version).await,
             None => test_utils::sandbox::start_sandbox().await,
@@ -248,7 +248,8 @@ impl SandboxTestSetupBuilder {
         .unwrap();
         let contract = worker.dev_deploy((self.contract_wasm)()).await.unwrap();
         let contract = SandboxMpcContract::from_deployed(&worker, contract);
-        let (accounts, participants) = gen_accounts(&worker, self.number_of_participants).await;
+        let (accounts, participants) =
+            gen_accounts(&worker, self.number_of_participants, rng).await;
         let threshold_parameters = make_threshold_params(&participants);
 
         let mut keys = Vec::new();
@@ -263,8 +264,8 @@ impl SandboxTestSetupBuilder {
 
         for protocol in &self.protocols {
             let curve = Curve::from(*protocol);
-            let (pk, sk) = make_key_for_domain(curve);
-            let purpose = infer_purpose_from_protocol(*protocol);
+            let (pk, sk) = shared_key_utils::make_key_for_domain(curve, rng);
+            let purpose = primitives::test_utils::infer_purpose_from_protocol(*protocol);
             let domain_id = DomainId(domain_configs.len() as u64);
 
             let reconstruction_threshold = match *protocol {
@@ -295,7 +296,7 @@ impl SandboxTestSetupBuilder {
 
         // Optional ForeignTx domain
         if self.foreign_tx {
-            let (pk, sk) = make_key_for_domain(Curve::Secp256k1);
+            let (pk, sk) = shared_key_utils::make_key_for_domain(Curve::Secp256k1, rng);
             let domain_id = DomainId(domain_configs.len() as u64);
 
             let key: PublicKeyExtended = pk.clone().try_into().unwrap();
@@ -376,7 +377,9 @@ pub async fn approve_contract_update(
     accounts: &[Account],
     update_hash: UpdateHash,
 ) {
-    let threshold = assert_running_return_threshold(contract).await.0 as usize;
+    let threshold = utils::mpc_contract::assert_running_return_threshold(contract)
+        .await
+        .0 as usize;
     let mut transactions = Vec::with_capacity(threshold);
     for voter in &accounts[..threshold] {
         let transaction = voter
@@ -440,7 +443,7 @@ pub async fn prepay_and_submit_tee_attestations(
     for (account, node) in env_accounts.iter().zip(nodes) {
         assert_eq!(*account.id(), node.account_id, "AccountId mismatch");
         let attestation = Attestation::Mock(MockAttestation::Valid);
-        let result = prepay_and_submit_participant_info(
+        let result = utils::mpc_contract::prepay_and_submit_participant_info(
             account,
             contract,
             &attestation,
@@ -466,10 +469,15 @@ pub async fn submit_attestations(
         .map(|(i, ((_, _, participant), account))| async move {
             let attestation = Attestation::Mock(MockAttestation::Valid);
             let tls_key = participant.tls_public_key.clone();
-            let success = submit_participant_info(account, contract, &attestation, &tls_key)
-                .await
-                .expect("submit_participant_info should not error")
-                .is_success();
+            let success = utils::mpc_contract::submit_participant_info(
+                account,
+                contract,
+                &attestation,
+                &tls_key,
+            )
+            .await
+            .expect("submit_participant_info should not error")
+            .is_success();
             assert!(
                 success,
                 "submit_participant_info failed for participant {}",
@@ -485,14 +493,16 @@ pub async fn prepay_and_submit_attestations(
     accounts: &[Account],
     participants: &Participants,
 ) {
-    let fee = attestation_storage_fee(contract).await.unwrap();
-    execute_async_handle_calls(accounts, contract, |handle| async move {
+    let fee = utils::mpc_contract::attestation_storage_fee(contract)
+        .await
+        .unwrap();
+    transactions::execute_async_handle_calls(accounts, contract, |handle| async move {
         let account_id = handle.caller().0.id().clone();
         handle.prepay_attestation_storage(account_id, 1, fee).await
     })
     .await
     .unwrap();
-    execute_async_handle_calls(accounts, contract, |handle| async move {
+    transactions::execute_async_handle_calls(accounts, contract, |handle| async move {
         let participant = participants
             .info(handle.caller().0.id())
             .expect("every account must be a participant");
@@ -515,22 +525,23 @@ pub async fn call_contract_key_generation<const N: usize>(
     accounts: &[Account],
     contract: &SandboxMpcContract,
     expected_epoch_id: u64,
+    rng: &mut impl CryptoRngCore,
 ) -> [DomainKey; N] {
     let mut domain_keys = vec![];
 
     let existing_domains = {
-        let state: ProtocolContractState = get_state(contract).await;
+        let state: ProtocolContractState = utils::mpc_contract::get_state(contract).await;
         match state {
             ProtocolContractState::Running(state) => state.domains.domains.len(),
             _ => panic!("ProtocolContractState must be Running"),
         }
     };
 
-    vote_add_domains(contract, accounts, domains_to_add)
+    initializing_utils::vote_add_domains(contract, accounts, domains_to_add)
         .await
         .unwrap();
 
-    let state: ProtocolContractState = get_state(contract).await;
+    let state: ProtocolContractState = utils::mpc_contract::get_state(contract).await;
     match state {
         ProtocolContractState::Initializing(state) => {
             assert_eq!(
@@ -547,10 +558,11 @@ pub async fn call_contract_key_generation<const N: usize>(
             domain_id: dtos::DomainId(*domain.id),
             attempt_id: dtos::AttemptId(0),
         };
-        start_keygen_instance(contract, accounts, key_event_id)
+        initializing_utils::start_keygen_instance(contract, accounts, key_event_id)
             .await
             .unwrap();
-        let (public_key, shared_secret_key) = make_key_for_domain(Curve::from(domain.protocol));
+        let (public_key, shared_secret_key) =
+            shared_key_utils::make_key_for_domain(Curve::from(domain.protocol), rng);
 
         domain_keys.push(DomainKey {
             domain_config: domain.clone(),
@@ -558,12 +570,12 @@ pub async fn call_contract_key_generation<const N: usize>(
             domain_public_key: public_key.clone().try_into().unwrap(),
         });
 
-        vote_public_key(contract, accounts, key_event_id, public_key)
+        initializing_utils::vote_public_key(contract, accounts, key_event_id, public_key)
             .await
             .unwrap();
     }
 
-    let state: ProtocolContractState = get_state(contract).await;
+    let state: ProtocolContractState = utils::mpc_contract::get_state(contract).await;
     match state {
         ProtocolContractState::Running(state) => {
             assert_eq!(state.keyset.epoch_id.0, expected_epoch_id);
@@ -595,7 +607,7 @@ pub async fn execute_key_generation_and_add_random_state(
     rng: &mut impl CryptoRngCore,
 ) -> InjectedContractState {
     const EPOCH_ID: u64 = 0;
-    let threshold = assert_running_return_threshold(contract).await;
+    let threshold = utils::mpc_contract::assert_running_return_threshold(contract).await;
 
     // 1. Submit a threshold proposal (raise threshold to threshold + 1).
     let dummy_threshold_parameters =
@@ -632,11 +644,11 @@ pub async fn execute_key_generation_and_add_random_state(
         },
     ];
     let domain_keys =
-        call_contract_key_generation(&domains_to_add, accounts, contract, EPOCH_ID).await;
+        call_contract_key_generation(&domains_to_add, accounts, contract, EPOCH_ID, rng).await;
 
     // 3. Submit pending sign requests.
     let (pending_sign_requests, _) =
-        make_and_submit_requests(&domain_keys, contract, worker, rng).await;
+        sign_utils::make_and_submit_requests(&domain_keys, contract, worker, rng).await;
 
     InjectedContractState {
         pending_sign_requests,
@@ -657,20 +669,22 @@ pub async fn make_foreign_chain_available(
     accounts: &[Account],
 ) {
     let batch = NonEmptyBTreeMap::new(chain, test_utils::contract_types::dummy_chain_entry());
-    let threshold = assert_running_return_threshold(contract).await.0 as usize;
+    let threshold = utils::mpc_contract::assert_running_return_threshold(contract)
+        .await
+        .0 as usize;
     assert!(
         accounts.len() >= threshold,
         "need at least {threshold} accounts to whitelist a chain, got {}",
         accounts.len()
     );
-    execute_async_handle_calls(&accounts[..threshold], contract, |handle| {
+    transactions::execute_async_handle_calls(&accounts[..threshold], contract, |handle| {
         let batch = batch.clone();
         async move { handle.vote_update_foreign_chain_providers(batch).await }
     })
     .await
     .expect("whitelist vote should succeed");
 
-    execute_async_handle_calls(accounts, contract, |handle| {
+    transactions::execute_async_handle_calls(accounts, contract, |handle| {
         let foreign_chains_config: dtos::ForeignChainsConfig = BTreeSet::from([chain]).into();
         let foreign_chains_config = foreign_chains_config.clone();
         async move {
@@ -734,13 +748,14 @@ pub fn sign_foreign_tx_response(
 pub async fn generate_participant_and_submit_attestation(
     worker: &Worker<Sandbox>,
     contract: &SandboxMpcContract,
+    rng: &mut impl rand::Rng,
 ) -> (Account, AccountId, ParticipantInfo) {
     let (new_account, account_id) = gen_account(worker).await;
-    let new_participant = gen_participant_info();
+    let new_participant = gen_participant_info(rng);
 
     // Submit attestation for the new participant, otherwise
     // the contract will reject the resharing.
-    let result = prepay_and_submit_participant_info(
+    let result = utils::mpc_contract::prepay_and_submit_participant_info(
         &new_account,
         contract,
         &dtos::Attestation::Mock(dtos::MockAttestation::Valid),

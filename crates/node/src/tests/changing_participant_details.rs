@@ -1,10 +1,9 @@
-use crate::indexer::fake::participant_info_from_config;
+use crate::indexer::fake;
 use crate::indexer::participants::ContractState;
 use crate::p2p::testing::port_seed;
-use crate::tests::{DEFAULT_BLOCK_TIME, make_key_storage_config};
+use crate::tests::{self, DEFAULT_BLOCK_TIME};
 use crate::tests::{
     DEFAULT_MAX_PROTOCOL_WAIT_TIME, DEFAULT_MAX_SIGNATURE_WAIT_TIME, IntegrationTestSetup,
-    get_keyshares, request_signature_and_await_response,
 };
 use crate::tracking::AutoAbortTask;
 use mpc_primitives::domain::DomainId;
@@ -12,6 +11,7 @@ use near_mpc_contract_interface::types::{
     DomainConfig, DomainPurpose, Keyset, Protocol, ReconstructionThreshold,
 };
 use near_time::Clock;
+use rand::{SeedableRng, rngs::StdRng};
 
 /// Runs a cluster of 3 nodes, but with only 2 participants.
 /// Two nodes of the cluster are assigned the same account id.
@@ -21,6 +21,7 @@ use near_time::Clock;
 #[tokio::test]
 #[test_log::test]
 async fn test_changing_participant_set_test_keyshare_import() {
+    let mut rng = StdRng::seed_from_u64(42);
     const NUM_PARTICIPANTS: usize = 2;
     const GOVERNANCE_THRESHOLD: usize = 2;
     const TXN_DELAY_BLOCKS: u64 = 1;
@@ -37,6 +38,7 @@ async fn test_changing_participant_set_test_keyshare_import() {
         TXN_DELAY_BLOCKS,
         port_seed::RECOVERY_TEST,
         DEFAULT_BLOCK_TIME,
+        &mut rng,
     );
 
     let home_dir_first = setup.configs.first().unwrap().home_dir.clone();
@@ -91,7 +93,7 @@ async fn test_changing_participant_set_test_keyshare_import() {
 
     // Sanity check.
     assert!(
-        request_signature_and_await_response(
+        tests::request_signature_and_await_response(
             &mut setup.indexer,
             "user0",
             &domain,
@@ -109,20 +111,21 @@ async fn test_changing_participant_set_test_keyshare_import() {
             panic!("done");
         };
         let keyset: Keyset = (&running.keyset).into();
-        let keyshares = get_keyshares(home_dir_first, local_encryption_key_first, &keyset)
+        let keyshares = tests::get_keyshares(home_dir_first, local_encryption_key_first, &keyset)
             .await
             .unwrap();
 
         // test keyshare import
         std::fs::create_dir_all(&home_dir_last).unwrap();
-        let key_storage_config = make_key_storage_config(home_dir_last, local_encryption_key_last);
+        let key_storage_config =
+            tests::make_key_storage_config(home_dir_last, local_encryption_key_last);
         let mut keystore = key_storage_config.create().await.unwrap();
         keystore.import_backup(keyshares, &keyset).await.unwrap();
     }
 
     // finally, change the participant info. Remove the first node and insert the last node.
     let p_config_info = setup.participants.participants.last().unwrap();
-    let p_info = participant_info_from_config(p_config_info);
+    let p_info = fake::participant_info_from_config(p_config_info);
     setup
         .indexer
         .contract_mut()
@@ -135,7 +138,7 @@ async fn test_changing_participant_set_test_keyshare_import() {
     // Sanity check. Since we are in full-threshold, we have confirmation that the new node is up
     // and running.
     assert!(
-        request_signature_and_await_response(
+        tests::request_signature_and_await_response(
             &mut setup.indexer,
             "user1",
             &domain,
@@ -146,7 +149,7 @@ async fn test_changing_participant_set_test_keyshare_import() {
     );
 
     assert!(
-        request_signature_and_await_response(
+        tests::request_signature_and_await_response(
             &mut setup.indexer,
             "user2",
             &domain,
@@ -157,7 +160,7 @@ async fn test_changing_participant_set_test_keyshare_import() {
     );
 
     assert!(
-        request_signature_and_await_response(
+        tests::request_signature_and_await_response(
             &mut setup.indexer,
             "user3",
             &domain,

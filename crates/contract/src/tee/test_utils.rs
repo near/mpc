@@ -5,7 +5,7 @@
 
 use crate::MpcContract;
 use crate::dto_mapping::IntoInterfaceType as _;
-use crate::primitives::test_utils::{gen_account_id, gen_seed};
+use crate::primitives;
 use crate::tee::tee_state::TeeState;
 use mpc_attestation::attestation::ExpectedMeasurements;
 use mpc_primitives::hash::{LauncherDockerComposeHash, LauncherImageHash, NodeImageHash};
@@ -18,7 +18,7 @@ use std::time::Duration;
 #[cfg(test)]
 use near_mpc_contract_interface::types as dtos;
 #[cfg(test)]
-use test_utils::attestation::{account_key, p2p_tls_key};
+use test_utils::attestation;
 
 /// Test environment for managing VM context state.
 ///
@@ -41,10 +41,11 @@ impl Environment {
         block_height: Option<BlockHeight>,
         signer: Option<AccountId>,
         seed: Option<[u8; 32]>,
+        rng: &mut impl Rng,
     ) -> Self {
-        let seed = seed.unwrap_or(gen_seed());
-        let block_height = block_height.unwrap_or(rand::thread_rng().r#gen());
-        let signer = signer.unwrap_or(gen_account_id());
+        let seed = seed.unwrap_or_else(|| primitives::test_utils::gen_seed(rng));
+        let block_height = block_height.unwrap_or_else(|| rng.r#gen());
+        let signer = signer.unwrap_or_else(|| primitives::test_utils::gen_account_id(rng));
         let env = Environment {
             signer,
             block_height,
@@ -179,7 +180,7 @@ pub(crate) fn allow_launcher(
 pub(crate) fn dstack_fixture_node() -> dtos::NodeInfo {
     dtos::NodeInfo {
         account_id: "alice.near".parse().unwrap(),
-        tls_public_key: p2p_tls_key().into(),
-        account_public_key: account_key().into(),
+        tls_public_key: attestation::p2p_tls_key().into(),
+        account_public_key: attestation::account_key().into(),
     }
 }

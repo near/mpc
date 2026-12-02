@@ -1,20 +1,21 @@
 use crate::indexer::participants::ContractState;
 use crate::p2p::testing::port_seed;
-use crate::tests::common::{ckd_domain, sign_domain};
+use crate::tests::common;
 use crate::tests::{
-    DEFAULT_MAX_PROTOCOL_WAIT_TIME, DEFAULT_MAX_SIGNATURE_WAIT_TIME, IntegrationTestSetup,
-    request_ckd_and_await_response, request_signature_and_await_response,
+    self, DEFAULT_MAX_PROTOCOL_WAIT_TIME, DEFAULT_MAX_SIGNATURE_WAIT_TIME, IntegrationTestSetup,
 };
 use crate::tracking::AutoAbortTask;
 use mpc_primitives::domain::Curve;
 use near_mpc_contract_interface::types::Protocol;
 use near_time::Clock;
+use rand::{SeedableRng, rngs::StdRng};
 
 // Make a cluster of four nodes, test that we can generate keyshares
 // and then produce signatures.
 #[tokio::test]
 #[test_log::test]
 async fn test_basic_multidomain() {
+    let mut rng = StdRng::seed_from_u64(42);
     const NUM_PARTICIPANTS: usize = 4;
     const GOVERNANCE_THRESHOLD: usize = 3;
     const TXN_DELAY_BLOCKS: u64 = 1;
@@ -29,15 +30,16 @@ async fn test_basic_multidomain() {
         TXN_DELAY_BLOCKS,
         port_seed::BASIC_MULTIDOMAIN_TEST,
         std::time::Duration::from_millis(600), // helps to avoid flaky test
+        &mut rng,
     );
 
     // TODO(#1689): in this test it would be desirable to add RobustEcdsa.
     // That requires having NUM_PARTICIPANTS = 5 and GOVERNANCE_THRESHOLD = 5
     // which makes this test too slow to pass in CI, which should be fixed
     let mut domains = vec![
-        sign_domain(0, Protocol::CaitSith, 3),
-        sign_domain(1, Protocol::Frost, 3),
-        ckd_domain(2, 3),
+        common::sign_domain(0, Protocol::CaitSith, 3),
+        common::sign_domain(1, Protocol::Frost, 3),
+        common::ckd_domain(2, 3),
     ];
 
     {
@@ -66,7 +68,7 @@ async fn test_basic_multidomain() {
         match Curve::from(domain.protocol) {
             Curve::Secp256k1 | Curve::Edwards25519 => {
                 assert!(
-                    request_signature_and_await_response(
+                    tests::request_signature_and_await_response(
                         &mut setup.indexer,
                         &format!("user{}", domain.id.0),
                         domain,
@@ -78,7 +80,7 @@ async fn test_basic_multidomain() {
             }
             Curve::Bls12381 => {
                 assert!(
-                    request_ckd_and_await_response(
+                    tests::request_ckd_and_await_response(
                         &mut setup.indexer,
                         &format!("user{}", domain.id.0),
                         domain,
@@ -91,9 +93,9 @@ async fn test_basic_multidomain() {
         }
     }
     let new_domains = vec![
-        sign_domain(3, Protocol::Frost, 3),
-        sign_domain(4, Protocol::CaitSith, 3),
-        ckd_domain(5, 3),
+        common::sign_domain(3, Protocol::Frost, 3),
+        common::sign_domain(4, Protocol::CaitSith, 3),
+        common::ckd_domain(5, 3),
     ];
 
     {
@@ -123,7 +125,7 @@ async fn test_basic_multidomain() {
         match Curve::from(domain.protocol) {
             Curve::Secp256k1 | Curve::Edwards25519 => {
                 assert!(
-                    request_signature_and_await_response(
+                    tests::request_signature_and_await_response(
                         &mut setup.indexer,
                         &format!("user{}", domain.id.0),
                         domain,
@@ -135,7 +137,7 @@ async fn test_basic_multidomain() {
             }
             Curve::Bls12381 => {
                 assert!(
-                    request_ckd_and_await_response(
+                    tests::request_ckd_and_await_response(
                         &mut setup.indexer,
                         &format!("user{}", domain.id.0),
                         domain,
@@ -174,7 +176,7 @@ async fn test_basic_multidomain() {
         match Curve::from(domain.protocol) {
             Curve::Secp256k1 | Curve::Edwards25519 => {
                 assert!(
-                    request_signature_and_await_response(
+                    tests::request_signature_and_await_response(
                         &mut setup.indexer,
                         &format!("user{}", domain.id.0),
                         domain,
@@ -186,7 +188,7 @@ async fn test_basic_multidomain() {
             }
             Curve::Bls12381 => {
                 assert!(
-                    request_ckd_and_await_response(
+                    tests::request_ckd_and_await_response(
                         &mut setup.indexer,
                         &format!("user{}", domain.id.0),
                         domain,

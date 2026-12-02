@@ -33,7 +33,6 @@ impl io::Write for ByteCounter {
 #[cfg(test)]
 #[expect(non_snake_case)]
 mod tests {
-    use super::to_json_zeroizing;
     use crate::keyshare::test_utils::KeysetBuilder;
     use rand::SeedableRng as _;
 
@@ -44,7 +43,7 @@ mod tests {
         let keyset = KeysetBuilder::new_populated(0, 8, &mut rng);
 
         // When
-        let json = to_json_zeroizing(keyset.keyshares()).unwrap();
+        let json = super::to_json_zeroizing(keyset.keyshares()).unwrap();
 
         // Then
         assert_eq!(*json, serde_json::to_vec(keyset.keyshares()).unwrap());

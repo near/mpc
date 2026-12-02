@@ -3,18 +3,16 @@ mod common;
 use blstrs::G2Projective;
 use rand_core::OsRng;
 
-use common::{choose_coordinator_at_random, generate_participants, run_keygen, run_reshare};
 use threshold_signatures::{
     confidential_key_derivation::{
-        AppId, CKDOutputOption, PublicVerificationKey,
-        ciphersuite::{Field as _, G1Projective, Group as _, verify_signature},
-        ckd_pv,
-        protocol::ckd,
+        self, AppId, CKDOutputOption, PublicVerificationKey,
+        ciphersuite::{self, Field as _, G1Projective, Group as _},
+        protocol,
     },
     participants::Participant,
 };
 
-use crate::common::{GenProtocol, run_protocol};
+use crate::common::GenProtocol;
 type C = threshold_signatures::confidential_key_derivation::BLS12381SHA256;
 type Scalar = threshold_signatures::Scalar<C>;
 
@@ -29,21 +27,21 @@ fn test_ckd() {
 
     // create participants
     let threshold = 2;
-    let participants = generate_participants(3);
+    let participants = common::generate_participants(3);
 
-    let keys = run_keygen(&participants, threshold.into());
+    let keys = common::run_keygen(&participants, threshold.into());
 
     assert_eq!(keys.len(), participants.len());
 
     let public_key = keys.get(&participants[0]).unwrap().public_key;
-    let coordinator = choose_coordinator_at_random(&participants);
+    let coordinator = common::choose_coordinator_at_random(&participants);
 
     let mut protocols: GenProtocol<CKDOutputOption> = Vec::with_capacity(participants.len());
 
     for p in &participants {
         let key_pair = keys.get(p).unwrap();
 
-        let protocol = ckd(
+        let protocol = protocol::ckd(
             &participants,
             coordinator,
             *p,
@@ -57,7 +55,7 @@ fn test_ckd() {
         protocols.push((*p, Box::new(protocol)));
     }
 
-    let result = run_protocol(protocols).unwrap();
+    let result = common::run_protocol(protocols).unwrap();
 
     // test one single some for the coordinator
     let mut some_iter = result.into_iter().filter(|(_, ckd)| ckd.is_some());
@@ -73,7 +71,7 @@ fn test_ckd() {
 
     // compute msk . H(app_id)
     let confidential_key = ckd.unmask(app_sk);
-    assert!(verify_signature(&public_key, &app_id, &confidential_key).is_ok());
+    assert!(ciphersuite::verify_signature(&public_key, &app_id, &confidential_key).is_ok());
 
     let participant_keys = keys.into_iter().collect::<Vec<_>>();
 
@@ -81,7 +79,7 @@ fn test_ckd() {
     new_participants.push(Participant::from(20u32));
     let new_threshold = 3;
 
-    let new_keys = run_reshare(
+    let new_keys = common::run_reshare(
         &participants,
         &public_key,
         participant_keys.as_slice(),
@@ -108,21 +106,21 @@ fn test_ckd_pv() {
 
     // create participants
     let threshold = 2;
-    let participants = generate_participants(3);
+    let participants = common::generate_participants(3);
 
-    let keys = run_keygen(&participants, threshold.into());
+    let keys = common::run_keygen(&participants, threshold.into());
 
     assert_eq!(keys.len(), participants.len());
 
     let public_key = keys.get(&participants[0]).unwrap().public_key;
-    let coordinator = choose_coordinator_at_random(&participants);
+    let coordinator = common::choose_coordinator_at_random(&participants);
 
     let mut protocols: GenProtocol<CKDOutputOption> = Vec::with_capacity(participants.len());
 
     for p in &participants {
         let key_pair = keys.get(p).unwrap();
 
-        let protocol = ckd_pv(
+        let protocol = confidential_key_derivation::ckd_pv(
             &participants,
             coordinator,
             *p,
@@ -136,7 +134,7 @@ fn test_ckd_pv() {
         protocols.push((*p, Box::new(protocol)));
     }
 
-    let result = run_protocol(protocols).unwrap();
+    let result = common::run_protocol(protocols).unwrap();
 
     // test one single some for the coordinator
     let mut some_iter = result.into_iter().filter(|(_, ckd)| ckd.is_some());
@@ -152,7 +150,7 @@ fn test_ckd_pv() {
 
     // compute msk . H(app_id)
     let confidential_key = ckd.unmask(app_sk);
-    assert!(verify_signature(&public_key, &app_id, &confidential_key).is_ok());
+    assert!(ciphersuite::verify_signature(&public_key, &app_id, &confidential_key).is_ok());
 
     let participant_keys = keys.into_iter().collect::<Vec<_>>();
 
@@ -160,7 +158,7 @@ fn test_ckd_pv() {
     new_participants.push(Participant::from(20u32));
     let new_threshold = 3;
 
-    let new_keys = run_reshare(
+    let new_keys = common::run_reshare(
         &participants,
         &public_key,
         participant_keys.as_slice(),

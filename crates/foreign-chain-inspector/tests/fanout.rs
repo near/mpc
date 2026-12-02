@@ -16,7 +16,7 @@ use std::{
     time::Duration,
 };
 
-use crate::common::{INSPECTION_TIMEOUT, any_single_provider, fan_out_of, provider_id};
+use crate::common::{INSPECTION_TIMEOUT, fan_out_of, provider_id};
 use foreign_chain_inspector::{
     FanOut, ForeignChainInspectionError, ForeignChainInspector, HexBytes, ProviderFailure,
     RpcQuorum, TimeProviderCall, Verdict,
@@ -87,6 +87,10 @@ fn mock_never_answering(asked: mpsc::UnboundedSender<()>) -> MockInspector {
             std::future::pending().await
         })
     }))
+}
+
+fn mock_hanging() -> MockInspector {
+    mock_awaiting(Arc::new(|| Box::pin(std::future::pending())))
 }
 
 /// Strict variant of [`mock_returning`]: the original is cloned exactly once,
@@ -192,7 +196,7 @@ fn measured_fan_out_of(
     mpsc::UnboundedReceiver<ReportedCall>,
 ) {
     let (calls, observed) = mpsc::unbounded_channel();
-    let fan_out = fan_out_of(inspectors).measuring(ReportedCalls(calls));
+    let fan_out = common::fan_out_of(inspectors).measuring(ReportedCalls(calls));
     (fan_out, observed)
 }
 
@@ -227,10 +231,6 @@ fn mock_answering_after(delay: Duration, response: ResponseFn) -> MockInspector 
             response()
         })
     }))
-}
-
-fn mock_hanging() -> MockInspector {
-    mock_awaiting(Arc::new(|| Box::pin(std::future::pending())))
 }
 
 /// Signals `entered`, then blocks its worker thread until `released` disconnects. The block has
@@ -292,7 +292,7 @@ mod measurement {
         // When
         fan_out
             .extract_with_quorum(
-                &any_single_provider(&fan_out),
+                &common::any_single_provider(&fan_out),
                 INSPECTION_TIMEOUT,
                 (),
                 (),
@@ -320,7 +320,7 @@ mod measurement {
         // Given
         let (asked, mut was_asked) = mpsc::unbounded_channel();
         let (fan_out, mut observed) = measured_fan_out_of(vec![mock_never_answering(asked)]);
-        let quorum = any_single_provider(&fan_out);
+        let quorum = common::any_single_provider(&fan_out);
         let mut extract =
             Box::pin(fan_out.extract_with_quorum(&quorum, INSPECTION_TIMEOUT, (), (), vec![]));
         tokio::select! {
@@ -349,7 +349,7 @@ mod measurement {
         // When
         fan_out
             .extract_with_quorum(
-                &any_single_provider(&fan_out),
+                &common::any_single_provider(&fan_out),
                 INSPECTION_TIMEOUT,
                 (),
                 (),
@@ -413,12 +413,12 @@ mod agreeing_verdicts {
         #[case] expected: Verdict<u32>,
     ) {
         // Given
-        let fan_out = fan_out_of(responses.into_iter().map(mock_returning).collect());
+        let fan_out = common::fan_out_of(responses.into_iter().map(mock_returning).collect());
 
         // When
         let result = fan_out
             .extract_with_quorum(
-                &any_single_provider(&fan_out),
+                &common::any_single_provider(&fan_out),
                 INSPECTION_TIMEOUT,
                 (),
                 (),
@@ -433,7 +433,7 @@ mod agreeing_verdicts {
     #[tokio::test]
     async fn fan_out__should_query_every_inspector_exactly_once() {
         // Given: strict mocks that panic on Drop if not invoked exactly once.
-        let fan_out = fan_out_of(vec![
+        let fan_out = common::fan_out_of(vec![
             mock_called_once(ok(vec![1, 2])),
             mock_called_once(ok(vec![1, 2])),
             mock_called_once(ok(vec![1, 2])),
@@ -442,7 +442,7 @@ mod agreeing_verdicts {
         // When
         let result = fan_out
             .extract_with_quorum(
-                &any_single_provider(&fan_out),
+                &common::any_single_provider(&fan_out),
                 INSPECTION_TIMEOUT,
                 (),
                 (),
@@ -474,12 +474,12 @@ mod inspectors_disagree {
         #[case] responses: Vec<ResponseFn>,
     ) {
         // Given
-        let fan_out = fan_out_of(responses.into_iter().map(mock_returning).collect());
+        let fan_out = common::fan_out_of(responses.into_iter().map(mock_returning).collect());
 
         // When
         let result = fan_out
             .extract_with_quorum(
-                &any_single_provider(&fan_out),
+                &common::any_single_provider(&fan_out),
                 INSPECTION_TIMEOUT,
                 (),
                 (),
@@ -512,12 +512,12 @@ mod split_extracted_and_failing {
         let extracting = mock_returning(ok(vec![1]));
         let failing = mock_returning(verdict(move || ruling_out.clone()));
         let erring = mock_returning(err(|| ForeignChainInspectionError::NotFinalized));
-        let fan_out = fan_out_of(vec![extracting, failing, erring]);
+        let fan_out = common::fan_out_of(vec![extracting, failing, erring]);
 
         // When
         let result = fan_out
             .extract_with_quorum(
-                &any_single_provider(&fan_out),
+                &common::any_single_provider(&fan_out),
                 INSPECTION_TIMEOUT,
                 (),
                 (),
@@ -540,12 +540,12 @@ mod all_err {
     async fn fan_out__should_propagate_the_error_when_all_inspectors_fail_the_same_way() {
         // Given
         let make = || mock_returning(err(|| ForeignChainInspectionError::NotFinalized));
-        let fan_out = fan_out_of(vec![make(), make()]);
+        let fan_out = common::fan_out_of(vec![make(), make()]);
 
         // When
         let result = fan_out
             .extract_with_quorum(
-                &any_single_provider(&fan_out),
+                &common::any_single_provider(&fan_out),
                 INSPECTION_TIMEOUT,
                 (),
                 (),
@@ -566,12 +566,12 @@ mod all_err {
         let b = mock_returning(err(|| {
             ForeignChainInspectionError::RpcRequestRejected("HTTP status 401".to_string())
         }));
-        let fan_out = fan_out_of(vec![a, b]);
+        let fan_out = common::fan_out_of(vec![a, b]);
 
         // When
         let result = fan_out
             .extract_with_quorum(
-                &any_single_provider(&fan_out),
+                &common::any_single_provider(&fan_out),
                 INSPECTION_TIMEOUT,
                 (),
                 (),
@@ -595,12 +595,12 @@ mod all_err {
                 ForeignChainInspectionError::MalformedRpcResponse("garbage".to_string())
             }))
         };
-        let fan_out = fan_out_of(vec![make(), make()]);
+        let fan_out = common::fan_out_of(vec![make(), make()]);
 
         // When
         let result = fan_out
             .extract_with_quorum(
-                &any_single_provider(&fan_out),
+                &common::any_single_provider(&fan_out),
                 INSPECTION_TIMEOUT,
                 (),
                 (),
@@ -627,7 +627,7 @@ mod quorum {
         #[case] responses: Vec<ResponseFn>,
     ) {
         // Given
-        let fan_out = fan_out_of(responses.into_iter().map(mock_returning).collect());
+        let fan_out = common::fan_out_of(responses.into_iter().map(mock_returning).collect());
 
         // When
         let result = fan_out
@@ -659,7 +659,7 @@ mod quorum {
         #[case] expected_agreeing: usize,
     ) {
         // Given
-        let fan_out = fan_out_of(responses.into_iter().map(mock_returning).collect());
+        let fan_out = common::fan_out_of(responses.into_iter().map(mock_returning).collect());
 
         // When
         let result = fan_out
@@ -688,7 +688,7 @@ mod quorum {
         #[case] responses: Vec<ResponseFn>,
     ) {
         // Given
-        let fan_out = fan_out_of(responses.into_iter().map(mock_returning).collect());
+        let fan_out = common::fan_out_of(responses.into_iter().map(mock_returning).collect());
 
         // When
         let result = fan_out
@@ -705,7 +705,7 @@ mod quorum {
     #[tokio::test]
     async fn fan_out__should_propagate_the_provider_error_when_nobody_reaches_a_verdict() {
         // Given
-        let fan_out = fan_out_of(vec![
+        let fan_out = common::fan_out_of(vec![
             mock_returning(transient()),
             mock_returning(transient()),
         ]);

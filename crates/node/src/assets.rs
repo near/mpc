@@ -683,8 +683,8 @@ where
 #[expect(non_snake_case)]
 mod tests {
     use super::{ColdQueue, DistributedAssetStorage, DoubleQueue, UniqueId};
-    use crate::assets::clean_db;
-    use crate::async_testing::{MaybeReady, run_future_once};
+    use crate::assets;
+    use crate::async_testing::{self, MaybeReady};
     use crate::db::{DBCol, SecretDB};
     use crate::primitives::ParticipantId;
     use crate::providers::HasParticipants;
@@ -693,7 +693,7 @@ mod tests {
     use mpc_primitives::domain::DomainId;
     use near_time::FakeClock;
     use rstest::rstest;
-    use serde::{Deserialize, Serialize};
+    use serde::{Deserialize, Serialize, de::DeserializeOwned};
     use std::cmp::Eq;
     use std::default::Default;
     use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
@@ -876,7 +876,7 @@ mod tests {
         // Make condition "% 2 == 0" and start taking an element.
         cond_value.store(0, Ordering::Relaxed);
         let fut = queue.take_owned();
-        let MaybeReady::Future(fut) = run_future_once(fut) else {
+        let MaybeReady::Future(fut) = async_testing::run_future_once(fut) else {
             panic!("should not be able to take value when no element meets condition");
         };
         assert_eq!(cond_value_query_count.load(Ordering::Relaxed), 2);
@@ -884,7 +884,7 @@ mod tests {
         // Change the condition to "% 2 == 1". The task that has been waiting for an element
         // does not immediately notice the condition change, until a timer has passed.
         cond_value.store(1, Ordering::Relaxed);
-        let MaybeReady::Future(fut) = run_future_once(fut) else {
+        let MaybeReady::Future(fut) = async_testing::run_future_once(fut) else {
             panic!("should not be able to take value even when cond value changed");
         };
         assert_eq!(cond_value_query_count.load(Ordering::Relaxed), 2);
@@ -898,14 +898,14 @@ mod tests {
         // It will be observed immediately even though the clock has not been advanced.
         cond_value.store(0, Ordering::Relaxed);
         let fut = queue.take_owned();
-        let MaybeReady::Future(fut) = run_future_once(fut) else {
+        let MaybeReady::Future(fut) = async_testing::run_future_once(fut) else {
             panic!("should not be able to take value when no element meets condition");
         };
         assert_eq!(cond_value_query_count.load(Ordering::Relaxed), 4);
 
         // Change the condition without advancing the clock. The waiting task won't notice.
         cond_value.store(1, Ordering::Relaxed);
-        let MaybeReady::Future(fut) = run_future_once(fut) else {
+        let MaybeReady::Future(fut) = async_testing::run_future_once(fut) else {
             panic!("should not be able to take value even when cond value changed");
         };
         assert_eq!(cond_value_query_count.load(Ordering::Relaxed), 4);
@@ -982,7 +982,7 @@ mod tests {
         *alive_participants.lock().unwrap() = first_participants_subset.clone();
         let asset_fut = store.take_owned();
 
-        let MaybeReady::Future(asset_fut) = run_future_once(asset_fut) else {
+        let MaybeReady::Future(asset_fut) = async_testing::run_future_once(asset_fut) else {
             panic!("Cannot take value since set of participants has changed");
         };
 
@@ -1000,7 +1000,7 @@ mod tests {
             )
         );
 
-        let MaybeReady::Future(asset_fut) = run_future_once(asset_fut) else {
+        let MaybeReady::Future(asset_fut) = async_testing::run_future_once(asset_fut) else {
             panic!("Cannot take value since set of participants has changed");
         };
 
@@ -1078,16 +1078,7 @@ mod tests {
     fn test_distributed_store_add_take_owned() {
         let dir = tempfile::tempdir().unwrap();
         let db = crate::db::SecretDB::new_for_test(dir.path());
-        let store = DistributedAssetStorage::<u32>::new(
-            FakeClock::default().clock(),
-            db,
-            crate::db::DBCol::TripleV2,
-            Vec::new(),
-            ParticipantId::from_raw(42),
-            |_, _| true,
-            Arc::new(std::vec::Vec::new),
-        )
-        .unwrap();
+        let store = new_test_store::<u32>(&db, None);
         assert_eq!(store.num_owned(), 0);
 
         // Put in two assets, then dequeue them.
@@ -1107,7 +1098,7 @@ mod tests {
 
         // Dequeuing an asset before it's available will block.
         let asset3_fut = store.take_owned();
-        let MaybeReady::Future(asset3_fut) = run_future_once(asset3_fut) else {
+        let MaybeReady::Future(asset3_fut) = async_testing::run_future_once(asset3_fut) else {
             panic!("id3 should not be ready");
         };
 
@@ -1125,16 +1116,7 @@ mod tests {
     fn test_distributed_store_add_owned_different_order() {
         let dir = tempfile::tempdir().unwrap();
         let db = crate::db::SecretDB::new_for_test(dir.path());
-        let store = DistributedAssetStorage::<u32>::new(
-            FakeClock::default().clock(),
-            db.clone(),
-            crate::db::DBCol::TripleV2,
-            Vec::new(),
-            ParticipantId::from_raw(42),
-            |_, _| true,
-            Arc::new(std::vec::Vec::new),
-        )
-        .unwrap();
+        let store = new_test_store::<u32>(&db, None);
 
         // Adding assets in a different order from when the IDs are generated
         // is fine. They are dequeued in the order that they are queued.
@@ -1143,11 +1125,11 @@ mod tests {
         let id3 = id1.add_to_counter(2).unwrap();
 
         let asset1_fut = store.take_owned();
-        let MaybeReady::Future(asset1_fut) = run_future_once(asset1_fut) else {
+        let MaybeReady::Future(asset1_fut) = async_testing::run_future_once(asset1_fut) else {
             panic!("nothing should not be ready");
         };
         let asset2_fut = store.take_owned();
-        let MaybeReady::Future(asset2_fut) = run_future_once(asset2_fut) else {
+        let MaybeReady::Future(asset2_fut) = async_testing::run_future_once(asset2_fut) else {
             panic!("nothing should not be ready");
         };
 
@@ -1175,16 +1157,7 @@ mod tests {
         // be based on the key. It doesn't have to be this way, but we test it
         // here just to clarify the current behavior.
         drop(store);
-        let store = DistributedAssetStorage::<u32>::new(
-            FakeClock::default().clock(),
-            db,
-            crate::db::DBCol::TripleV2,
-            Vec::new(),
-            ParticipantId::from_raw(42),
-            |_, _| true,
-            Arc::new(std::vec::Vec::new),
-        )
-        .unwrap();
+        let store = new_test_store::<u32>(&db, None);
         assert_eq!(store.take_owned().now_or_never().unwrap(), (id5, 5));
         assert_eq!(store.take_owned().now_or_never().unwrap(), (id6, 6));
     }
@@ -1193,16 +1166,7 @@ mod tests {
     fn test_distribtued_store_add_take_unowned() {
         let dir = tempfile::tempdir().unwrap();
         let db = crate::db::SecretDB::new_for_test(dir.path());
-        let store = DistributedAssetStorage::<u32>::new(
-            FakeClock::default().clock(),
-            db,
-            crate::db::DBCol::TripleV2,
-            Vec::new(),
-            ParticipantId::from_raw(42),
-            |_, _| true,
-            Arc::new(std::vec::Vec::new),
-        )
-        .unwrap();
+        let store = new_test_store::<u32>(&db, None);
 
         let other = ParticipantId::from_raw(43);
         let id1 = UniqueId::new(other, 1, 0);
@@ -1233,17 +1197,7 @@ mod tests {
     fn test_distributed_store_persistence() {
         let dir = tempfile::tempdir().unwrap();
         let db = crate::db::SecretDB::new_for_test(dir.path());
-        let myself = ParticipantId::from_raw(42);
-        let store = DistributedAssetStorage::<u32>::new(
-            FakeClock::default().clock(),
-            db.clone(),
-            crate::db::DBCol::TripleV2,
-            Vec::new(),
-            myself,
-            |_, _| true,
-            Arc::new(std::vec::Vec::new),
-        )
-        .unwrap();
+        let store = new_test_store::<u32>(&db, None);
 
         let id1 = store.generate_and_reserve_id_range(4);
         store.add_owned(id1, 1);
@@ -1258,16 +1212,7 @@ mod tests {
         store.add_unowned(UniqueId::new(other, 4, 0), 8);
 
         drop(store);
-        let store = DistributedAssetStorage::<u32>::new(
-            FakeClock::default().clock(),
-            db,
-            crate::db::DBCol::TripleV2,
-            Vec::new(),
-            myself,
-            |_, _| true,
-            Arc::new(std::vec::Vec::new),
-        )
-        .unwrap();
+        let store = new_test_store::<u32>(&db, None);
         assert_eq!(store.num_owned(), 4);
         assert_eq!(store.take_owned().now_or_never().unwrap(), (id1, 1));
         assert_eq!(
@@ -1290,14 +1235,13 @@ mod tests {
     fn test_maybe_discard_unowned_persistence() {
         let dir = tempfile::tempdir().unwrap();
         let db = crate::db::SecretDB::new_for_test(dir.path());
-        let myself = ParticipantId::from_raw(42);
 
         let store = DistributedAssetStorage::<u32>::new(
             FakeClock::default().clock(),
             db.clone(),
             crate::db::DBCol::TripleV2,
             Vec::new(),
-            myself,
+            MY_PARTICIPANT_ID,
             |_, x| *x != 1,
             Arc::new(Vec::new),
         )
@@ -1313,16 +1257,7 @@ mod tests {
         store.maybe_discard_owned(1).now_or_never().unwrap();
 
         drop(store);
-        let store = DistributedAssetStorage::<u32>::new(
-            FakeClock::default().clock(),
-            db,
-            crate::db::DBCol::TripleV2,
-            Vec::new(),
-            myself,
-            |_, _| true,
-            Arc::new(std::vec::Vec::new),
-        )
-        .unwrap();
+        let store = new_test_store::<u32>(&db, None);
 
         assert_eq!(store.num_owned(), 0);
     }
@@ -1331,21 +1266,11 @@ mod tests {
     fn test_multiple_domains() {
         let dir = tempfile::tempdir().unwrap();
         let db = crate::db::SecretDB::new_for_test(dir.path());
-        let myself = ParticipantId::from_raw(42);
+        let myself = MY_PARTICIPANT_ID;
         let other = ParticipantId::from_raw(43);
 
         for i in 0..4 {
-            let domain_id = Some(DomainId(i));
-            let store = DistributedAssetStorage::<u64>::new(
-                FakeClock::default().clock(),
-                db.clone(),
-                DBCol::TripleV2,
-                domain_id_to_prefix(domain_id),
-                myself,
-                |_, _| true,
-                Arc::new(std::vec::Vec::new),
-            )
-            .unwrap();
+            let store = new_test_store::<u64>(&db, Some(DomainId(i)));
 
             for j in 0..10 {
                 store.add_owned(UniqueId::new(myself, j, 0), 10000 + i * 100 + j);
@@ -1368,17 +1293,7 @@ mod tests {
         }
 
         for i in 0..4 {
-            let domain_id = Some(DomainId(i));
-            let store = DistributedAssetStorage::<u64>::new(
-                FakeClock::default().clock(),
-                db.clone(),
-                DBCol::TripleV2,
-                domain_id_to_prefix(domain_id),
-                myself,
-                |_, _| true,
-                Arc::new(std::vec::Vec::new),
-            )
-            .unwrap();
+            let store = new_test_store::<u64>(&db, Some(DomainId(i)));
 
             for j in 0..10 {
                 assert_eq!(
@@ -1399,6 +1314,22 @@ mod tests {
 
     fn participant_ids(raw: &[u32]) -> Vec<ParticipantId> {
         raw.iter().copied().map(ParticipantId::from_raw).collect()
+    }
+
+    fn new_test_store<T>(db: &Arc<SecretDB>, domain: Option<DomainId>) -> DistributedAssetStorage<T>
+    where
+        T: Serialize + DeserializeOwned + Send + 'static,
+    {
+        DistributedAssetStorage::new(
+            FakeClock::default().clock(),
+            db.clone(),
+            DBCol::TripleV2,
+            domain_id_to_prefix(domain),
+            MY_PARTICIPANT_ID,
+            |_, _| true,
+            Arc::new(Vec::new),
+        )
+        .unwrap()
     }
 
     fn new_cleanup_test_store(
@@ -1441,7 +1372,7 @@ mod tests {
 
         // When
         let mut writer = db.update();
-        clean_db::<ParticipantsWithI32>(
+        assets::clean_db::<ParticipantsWithI32>(
             &db,
             &mut writer,
             DBCol::TripleV2,
@@ -1551,7 +1482,7 @@ mod tests {
 
         // When
         let fut = queue.take_owned_matching(vec![3]);
-        let MaybeReady::Future(fut) = run_future_once(fut) else {
+        let MaybeReady::Future(fut) = async_testing::run_future_once(fut) else {
             panic!("should not take a value when no element matches");
         };
 
@@ -1684,14 +1615,16 @@ mod tests {
         // Given
         let clock = FakeClock::default();
         let queue = DoubleQueue::new(clock.clock(), |cond, val| val % 2 == *cond, Arc::new(|| 0));
-        let MaybeReady::Future(take_owned) = run_future_once(queue.take_owned()) else {
+        let MaybeReady::Future(take_owned) = async_testing::run_future_once(queue.take_owned())
+        else {
             panic!("take_owned should park on an empty queue");
         };
         let id = UniqueId::new(ParticipantId::from_raw(42), 123, 456);
         queue.add_owned(id, 2);
 
         // When
-        let MaybeReady::Future(_take_matching) = run_future_once(queue.take_owned_matching(1))
+        let MaybeReady::Future(_take_matching) =
+            async_testing::run_future_once(queue.take_owned_matching(1))
         else {
             panic!("the asset must not satisfy the matching taker's condition");
         };
@@ -1710,10 +1643,12 @@ mod tests {
         // Given
         let clock = FakeClock::default();
         let queue = DoubleQueue::new(clock.clock(), |cond, val| val % 2 == *cond, Arc::new(|| 0));
-        let MaybeReady::Future(take_owned) = run_future_once(queue.take_owned()) else {
+        let MaybeReady::Future(take_owned) = async_testing::run_future_once(queue.take_owned())
+        else {
             panic!("take_owned should park on an empty queue");
         };
-        let MaybeReady::Future(take_matching) = run_future_once(queue.take_owned_matching(1))
+        let MaybeReady::Future(take_matching) =
+            async_testing::run_future_once(queue.take_owned_matching(1))
         else {
             panic!("take_owned_matching should park on an empty queue");
         };
@@ -1721,7 +1656,8 @@ mod tests {
         // When
         let id = UniqueId::new(ParticipantId::from_raw(42), 123, 456);
         queue.add_owned(id, 2);
-        let MaybeReady::Future(_take_matching) = run_future_once(take_matching) else {
+        let MaybeReady::Future(_take_matching) = async_testing::run_future_once(take_matching)
+        else {
             panic!("the asset must not satisfy the matching taker's condition");
         };
 

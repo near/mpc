@@ -54,7 +54,7 @@ mod tests {
 
     use super::*;
     use crate::foreign_chains::{
-        AuthConfig, ProviderCredentials, SLUG_PLACEHOLDER, TokenConfig, resolve_with_embedded,
+        self, AuthConfig, ProviderCredentials, SLUG_PLACEHOLDER, TokenConfig,
     };
 
     #[rstest]
@@ -171,7 +171,8 @@ mod tests {
         };
 
         // When
-        let resolved = resolve_with_embedded(&node_config).expect("preset should resolve");
+        let resolved =
+            foreign_chains::resolve_with_embedded(&node_config).expect("preset should resolve");
 
         // Then
         assert_eq!(

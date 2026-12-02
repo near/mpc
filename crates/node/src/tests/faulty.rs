@@ -1,8 +1,8 @@
 use crate::indexer::participants::ContractState;
 use crate::p2p::testing::port_seed;
 use crate::tests::{
-    DEFAULT_BLOCK_TIME, DEFAULT_MAX_PROTOCOL_WAIT_TIME, DEFAULT_MAX_SIGNATURE_WAIT_TIME,
-    IntegrationTestSetup, request_signature_and_await_response,
+    self, DEFAULT_BLOCK_TIME, DEFAULT_MAX_PROTOCOL_WAIT_TIME, DEFAULT_MAX_SIGNATURE_WAIT_TIME,
+    IntegrationTestSetup,
 };
 use crate::tracking::AutoAbortTask;
 use mpc_primitives::domain::DomainId;
@@ -11,7 +11,7 @@ use near_mpc_contract_interface::types::{
     DomainConfig, DomainPurpose, Protocol, ReconstructionThreshold,
 };
 use near_time::Clock;
-use rand::Rng;
+use rand::{Rng, SeedableRng, rngs::StdRng};
 
 // Make a cluster of four nodes. Test the following:
 // 1. Shut down one node and confirms that signatures can still be generated.
@@ -20,6 +20,7 @@ use rand::Rng;
 #[tokio::test]
 #[test_log::test]
 async fn test_faulty_cluster() {
+    let mut rng = StdRng::seed_from_u64(42);
     const NUM_PARTICIPANTS: usize = 4;
     const GOVERNANCE_THRESHOLD: usize = 3;
     const TXN_DELAY_BLOCKS: u64 = 1;
@@ -35,6 +36,7 @@ async fn test_faulty_cluster() {
         TXN_DELAY_BLOCKS,
         port_seed::FAULTY_CLUSTER_TEST,
         DEFAULT_BLOCK_TIME,
+        &mut rng,
     );
 
     let domain = DomainConfig {
@@ -68,7 +70,7 @@ async fn test_faulty_cluster() {
     tracing::info!("Key generation complete");
 
     assert!(
-        request_signature_and_await_response(
+        tests::request_signature_and_await_response(
             &mut setup.indexer,
             "user0",
             &domain,
@@ -79,13 +81,12 @@ async fn test_faulty_cluster() {
     );
 
     // first step: drop one node, and make sure signatures can still be generated
-    let mut rng = rand::thread_rng();
     let to_drop: usize = rng.gen_range(0..NUM_PARTICIPANTS);
     tracing::info!("Bringing down one node #{}", to_drop);
     let disabled1 = setup.indexer.disable(to_drop.into()).await;
 
     assert!(
-        request_signature_and_await_response(
+        tests::request_signature_and_await_response(
             &mut setup.indexer,
             "user1",
             &domain,
@@ -106,7 +107,7 @@ async fn test_faulty_cluster() {
     tracing::info!("Bringing down another node #{}", another_to_drop);
     let disabled2 = setup.indexer.disable(another_to_drop.into()).await;
     assert!(
-        request_signature_and_await_response(
+        tests::request_signature_and_await_response(
             &mut setup.indexer,
             "user2",
             &domain,
@@ -120,7 +121,7 @@ async fn test_faulty_cluster() {
     // Third step: bring up the dropped node in step 2, and make sure signatures can be generated again
     disabled2.reenable_and_wait_till_running().await;
     assert!(
-        request_signature_and_await_response(
+        tests::request_signature_and_await_response(
             &mut setup.indexer,
             "user3",
             &domain,
@@ -139,7 +140,7 @@ async fn test_faulty_cluster() {
     let paused2 = setup.indexer.pause_indexer(1.into()).await;
     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
     assert!(
-        request_signature_and_await_response(
+        tests::request_signature_and_await_response(
             &mut setup.indexer,
             "user2",
             &domain,
@@ -153,7 +154,7 @@ async fn test_faulty_cluster() {
     drop(paused1);
 
     assert!(
-        request_signature_and_await_response(
+        tests::request_signature_and_await_response(
             &mut setup.indexer,
             "user3",
             &domain,
@@ -168,6 +169,7 @@ async fn test_faulty_cluster() {
 #[tokio::test]
 #[test_log::test]
 async fn test_indexer_stuck() {
+    let mut rng = StdRng::seed_from_u64(42);
     const NUM_PARTICIPANTS: usize = 4;
     const GOVERNANCE_THRESHOLD: usize = 3;
     const TXN_DELAY_BLOCKS: u64 = 1;
@@ -183,6 +185,7 @@ async fn test_indexer_stuck() {
         TXN_DELAY_BLOCKS,
         port_seed::FAULTY_STUCK_INDEXER_TEST,
         std::time::Duration::from_millis(100),
+        &mut rng,
     );
 
     let domain = DomainConfig {
@@ -235,7 +238,7 @@ async fn test_indexer_stuck() {
     tokio::time::sleep(std::time::Duration::from_secs(30)).await;
     for _ in 0..5 {
         assert!(
-            request_signature_and_await_response(
+            tests::request_signature_and_await_response(
                 &mut setup.indexer,
                 "user2",
                 &domain,

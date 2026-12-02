@@ -1,5 +1,5 @@
-use crate::durable_fs::{write_file_durably, write_file_durably_with_permissions};
-use crate::home_paths::{backup_encryption_key_file, secrets_file};
+use crate::durable_fs;
+use crate::home_paths;
 use crate::primitives::ParticipantId;
 use mpc_node_config::ConfigFile;
 
@@ -232,7 +232,7 @@ pub struct SecretsConfig {
 /// Writes data to a file with owner-only permissions (0o600), even if the file
 /// already exists with different permissions.
 fn write_secret_file(path: &Path, data: &[u8]) -> anyhow::Result<()> {
-    write_file_durably_with_permissions(path, data, fs::Permissions::from_mode(0o600))
+    durable_fs::write_file_durably_with_permissions(path, data, fs::Permissions::from_mode(0o600))
         .with_context(|| format!("failed to write secret file {}", path.display()))
 }
 
@@ -241,7 +241,7 @@ pub fn generate_and_write_backup_encryption_key_to_disk(
 ) -> anyhow::Result<AesKey256> {
     tracing::info!("generating encryption key");
     let key = AesKey256::generate(&mut rand::thread_rng());
-    let key_path = backup_encryption_key_file(home_dir);
+    let key_path = home_paths::backup_encryption_key_file(home_dir);
     let key_hex = Zeroizing::new(hex::encode(key.as_bytes()));
     write_secret_file(&key_path, key_hex.as_bytes())?;
     tracing::info!("wrote encryption key to disk {:?}", key_path);
@@ -283,7 +283,7 @@ pub struct PersistentSecrets {
 
 impl PersistentSecrets {
     fn maybe_get_existing(home_dir: &Path) -> anyhow::Result<Option<PersistentSecrets>> {
-        let file_path = secrets_file(home_dir);
+        let file_path = home_paths::secrets_file(home_dir);
         let secrets = if file_path.exists() {
             let str = std::fs::read_to_string(&file_path)?;
             let secrets_file: PersistentSecrets = serde_json::from_str(&str)?;
@@ -311,7 +311,7 @@ impl PersistentSecrets {
         // TODO(#4911): stop writing this once rollback to a version that requires the field is no longer supported.
         secrets_json["near_responder_keys"] = serde_json::json!([]);
 
-        let path = secrets_file(home_dir);
+        let path = home_paths::secrets_file(home_dir);
         if path.exists() {
             anyhow::bail!("secrets.json already exists. Refusing to overwrite.");
         }
@@ -378,7 +378,7 @@ pub(crate) fn load_config_file(home_dir: &Path) -> anyhow::Result<ConfigFile> {
     let re_serialized = serde_yaml::to_string(&config)?;
     let update_config_with_new_schema = re_serialized != original_config_string;
     if update_config_with_new_schema {
-        write_file_durably(&config_path, re_serialized.as_bytes())
+        durable_fs::write_file_durably(&config_path, re_serialized.as_bytes())
             .context("failed to rewrite config.yaml")?;
     }
 
@@ -405,11 +405,11 @@ pub fn load_listening_blocks_file(home_dir: &Path) -> anyhow::Result<bool> {
 #[cfg(test)]
 #[expect(non_snake_case)]
 pub mod tests {
-    use mpc_contract::primitives::test_utils::bogus_ed25519_near_public_key;
+    use mpc_contract::primitives::test_utils;
     use rand::{
         Rng, RngCore, SeedableRng as _,
         distributions::{Alphanumeric, Uniform},
-        rngs::{OsRng, StdRng},
+        rngs::StdRng,
     };
     use rstest::rstest;
     use std::{
@@ -446,9 +446,9 @@ pub mod tests {
         Ok(())
     }
 
-    pub fn gen_account_id() -> AccountId {
+    pub fn gen_account_id(rng: &mut impl Rng) -> AccountId {
         let lower_case = Uniform::new_inclusive(b'a', b'z');
-        let random_string: String = rand::thread_rng()
+        let random_string: String = rng
             .sample_iter(&lower_case)
             .take(12)
             .map(char::from)
@@ -457,13 +457,15 @@ pub mod tests {
         account_id.parse().unwrap()
     }
 
-    pub fn gen_participant() -> ParticipantInfo {
-        let near_account_id = gen_account_id();
-        let mut rng = rand::thread_rng();
+    pub fn gen_participant(rng: &mut impl Rng) -> ParticipantInfo {
+        let near_account_id = gen_account_id(rng);
         let participant_id: u32 = rng.next_u32();
-        let address: String = (0..16).map(|_| rng.sample(Alphanumeric) as char).collect();
+        let address: String = (0..16)
+            .map(|_| char::from(rng.sample(Alphanumeric)))
+            .collect();
         let p2p_public_key =
-            VerifyingKey::from_near_sdk_public_key(&bogus_ed25519_near_public_key()).unwrap();
+            VerifyingKey::from_near_sdk_public_key(&test_utils::bogus_ed25519_near_public_key(rng))
+                .unwrap();
         let port: u16 = rng.r#gen();
         ParticipantInfo {
             id: ParticipantId::from_raw(participant_id),
@@ -476,8 +478,9 @@ pub mod tests {
 
     #[test]
     fn test_participant_status() {
-        let participant = gen_participant();
-        let non_participant = gen_participant();
+        let mut rng = StdRng::seed_from_u64(42);
+        let participant = gen_participant(&mut rng);
+        let non_participant = gen_participant(&mut rng);
         let bogus_config = ParticipantsConfig {
             threshold: 3,
             participants: vec![participant.clone()],
@@ -505,9 +508,10 @@ pub mod tests {
 
     #[test]
     fn test_permanent_secrets_serialization() {
+        let mut rng = StdRng::seed_from_u64(42);
         let secrets = PersistentSecrets {
-            p2p_private_key: SigningKey::generate(&mut OsRng),
-            near_signer_key: SigningKey::generate(&mut OsRng),
+            p2p_private_key: SigningKey::generate(&mut rng),
+            near_signer_key: SigningKey::generate(&mut rng),
         };
         let secrets_str = serde_json::to_string(&secrets).unwrap();
 
@@ -529,7 +533,7 @@ pub mod tests {
         legacy_secrets["near_responder_keys"] =
             serde_json::json!([legacy_secrets["near_signer_key"].clone()]);
         std::fs::write(
-            secrets_file(temp_dir.path()),
+            home_paths::secrets_file(temp_dir.path()),
             serde_json::to_vec(&legacy_secrets).unwrap(),
         )
         .unwrap();
@@ -550,8 +554,10 @@ pub mod tests {
         PersistentSecrets::generate_or_get_existing(temp_dir.path()).unwrap();
 
         // Then
-        let written: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(secrets_file(temp_dir.path())).unwrap()).unwrap();
+        let written: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(home_paths::secrets_file(temp_dir.path())).unwrap(),
+        )
+        .unwrap();
         assert_eq!(written["near_responder_keys"], serde_json::json!([]));
     }
 
