@@ -1,25 +1,27 @@
 use crate::sandbox::{
     common::SandboxTestSetup,
     utils::{
-        consts::ALL_PROTOCOLS, mpc_contract::get_state, resharing_utils::conclude_resharing,
+        consts::ALL_PROTOCOLS, mpc_contract, resharing_utils,
         sandbox_mpc_contract::SandboxMpcContract, transactions::CallMpcContract,
     },
 };
 use near_mpc_contract_interface::types::{
     EpochId, InitConfig, ProtocolContractState, RunningContractState,
 };
+use rand::{SeedableRng, rngs::StdRng};
 use std::assert_matches;
 
 #[tokio::test]
 #[expect(non_snake_case)]
 async fn trigger_key_refresh__should_start_resharing_onto_the_same_participants_when_due() {
     // Given
+    let mut rng = StdRng::seed_from_u64(42);
     let SandboxTestSetup {
         worker: _worker,
         contract,
         mpc_signer_accounts,
         ..
-    } = setup_with_refresh_due().await;
+    } = setup_with_refresh_due(&mut rng).await;
     let initial_state = running_state(&contract).await;
 
     // When
@@ -30,7 +32,9 @@ async fn trigger_key_refresh__should_start_resharing_onto_the_same_participants_
         .unwrap();
 
     // Then
-    let ProtocolContractState::Resharing(resharing_state) = get_state(&contract).await else {
+    let ProtocolContractState::Resharing(resharing_state) =
+        mpc_contract::get_state(&contract).await
+    else {
         panic!("expected resharing state: {execution:#?}");
     };
     assert_eq!(
@@ -47,12 +51,13 @@ async fn trigger_key_refresh__should_start_resharing_onto_the_same_participants_
 #[expect(non_snake_case)]
 async fn vote_reshared__should_complete_a_key_refresh_with_unchanged_keys_and_participants() {
     // Given
+    let mut rng = StdRng::seed_from_u64(42);
     let SandboxTestSetup {
         worker: _worker,
         contract,
         mpc_signer_accounts,
         ..
-    } = setup_with_refresh_due().await;
+    } = setup_with_refresh_due(&mut rng).await;
     let initial_state = running_state(&contract).await;
     let prospective_epoch_id = EpochId(initial_state.keyset.epoch_id.0 + 1);
     mpc_signer_accounts[0]
@@ -64,7 +69,9 @@ async fn vote_reshared__should_complete_a_key_refresh_with_unchanged_keys_and_pa
         .unwrap();
 
     // When
-    let result = conclude_resharing(&contract, &mpc_signer_accounts, prospective_epoch_id).await;
+    let result =
+        resharing_utils::conclude_resharing(&contract, &mpc_signer_accounts, prospective_epoch_id)
+            .await;
 
     // Then
     assert_matches!(result, Ok(()));
@@ -79,6 +86,7 @@ async fn vote_reshared__should_complete_a_key_refresh_with_unchanged_keys_and_pa
 #[expect(non_snake_case)]
 async fn trigger_key_refresh__should_fail_before_refresh_is_due() {
     // Given
+    let mut rng = StdRng::seed_from_u64(42);
     let SandboxTestSetup {
         worker: _worker,
         contract,
@@ -86,7 +94,7 @@ async fn trigger_key_refresh__should_fail_before_refresh_is_due() {
         ..
     } = SandboxTestSetup::builder()
         .with_protocols(ALL_PROTOCOLS)
-        .build()
+        .build(&mut rng)
         .await;
 
     // When
@@ -100,12 +108,12 @@ async fn trigger_key_refresh__should_fail_before_refresh_is_due() {
     let failure = format!("{:?}", execution.into_result().unwrap_err());
     assert!(failure.contains("Key refresh is not due"), "{failure}");
     assert_matches!(
-        get_state(&contract).await,
+        mpc_contract::get_state(&contract).await,
         ProtocolContractState::Running(_)
     );
 }
 
-async fn setup_with_refresh_due() -> SandboxTestSetup {
+async fn setup_with_refresh_due(rng: &mut StdRng) -> SandboxTestSetup {
     SandboxTestSetup::builder()
         .with_protocols(ALL_PROTOCOLS)
         .with_init_config(InitConfig {
@@ -113,12 +121,12 @@ async fn setup_with_refresh_due() -> SandboxTestSetup {
             key_refresh_period_seconds: Some(0),
             ..InitConfig::default()
         })
-        .build()
+        .build(rng)
         .await
 }
 
 async fn running_state(contract: &SandboxMpcContract) -> RunningContractState {
-    let ProtocolContractState::Running(state) = get_state(contract).await else {
+    let ProtocolContractState::Running(state) = mpc_contract::get_state(contract).await else {
         panic!("expected running state");
     };
     state

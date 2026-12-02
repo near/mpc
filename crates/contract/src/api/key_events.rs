@@ -279,22 +279,18 @@ const RESHARE_CLEAN_INVALID_ATTESTATIONS_MAX_SCAN: u32 = 30;
 mod tests {
     use crate::MpcContract;
     use crate::api::test_utils;
-    use crate::api::test_utils::{
-        init_running_with_domain, initializing_state, must_get_attested_signer_key,
-        prepay_and_attest_all_participants, resharing_state,
-        running_contract_called_by_participant_via_forwarder, setup_tee_test_contract, vote_params,
-    };
     use crate::errors::{Error, InvalidParameters, InvalidState};
+    use crate::primitives;
     use crate::primitives::key_state::{AttemptId, EpochId, KeyEventId};
     use crate::primitives::participants::Participants;
     use crate::primitives::proposal_hash::ToProposalHash;
-    use crate::primitives::test_utils::{authenticate_account_as, gen_participants};
     use crate::primitives::thresholds::{
         GovernanceThreshold, GovernanceThresholdParameters, ProposedGovernanceThresholdParameters,
     };
     use crate::state::ProtocolContractState;
-    use crate::state::key_event::tests::find_leader;
-    use crate::tee::test_utils::{NANOS_PER_SECOND, set_block_secs};
+    use crate::state::key_event::tests;
+    use crate::tee;
+    use crate::tee::test_utils::NANOS_PER_SECOND;
     use mpc_attestation::attestation::MOCK_EXPIRATION_DURATION_SECONDS;
     use near_account_id::AccountId;
     use near_mpc_contract_interface::types::{
@@ -334,7 +330,9 @@ mod tests {
     #[test]
     #[should_panic(expected = "Caller must be the signer account")]
     fn trigger_key_refresh__should_panic_when_predecessor_differs_from_signer() {
-        let mut contract = running_contract_called_by_participant_via_forwarder();
+        let mut rng = StdRng::seed_from_u64(42);
+        let mut contract =
+            test_utils::running_contract_called_by_participant_via_forwarder(&mut rng);
         contract
             .trigger_key_refresh()
             .expect("expected panic when predecessor != signer");
@@ -343,7 +341,8 @@ mod tests {
     #[test]
     fn trigger_key_refresh__should_start_resharing_onto_current_parameters_when_due() {
         // Given
-        let (mut contract, participants) = running_contract_with_key();
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut contract, participants) = running_contract_with_key(&mut rng);
         let parameters = contract
             .protocol_state
             .threshold_parameters_or_panic()
@@ -370,7 +369,8 @@ mod tests {
     #[test]
     fn trigger_key_refresh__should_fail_before_refresh_is_due() {
         // Given
-        let (mut contract, participants) = running_contract_with_key();
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut contract, participants) = running_contract_with_key(&mut rng);
         let due_at_seconds = refresh_due_at_seconds(&contract);
         call_as(&first_account(&participants), due_at_seconds - 1);
 
@@ -388,7 +388,8 @@ mod tests {
     #[test]
     fn trigger_key_refresh__should_fail_for_non_participant() {
         // Given
-        let (mut contract, _) = running_contract_with_key();
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut contract, _) = running_contract_with_key(&mut rng);
         let account_id: AccountId = "outsider.near".parse().unwrap();
         call_as(&account_id, refresh_due_at_seconds(&contract));
 
@@ -403,8 +404,8 @@ mod tests {
     }
 
     #[rstest]
-    #[case::resharing(resharing_state())]
-    #[case::initializing(initializing_state())]
+    #[case::resharing(test_utils::resharing_state(&mut StdRng::seed_from_u64(42)))]
+    #[case::initializing(test_utils::initializing_state(&mut StdRng::seed_from_u64(42)))]
     fn trigger_key_refresh__should_fail_when_not_running(
         #[case] protocol_state: ProtocolContractState,
     ) {
@@ -421,8 +422,9 @@ mod tests {
     #[test]
     fn trigger_key_refresh__should_fail_without_keys() {
         // Given
-        set_block_secs(INITIALIZED_AT_SECONDS);
-        let (mut contract, _, signer) = setup_tee_test_contract(3, 2);
+        let mut rng = StdRng::seed_from_u64(42);
+        tee::test_utils::set_block_secs(INITIALIZED_AT_SECONDS);
+        let (mut contract, _, signer) = test_utils::setup_tee_test_contract(3, 2, &mut rng);
         call_as(&signer, refresh_due_at_seconds(&contract));
 
         // When
@@ -435,9 +437,11 @@ mod tests {
     #[test]
     fn trigger_key_refresh__should_fail_when_a_participant_has_no_valid_attestation() {
         // Given
-        set_block_secs(INITIALIZED_AT_SECONDS);
-        let participants = gen_participants(3);
-        let mut contract = init_running_with_domain(&parameters_of(&participants), domain());
+        let mut rng = StdRng::seed_from_u64(42);
+        tee::test_utils::set_block_secs(INITIALIZED_AT_SECONDS);
+        let participants = primitives::test_utils::gen_participants(3, &mut rng);
+        let mut contract =
+            test_utils::init_running_with_domain(&parameters_of(&participants), domain());
         call_as(
             &first_account(&participants),
             refresh_due_at_seconds(&contract),
@@ -459,13 +463,14 @@ mod tests {
     #[test]
     fn trigger_key_refresh__should_keep_pending_parameters_votes() {
         // Given
-        let (mut contract, participants) = running_contract_with_key();
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut contract, participants) = running_contract_with_key(&mut rng);
         let signer = first_account(&participants);
         let proposal = ProposedGovernanceThresholdParameters::new(
             parameters_of(&participants.subset(0..2)),
             BTreeMap::new(),
         );
-        vote_params(&mut contract, &signer, &proposal).unwrap();
+        test_utils::vote_params(&mut contract, &signer, &proposal).unwrap();
         call_as(&signer, refresh_due_at_seconds(&contract));
 
         // When
@@ -477,7 +482,10 @@ mod tests {
             contract.parameters_votes.all(),
             BTreeMap::from([(
                 proposal.to_proposal_hash(),
-                BTreeSet::from([authenticate_account_as(&signer, &participants)])
+                BTreeSet::from([primitives::test_utils::authenticate_account_as(
+                    &signer,
+                    &participants
+                )])
             )])
         );
     }
@@ -485,7 +493,8 @@ mod tests {
     #[test]
     fn vote_reshared__should_record_when_the_resharing_completed() {
         // Given
-        let (mut contract, participants) = running_contract_with_key();
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut contract, participants) = running_contract_with_key(&mut rng);
         let triggered_at_seconds = refresh_due_at_seconds(&contract);
         let completed_at_seconds = triggered_at_seconds + 60;
         call_as(&first_account(&participants), triggered_at_seconds);
@@ -493,7 +502,7 @@ mod tests {
         let ProtocolContractState::Resharing(resharing) = &contract.protocol_state else {
             panic!("expected Resharing state");
         };
-        let (leader, _) = find_leader(&resharing.resharing_key);
+        let (leader, _) = tests::find_leader(&resharing.resharing_key);
         let key_event_id = KeyEventId {
             epoch_id: EpochId::new(1),
             domain_id: domain().id,
@@ -516,13 +525,14 @@ mod tests {
         );
     }
 
-    fn running_contract_with_key() -> (MpcContract, Participants) {
-        set_block_secs(INITIALIZED_AT_SECONDS);
-        let participants = gen_participants(3);
-        let mut contract = init_running_with_domain(&parameters_of(&participants), domain());
+    fn running_contract_with_key(rng: &mut impl rand::Rng) -> (MpcContract, Participants) {
+        tee::test_utils::set_block_secs(INITIALIZED_AT_SECONDS);
+        let participants = primitives::test_utils::gen_participants(3, rng);
+        let mut contract =
+            test_utils::init_running_with_domain(&parameters_of(&participants), domain());
         // The mock attestations must outlive the refresh period.
         contract.config.key_refresh_period_seconds = MOCK_EXPIRATION_DURATION_SECONDS / 2;
-        prepay_and_attest_all_participants(&mut contract);
+        test_utils::prepay_and_attest_all_participants(&mut contract, rng);
         (contract, participants)
     }
 
@@ -569,7 +579,10 @@ mod tests {
             VMContextBuilder::new()
                 .signer_account_id(account_id.clone())
                 .predecessor_account_id(account_id.clone())
-                .signer_account_pk(must_get_attested_signer_key(contract, &info.tls_public_key))
+                .signer_account_pk(test_utils::must_get_attested_signer_key(
+                    contract,
+                    &info.tls_public_key
+                ))
                 .block_timestamp(block_seconds * NANOS_PER_SECOND)
                 .build()
         );

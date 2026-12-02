@@ -277,8 +277,9 @@ mod tests {
     #[test]
     fn from__should_set_last_reshared_at_to_the_migration_time() {
         // Given
+        let mut rng = StdRng::seed_from_u64(42);
         let migrated_at_seconds = 1_000_000;
-        let running = gen_running_state(1);
+        let running = state::test_utils::gen_running_state(1, &mut rng);
         let old = old_contract(OldProtocolContractState::Running(OldRunningContractState {
             domains: running.domains,
             keyset: running.keyset,
