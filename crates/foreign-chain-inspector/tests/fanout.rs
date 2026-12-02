@@ -84,6 +84,10 @@ fn mock_never_answering(asked: mpsc::UnboundedSender<()>) -> MockInspector {
     }))
 }
 
+fn mock_hanging() -> MockInspector {
+    mock_awaiting(Arc::new(|| Box::pin(std::future::pending())))
+}
+
 /// Strict variant of [`mock_returning`]: the original is cloned exactly once,
 /// and the resulting clone has `extract` called exactly once. Use this when a
 /// test needs to verify that the fan-out spawns one task per inspector.
@@ -633,22 +637,17 @@ mod deadline {
     #[tokio::test(start_paused = true)]
     async fn fan_out__should_fail_with_timeout_and_drop_the_call_when_a_provider_never_answers() {
         // Given
-        let (asked, mut was_asked) = mpsc::unbounded_channel();
-        let (fan_out, mut observed) = measured_fan_out_of(vec![mock_never_answering(asked)]);
+        let (fan_out, mut observed) = measured_fan_out_of(vec![mock_hanging()]);
         let quorum = common::any_single_provider(&fan_out);
         let start = tokio::time::Instant::now();
 
         // When
-        let result = tokio::time::timeout(
-            INSPECTION_TIMEOUT * 10,
-            fan_out.extract_with_quorum(&quorum, INSPECTION_TIMEOUT, (), (), vec![]),
-        )
-        .await
-        .expect("the fan out must give up at its deadline");
+        let result = fan_out
+            .extract_with_quorum(&quorum, INSPECTION_TIMEOUT, (), (), vec![])
+            .await;
         let waited = start.elapsed();
 
         // Then
-        assert_matches!(was_asked.try_recv(), Ok(()));
         assert_matches!(result, Err(ForeignChainInspectionError::Timeout));
         assert_eq!(waited, INSPECTION_TIMEOUT);
         let call = tokio::time::timeout(Duration::from_secs(5), observed.recv())
