@@ -4,7 +4,8 @@ use dstack_sdk::dstack_client_v1::InfoResponse;
 use mpc_attestation::{EventLog, TcbInfo};
 use serde::Deserialize;
 
-/// dstack's attestation as its v1 `Attest` encodes it (MessagePack), reduced to the TDX evidence.
+/// The MessagePack attestation that [`DstackClient::attest`](dstack_sdk::DstackClient::attest)
+/// returns, reduced to its TDX evidence.
 #[derive(Deserialize)]
 pub(crate) struct VersionedAttestation {
     pub(crate) platform: PlatformEvidence,
@@ -78,13 +79,13 @@ pub(crate) fn tcb_info(
 mod tests {
     use super::*;
     use dstack_sdk::dstack_client_v1::AttestResponse;
+    use mpc_attestation::attestation::DstackAttestation;
     use serde_json::json;
-    use sha2::{Digest as _, Sha384};
     use test_utils::attestation::LATEST;
 
     /// The asset is dstack's capture of a `/v1/Attest` response on TDX hardware.
     #[test]
-    fn VersionedAttestation__should_decode_a_v1_attest_response() {
+    fn VersionedAttestation__should_decode_an_event_log_that_replays_to_the_quote_rtmr3() {
         // Given
         let response: AttestResponse =
             serde_json::from_str(include_str!("../assets/tdx-lite-v1-attest.json")).unwrap();
@@ -93,16 +94,17 @@ mod tests {
         let VersionedAttestation {
             platform: PlatformEvidence::Tdx { quote, event_log },
         } = rmp_serde::from_slice(&response.attestation).unwrap();
+        let event_log: Vec<_> = event_log
+            .into_iter()
+            .map(|event| EventLog::try_from(event).unwrap())
+            .collect();
 
         // Then
-        let replayed_rtmr3 = event_log
-            .iter()
-            .filter(|event| event.imr == 3)
-            .fold([0; 48], |rtmr3, event| {
-                Sha384::digest([&rtmr3[..], &event.digest].concat()).into()
-            });
         let report = *Quote::parse(&quote).unwrap().report.as_td10().unwrap();
-        assert_eq!(replayed_rtmr3, report.rt_mr3);
+        assert_eq!(
+            DstackAttestation::verify_event_log_rtmr3(&event_log, report.rt_mr3),
+            Ok(())
+        );
     }
 
     #[test]
@@ -131,9 +133,9 @@ mod tests {
             .collect();
 
         // When
-        let tcb_info = tcb_info(info, &Vec::from(LATEST.quote()), event_log).unwrap();
+        let tcb_info = tcb_info(info, &LATEST.quote().0, event_log).unwrap();
 
         // Then
-        assert_eq!(format!("{tcb_info:?}"), format!("{expected:?}"));
+        assert_eq!(tcb_info, expected);
     }
 }

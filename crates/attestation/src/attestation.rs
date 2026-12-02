@@ -187,7 +187,7 @@ impl DstackAttestation {
 
     /// Replays RTMR3 from the event log by hashing all relevant events together and verifies all
     /// digests are correct
-    fn verify_event_log_rtmr3(
+    pub fn verify_event_log_rtmr3(
         event_log: &[EventLog],
         expected_digest: [u8; 48],
     ) -> Result<(), VerificationError> {
