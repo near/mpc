@@ -144,6 +144,7 @@ All steps below assume the current user is `mpc` and the current directory is
 > [Upgrading from dstack 0.5.8 to 0.6.5](#upgrading-from-dstack-058-to-065).
 > If you still need to deploy a dstack 0.5.8 node, use
 > [the guide from release 3.19.0](https://github.com/near/mpc/blob/3.19.0/docs/guide/running-an-mpc-node-in-tdx-external-guide/running-an-mpc-node-in-tdx-external-guide.md).
+> Such a node can only run MPC images from before this release.
 
 1. **Clone dstack:**
 
