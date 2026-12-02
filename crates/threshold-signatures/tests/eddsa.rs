@@ -3,13 +3,13 @@ mod common;
 
 use common::GenProtocol;
 
-use rand_core::OsRng;
+use rand_core::{RngCore as _, SeedableRng as _};
 
 use threshold_signatures::{
     self, ReconstructionThreshold,
     frost::eddsa::{Ed25519Sha512, PresignOutput, SignatureOption, sign},
     participants::Participant,
-    test_utils,
+    test_utils::{self, MockCryptoRng},
 };
 
 type C = Ed25519Sha512;
@@ -20,6 +20,7 @@ fn run_sign_v1(
     participants: &[(Participant, KeygenOutput)],
     coordinator: Participant,
     msg_hash: &[u8],
+    rng: &mut MockCryptoRng,
 ) -> Vec<(Participant, SignatureOption)> {
     let mut protocols: GenProtocol<SignatureOption> = Vec::with_capacity(participants.len());
 
@@ -32,7 +33,7 @@ fn run_sign_v1(
             coordinator,
             keygen_output.clone(),
             msg_hash.to_vec(),
-            OsRng,
+            MockCryptoRng::seed_from_u64(rng.next_u64()),
         )
         .unwrap();
 
@@ -75,20 +76,22 @@ fn run_sign_v2(
 
 #[test]
 fn test_run_sign_v1() {
+    let mut rng = MockCryptoRng::seed_from_u64(42);
     let participants = common::generate_participants(5);
     let threshold = 4;
-    let keys = common::run_keygen::<C>(&participants, threshold.into());
+    let keys = common::run_keygen::<C>(&participants, threshold.into(), &mut rng);
     assert_eq!(keys.len(), participants.len());
     let public_key = keys.get(&participants[0]).unwrap().public_key;
 
     let msg_hash = *b"hello world";
-    let coordinator = common::choose_coordinator_at_random(&participants);
+    let coordinator = common::choose_coordinator_at_random(&participants, &mut rng);
     let participant_keys = keys.into_iter().collect::<Vec<_>>();
     let all_sigs = run_sign_v1(
         threshold.into(),
         participant_keys.as_slice(),
         coordinator,
         &msg_hash,
+        &mut rng,
     );
 
     let signature = all_sigs
@@ -113,6 +116,7 @@ fn test_run_sign_v1() {
         threshold.into(),
         new_threshold.into(),
         &new_participants,
+        &mut rng,
     );
     let new_public_key = new_keys.get(&participants[0]).unwrap().public_key;
 
@@ -121,13 +125,14 @@ fn test_run_sign_v1() {
 
 #[test]
 fn test_run_presign() {
+    let mut rng = MockCryptoRng::seed_from_u64(42);
     let participants = common::generate_participants(5);
     let threshold = 4;
     let actual_signers = 4;
-    let keys = common::run_keygen::<C>(&participants, threshold.into());
+    let keys = common::run_keygen::<C>(&participants, threshold.into(), &mut rng);
     let keys: Vec<(Participant, KeygenOutput)> = keys.into_iter().collect();
     let presign =
-        test_utils::frost_run_presignature(&keys, threshold, actual_signers, OsRng).unwrap();
+        test_utils::frost_run_presignature(&keys, threshold, actual_signers, rng).unwrap();
     for (i, (p1, presig1)) in presign.iter().enumerate() {
         for (p2, presig2) in presign.iter().skip(i + 1) {
             assert_ne!(p1, p2);
@@ -139,10 +144,11 @@ fn test_run_presign() {
 
 #[test]
 fn test_run_sign_v2() {
+    let mut rng = MockCryptoRng::seed_from_u64(42);
     let participants = common::generate_participants(5);
     let threshold = 4;
     let actual_signers = 4;
-    let keys = common::run_keygen::<C>(&participants, threshold.into());
+    let keys = common::run_keygen::<C>(&participants, threshold.into(), &mut rng);
     let mut keys: Vec<(Participant, KeygenOutput)> = keys.into_iter().collect();
     keys.sort_by_key(|(participant, _)| *participant);
 
@@ -150,13 +156,18 @@ fn test_run_sign_v2() {
     // take away last participant
     keys.pop();
     let msg_hash = *b"hello world";
-    let presign =
-        test_utils::frost_run_presignature(&keys, threshold, actual_signers, OsRng).unwrap();
+    let presign = test_utils::frost_run_presignature(
+        &keys,
+        threshold,
+        actual_signers,
+        MockCryptoRng::seed_from_u64(rng.next_u64()),
+    )
+    .unwrap();
     let active_participants: Vec<Participant> = presign
         .iter()
         .map(|(participant, _)| *participant)
         .collect();
-    let coordinator = common::choose_coordinator_at_random(&active_participants);
+    let coordinator = common::choose_coordinator_at_random(&active_participants, &mut rng);
 
     let participant_keys = keys.into_iter().collect::<Vec<_>>();
     let all_sigs = run_sign_v2(
