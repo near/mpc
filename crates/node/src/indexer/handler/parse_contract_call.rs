@@ -4,6 +4,7 @@
 use crate::types::{CKDId, SignatureId, VerifyForeignTxId};
 use near_indexer_primitives::{CryptoHash, types::FunctionArgs, views::ReceiptView};
 use near_mpc_contract_interface as dtos;
+use serde::de::DeserializeOwned;
 
 pub(super) fn parse_sign_call(
     receipt: &ReceiptView,
@@ -11,13 +12,7 @@ pub(super) fn parse_sign_call(
     args: &FunctionArgs,
     expected_name: &str,
 ) -> Option<(SignatureId, dtos::types::SignatureRequest)> {
-    let dtos_sign_args = match serde_json::from_slice::<'_, dtos::call_args::SignArgs>(args) {
-        Ok(parsed) => parsed,
-        Err(err) => {
-            tracing::warn!(target: "mpc", %err, "failed to parse `{}` arguments", expected_name);
-            return None;
-        }
-    };
+    let dtos_sign_args: dtos::call_args::SignArgs = deserialize_call_args(args, expected_name)?;
 
     let request = dtos_sign_args.request;
     tracing::info!(
@@ -46,15 +41,8 @@ pub(super) fn parse_ckd_call(
     args: &FunctionArgs,
     expected_name: &str,
 ) -> Option<(CKDId, dtos::types::CKDRequest)> {
-    let dtos_ckd_args = match serde_json::from_slice::<'_, dtos::call_args::RequestAppPrivateKeyArgs>(
-        args,
-    ) {
-        Ok(parsed) => parsed,
-        Err(err) => {
-            tracing::warn!(target: "mpc", %err, "failed to parse `{}` arguments", expected_name);
-            return None;
-        }
-    };
+    let dtos_ckd_args: dtos::call_args::RequestAppPrivateKeyArgs =
+        deserialize_call_args(args, expected_name)?;
 
     let predecessor_id = super::try_convert_predecessor_id(receipt, expected_name)?;
 
@@ -85,17 +73,8 @@ pub(super) fn parse_verify_foreign_tx_call(
     VerifyForeignTxId,
     dtos::types::VerifyForeignTransactionRequest,
 )> {
-    let dtos_verify_foreign_tx_args = match serde_json::from_slice::<
-        '_,
-        dtos::call_args::VerifyForeignTransactionArgs,
-    >(args)
-    {
-        Ok(parsed) => parsed,
-        Err(err) => {
-            tracing::warn!(target: "mpc", %err, "failed to parse `{}` arguments", expected_name);
-            return None;
-        }
-    };
+    let dtos_verify_foreign_tx_args: dtos::call_args::VerifyForeignTransactionArgs =
+        deserialize_call_args(args, expected_name)?;
 
     tracing::info!(
         target: "mpc",
@@ -114,4 +93,15 @@ pub(super) fn parse_verify_foreign_tx_call(
             expected_payload_hash: dtos_verify_foreign_tx_args.request.expected_payload_hash,
         },
     ))
+}
+
+fn deserialize_call_args<CallArgs: DeserializeOwned>(
+    args: &FunctionArgs,
+    expected_name: &str,
+) -> Option<CallArgs> {
+    serde_json::from_slice(args)
+        .inspect_err(|err| {
+            tracing::warn!(target: "mpc", %err, "failed to parse `{}` arguments", expected_name);
+        })
+        .ok()
 }
