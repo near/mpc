@@ -1,3 +1,10 @@
+mod chain_block_update;
+
+pub use chain_block_update::{
+    CKDArgs, CKDRequestFromChain, ChainBlockUpdate, SignArgs, SignatureRequestFromChain,
+    VerifyForeignTxRequestFromChain,
+};
+
 use crate::indexer::stats::IndexerStats;
 use crate::metrics;
 use crate::types::CKDId;
@@ -6,7 +13,6 @@ use crate::types::VerifyForeignTxId;
 use anyhow::Context;
 use chain_gateway::account_id_compat;
 use chain_gateway::event_subscriber::block_events::BlockContext;
-use mpc_primitives::domain::DomainId;
 use near_account_id::AccountId;
 use near_contract_transport::BlockHeight;
 use near_indexer_primitives::CryptoHash;
@@ -19,9 +25,7 @@ use near_mpc_contract_interface::method_names::{
     RETURN_SIGNATURE_AND_CLEAN_STATE_ON_SUCCESS,
     RETURN_VERIFY_FOREIGN_TX_AND_CLEAN_STATE_ON_SUCCESS, SIGN, VERIFY_FOREIGN_TRANSACTION,
 };
-use near_mpc_contract_interface::types as dtos;
 use near_mpc_contract_interface::types::CKDRequestArgs;
-use near_mpc_contract_interface::types::Payload;
 use near_mpc_contract_interface::types::VerifyForeignTransactionRequestArgs;
 use near_mpc_crypto_types::ckd::CKDRequest;
 use near_mpc_crypto_types::sign::SignRequestArgs;
@@ -42,54 +46,6 @@ struct UnvalidatedCKDArgs {
 #[derive(Debug, Serialize, Deserialize, Clone)]
 struct UnvalidatedVerifyForeignTxArgs {
     request: VerifyForeignTransactionRequestArgs,
-}
-
-/// A validated version of the signature request
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
-pub struct SignArgs {
-    pub payload: Payload,
-    pub path: String,
-    pub domain_id: DomainId,
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
-pub struct CKDArgs {
-    pub app_public_key: dtos::CKDAppPublicKey,
-    pub app_id: dtos::CkdAppId,
-    pub domain_id: DomainId,
-}
-
-#[derive(Serialize, Deserialize, Clone)]
-pub struct SignatureRequestFromChain {
-    pub signature_id: SignatureId,
-    pub receipt_id: CryptoHash,
-    pub request: SignArgs,
-    pub predecessor_id: AccountId,
-}
-
-#[derive(Serialize, Deserialize, Clone)]
-pub struct CKDRequestFromChain {
-    pub ckd_id: CKDId,
-    pub receipt_id: CryptoHash,
-    pub request: CKDArgs,
-}
-
-#[derive(Serialize, Deserialize, Clone)]
-pub struct VerifyForeignTxRequestFromChain {
-    pub verify_foreign_tx_id: VerifyForeignTxId,
-    pub receipt_id: CryptoHash,
-    pub request: VerifyForeignTransactionRequestArgs,
-}
-
-#[derive(Clone)]
-pub struct ChainBlockUpdate {
-    pub block: BlockContext,
-    pub signature_requests: Vec<SignatureRequestFromChain>,
-    pub completed_signatures: Vec<SignatureId>,
-    pub ckd_requests: Vec<CKDRequestFromChain>,
-    pub completed_ckds: Vec<CKDId>,
-    pub verify_foreign_tx_requests: Vec<VerifyForeignTxRequestFromChain>,
-    pub completed_verify_foreign_txs: Vec<VerifyForeignTxId>,
 }
 
 #[cfg(feature = "network-hardship-simulation")]

@@ -263,7 +263,7 @@ near-indexer-primitives = { git = "https://github.com/near/nearcore", tag = "2.1
 near-o11y = { git = "https://github.com/near/nearcore", tag = "2.15.0-rc.1" }
 near-store = { git = "https://github.com/near/nearcore", tag = "2.15.0-rc.1" }
 near-time = { git = "https://github.com/near/nearcore", tag = "2.15.0-rc.1" }
-nearcore = { git = "https://github.com/near/nearcore", tag = "2.15.0-rc.1" }
+nearcore = { git = "https://github.com/near/nearcore", tag = "2.15.0-rc.1", default-features = false }
 
 ## Outdated dependencies we cannot upgrade ##
 # This version needs to be exactly the same as in `near_sdk::schemars`

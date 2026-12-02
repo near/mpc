@@ -3,7 +3,7 @@ use std::process::Command;
 
 use launcher_interface::types::DockerSha256Digest;
 
-use crate::constants::{DSTACK_UNIX_SOCKET, MPC_CONFIG_SHARED_PATH, MPC_CONTAINER_NAME};
+use crate::constants::{DSTACK_UNIX_SOCKET, MPC_CONFIG_SHARED_PATH, MPC_CONTAINER_NAME, MPC_UID};
 use crate::error::LauncherError;
 use crate::types::{Platform, PortMapping};
 
@@ -32,6 +32,7 @@ pub fn render_compose_file(
         .replace("{{IMAGE_NAME}}", image_name)
         .replace("{{MANIFEST_DIGEST}}", &manifest_digest.to_string())
         .replace("{{CONTAINER_NAME}}", MPC_CONTAINER_NAME)
+        .replace("{{UID}}", &MPC_UID.to_string())
         .replace("{{MPC_CONFIG_SHARED_PATH}}", MPC_CONFIG_SHARED_PATH)
         .replace("{{DSTACK_UNIX_SOCKET}}", DSTACK_UNIX_SOCKET)
         .replace("{{PORTS}}", &ports_json);
@@ -86,12 +87,14 @@ pub fn launch_mpc_container(
 }
 
 #[cfg(test)]
+#[expect(non_snake_case)]
 mod tests {
     use std::num::NonZeroU16;
 
     use launcher_interface::types::DockerSha256Digest;
 
     use super::*;
+    use crate::constants::MPC_HOME_DIR;
 
     const SAMPLE_IMAGE_NAME: &str = "nearone/mpc-node";
 
@@ -129,17 +132,45 @@ mod tests {
     }
 
     #[test]
-    fn tee_mode_includes_dstack_env_and_volume() {
-        // given
+    fn render_compose_file__should_confine_the_tee_container() {
+        // Given
         let port_mappings = empty_port_mappings();
         let digest = sample_digest();
 
-        // when
+        // When
         let rendered = render(Platform::Tee, &port_mappings, &digest);
 
-        // then
-        assert!(rendered.contains(&format!("DSTACK_ENDPOINT={DSTACK_UNIX_SOCKET}")));
-        assert!(rendered.contains(&format!("{DSTACK_UNIX_SOCKET}:{DSTACK_UNIX_SOCKET}")));
+        // Then
+        let expected = format!(
+            r#"name: mpc-node
+
+services:
+  mpc-node:
+    image: "{SAMPLE_IMAGE_NAME}@{digest}"
+    container_name: "{MPC_CONTAINER_NAME}"
+    user: "{MPC_UID}:{MPC_UID}"
+    read_only: true
+    tmpfs: /tmp
+    restart: on-failure
+    security_opt:
+      - no-new-privileges:true
+    ports: []
+    environment:
+      - "DSTACK_ENDPOINT={DSTACK_UNIX_SOCKET}"
+    volumes:
+      - shared-volume:/mnt/shared
+      - mpc-data:{MPC_HOME_DIR}
+      - "{DSTACK_UNIX_SOCKET}:{DSTACK_UNIX_SOCKET}"
+    command: ["/app/mpc-node", "start-with-config-file", "{MPC_CONFIG_SHARED_PATH}"]
+
+volumes:
+  shared-volume:
+    name: shared-volume
+  mpc-data:
+    name: mpc-data
+"#
+        );
+        assert_eq!(rendered, expected);
     }
 
     #[test]
@@ -171,19 +202,6 @@ mod tests {
         assert!(rendered.contains("shared-volume:/mnt/shared"));
         assert!(rendered.contains("mpc-data:/data"));
         assert!(rendered.contains(&format!("container_name: \"{MPC_CONTAINER_NAME}\"")));
-    }
-
-    #[test]
-    fn tee_mode_includes_restart_on_failure() {
-        // given
-        let port_mappings = empty_port_mappings();
-        let digest = sample_digest();
-
-        // when
-        let rendered = render(Platform::Tee, &port_mappings, &digest);
-
-        // then
-        assert!(rendered.contains("restart: on-failure"));
     }
 
     #[test]
@@ -263,20 +281,5 @@ mod tests {
 
         // then
         assert!(!rendered.contains("environment:"));
-    }
-
-    #[test]
-    fn includes_stable_project_name() {
-        // given
-        let port_mappings = empty_port_mappings();
-        let digest = sample_digest();
-
-        // when
-        let rendered = render(Platform::Tee, &port_mappings, &digest);
-
-        // then — a stable top-level project name keeps Compose reusing the
-        // container across restarts instead of recreating it (which would wipe
-        // its logs)
-        assert!(rendered.contains("name: mpc-node"));
     }
 }

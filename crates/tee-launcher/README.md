@@ -12,7 +12,8 @@ This is the production launcher.
 4. In TEE mode: extends RTMR3 with the manifest digest by running the guest's `dstack-util extend`
    (dstack 0.6 removed `EmitEvent`)
 5. Writes the MPC node config to a shared volume
-6. Launches the MPC container via `docker compose up -d`
+6. Launches the MPC container via `docker compose up -d`; in TEE mode it runs as a non-root user
+   on a read-only root filesystem
 
 ## CLI Arguments
 

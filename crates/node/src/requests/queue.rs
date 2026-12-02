@@ -916,14 +916,18 @@ mod tests {
 
     /// Generates a signature request for testing, brute-forcing the signature ID until the leader
     /// selection order starts with the given.
-    fn make_request(participants: &[ParticipantId], desired_leader_order: &[usize]) -> TestRequest {
+    fn make_request(
+        participants: &[ParticipantId],
+        desired_leader_order: &[usize],
+        rng: &mut impl rand::Rng,
+    ) -> TestRequest {
         let desired_leader_order = desired_leader_order
             .iter()
             .map(|i| participants[*i])
             .collect::<Vec<_>>();
         loop {
             let request = SignatureRequest {
-                id: CryptoHash(rand::random()),
+                id: CryptoHash(rng.r#gen()),
                 // All other fields are irrelevant for the test.
                 receipt_id: CryptoHash([0; 32]),
                 payload: Payload::from_legacy_ecdsa([0; 32]),
@@ -1061,7 +1065,8 @@ mod tests {
         }
 
         fn add_request_leader(&mut self) -> TestRequest {
-            let request = make_request(&self.participant_ids, &[TestSetup::MY_INDEX]);
+            let request =
+                make_request(&self.participant_ids, &[TestSetup::MY_INDEX], &mut self.rng);
             self.requests_to_submit.push(request.clone());
             request
         }
@@ -1070,13 +1075,13 @@ mod tests {
             let n = self.participant_ids.len();
             let r = <rand::rngs::StdRng as rand::Rng>::gen_range(&mut self.rng, 0..n - 1);
             let leader_idx = if r >= TestSetup::MY_INDEX { r + 1 } else { r };
-            let request = make_request(&self.participant_ids, &[leader_idx]);
+            let request = make_request(&self.participant_ids, &[leader_idx], &mut self.rng);
             self.requests_to_submit.push(request.clone());
             request
         }
 
         fn add_request_leader_order(&mut self, leader_order: &[usize]) -> TestRequest {
-            let request = make_request(&self.participant_ids, leader_order);
+            let request = make_request(&self.participant_ids, leader_order, &mut self.rng);
             self.requests_to_submit.push(request.clone());
             request
         }
