@@ -208,7 +208,7 @@ fi
 
 # Default basePath if not provided via CLI
 if [ -z "$basePath" ]; then
-  basePath="./" # the dstack checkout, which holds vmm/
+  basePath="./" # the directory holding vmm/ (<dstack checkout>/dstack from dstack v0.6)
 fi
 
 # Default pythonExec if not provided via CLI

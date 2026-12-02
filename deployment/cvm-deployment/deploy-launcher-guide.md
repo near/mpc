@@ -25,7 +25,7 @@ Also review specific MPC configuration in [running-an-mpc-node-in-tdx-external-g
 - Launcher and MPC node manifest digests set via `LAUNCHER_MANIFEST_DIGEST` and `MPC_MANIFEST_DIGEST`, the contract account id via `MPC_CONTRACT_ID` and the genesis hash of its chain via `NEAR_GENESIS_HASH` (the script renders `crates/contract/assets/launcher_docker_compose.yaml.template` with them)
 - Deployment configuration in `*.env` file
 - user-config.toml file (TOML format)
-- See full CLI documentation here: [vmm-cli-user-guide.md](https://github.com/Dstack-TEE/dstack/blob/master/docs/vmm-cli-user-guide.md)
+- See full CLI documentation here: [vmm-cli-user-guide.md](https://github.com/Dstack-TEE/dstack/blob/v0.6.5/docs/vmm-cli-user-guide.md)
 
 ---
 
@@ -99,7 +99,7 @@ You can also use the example `.env` files under `configs/`:
 # Override Python path only
 ./deploy-launcher.sh --python-exec python3
 
-# Override both base path (the dstack checkout) and Python path
+# Override both base path (the directory holding vmm/: <dstack checkout>/dstack from v0.6) and Python path
 ./deploy-launcher.sh \
   --base-path /opt/mpc/dstack/dstack \
   --python-exec python3
