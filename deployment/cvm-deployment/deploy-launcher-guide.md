@@ -82,7 +82,7 @@ You can also use the example `.env` files under `configs/`:
 | --------------------- | ------------------------------------------------------------------------- |
 | `--env-file`, `-e`    | Path to a `.env` file with deployment parameters (default: `default.env`) |
 | `--base-path`, `-b`   | Path to the directory containing the `vmm` folder. From dstack v0.6 it is under `dstack/` in the repo: for a checkout at `/opt/mpc/dstack`, set `--base-path /opt/mpc/dstack/dstack`. |
-| `--python-exec`, `-p` | Path to the Python executable to use (default: under base path)           |
+| `--python-exec`, `-p` | Path to the Python executable to use (default: python from PATH)           |
 | `COMPOSE_TEMPLATE` env | Launcher compose template to render (default: the one the contract derives its allowed hash from) |
 
 ---
