@@ -2574,6 +2574,19 @@ Restart the CVM (see [CVM management](#cvm-management)). The launcher will pull 
 
 > You can see the image update and re-sync in the node logs — TBD [#910](https://github.com/near/mpc/issues/910).
 
+### Run an Older MPC Image
+
+To pin an older image, e.g. to roll back a bad release, set it in the `[launcher_config]` of your user config, then stop the CVM, `update-user-config` and start it (see [CVM management](#cvm-management)):
+
+```toml
+[launcher_config]
+mpc_hash_override = "sha256:<digest>"
+```
+
+- The image must still be allowed: a previous image stays allowed for 7 days after a newer one is voted in. A digest that isn't allowed stops the launcher.
+- The launcher reads the allowed list that the node writes after it syncs, so on a fresh CVM it ignores the override until then.
+- Remove the line to go back to the newest allowed image.
+
 ## Launcher / CVM Upgrade
 
 Launcher or CVM upgrades are less frequent than MPC node upgrades. Unlike MPC node upgrades, changing the launcher image or OS measurements affects the sealing key derivation, which means existing encrypted key shares **cannot** be decrypted by the new CVM. This requires deploying a new CVM and migrating key shares from the old one.
