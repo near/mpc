@@ -16,7 +16,6 @@ use mpc_contract::primitives::test_utils;
 use mpc_contract::primitives::thresholds::{GovernanceThreshold, GovernanceThresholdParameters};
 use mpc_primitives::{EpochId, ReconstructionThreshold};
 use near_time::FakeClock;
-use rand::rngs::OsRng;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::sync::{Arc, Mutex};
@@ -25,9 +24,8 @@ use threshold_signatures::ecdsa::ot_based_ecdsa::triples::{
     TripleGenerationOutput, TriplePub, TripleShare,
 };
 
-pub fn random_verifying_key() -> VerifyingKey {
-    let mut csprng = OsRng;
-    let signing_key = SigningKey::generate(&mut csprng);
+pub fn random_verifying_key(rng: &mut (impl rand::CryptoRng + rand::RngCore)) -> VerifyingKey {
+    let signing_key = SigningKey::generate(rng);
     signing_key.verifying_key()
 }
 
@@ -85,8 +83,11 @@ pub struct TestContext {
     pub triple_threshold: ReconstructionThreshold,
 }
 
-pub fn make_triple(participants: &[ParticipantId]) -> PairedTriple {
-    let g = Polynomial::generate_polynomial(None, 2 - 1, &mut OsRng).unwrap();
+pub fn make_triple(
+    participants: &[ParticipantId],
+    rng: &mut (impl rand::CryptoRng + rand::RngCore),
+) -> PairedTriple {
+    let g = Polynomial::generate_polynomial(None, 2 - 1, rng).unwrap();
     let scalar = g.eval_at_zero().unwrap().0;
     let affine_point = (ProjectivePoint::GENERATOR * scalar.invert().unwrap()).to_affine();
     let cait_sith_participants: Vec<threshold_signatures::participants::Participant> =
@@ -148,11 +149,15 @@ impl TestContext {
         .unwrap()
     }
 
-    pub fn populate(&self, participants: &[ParticipantId]) {
+    pub fn populate(
+        &self,
+        participants: &[ParticipantId],
+        rng: &mut (impl rand::CryptoRng + rand::RngCore),
+    ) {
         // Mirror cleanup's view of triples: per-`t` TripleV2 column.
         let store = self.new_store::<PairedTriple>(DBCol::TripleV2, self.triple_prefix());
         let id = store.generate_and_reserve_id();
-        store.add_owned(id, make_triple(participants));
+        store.add_owned(id, make_triple(participants, rng));
     }
 
     pub fn assert_owned(&self, expected: usize) {

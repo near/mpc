@@ -1083,7 +1083,7 @@ pub mod testing {
     use crate::primitives::ParticipantId;
     use ed25519_dalek::SigningKey;
     use near_account_id::AccountId;
-    use rand::rngs::OsRng;
+    use rand::Rng;
     pub use test_port_allocator::{NodeTestPorts, TestPorts};
 
     /// Each place that passes a port seed into [`generate_test_p2p_configs`] or
@@ -1142,10 +1142,11 @@ pub mod testing {
         // this is a hack to make sure that when tests run in parallel, they don't
         // collide on the same port.
         ports: &TestPorts,
+        rng: &mut (impl rand::CryptoRng + rand::RngCore),
     ) -> anyhow::Result<Vec<(MpcConfig, SigningKey)>> {
         let p2p_keypairs = participant_accounts
             .iter()
-            .map(|_account_id| SigningKey::generate(&mut OsRng))
+            .map(|_account_id| SigningKey::generate(rng))
             .collect::<Vec<_>>();
         let mut participants = Vec::new();
         for (i, (participant_account, p2p_signing_key)) in participant_accounts
@@ -1154,7 +1155,7 @@ pub mod testing {
             .enumerate()
         {
             participants.push(ParticipantInfo {
-                id: ParticipantId::from_raw(rand::random()),
+                id: ParticipantId::from_raw(rng.r#gen()),
                 address: "127.0.0.1".to_string(),
                 port: ports.p2p_port(i),
                 p2p_public_key: p2p_signing_key.verifying_key(),
@@ -1225,10 +1226,12 @@ mod tests {
     #[tokio::test]
     #[test_log::test]
     async fn test_basic_tls_mesh_network() {
+        let mut rng = StdRng::seed_from_u64(42);
         let configs = p2p::testing::generate_test_p2p_configs(
             &["test0".parse().unwrap(), "test1".parse().unwrap()],
             2,
             &port_seed::P2P_BASIC_TEST,
+            &mut rng,
         )
         .unwrap();
         let participant0 = configs[0].0.my_participant_id;
@@ -1249,7 +1252,6 @@ mod tests {
             sender0.wait_for_ready(2, &all_participants).await.unwrap();
             sender1.wait_for_ready(2, &all_participants).await.unwrap();
 
-            let mut rng = StdRng::seed_from_u64(42);
             for _ in 0..100 {
                 // TODO: adjust test
                 let domain_id = rng.r#gen();
@@ -1310,10 +1312,12 @@ mod tests {
     #[test_log::test]
     async fn tls_mesh_network__should_record_peer_protocol_version_after_handshake() {
         // Given
+        let mut rng = StdRng::seed_from_u64(42);
         let configs = p2p::testing::generate_test_p2p_configs(
             &["test0".parse().unwrap(), "test1".parse().unwrap()],
             2,
             &port_seed::PEER_PROTOCOL_VERSION_TEST,
+            &mut rng,
         )
         .unwrap();
         let participant0 = configs[0].0.my_participant_id;
@@ -1376,6 +1380,7 @@ mod tests {
     #[tokio::test]
     #[test_log::test]
     async fn test_wait_for_ready() {
+        let mut rng = StdRng::seed_from_u64(42);
         let mut configs = p2p::testing::generate_test_p2p_configs(
             &[
                 "test0".parse().unwrap(),
@@ -1385,6 +1390,7 @@ mod tests {
             ],
             4,
             &port_seed::P2P_WAIT_FOR_READY_TEST,
+            &mut rng,
         )
         .unwrap();
 
@@ -1549,10 +1555,12 @@ mod tests {
     #[tokio::test]
     #[test_log::test]
     async fn test_receiver_does_not_accept_new_connection_if_connected() {
+        let mut rng = StdRng::seed_from_u64(42);
         let mut configs = p2p::testing::generate_test_p2p_configs(
             &["test0".parse().unwrap(), "test1".parse().unwrap()],
             2,
             &port_seed::RECONNECTION_TEST,
+            &mut rng,
         )
         .unwrap();
 

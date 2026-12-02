@@ -166,7 +166,7 @@ async fn measure_signing_latency(
     buffers_empty: bool,
     case: u16,
     separate_asset_runtime: bool,
-    rng: &mut impl rand::Rng,
+    rng: &mut (impl rand::CryptoRng + rand::RngCore),
 ) -> LatencyReport {
     let label = if buffers_empty {
         "post-resharing"
@@ -246,6 +246,7 @@ async fn measure_signing_latency(
             &format!("warmup{i}"),
             &ecdsa_domain,
             PER_SIGNATURE_TIMEOUT,
+            rng,
         )
         .await;
     }
@@ -257,6 +258,7 @@ async fn measure_signing_latency(
             &format!("user{i}"),
             &ecdsa_domain,
             PER_SIGNATURE_TIMEOUT,
+            rng,
         )
         .await;
         attempts.push(latency);

@@ -73,7 +73,8 @@ async fn update_participant_url__should_keep_signing_when_peer_address_moved_to_
             &mut setup.indexer,
             "user0",
             &domain,
-            DEFAULT_MAX_SIGNATURE_WAIT_TIME
+            DEFAULT_MAX_SIGNATURE_WAIT_TIME,
+            &mut rng
         )
         .await
         .is_some()
@@ -93,7 +94,8 @@ async fn update_participant_url__should_keep_signing_when_peer_address_moved_to_
             &mut setup.indexer,
             "user1",
             &domain,
-            DEFAULT_MAX_SIGNATURE_WAIT_TIME
+            DEFAULT_MAX_SIGNATURE_WAIT_TIME,
+            &mut rng
         )
         .await
         .is_some()

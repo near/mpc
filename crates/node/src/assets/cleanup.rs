@@ -161,8 +161,8 @@ mod tests {
         assert!(cleanup::get_epoch_data(&ctx.db).unwrap().is_none());
 
         // we store two assets
-        ctx.populate(&all_participants);
-        ctx.populate(&subset);
+        ctx.populate(&all_participants, &mut rng);
+        ctx.populate(&subset, &mut rng);
         ctx.assert_owned(2);
 
         // no changes in participant set and epoch should lead to no changes in assets
@@ -182,7 +182,7 @@ mod tests {
             .participants
             .last_mut()
             .unwrap()
-            .p2p_public_key = test_utils::random_verifying_key();
+            .p2p_public_key = test_utils::random_verifying_key(&mut rng);
         cleanup::delete_stale_triples(
             &ctx.db,
             start_data.clone(),
@@ -229,7 +229,7 @@ mod tests {
             &all_participants,
         );
         let id = triple_store.generate_and_reserve_id();
-        triple_store.add_owned(id, test_utils::make_triple(&all_participants));
+        triple_store.add_owned(id, test_utils::make_triple(&all_participants, &mut rng));
         let v2_key = test_utils::triple_v2_key(reconstruction_threshold, id);
         // Sanity: the row really is in the TripleV2 column.
         assert!(db.get(DBCol::TripleV2, &v2_key).unwrap().is_some());
@@ -252,7 +252,7 @@ mod tests {
             .participants
             .last_mut()
             .unwrap()
-            .p2p_public_key = test_utils::random_verifying_key();
+            .p2p_public_key = test_utils::random_verifying_key(&mut rng);
 
         cleanup::delete_stale_triples(
             &db,
@@ -291,7 +291,7 @@ mod tests {
             &all_participants,
         );
         let id = triple_store.generate_and_reserve_id();
-        triple_store.add_owned(id, test_utils::make_triple(&active_subset));
+        triple_store.add_owned(id, test_utils::make_triple(&active_subset, &mut rng));
         let v2_key = test_utils::triple_v2_key(reconstruction_threshold, id);
 
         // Seed epoch_data, then run cleanup with one participant's TLS rotated
@@ -308,7 +308,7 @@ mod tests {
             .participants
             .last_mut()
             .unwrap()
-            .p2p_public_key = test_utils::random_verifying_key();
+            .p2p_public_key = test_utils::random_verifying_key(&mut rng);
         cleanup::delete_stale_triples(
             &db,
             start_data.clone(),
@@ -345,7 +345,10 @@ mod tests {
         // Even an outright-stale peer-owned triple stays put — the peer cleans
         // its own.
         let peer_id = UniqueId::new(peer, 100, 0);
-        triple_store.add_unowned(peer_id, test_utils::make_triple(&all_participants));
+        triple_store.add_unowned(
+            peer_id,
+            test_utils::make_triple(&all_participants, &mut rng),
+        );
         let v2_key = test_utils::triple_v2_key(reconstruction_threshold, peer_id);
 
         cleanup::delete_stale_triples(
@@ -360,7 +363,7 @@ mod tests {
             .participants
             .last_mut()
             .unwrap()
-            .p2p_public_key = test_utils::random_verifying_key();
+            .p2p_public_key = test_utils::random_verifying_key(&mut rng);
         cleanup::delete_stale_triples(
             &db,
             start_data.clone(),

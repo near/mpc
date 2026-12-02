@@ -13,7 +13,7 @@ mod tests {
     use ed25519_dalek::SigningKey;
     use near_mpc_contract_interface::types::BackupServiceInfo;
     use rand::SeedableRng as _;
-    use rand::rngs::{OsRng, StdRng};
+    use rand::rngs::StdRng;
     use serial_test::serial;
 
     use super::test_utils;
@@ -24,7 +24,9 @@ mod tests {
 
     #[tokio::test]
     async fn test_web_success_hello_world() {
-        let test_setup = test_utils::setup(port_seed::MIGRATION_WEBSERVER_SUCCESS_TEST).await;
+        let mut rng = StdRng::seed_from_u64(42);
+        let test_setup =
+            test_utils::setup(port_seed::MIGRATION_WEBSERVER_SUCCESS_TEST, &mut rng).await;
 
         let mut send_request = client::connect_to_web_server(
             &test_setup.client_key,
@@ -39,10 +41,12 @@ mod tests {
 
     #[tokio::test]
     async fn test_web_failure() {
-        let test_setup = test_utils::setup(port_seed::MIGRATION_WEBSERVER_FAILURE_TEST).await;
+        let mut rng = StdRng::seed_from_u64(42);
+        let test_setup =
+            test_utils::setup(port_seed::MIGRATION_WEBSERVER_FAILURE_TEST, &mut rng).await;
         let wrong_backup_service_info = MigrationInfo {
             backup_service_info: Some(BackupServiceInfo {
-                public_key: SigningKey::generate(&mut OsRng).to_bytes().into(),
+                public_key: SigningKey::generate(&mut rng).to_bytes().into(),
             }),
             active_migration: false,
         };
@@ -68,8 +72,11 @@ mod tests {
     #[tokio::test]
     async fn test_web_success_get_keyshares() {
         let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
-        let test_setup =
-            test_utils::setup(port_seed::MIGRATION_WEBSERVER_SUCCESS_TEST_GET_KEYSHARES).await;
+        let test_setup = test_utils::setup(
+            port_seed::MIGRATION_WEBSERVER_SUCCESS_TEST_GET_KEYSHARES,
+            &mut rng,
+        )
+        .await;
 
         let mut send_request = client::connect_to_web_server(
             &test_setup.client_key,
@@ -120,7 +127,8 @@ mod tests {
         // Given
         let mut rng = StdRng::seed_from_u64(42);
         let epoch_id = 5;
-        let test_setup = test_utils::setup(port_seed::MIGRATION_WEBSERVER_BACKUP_SERVED_TEST).await;
+        let test_setup =
+            test_utils::setup(port_seed::MIGRATION_WEBSERVER_BACKUP_SERVED_TEST, &mut rng).await;
         let mut send_request = client::connect_to_web_server(
             &test_setup.client_key,
             &test_setup.target_address,
@@ -160,7 +168,9 @@ mod tests {
     #[expect(non_snake_case)]
     async fn migration_web_server__should_not_record_backup_served_for_an_empty_keyset() {
         // Given
-        let test_setup = test_utils::setup(port_seed::MIGRATION_WEBSERVER_EMPTY_KEYSET_TEST).await;
+        let mut rng = StdRng::seed_from_u64(42);
+        let test_setup =
+            test_utils::setup(port_seed::MIGRATION_WEBSERVER_EMPTY_KEYSET_TEST, &mut rng).await;
         let mut send_request = client::connect_to_web_server(
             &test_setup.client_key,
             &test_setup.target_address,
@@ -195,8 +205,11 @@ mod tests {
     async fn migration_web_server__should_not_record_backup_served_for_a_keyset_it_does_not_hold() {
         // Given
         let mut rng = StdRng::seed_from_u64(42);
-        let test_setup =
-            test_utils::setup(port_seed::MIGRATION_WEBSERVER_BACKUP_NOT_SERVED_TEST).await;
+        let test_setup = test_utils::setup(
+            port_seed::MIGRATION_WEBSERVER_BACKUP_NOT_SERVED_TEST,
+            &mut rng,
+        )
+        .await;
         let mut send_request = client::connect_to_web_server(
             &test_setup.client_key,
             &test_setup.target_address,
@@ -237,8 +250,11 @@ mod tests {
     #[tokio::test]
     async fn test_web_success_set_keyshares() {
         let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
-        let mut test_setup =
-            test_utils::setup(port_seed::MIGRATION_WEBSERVER_SUCCESS_TEST_SET_KEYSHARES).await;
+        let mut test_setup = test_utils::setup(
+            port_seed::MIGRATION_WEBSERVER_SUCCESS_TEST_SET_KEYSHARES,
+            &mut rng,
+        )
+        .await;
 
         let mut send_request = client::connect_to_web_server(
             &test_setup.client_key,
@@ -273,8 +289,12 @@ mod tests {
 
     #[tokio::test]
     async fn test_cancellation_if_migration_info_changes() {
-        let test_setup =
-            test_utils::setup(port_seed::MIGRATION_WEBSERVER_CHANGE_MIGRATION_INFO).await;
+        let mut rng = StdRng::seed_from_u64(42);
+        let test_setup = test_utils::setup(
+            port_seed::MIGRATION_WEBSERVER_CHANGE_MIGRATION_INFO,
+            &mut rng,
+        )
+        .await;
 
         let mut send_request = client::connect_to_web_server(
             &test_setup.client_key,
@@ -287,7 +307,7 @@ mod tests {
         assert_eq!("Hello, world!", res);
         let wrong_backup_service_info = MigrationInfo {
             backup_service_info: Some(BackupServiceInfo {
-                public_key: SigningKey::generate(&mut OsRng).to_bytes().into(),
+                public_key: SigningKey::generate(&mut rng).to_bytes().into(),
             }),
             active_migration: false,
         };

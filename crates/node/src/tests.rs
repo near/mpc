@@ -5,7 +5,6 @@ use near_mpc_contract_interface::types::{
     EDDSA_PAYLOAD_SIZE_UPPER_BOUND_BYTES, EvmExtractor, EvmFinality, EvmRpcRequest, EvmTxId,
     ForeignChainRpcRequest, ForeignTxPayloadVersion, VerifyForeignTransactionRequestArgs,
 };
-use rand::rngs::OsRng;
 use std::{
     assert_matches,
     net::{Ipv4Addr, SocketAddr},
@@ -13,7 +12,7 @@ use std::{
 
 use tokio::sync::{RwLock, watch};
 
-use crate::config::{AesKey128, ParticipantsConfig, PersistentSecrets, SecretsConfig};
+use crate::config::{AesKey128, AesKey256, ParticipantsConfig, PersistentSecrets, SecretsConfig};
 use crate::coordinator::Coordinator;
 use crate::db::SecretDB;
 use crate::indexer::IndexerAPI;
@@ -47,7 +46,7 @@ use near_mpc_bounded_collections::UpperBoundedVec;
 use near_mpc_contract_interface::types::DomainConfig;
 use near_mpc_contract_interface::types::Payload;
 use near_time::Clock;
-use rand::{Rng, RngCore};
+use rand::Rng;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use tokio::time;
@@ -199,11 +198,15 @@ impl IntegrationTestSetup {
         txn_delay_blocks: u64,
         ports: TestPorts,
         block_time: std::time::Duration,
-        rng: &mut impl Rng,
+        rng: &mut (impl rand::CryptoRng + rand::RngCore),
     ) -> IntegrationTestSetup {
-        let p2p_configs =
-            testing::generate_test_p2p_configs(&participant_accounts, governance_threshold, &ports)
-                .unwrap();
+        let p2p_configs = testing::generate_test_p2p_configs(
+            &participant_accounts,
+            governance_threshold,
+            &ports,
+            rng,
+        )
+        .unwrap();
         let participants = p2p_configs[0].0.participants.clone();
         let mut indexer_manager =
             FakeIndexerManager::new(clock.clone(), txn_delay_blocks, block_time, rng);
@@ -248,10 +251,10 @@ impl IntegrationTestSetup {
             let secrets = SecretsConfig {
                 persistent_secrets: PersistentSecrets {
                     p2p_private_key: p2p_key.clone(),
-                    near_signer_key: ed25519_dalek::SigningKey::generate(&mut OsRng),
+                    near_signer_key: ed25519_dalek::SigningKey::generate(rng),
                 },
-                local_storage_aes_key: rand::random::<[u8; 16]>().into(),
-                backup_encryption_key: rand::random::<[u8; 32]>().into(),
+                local_storage_aes_key: AesKey128::generate(rng),
+                backup_encryption_key: AesKey256::generate(rng),
             };
             let (indexer_api, task, currently_running_job_name) = indexer_manager.add_indexer_node(
                 i.into(),
@@ -286,18 +289,19 @@ pub async fn request_signature_and_await_response(
     user: &str,
     domain: &DomainConfig,
     timeout_sec: std::time::Duration,
+    rng: &mut impl Rng,
 ) -> Option<std::time::Duration> {
     let payload = match domain.protocol {
         Protocol::CaitSith | Protocol::RobustEcdsa => {
             let mut payload = [0; 32];
-            rand::thread_rng().fill_bytes(payload.as_mut());
+            rng.fill_bytes(payload.as_mut());
 
             Payload::Ecdsa(payload.into())
         }
         Protocol::Frost => {
-            let len = rand::thread_rng().gen_range(0..=EDDSA_PAYLOAD_SIZE_UPPER_BOUND_BYTES);
+            let len = rng.gen_range(0..=EDDSA_PAYLOAD_SIZE_UPPER_BOUND_BYTES);
             let mut payload = vec![0; len];
-            rand::thread_rng().fill_bytes(payload.as_mut());
+            rng.fill_bytes(payload.as_mut());
 
             let bounded_payload: UpperBoundedVec<u8, EDDSA_PAYLOAD_SIZE_UPPER_BOUND_BYTES> =
                 payload.try_into().unwrap();
@@ -307,8 +311,8 @@ pub async fn request_signature_and_await_response(
         Protocol::ConfidentialKeyDerivation => unreachable!(),
     };
     let request = SignatureRequestFromChain {
-        signature_id: CryptoHash(rand::random()),
-        receipt_id: CryptoHash(rand::random()),
+        signature_id: CryptoHash(rng.r#gen()),
+        receipt_id: CryptoHash(rng.r#gen()),
         predecessor_id: user.parse().unwrap(),
         request: SignArgs {
             domain_id: domain.id,
@@ -368,13 +372,14 @@ pub async fn request_ckd_and_await_response(
     user: &str,
     domain: &DomainConfig,
     timeout_sec: std::time::Duration,
+    rng: &mut impl Rng,
 ) -> Option<std::time::Duration> {
     let app_public_key = near_mpc_contract_interface::types::CKDAppPublicKey::AppPublicKey(
         "bls12381g1:6KtVVcAAGacrjNGePN8bp3KV6fYGrw1rFsyc7cVJCqR16Zc2ZFg3HX3hSZxSfv1oH6"
             .parse()
             .unwrap(),
     );
-    do_request_ckd_and_await_response(indexer, user, domain, timeout_sec, app_public_key).await
+    do_request_ckd_and_await_response(indexer, user, domain, timeout_sec, app_public_key, rng).await
 }
 
 /// Request a ckd with public verifiability from the indexer and wait for the response.
@@ -384,8 +389,9 @@ pub async fn request_ckd_pv_and_await_response(
     user: &str,
     domain: &DomainConfig,
     timeout_sec: std::time::Duration,
+    rng: &mut impl Rng,
 ) -> Option<std::time::Duration> {
-    let app_sk = Scalar::random(&mut OsRng);
+    let app_sk = Scalar::random(&mut *rng);
     let pk1 = G1Projective::generator() * app_sk;
     let pk2 = G2Projective::generator() * app_sk;
     let app_public_key = near_mpc_contract_interface::types::CKDAppPublicKey::AppPublicKeyPV(
@@ -394,7 +400,7 @@ pub async fn request_ckd_pv_and_await_response(
             pk2: (&pk2).into(),
         },
     );
-    do_request_ckd_and_await_response(indexer, user, domain, timeout_sec, app_public_key).await
+    do_request_ckd_and_await_response(indexer, user, domain, timeout_sec, app_public_key, rng).await
 }
 
 async fn do_request_ckd_and_await_response(
@@ -403,6 +409,7 @@ async fn do_request_ckd_and_await_response(
     domain: &DomainConfig,
     timeout_sec: std::time::Duration,
     app_public_key: near_mpc_contract_interface::types::CKDAppPublicKey,
+    rng: &mut impl Rng,
 ) -> Option<std::time::Duration> {
     assert_matches!(
         Curve::from(domain.protocol),
@@ -410,8 +417,8 @@ async fn do_request_ckd_and_await_response(
         "`request_ckd_and_await_response` must be called with a compatible domain",
     );
     let request = CKDRequestFromChain {
-        ckd_id: CryptoHash(rand::random()),
-        receipt_id: CryptoHash(rand::random()),
+        ckd_id: CryptoHash(rng.r#gen()),
+        receipt_id: CryptoHash(rng.r#gen()),
         request: CKDArgs {
             app_public_key,
             domain_id: domain.id,
@@ -484,6 +491,7 @@ pub async fn request_verify_foreign_tx_and_await_response(
     domain: &DomainConfig,
     tx_id: [u8; 32],
     timeout_sec: std::time::Duration,
+    rng: &mut impl Rng,
 ) -> Option<std::time::Duration> {
     assert_matches!(
         Curve::from(domain.protocol),
@@ -491,8 +499,8 @@ pub async fn request_verify_foreign_tx_and_await_response(
         "`request_verify_foreign_tx_and_await_response` must be called with a compatible domain",
     );
     let request = VerifyForeignTxRequestFromChain {
-        verify_foreign_tx_id: CryptoHash(rand::random()),
-        receipt_id: CryptoHash(rand::random()),
+        verify_foreign_tx_id: CryptoHash(rng.r#gen()),
+        receipt_id: CryptoHash(rng.r#gen()),
         request: VerifyForeignTransactionRequestArgs {
             request: ForeignChainRpcRequest::Ethereum(EvmRpcRequest {
                 tx_id: EvmTxId(tx_id),

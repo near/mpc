@@ -209,6 +209,7 @@ async fn verify_foreign_tx__should_only_be_served_while_chain_is_available() {
             &foreign_tx_domain,
             [42u8; 32],
             DEFAULT_MAX_SIGNATURE_WAIT_TIME,
+            &mut rng,
         )
         .await
         .is_some()
@@ -248,6 +249,7 @@ async fn verify_foreign_tx__should_only_be_served_while_chain_is_available() {
             &foreign_tx_domain,
             [43u8; 32],
             NO_RESPONSE_WAIT,
+            &mut rng,
         )
         .await
         .is_none()
@@ -282,7 +284,7 @@ const FOREIGN_TX_CLUSTER_SIZE: usize = 4;
 /// triples.
 async fn must_start_foreign_tx_cluster(
     whitelist: fn(&str) -> BTreeMap<ForeignChain, ChainEntry>,
-    rng: &mut impl rand::Rng,
+    rng: &mut (impl rand::CryptoRng + rand::RngCore),
 ) -> ForeignTxCluster {
     const NUM_PARTICIPANTS: usize = FOREIGN_TX_CLUSTER_SIZE;
     const THRESHOLD: usize = 3;
@@ -380,6 +382,7 @@ async fn verify_foreign_tx__should_not_be_served_when_local_providers_are_below_
         &cluster.domain,
         [42u8; 32],
         NO_RESPONSE_WAIT,
+        &mut rng,
     )
     .await;
 
