@@ -177,6 +177,7 @@ impl ChainId {
     pub fn to_init_arg(&self) -> anyhow::Result<String> {
         let chain_id = self.to_string();
         // nearcore builds its download URLs out of the chain id
+        anyhow::ensure!(!chain_id.is_empty(), "chain id is empty");
         anyhow::ensure!(
             chain_id
                 .bytes()
@@ -217,6 +218,7 @@ mod tests {
 
     #[rstest::rstest]
     #[case::name("my_chain-1", true)]
+    #[case::empty("", false)]
     #[case::dots("..", false)]
     #[case::parent_directory("../../my-bucket", false)]
     #[case::path("my/chain", false)]
