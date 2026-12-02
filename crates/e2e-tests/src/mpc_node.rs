@@ -453,10 +453,7 @@ impl MpcNodeSetup {
                 boot_nodes: Some(self.near_boot_nodes.clone()),
                 genesis_path: Some(self.near_genesis_path.clone()),
                 download_config: None,
-                download_config_url: None,
                 download_genesis: false,
-                download_genesis_url: None,
-                download_genesis_records_url: None,
                 rpc_addr: Some(SocketAddr::from(([0, 0, 0, 0], self.ports.near_rpc))),
                 network_addr: Some(SocketAddr::from(([0, 0, 0, 0], self.ports.near_network))),
                 // nearcore won't learn a loopback address from its peers, and a node without

@@ -74,7 +74,7 @@ impl StartConfigExt for StartConfig {
 fn run_near_init(config: &NearInitConfig, home_dir: &Path) -> anyhow::Result<()> {
     let is_localnet = config.chain_id.is_localnet();
     let genesis_arg = config.genesis_path.as_deref().and_then(Path::to_str);
-    let chain_id_arg = config.chain_id.to_init_arg();
+    let chain_id_arg = Some(config.chain_id.to_init_arg()?);
     let boot_nodes = config.boot_nodes.as_deref();
     let download_config = config.download_config.clone().map(convert_download_config);
 
@@ -87,10 +87,10 @@ fn run_near_init(config: &NearInitConfig, home_dir: &Path) -> anyhow::Result<()>
         false,
         genesis_arg,
         config.download_genesis,
-        config.download_genesis_url.as_deref(),
-        config.download_genesis_records_url.as_deref(),
+        None,
+        None,
         download_config,
-        config.download_config_url.as_deref(),
+        None,
         boot_nodes,
         None,
     )
@@ -331,10 +331,7 @@ mod tests {
             boot_nodes: None,
             genesis_path: None,
             download_config: None,
-            download_config_url: None,
             download_genesis: false,
-            download_genesis_url: None,
-            download_genesis_records_url: None,
             rpc_addr: None,
             network_addr: None,
             tier3_public_addr: None,

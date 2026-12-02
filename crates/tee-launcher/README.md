@@ -12,7 +12,8 @@ This is the production launcher.
 4. Writes the MPC node config to a shared volume
 5. In TEE mode: extends RTMR3 with the manifest digest by running the guest's `dstack-util extend`
    (dstack 0.6 removed `EmitEvent`)
-6. Launches the MPC container via `docker compose up -d`
+6. Launches the MPC container via `docker compose up -d`; in TEE mode it runs as a non-root user
+   on a read-only root filesystem
 7. Keeps running and restarts the MPC container whenever it fails, until it exits cleanly
 
 The MPC container has no Docker restart policy, so Docker never starts it on its own, not even at

@@ -112,16 +112,9 @@ pub struct InitConfigArgs {
     /// Download the verified NEAR config file automatically.
     #[arg(long)]
     pub download_config: bool,
-    #[arg(long)]
-    pub download_config_url: Option<String>,
     /// Download the verified NEAR genesis file automatically.
     #[arg(long)]
     pub download_genesis: bool,
-    /// Specify a custom download URL for the genesis-file.
-    #[arg(long)]
-    pub download_genesis_url: Option<String>,
-    #[arg(long)]
-    pub download_genesis_records_url: Option<String>,
     #[arg(long)]
     pub boot_nodes: Option<String>,
 }
@@ -143,14 +136,7 @@ impl InitConfigArgs {
             } else {
                 None
             },
-            download_config_url: if self.download_config {
-                self.download_config_url
-            } else {
-                None
-            },
             download_genesis: self.download_genesis,
-            download_genesis_url: self.download_genesis_url,
-            download_genesis_records_url: self.download_genesis_records_url,
             rpc_addr: None,
             network_addr: None,
             tier3_public_addr: None,

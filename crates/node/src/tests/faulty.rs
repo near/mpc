@@ -75,6 +75,7 @@ async fn test_faulty_cluster() {
             "user0",
             &domain,
             DEFAULT_MAX_SIGNATURE_WAIT_TIME,
+            &mut rng,
         )
         .await
         .is_some()
@@ -90,7 +91,8 @@ async fn test_faulty_cluster() {
             &mut setup.indexer,
             "user1",
             &domain,
-            DEFAULT_MAX_SIGNATURE_WAIT_TIME
+            DEFAULT_MAX_SIGNATURE_WAIT_TIME,
+            &mut rng
         )
         .await
         .is_some()
@@ -111,7 +113,8 @@ async fn test_faulty_cluster() {
             &mut setup.indexer,
             "user2",
             &domain,
-            DEFAULT_MAX_SIGNATURE_WAIT_TIME
+            DEFAULT_MAX_SIGNATURE_WAIT_TIME,
+            &mut rng
         )
         .await
         .is_none()
@@ -125,7 +128,8 @@ async fn test_faulty_cluster() {
             &mut setup.indexer,
             "user3",
             &domain,
-            DEFAULT_MAX_SIGNATURE_WAIT_TIME
+            DEFAULT_MAX_SIGNATURE_WAIT_TIME,
+            &mut rng
         )
         .await
         .is_some()
@@ -144,7 +148,8 @@ async fn test_faulty_cluster() {
             &mut setup.indexer,
             "user2",
             &domain,
-            DEFAULT_MAX_SIGNATURE_WAIT_TIME
+            DEFAULT_MAX_SIGNATURE_WAIT_TIME,
+            &mut rng
         )
         .await
         .is_none()
@@ -158,7 +163,8 @@ async fn test_faulty_cluster() {
             &mut setup.indexer,
             "user3",
             &domain,
-            DEFAULT_MAX_SIGNATURE_WAIT_TIME
+            DEFAULT_MAX_SIGNATURE_WAIT_TIME,
+            &mut rng
         )
         .await
         .is_some()
@@ -242,7 +248,8 @@ async fn test_indexer_stuck() {
                 &mut setup.indexer,
                 "user2",
                 &domain,
-                DEFAULT_MAX_SIGNATURE_WAIT_TIME
+                DEFAULT_MAX_SIGNATURE_WAIT_TIME,
+                &mut rng
             )
             .await
             .is_some()

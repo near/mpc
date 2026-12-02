@@ -113,15 +113,9 @@ pub struct NearInitConfig {
     /// Whether to download the NEAR config file. Defaults to `true` for
     /// non-localnet chains when not specified.
     pub download_config: Option<DownloadConfigType>,
-    /// Custom URL to download the NEAR config file from.
-    pub download_config_url: Option<String>,
     /// Whether to download the NEAR genesis file. Defaults to `true` for
     /// non-localnet chains when not specified.
     pub download_genesis: bool,
-    /// Custom URL to download the genesis file from.
-    pub download_genesis_url: Option<String>,
-    /// Custom URL to download the genesis records from.
-    pub download_genesis_records_url: Option<String>,
     /// Override the NEAR node RPC listen address (e.g. "0.0.0.0:3031").
     /// Useful when running multiple nodes on the same machine.
     pub rpc_addr: Option<SocketAddr>,
@@ -180,8 +174,17 @@ impl ChainId {
         matches!(self, ChainId::Localnet | ChainId::Sandbox)
     }
 
-    pub fn to_init_arg(&self) -> Option<String> {
-        Some(self.to_string())
+    pub fn to_init_arg(&self) -> anyhow::Result<String> {
+        let chain_id = self.to_string();
+        // nearcore builds its download URLs out of the chain id
+        anyhow::ensure!(!chain_id.is_empty(), "chain id is empty");
+        anyhow::ensure!(
+            chain_id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')),
+            "chain id `{chain_id}` has characters other than letters, digits, `-` and `_`"
+        );
+        Ok(chain_id)
     }
 }
 
@@ -212,6 +215,28 @@ mod tests {
     use launcher_interface::types::PccsTlsTrust;
     use near_indexer_primitives::CryptoHash;
     use std::assert_matches;
+
+    #[rstest::rstest]
+    #[case::name("my_chain-1", true)]
+    #[case::empty("", false)]
+    #[case::dots("..", false)]
+    #[case::parent_directory("../../my-bucket", false)]
+    #[case::path("my/chain", false)]
+    #[case::escaped("%2e%2e", false)]
+    #[case::query("my-chain?", false)]
+    fn to_init_arg__should_return_only_a_plain_chain_id(
+        #[case] chain_id: &str,
+        #[case] plain: bool,
+    ) {
+        // Given
+        let chain_id = ChainId::Custom(chain_id.to_string());
+
+        // When
+        let init_arg = chain_id.to_init_arg();
+
+        // Then
+        assert_eq!(init_arg.ok(), plain.then(|| chain_id.to_string()));
+    }
 
     #[rstest::rstest]
     #[case(Some(RpcPreset::Testnet), Some(ChainId::Testnet))]
