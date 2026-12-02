@@ -30,7 +30,6 @@ use near_mpc_contract_interface::types::{
 use near_mpc_sdk::sign::SignatureRequestResponse;
 use near_workspaces::{Account, Worker, network::Sandbox, types::Gas};
 use rand::{SeedableRng, rngs::StdRng};
-use rand_core::OsRng;
 use rstest::rstest;
 use std::collections::{BTreeMap, HashSet};
 
@@ -270,7 +269,7 @@ async fn propose_upgrade_from_production_to_current_binary(
         participants,
         &contract,
         &worker,
-        &mut OsRng,
+        &mut rng,
     )
     .await;
 
@@ -422,7 +421,7 @@ async fn upgrade_preserves_state_and_requests(
         participants,
         &contract,
         &worker,
-        &mut OsRng,
+        &mut rng,
     )
     .await;
 
@@ -584,7 +583,8 @@ async fn upgrade_allows_new_request_types(
 
     const EPOCH_ID: u64 = 0;
     let added_domain_keys =
-        common::call_contract_key_generation(&domains_to_add, &accounts, &contract, EPOCH_ID).await;
+        common::call_contract_key_generation(&domains_to_add, &accounts, &contract, EPOCH_ID, rng)
+            .await;
 
     let current_keys: Vec<DomainKey> = injected_contract_state
         .domain_keys

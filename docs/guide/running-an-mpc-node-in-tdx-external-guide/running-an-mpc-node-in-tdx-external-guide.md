@@ -890,7 +890,6 @@ migration_web_ui = "0.0.0.0:8079"  # required; matches the port-forward above
 validate_genesis = false
 sync_mode = "Latest"
 finality = "optimistic"
-concurrency = 1
 port_override = 80                # MPC P2P convention
 
 [mpc_node_config.log]

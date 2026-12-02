@@ -112,7 +112,6 @@ ckd:
 indexer:
   validate_genesis: false
   sync_mode: Latest
-  concurrency: 1
   mpc_contract_id: $MPC_CONTRACT_ID
   finality: optimistic
 cores: 12
