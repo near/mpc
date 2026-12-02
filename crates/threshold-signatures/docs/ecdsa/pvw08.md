@@ -88,7 +88,7 @@ two messages, even from an unbounded receiver.
 The choice bits are hidden from the sender under DDH.
 The other mode of PVW08 is decryption mode, where $x_ 0 = x_ 1$.
 It hides the choice bits statistically and the messages only under DDH.
-Hashing cannot produce such a string, so it would need a trusted setup.
+Hashing cannot produce such a common reference string, so it would need a trusted setup.
 
 **Hashed common reference string.** Whoever generates the string could keep a
 trapdoor.
