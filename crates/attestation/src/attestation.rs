@@ -185,9 +185,17 @@ impl DstackAttestation {
         })
     }
 
+    #[cfg(feature = "test-utils")]
+    pub fn verify_event_log_rtmr3_for_tests(
+        event_log: &[EventLog],
+        expected_digest: [u8; 48],
+    ) -> Result<(), VerificationError> {
+        Self::verify_event_log_rtmr3(event_log, expected_digest)
+    }
+
     /// Replays RTMR3 from the event log by hashing all relevant events together and verifies all
     /// digests are correct
-    pub fn verify_event_log_rtmr3(
+    fn verify_event_log_rtmr3(
         event_log: &[EventLog],
         expected_digest: [u8; 48],
     ) -> Result<(), VerificationError> {

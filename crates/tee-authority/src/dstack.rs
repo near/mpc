@@ -100,7 +100,7 @@ mod tests {
         // Then
         let report = *Quote::parse(&quote).unwrap().report.as_td10().unwrap();
         assert_eq!(
-            DstackAttestation::verify_event_log_rtmr3(&event_log, report.rt_mr3),
+            DstackAttestation::verify_event_log_rtmr3_for_tests(&event_log, report.rt_mr3),
             Ok(())
         );
     }
