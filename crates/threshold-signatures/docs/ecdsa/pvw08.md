@@ -111,7 +111,7 @@ sends both messages in the clear, so the sender rejects it in round 1.
 
 The protocol follows PVW08, which proves universally composable security
 against a static malicious adversary.
-The adversary corrupts the sender or the receiver.
+The adversary may corrupt the sender or the receiver.
 The two parties talk over an authenticated channel.
 The messages are hidden statistically.
 The choice bits are hidden under DDH in $\mathbb{G}$.
