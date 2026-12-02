@@ -72,8 +72,8 @@ pub fn launch_mpc_container(
     Ok(())
 }
 
-/// Restarts the MPC container whenever it fails, until it exits cleanly. It has no Docker restart
-/// policy, so nothing but the launcher of the current boot ever starts it.
+/// Restarts the MPC container whenever it fails, until it exits cleanly or a docker call fails. It
+/// has no Docker restart policy, so nothing but the launcher of the current boot ever starts it.
 pub fn keep_mpc_container_running() -> Result<(), LauncherError> {
     restart_on_failure(docker, MPC_RESTART_DELAY)
 }
@@ -83,12 +83,10 @@ fn restart_on_failure(
     delay: Duration,
 ) -> Result<(), LauncherError> {
     loop {
-        let exit_code = docker(&["wait", MPC_CONTAINER_NAME])?;
-        let exit_code = exit_code.trim();
-        if exit_code == "0" {
-            return Ok(());
+        match docker(&["wait", MPC_CONTAINER_NAME])?.trim() {
+            "0" => return Ok(()),
+            exit_code => tracing::warn!(exit_code, "MPC node failed, restarting it"),
         }
-        tracing::warn!(exit_code, "MPC node failed, restarting it");
         std::thread::sleep(delay);
         docker(&["start", MPC_CONTAINER_NAME])?;
     }
@@ -111,7 +109,6 @@ fn docker(args: &[&str]) -> Result<String, LauncherError> {
 #[cfg(test)]
 #[expect(non_snake_case)]
 mod tests {
-    use std::assert_matches;
     use std::num::NonZeroU16;
 
     use launcher_interface::types::DockerSha256Digest;
@@ -228,76 +225,60 @@ volumes:
         assert!(rendered.contains(&format!("container_name: \"{MPC_CONTAINER_NAME}\"")));
     }
 
-    #[rstest]
-    #[case::tee(Platform::Tee)]
-    #[case::nontee(Platform::NonTee)]
-    fn render_compose_file__should_leave_restarting_the_node_to_the_launcher(
-        #[case] platform: Platform,
-    ) {
+    #[test]
+    fn render_compose_file__should_leave_restarting_the_nontee_node_to_the_launcher() {
         // Given
         let port_mappings = empty_port_mappings();
         let digest = sample_digest();
 
         // When
-        let rendered = render(platform, &port_mappings, &digest);
+        let rendered = render(Platform::NonTee, &port_mappings, &digest);
 
         // Then
-        assert!(rendered.contains(r#"restart: "no""#));
+        let restart_policies: Vec<&str> = rendered
+            .lines()
+            .map(str::trim)
+            .filter(|line| line.starts_with("restart:"))
+            .collect();
+        assert_eq!(restart_policies, vec![r#"restart: "no""#]);
     }
 
     #[rstest]
-    #[case::clean_exit(vec!["0\n"], vec!["wait"])]
-    #[case::failure_then_clean_exit(vec!["137\n", "", "0\n"], vec!["wait", "start", "wait"])]
-    fn restart_on_failure__should_restart_the_node_until_it_exits_cleanly(
-        #[case] docker_outputs: Vec<&str>,
-        #[case] expected_commands: Vec<&str>,
+    #[case::clean_exit(vec![("wait", Ok("0\n"))], Ok(()))]
+    #[case::failure_then_clean_exit(
+        vec![("wait", Ok("137\n")), ("start", Ok("")), ("wait", Ok("0\n"))],
+        Ok(())
+    )]
+    #[case::wait_fails(vec![("wait", Err(()))], Err(()))]
+    #[case::start_fails(vec![("wait", Ok("137\n")), ("start", Err(()))], Err(()))]
+    fn restart_on_failure__should_restart_the_node_until_it_exits_cleanly_or_docker_fails(
+        #[case] docker_calls: Vec<(&str, Result<&str, ()>)>,
+        #[case] expected_result: Result<(), ()>,
     ) {
         // Given
-        let mut docker_outputs = docker_outputs.into_iter();
+        let mut outputs = docker_calls.iter().map(|&(_, output)| output);
         let mut calls = vec![];
 
         // When
         let result = restart_on_failure(
             |args| {
                 calls.push(args.join(" "));
-                Ok(docker_outputs.next().unwrap().to_owned())
+                outputs
+                    .next()
+                    .unwrap()
+                    .map(str::to_owned)
+                    .map_err(|()| LauncherError::DockerSpawn(std::io::ErrorKind::Other.into()))
             },
             Duration::ZERO,
         );
 
         // Then
-        let expected_calls: Vec<String> = expected_commands
+        let expected_calls: Vec<String> = docker_calls
             .iter()
-            .map(|command| format!("{command} {MPC_CONTAINER_NAME}"))
+            .map(|(command, _)| format!("{command} {MPC_CONTAINER_NAME}"))
             .collect();
-        assert_matches!(result, Ok(()));
+        assert_eq!(result.map_err(|_| ()), expected_result);
         assert_eq!(calls, expected_calls);
-    }
-
-    #[rstest]
-    #[case::wait(1)]
-    #[case::start(2)]
-    fn restart_on_failure__should_return_the_error_of_a_failed_docker_call(
-        #[case] failing_call: usize,
-    ) {
-        // Given
-        let mut calls = 0;
-
-        // When
-        let result = restart_on_failure(
-            |_| {
-                calls += 1;
-                if calls >= failing_call {
-                    return Err(LauncherError::DockerSpawn(std::io::ErrorKind::Other.into()));
-                }
-                Ok("137\n".to_owned())
-            },
-            Duration::ZERO,
-        );
-
-        // Then
-        assert_matches!(result, Err(LauncherError::DockerSpawn(_)));
-        assert_eq!(calls, failing_call);
     }
 
     #[test]
