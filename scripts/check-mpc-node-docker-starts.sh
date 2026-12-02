@@ -22,6 +22,10 @@ done
 : "${NODE_IMAGE_NAME:=mpc-node}"
 : "${RUST_LAUNCHER_IMAGE_NAME:=mpc-rust-launcher-nontee}"
 
+print_launcher_logs() {
+  docker logs --tail 10 "$RUST_LAUNCHER_IMAGE_NAME" 2>&1
+}
+
 if $USE_RUST_LAUNCHER; then
   cd "$REPO_ROOT/deployment/cvm-deployment"
   # Use the locally built image instead of pulling from Docker Hub.
@@ -35,7 +39,7 @@ if $USE_RUST_LAUNCHER; then
   if ! timeout 300 grep -m1 "MPC launched successfully." \
     <(docker logs -f "$RUST_LAUNCHER_IMAGE_NAME" 2>&1); then
     echo "Rust MPC launcher image did not start properly"
-    docker logs --tail 10 "$RUST_LAUNCHER_IMAGE_NAME" 2>&1
+    print_launcher_logs
     exit 1
   fi
   CONTAINER_ID=$(docker ps -aqf "name=^mpc-node$")
@@ -85,7 +89,7 @@ if $USE_RUST_LAUNCHER; then
   docker kill "$CONTAINER_ID"
   sleep 20
   if [ "$(docker inspect --format '{{.State.Running}}' "$CONTAINER_ID")" != true ]; then
-    docker logs --tail 10 "$RUST_LAUNCHER_IMAGE_NAME" 2>&1
+    print_launcher_logs
     echo "❌ Rust MPC launcher did not restart the failed MPC node"
     exit 1
   fi

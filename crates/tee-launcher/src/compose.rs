@@ -114,6 +114,7 @@ fn docker(args: &[&str]) -> Result<String, LauncherError> {
 #[cfg(test)]
 #[expect(non_snake_case)]
 mod tests {
+    use std::io::ErrorKind;
     use std::num::NonZeroU16;
 
     use launcher_interface::types::DockerSha256Digest;
@@ -121,6 +122,7 @@ mod tests {
 
     use super::*;
     use crate::constants::MPC_HOME_DIR;
+    use DockerCall::{NodeExitedCleanly, NodeStarted, NodeWasKilled, StartFailed, WaitFailed};
 
     const SAMPLE_IMAGE_NAME: &str = "nearone/mpc-node";
 
@@ -230,47 +232,52 @@ volumes:
         assert!(rendered.contains(&format!("container_name: \"{MPC_CONTAINER_NAME}\"")));
     }
 
+    enum DockerCall {
+        NodeExitedCleanly,
+        NodeWasKilled,
+        WaitFailed,
+        NodeStarted,
+        StartFailed,
+    }
+
     #[rstest]
-    #[case::clean_exit(vec![("wait", Ok("0\n"))], Ok(()))]
-    #[case::failure_then_clean_exit(
-        vec![("wait", Ok("137\n")), ("start", Ok("")), ("wait", Ok("0\n"))],
-        Ok(())
-    )]
+    #[case::clean_exit(&[NodeExitedCleanly], Ok(()))]
+    #[case::failure_then_clean_exit(&[NodeWasKilled, NodeStarted, NodeExitedCleanly], Ok(()))]
     #[case::start_fails_once(
-        vec![
-            ("wait", Ok("137\n")),
-            ("start", Err(())),
-            ("wait", Ok("137\n")),
-            ("start", Ok("")),
-            ("wait", Ok("0\n")),
-        ],
+        &[NodeWasKilled, StartFailed, NodeWasKilled, NodeStarted, NodeExitedCleanly],
         Ok(())
     )]
-    #[case::wait_fails(vec![("wait", Err(()))], Err(()))]
+    #[case::wait_fails(&[WaitFailed], Err(()))]
     fn restart_on_failure__should_restart_the_node_until_it_exits_cleanly_or_docker_wait_fails(
-        #[case] docker_calls: Vec<(&str, Result<&str, ()>)>,
+        #[case] docker_calls: &[DockerCall],
         #[case] expected_result: Result<(), ()>,
     ) {
         // Given
-        let mut outputs = docker_calls.iter().map(|&(_, output)| output);
+        let mut outputs = docker_calls.iter().map(|call| match call {
+            NodeExitedCleanly => Ok("0\n".to_owned()),
+            NodeWasKilled => Ok("137\n".to_owned()),
+            NodeStarted => Ok(String::new()),
+            WaitFailed | StartFailed => Err(LauncherError::DockerSpawn(ErrorKind::Other.into())),
+        });
         let mut commands = vec![];
 
         // When
         let result = restart_on_failure(
             |command| {
                 commands.push(command.to_owned());
-                outputs
-                    .next()
-                    .unwrap()
-                    .map(str::to_owned)
-                    .map_err(|()| LauncherError::DockerSpawn(std::io::ErrorKind::Other.into()))
+                outputs.next().unwrap()
             },
             Duration::ZERO,
         );
 
         // Then
-        let expected_commands: Vec<&str> =
-            docker_calls.iter().map(|&(command, _)| command).collect();
+        let expected_commands: Vec<&str> = docker_calls
+            .iter()
+            .map(|call| match call {
+                NodeExitedCleanly | NodeWasKilled | WaitFailed => "wait",
+                NodeStarted | StartFailed => "start",
+            })
+            .collect();
         assert_eq!(result.map_err(|_| ()), expected_result);
         assert_eq!(commands, expected_commands);
     }
