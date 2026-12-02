@@ -1019,16 +1019,17 @@ mod tests {
     #[test]
     fn public_key_extended__should_reject_an_edwards_point_that_is_not_the_compressed_key() {
         // Given
+        let mut rng = StdRng::seed_from_u64(42);
         let dtos::PublicKeyExtended::Ed25519 {
             near_public_key_compressed,
             ..
-        } = (&test_utils::bogus_ed25519_public_key_extended()).into_dto_type()
+        } = (&test_utils::bogus_ed25519_public_key_extended(&mut rng)).into_dto_type()
         else {
             panic!("expected an ed25519 key");
         };
         let dto = dtos::PublicKeyExtended::Ed25519 {
             near_public_key_compressed,
-            edwards_point: test_utils::bogus_ed25519_public_key().0,
+            edwards_point: test_utils::bogus_ed25519_public_key(&mut rng).0,
         };
 
         // When
@@ -1049,7 +1050,7 @@ mod tests {
         edwards_point: [0u8; 32],
     })]
     #[case::bls12381_tag_holding_an_ed25519_key(dtos::PublicKeyExtended::Bls12381 {
-        public_key: dtos::PublicKey::Ed25519(test_utils::bogus_ed25519_public_key()),
+        public_key: dtos::PublicKey::Ed25519(test_utils::bogus_ed25519_public_key(&mut StdRng::seed_from_u64(42))),
     })]
     fn public_key_extended__should_reject_a_variant_tag_that_disagrees_with_the_key(
         #[case] dto: dtos::PublicKeyExtended,
@@ -1071,8 +1072,9 @@ mod tests {
     #[test]
     fn try_into_contract_type__should_reject_threshold_below_relative_requirement() {
         // Given a DTO with 5 participants and a threshold of 2 (below the 60% bound of 3).
+        let mut rng = StdRng::seed_from_u64(42);
         let dto = dtos::GovernanceThresholdParameters {
-            participants: (&test_utils::gen_participants(5)).into_dto_type(),
+            participants: (&test_utils::gen_participants(5, &mut rng)).into_dto_type(),
             threshold: GovernanceThreshold::new(2),
         };
 

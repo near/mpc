@@ -45,7 +45,7 @@ impl Environment {
     ) -> Self {
         let seed = seed.unwrap_or_else(|| primitives::test_utils::gen_seed(rng));
         let block_height = block_height.unwrap_or_else(|| rng.r#gen());
-        let signer = signer.unwrap_or(primitives::test_utils::gen_account_id());
+        let signer = signer.unwrap_or_else(|| primitives::test_utils::gen_account_id(rng));
         let env = Environment {
             signer,
             block_height,

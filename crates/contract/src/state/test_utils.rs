@@ -59,7 +59,7 @@ pub fn gen_valid_params_proposal(
     let max_added = new_n - n_old_participants;
     let mut next_id = current_participants.next_id();
     for i in 0..max_added {
-        let (account_id, info) = test_utils::gen_participant(i);
+        let (account_id, info) = test_utils::gen_participant(i, rng);
         let _ = new_participants.insert_with_id(account_id, info, next_id);
         next_id = next_id.next();
     }
@@ -145,7 +145,7 @@ pub fn gen_running_state_with_params(
     rng: &mut impl Rng,
 ) -> RunningContractState {
     let threshold_parameters = GovernanceThresholdParameters::new(
-        test_utils::gen_participants(num_participants),
+        test_utils::gen_participants(num_participants, rng),
         governance_threshold,
     )
     .expect("valid threshold parameters");
@@ -164,7 +164,7 @@ pub fn gen_running_state_with_params(
         keys.push(KeyForDomain {
             attempt,
             domain_id: domain.id,
-            key: test_utils::bogus_ed25519_public_key_extended(),
+            key: test_utils::bogus_ed25519_public_key_extended(rng),
         });
     }
     RunningContractState::new(domains, Keyset::new(epoch_id, keys), threshold_parameters)

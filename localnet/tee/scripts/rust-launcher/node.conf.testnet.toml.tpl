@@ -31,7 +31,6 @@ cores = 4
 [mpc_node_config.node.indexer]
 validate_genesis = false
 sync_mode = "Latest"
-concurrency = 1
 finality = "optimistic"
 # Mirrors production: contract participant URLs may publish any port, but
 # the P2P/TLS listener always binds 80 inside the CVM.

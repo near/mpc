@@ -6,7 +6,6 @@ use crate::types::VerifyForeignTxId;
 use anyhow::Context;
 use chain_gateway::account_id_compat;
 use chain_gateway::event_subscriber::block_events::BlockContext;
-use futures::StreamExt;
 use mpc_primitives::domain::DomainId;
 use near_account_id::AccountId;
 use near_contract_transport::BlockHeight;
@@ -95,54 +94,43 @@ pub struct ChainBlockUpdate {
 
 #[cfg(feature = "network-hardship-simulation")]
 pub(crate) async fn listen_blocks(
-    stream: tokio::sync::mpsc::Receiver<near_indexer_primitives::StreamerMessage>,
-    concurrency: std::num::NonZeroU16,
+    mut stream: tokio::sync::mpsc::Receiver<near_indexer_primitives::StreamerMessage>,
     stats: Arc<Mutex<IndexerStats>>,
     mpc_contract_id: AccountId,
     block_update_sender: mpsc::UnboundedSender<ChainBlockUpdate>,
     mut process_blocks_receiver: tokio::sync::watch::Receiver<bool>,
 ) -> anyhow::Result<()> {
-    let mut handle_messages = tokio_stream::wrappers::ReceiverStream::new(stream)
-        .map(|streamer_message| {
-            handle_message(
-                streamer_message,
-                Arc::clone(&stats),
-                &mpc_contract_id,
-                block_update_sender.clone(),
-            )
-        })
-        .buffer_unordered(usize::from(concurrency.get()));
-
-    while let Some(handle_message) = handle_messages.next().await {
+    while let Some(streamer_message) = stream.recv().await {
+        let handled = handle_message(
+            streamer_message,
+            Arc::clone(&stats),
+            &mpc_contract_id,
+            block_update_sender.clone(),
+        )
+        .await;
         while !*process_blocks_receiver.borrow() {
             process_blocks_receiver.changed().await?;
         }
-        handle_message?;
+        handled?;
     }
     Ok(())
 }
 
 #[cfg(not(feature = "network-hardship-simulation"))]
 pub(crate) async fn listen_blocks(
-    stream: tokio::sync::mpsc::Receiver<near_indexer_primitives::StreamerMessage>,
-    concurrency: std::num::NonZeroU16,
+    mut stream: tokio::sync::mpsc::Receiver<near_indexer_primitives::StreamerMessage>,
     stats: Arc<Mutex<IndexerStats>>,
     mpc_contract_id: AccountId,
     block_update_sender: mpsc::UnboundedSender<ChainBlockUpdate>,
 ) -> anyhow::Result<()> {
-    let mut handle_messages = tokio_stream::wrappers::ReceiverStream::new(stream)
-        .map(|streamer_message| {
-            handle_message(
-                streamer_message,
-                Arc::clone(&stats),
-                &mpc_contract_id,
-                block_update_sender.clone(),
-            )
-        })
-        .buffer_unordered(usize::from(concurrency.get()));
-
-    while let Some(handle_message) = handle_messages.next().await {
-        handle_message?;
+    while let Some(streamer_message) = stream.recv().await {
+        handle_message(
+            streamer_message,
+            Arc::clone(&stats),
+            &mpc_contract_id,
+            block_update_sender.clone(),
+        )
+        .await?;
     }
 
     Ok(())
@@ -155,9 +143,6 @@ async fn handle_message(
     block_update_sender: mpsc::UnboundedSender<ChainBlockUpdate>,
 ) -> anyhow::Result<()> {
     let block_height = BlockHeight::new(streamer_message.block.header.height);
-    let mut stats_lock = stats.lock().await;
-    stats_lock.block_heights_processing.insert(block_height);
-    drop(stats_lock);
 
     let mut signature_requests = vec![];
     let mut completed_signatures = vec![];
@@ -280,7 +265,6 @@ async fn handle_message(
         .context("Channel is closed. Could not send block update from indexer to the update.")?;
 
     let mut stats_lock = stats.lock().await;
-    stats_lock.block_heights_processing.remove(&block_height);
     stats_lock.blocks_processed_count += 1;
     stats_lock.last_processed_block_height = block_height;
     drop(stats_lock);

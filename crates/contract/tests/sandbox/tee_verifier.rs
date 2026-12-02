@@ -48,10 +48,10 @@ struct VerifiedFixture {
     submitter: Account,
 }
 
-async fn setup() -> SandboxTestSetup {
+async fn setup(rng: &mut impl rand_core::CryptoRngCore) -> SandboxTestSetup {
     SandboxTestSetup::builder()
         .with_protocols(ALL_PROTOCOLS)
-        .build()
+        .build(rng)
         .await
 }
 
@@ -138,15 +138,18 @@ async fn prepay_grant_from_separate_payer(
     submitter_funds(&setup.contract, beneficiary).await
 }
 
-async fn setup_verified_fixture() -> VerifiedFixture {
-    setup_fixture(Some(attestation::launcher_compose_digest())).await
+async fn setup_verified_fixture(rng: &mut impl rand_core::CryptoRngCore) -> VerifiedFixture {
+    setup_fixture(Some(attestation::launcher_compose_digest()), rng).await
 }
 
-async fn setup_fixture(allowed_compose_hash: Option<LauncherDockerComposeHash>) -> VerifiedFixture {
+async fn setup_fixture(
+    allowed_compose_hash: Option<LauncherDockerComposeHash>,
+    rng: &mut impl rand_core::CryptoRngCore,
+) -> VerifiedFixture {
     let setup = SandboxTestSetup::builder()
         .with_protocols(ALL_PROTOCOLS)
         .with_pinned_clock()
-        .build()
+        .build(rng)
         .await;
     let verifier = deploy_and_trust(
         &setup,
@@ -286,7 +289,8 @@ fn assert_verifier_gas_headroom(method: &str, burnt: Gas, budget: Gas) {
 #[tokio::test]
 async fn tee_verifier_account_id__should_return_the_verifier_voted_in() {
     // Given
-    let setup = setup().await;
+    let mut rng = StdRng::seed_from_u64(42);
+    let setup = setup(&mut rng).await;
 
     // When
     let verifier: AccountId = "verifier.near".parse().unwrap();
@@ -308,7 +312,8 @@ async fn tee_verifier_account_id__should_return_the_verifier_voted_in() {
 #[tokio::test]
 async fn submit_participant_info__should_store_nothing_on_verifier_rejection() {
     // Given
-    let setup = setup().await;
+    let mut rng = StdRng::seed_from_u64(42);
+    let setup = setup(&mut rng).await;
     deploy_and_trust(&setup, contract_build::tee_verifier_contract()).await;
     let submitter = &setup.mpc_signer_accounts[0];
     let funds_before = prepay_grant_from_separate_payer(&setup, submitter).await;
@@ -345,7 +350,8 @@ async fn submit_participant_info__should_store_nothing_on_verifier_rejection() {
 #[tokio::test]
 async fn submit_participant_info__should_fail_and_store_nothing_when_verifier_unreachable() {
     // Given: a verifier account that was never deployed, so the verify_quote promise fails.
-    let setup = setup().await;
+    let mut rng = StdRng::seed_from_u64(42);
+    let setup = setup(&mut rng).await;
     let missing_verifier: AccountId = "nonexistent-verifier.near".parse().unwrap();
     utils::mpc_contract::vote_tee_verifier_change(
         &setup.mpc_signer_accounts,
@@ -374,7 +380,8 @@ async fn submit_participant_info__should_fail_and_store_nothing_when_verifier_un
 #[tokio::test]
 async fn submit_participant_info__should_run_dcap_within_verifier_gas_budget() {
     // Given
-    let fx = setup_verified_fixture().await;
+    let mut rng = StdRng::seed_from_u64(42);
+    let fx = setup_verified_fixture(&mut rng).await;
 
     // When
     let (result, _) = submit_dstack_verified(&fx.submitter, &fx.setup.contract).await;
@@ -401,7 +408,8 @@ async fn submit_participant_info__should_run_dcap_within_verifier_gas_budget() {
 #[tokio::test]
 async fn verify_quote__should_run_within_verifier_gas_budget() {
     // Given
-    let setup = setup().await;
+    let mut rng = StdRng::seed_from_u64(42);
+    let setup = setup(&mut rng).await;
     let verifier = setup
         .worker
         .dev_deploy(contract_build::tee_verifier_contract_with_pinned_clock())
@@ -444,6 +452,7 @@ async fn verify_quote__should_run_within_verifier_gas_budget() {
 async fn submit_participant_info__should_fail_cleanly_when_verifier_gas_budget_too_low() {
     // Given: a verifier gas budget far below `DEFAULT_VERIFIER_TERA_GAS`, so the
     // verifier receipt runs out of gas mid-DCAP.
+    let mut rng = StdRng::seed_from_u64(42);
     const INSUFFICIENT_VERIFIER_TERA_GAS: u64 = 10;
     let setup = SandboxTestSetup::builder()
         .with_protocols(ALL_PROTOCOLS)
@@ -451,7 +460,7 @@ async fn submit_participant_info__should_fail_cleanly_when_verifier_gas_budget_t
             verifier_tera_gas: Some(INSUFFICIENT_VERIFIER_TERA_GAS),
             ..Default::default()
         })
-        .build()
+        .build(&mut rng)
         .await;
     deploy_and_trust(&setup, contract_build::tee_verifier_contract()).await;
     let submitter = &setup.mpc_signer_accounts[0];
@@ -474,7 +483,8 @@ async fn submit_participant_info__should_fail_cleanly_when_verifier_gas_budget_t
 #[tokio::test]
 async fn submit_participant_info__should_store_attestation_on_verified_quote() {
     // Given
-    let fx = setup_verified_fixture().await;
+    let mut rng = StdRng::seed_from_u64(42);
+    let fx = setup_verified_fixture(&mut rng).await;
     let balance_before = fx.submitter.view_account().await.unwrap().balance;
 
     // When
@@ -509,7 +519,8 @@ async fn submit_participant_info__should_store_attestation_on_verified_quote() {
 #[tokio::test]
 async fn submit_participant_info__should_store_an_attestation_that_passes_re_verification() {
     // Given
-    let fx = setup_verified_fixture().await;
+    let mut rng = StdRng::seed_from_u64(42);
+    let fx = setup_verified_fixture(&mut rng).await;
     let _ = submit_dstack_verified(&fx.submitter, &fx.setup.contract).await;
 
     // When
@@ -544,7 +555,8 @@ async fn submit_participant_info__should_reject_verified_quote_when_tls_key_owne
     // Given: NEAR allows the same public key on two accounts and report_data binds
     // only the key pair, so nothing in the attestation itself distinguishes the
     // second submitter; only the ownership guard does.
-    let fx = setup_verified_fixture().await;
+    let mut rng = StdRng::seed_from_u64(42);
+    let fx = setup_verified_fixture(&mut rng).await;
     let owner = &fx.submitter;
     let (_, stored_before) = submit_dstack_verified(owner, &fx.setup.contract).await;
     let attacker = create_fixture_account(&fx.setup.worker, "fixture-node-b").await;
@@ -581,7 +593,8 @@ async fn submit_participant_info__should_reject_verified_quote_when_tls_key_owne
 #[tokio::test]
 async fn submit_participant_info__should_reject_verified_quote_when_compose_hash_not_allowed() {
     // Given
-    let fx = setup_fixture(None).await;
+    let mut rng = StdRng::seed_from_u64(42);
+    let fx = setup_fixture(None, &mut rng).await;
     let funds_before = submitter_funds(&fx.setup.contract, &fx.submitter).await;
 
     // When
@@ -608,7 +621,8 @@ async fn submit_participant_info__should_reject_verified_quote_when_submitter_ke
     // Given: the fixture quote's report_data binds the fixture account's TLS and
     // account keys, so a submitter with different keys must be rejected after
     // DCAP.
-    let fx = setup_verified_fixture().await;
+    let mut rng = StdRng::seed_from_u64(42);
+    let fx = setup_verified_fixture(&mut rng).await;
     let submitter = &fx.setup.mpc_signer_accounts[0];
     let funds_before = prepay_grant_from_separate_payer(&fx.setup, submitter).await;
 
@@ -630,6 +644,7 @@ async fn submit_participant_info__should_reject_verified_quote_when_submitter_ke
 async fn submit_participant_info__should_resume_requests_within_the_resolve_verification_gas_budget()
  {
     // Given
+    let mut rng = StdRng::seed_from_u64(42);
     const NUM_PARTICIPANTS: usize = 40;
     let worker = test_utils::sandbox::start_sandbox().await.unwrap();
     let contract = worker
@@ -638,7 +653,7 @@ async fn submit_participant_info__should_resume_requests_within_the_resolve_veri
         .unwrap();
     let contract = SandboxMpcContract::from_deployed(&worker, contract);
     let (accounts, attested_participants) =
-        common::gen_accounts(&worker, NUM_PARTICIPANTS - 1).await;
+        common::gen_accounts(&worker, NUM_PARTICIPANTS - 1, &mut rng).await;
     let submitter = create_fixture_account(&worker, "fixture-node-a").await;
     let mut participants = attested_participants.clone();
     participants
@@ -646,13 +661,16 @@ async fn submit_participant_info__should_resume_requests_within_the_resolve_veri
             submitter.id().clone(),
             ParticipantInfo {
                 tls_public_key: attestation::p2p_tls_key().into(),
-                ..common::gen_participant_info()
+                ..common::gen_participant_info(&mut rng)
             },
         )
         .unwrap();
-    let domain_key =
-        init_running_with_sign_domain(&contract, common::make_threshold_params(&participants))
-            .await;
+    let domain_key = init_running_with_sign_domain(
+        &contract,
+        common::make_threshold_params(&participants),
+        &mut rng,
+    )
+    .await;
     common::prepay_and_submit_attestations(&contract, &accounts, &attested_participants).await;
     let setup = SandboxTestSetup {
         worker,
@@ -692,19 +710,20 @@ async fn submit_participant_info__should_resume_requests_within_the_resolve_veri
         resolve_outcome.gas_burnt,
     );
     // Nobody responds, so the request stays pending; only its admission to the queue matters.
-    let _pending_request =
-        DomainResponseTest::new(&mut StdRng::seed_from_u64(42), &domain_key, submitter.id())
-            .submit_request_ensure_included(&submitter, &setup.contract)
-            .await
-            .expect("the contract should accept requests once every participant has attested");
+    let _pending_request = DomainResponseTest::new(&mut rng, &domain_key, submitter.id())
+        .submit_request_ensure_included(&submitter, &setup.contract)
+        .await
+        .expect("the contract should accept requests once every participant has attested");
 }
 
 /// Initializes `contract` as Running with `parameters` and a single CaitSith Sign domain.
 async fn init_running_with_sign_domain(
     contract: &SandboxMpcContract,
     parameters: GovernanceThresholdParameters,
+    rng: &mut impl rand_core::CryptoRngCore,
 ) -> DomainKey {
-    let (public_key, secret_key) = shared_key_utils::make_key_for_domain(dtos::Curve::Secp256k1);
+    let (public_key, secret_key) =
+        shared_key_utils::make_key_for_domain(dtos::Curve::Secp256k1, rng);
     let domain_config = dtos::DomainConfig {
         id: dtos::DomainId(0),
         protocol: dtos::Protocol::CaitSith,

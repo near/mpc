@@ -23,6 +23,7 @@ use near_mpc_contract_interface::types::{
     Bls12381G1PublicKey, CKDAppPublicKey, CKDRequest, CKDRequestArgs, Protocol, SignRequestArgs,
 };
 use near_workspaces::operations::TransactionStatus;
+use rand::{SeedableRng, rngs::StdRng};
 use serde::Serialize;
 use std::time::Duration;
 use threshold_signatures::blstrs;
@@ -50,6 +51,7 @@ async fn respond__should_drain_saturated_fan_out_queue() -> anyhow::Result<()> {
     // Given: a sandbox-running contract exposing every supported protocol, plus a
     // deployed parallel contract that can fan a chosen request out N times via
     // cross-contract calls.
+    let mut rng = StdRng::seed_from_u64(42);
     let SandboxTestSetup {
         worker,
         contract,
@@ -58,7 +60,7 @@ async fn respond__should_drain_saturated_fan_out_queue() -> anyhow::Result<()> {
     } = SandboxTestSetup::builder()
         .with_protocols(ALL_PROTOCOLS)
         .with_sandbox_test_methods()
-        .build()
+        .build(&mut rng)
         .await;
     let attested = &mpc_signer_accounts[0];
     let parallel = worker
@@ -105,6 +107,7 @@ async fn respond__should_drain_saturated_fan_out_queue() -> anyhow::Result<()> {
             }
             (Protocol::Frost, SharedSecretKey::Ed25519(sk)) => {
                 let (payload, request, response) = sign_utils::create_response_ed25519(
+                    &mut rng,
                     domain_id,
                     &parallel_id,
                     &scheme_tag,
@@ -130,6 +133,7 @@ async fn respond__should_drain_saturated_fan_out_queue() -> anyhow::Result<()> {
             (Protocol::ConfidentialKeyDerivation, SharedSecretKey::Bls12381(sk)) => {
                 let app_pk = make_app_public_key(domain_id.0 + 1);
                 let (request, response) = sign_utils::create_response_ckd(
+                    &mut rng,
                     &parallel_id,
                     &app_pk,
                     &domain_id,

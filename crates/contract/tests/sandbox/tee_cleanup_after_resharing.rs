@@ -12,6 +12,7 @@ use mpc_contract::primitives::{
     thresholds::{GovernanceThreshold, GovernanceThresholdParameters},
 };
 use near_mpc_contract_interface::types::{self as dtos, Attestation, MockAttestation, Protocol};
+use rand::{SeedableRng, rngs::StdRng};
 use test_utils::attestation;
 
 /// Integration test that validates the end-to-end behavior of the TEE attestation store
@@ -29,6 +30,7 @@ use test_utils::attestation;
 ///    attestations never fail re-verification.
 #[tokio::test]
 async fn reshare__should_leave_valid_non_participant_attestations_in_storage() -> Result<()> {
+    let mut rng = StdRng::seed_from_u64(42);
     let SandboxTestSetup {
         worker,
         contract,
@@ -36,7 +38,7 @@ async fn reshare__should_leave_valid_non_participant_attestations_in_storage() -
         ..
     } = SandboxTestSetup::builder()
         .with_protocols(&[Protocol::CaitSith])
-        .build()
+        .build(&mut rng)
         .await;
 
     // extract initial participants:
@@ -54,7 +56,7 @@ async fn reshare__should_leave_valid_non_participant_attestations_in_storage() -
     assert_eq!(nodes_with_tees, expected_nodes);
 
     let (mut env_non_participant_accounts, non_participants) =
-        common::gen_accounts(&worker, 1).await;
+        common::gen_accounts(&worker, 1, &mut rng).await;
     let non_participant_nodes =
         common::build_sandbox_nodes(&non_participants, &env_non_participant_accounts);
     common::prepay_and_submit_tee_attestations(
@@ -67,7 +69,7 @@ async fn reshare__should_leave_valid_non_participant_attestations_in_storage() -
 
     let new_node = common::sandbox_node(
         &mpc_signer_accounts[0],
-        primitives::test_utils::bogus_ed25519_public_key(),
+        primitives::test_utils::bogus_ed25519_public_key(&mut rng),
     );
     let attestation = Attestation::Mock(MockAttestation::Valid); // TODO(#1109): add TLS key
     let result = utils::mpc_contract::prepay_and_submit_participant_info(
@@ -128,6 +130,7 @@ async fn reshare__should_leave_valid_non_participant_attestations_in_storage() -
 /// past it before triggering the reshare.
 #[tokio::test]
 async fn reshare__should_evict_expired_attestations_via_post_reshare_sweep() -> Result<()> {
+    let mut rng = StdRng::seed_from_u64(42);
     const ATTESTATION_EXPIRY_SECONDS: u64 = 5;
     const BLOCKS_TO_FAST_FORWARD: u64 = 100;
 
@@ -138,7 +141,7 @@ async fn reshare__should_evict_expired_attestations_via_post_reshare_sweep() -> 
         ..
     } = SandboxTestSetup::builder()
         .with_protocols(&[Protocol::CaitSith])
-        .build()
+        .build(&mut rng)
         .await;
 
     let initial_participants: Participants =
@@ -148,7 +151,7 @@ async fn reshare__should_evict_expired_attestations_via_post_reshare_sweep() -> 
     let initial_participants_count = initial_participants.len();
 
     // Insert an attestation from an outsider whose expiry is a few seconds away.
-    let (stale_accounts, _) = common::gen_accounts(&worker, 1).await;
+    let (stale_accounts, _) = common::gen_accounts(&worker, 1, &mut rng).await;
     let stale_account = &stale_accounts[0];
     let stale_tls_key: dtos::Ed25519PublicKey = attestation::p2p_tls_key().into();
     let block_info = worker.view_block().await?;

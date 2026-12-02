@@ -57,14 +57,14 @@ pub async fn create_account_given_id(
     worker.create_root_account_subaccount(account_id, sk).await
 }
 
-pub fn gen_participant_info() -> ParticipantInfo {
+pub fn gen_participant_info(rng: &mut impl rand::Rng) -> ParticipantInfo {
     ParticipantInfo {
         url: "127.0.0.1".try_into().unwrap(),
-        tls_public_key: primitives::test_utils::bogus_ed25519_public_key(),
+        tls_public_key: primitives::test_utils::bogus_ed25519_public_key(rng),
     }
 }
 
-pub fn candidates(names: Option<Vec<AccountId>>) -> Participants {
+pub fn candidates(names: Option<Vec<AccountId>>, rng: &mut impl rand::Rng) -> Participants {
     let mut participants: Participants = Participants::new();
     let names = names.unwrap_or_else(|| {
         vec![
@@ -75,7 +75,7 @@ pub fn candidates(names: Option<Vec<AccountId>>) -> Participants {
     });
 
     for account_id in names {
-        let _ = participants.insert(account_id.clone(), gen_participant_info());
+        let _ = participants.insert(account_id.clone(), gen_participant_info(rng));
     }
     participants
 }
@@ -87,7 +87,11 @@ pub async fn gen_account(worker: &Worker<Sandbox>) -> (Account, AccountId) {
 }
 
 /// Create `amount` accounts and return them along with the candidate info.
-pub async fn gen_accounts(worker: &Worker<Sandbox>, amount: usize) -> (Vec<Account>, Participants) {
+pub async fn gen_accounts(
+    worker: &Worker<Sandbox>,
+    amount: usize,
+    rng: &mut impl rand::Rng,
+) -> (Vec<Account>, Participants) {
     let mut accounts = Vec::with_capacity(amount);
     let mut account_ids = Vec::with_capacity(amount);
     for _ in 0..amount {
@@ -95,7 +99,7 @@ pub async fn gen_accounts(worker: &Worker<Sandbox>, amount: usize) -> (Vec<Accou
         accounts.push(account);
         account_ids.push(account_id);
     }
-    let candidates = candidates(Some(account_ids));
+    let candidates = candidates(Some(account_ids), rng);
     (accounts, candidates)
 }
 
@@ -236,7 +240,7 @@ impl SandboxTestSetupBuilder {
         self
     }
 
-    pub async fn build(self) -> SandboxTestSetup {
+    pub async fn build(self, rng: &mut impl CryptoRngCore) -> SandboxTestSetup {
         let worker = match self.protocol_version {
             Some(version) => test_utils::sandbox::start_sandbox_at_protocol(version).await,
             None => test_utils::sandbox::start_sandbox().await,
@@ -244,7 +248,8 @@ impl SandboxTestSetupBuilder {
         .unwrap();
         let contract = worker.dev_deploy((self.contract_wasm)()).await.unwrap();
         let contract = SandboxMpcContract::from_deployed(&worker, contract);
-        let (accounts, participants) = gen_accounts(&worker, self.number_of_participants).await;
+        let (accounts, participants) =
+            gen_accounts(&worker, self.number_of_participants, rng).await;
         let threshold_parameters = make_threshold_params(&participants);
 
         let mut keys = Vec::new();
@@ -259,7 +264,7 @@ impl SandboxTestSetupBuilder {
 
         for protocol in &self.protocols {
             let curve = Curve::from(*protocol);
-            let (pk, sk) = shared_key_utils::make_key_for_domain(curve);
+            let (pk, sk) = shared_key_utils::make_key_for_domain(curve, rng);
             let purpose = primitives::test_utils::infer_purpose_from_protocol(*protocol);
             let domain_id = DomainId(domain_configs.len() as u64);
 
@@ -291,7 +296,7 @@ impl SandboxTestSetupBuilder {
 
         // Optional ForeignTx domain
         if self.foreign_tx {
-            let (pk, sk) = shared_key_utils::make_key_for_domain(Curve::Secp256k1);
+            let (pk, sk) = shared_key_utils::make_key_for_domain(Curve::Secp256k1, rng);
             let domain_id = DomainId(domain_configs.len() as u64);
 
             let key: PublicKeyExtended = pk.clone().try_into().unwrap();
@@ -520,6 +525,7 @@ pub async fn call_contract_key_generation<const N: usize>(
     accounts: &[Account],
     contract: &SandboxMpcContract,
     expected_epoch_id: u64,
+    rng: &mut impl CryptoRngCore,
 ) -> [DomainKey; N] {
     let mut domain_keys = vec![];
 
@@ -556,7 +562,7 @@ pub async fn call_contract_key_generation<const N: usize>(
             .await
             .unwrap();
         let (public_key, shared_secret_key) =
-            shared_key_utils::make_key_for_domain(Curve::from(domain.protocol));
+            shared_key_utils::make_key_for_domain(Curve::from(domain.protocol), rng);
 
         domain_keys.push(DomainKey {
             domain_config: domain.clone(),
@@ -638,7 +644,7 @@ pub async fn execute_key_generation_and_add_random_state(
         },
     ];
     let domain_keys =
-        call_contract_key_generation(&domains_to_add, accounts, contract, EPOCH_ID).await;
+        call_contract_key_generation(&domains_to_add, accounts, contract, EPOCH_ID, rng).await;
 
     // 3. Submit pending sign requests.
     let (pending_sign_requests, _) =
@@ -742,9 +748,10 @@ pub fn sign_foreign_tx_response(
 pub async fn generate_participant_and_submit_attestation(
     worker: &Worker<Sandbox>,
     contract: &SandboxMpcContract,
+    rng: &mut impl rand::Rng,
 ) -> (Account, AccountId, ParticipantInfo) {
     let (new_account, account_id) = gen_account(worker).await;
-    let new_participant = gen_participant_info();
+    let new_participant = gen_participant_info(rng);
 
     // Submit attestation for the new participant, otherwise
     // the contract will reject the resharing.

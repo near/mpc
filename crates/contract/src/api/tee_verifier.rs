@@ -134,7 +134,9 @@ mod tests {
     #[test]
     fn vote_tee_verifier_change__should_apply_candidate_when_threshold_reached() {
         // Given a running contract with 3 participants, governance threshold 2
-        let (mut contract, participants, _) = api::test_utils::setup_tee_test_contract(3, 2);
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut contract, participants, _) =
+            api::test_utils::setup_tee_test_contract(3, 2, &mut rng);
         let initial_verifier = test_utils::bogus_tee_verifier_account_id();
         assert_eq!(contract.tee_verifier_account_id, initial_verifier);
         let participant_account_ids: Vec<AccountId> = participants
@@ -171,7 +173,7 @@ mod tests {
     fn tee_verifier_account_id__should_report_the_candidate_once_threshold_reached() {
         // Given
         let mut rng = StdRng::seed_from_u64(42);
-        let (mut contract, _, _) = api::test_utils::setup_tee_test_contract(3, 2);
+        let (mut contract, _, _) = api::test_utils::setup_tee_test_contract(3, 2, &mut rng);
         let initial_verifier = test_utils::bogus_tee_verifier_account_id();
         let voters = api::test_utils::participant_account_ids(&contract);
         let candidate: AccountId = "verifier.near".parse().unwrap();
@@ -201,7 +203,8 @@ mod tests {
         // two participants have cast votes for distinct candidates (neither crosses
         // threshold, so both stay pending).
         let mut rng = StdRng::seed_from_u64(42);
-        let (mut contract, participants, _) = api::test_utils::setup_tee_test_contract(3, 3);
+        let (mut contract, participants, _) =
+            api::test_utils::setup_tee_test_contract(3, 3, &mut rng);
         let voters = api::test_utils::participant_account_ids(&contract);
         let code_hash = dtos::TeeVerifierCodeHash::new([7u8; 32]);
 

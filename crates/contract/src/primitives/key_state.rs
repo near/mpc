@@ -148,10 +148,11 @@ pub mod tests {
 
     #[test]
     fn test_keyset() {
+        let mut rng = StdRng::seed_from_u64(42);
         let domain_id0 = DomainId(0);
         let domain_id1 = DomainId(3);
-        let key0 = test_utils::bogus_ed25519_public_key_extended();
-        let key1 = test_utils::bogus_ed25519_public_key_extended();
+        let key0 = test_utils::bogus_ed25519_public_key_extended(&mut rng);
+        let key1 = test_utils::bogus_ed25519_public_key_extended(&mut rng);
         let keyset = Keyset::new(
             EpochId::new(5),
             vec![
@@ -185,7 +186,7 @@ pub mod tests {
             testing_env!(context.build());
             let _ = AuthenticatedParticipantId::new(proposed_parameters.participants()).unwrap();
             let mut context = VMContextBuilder::new();
-            context.signer_account_id(test_utils::gen_account_id());
+            context.signer_account_id(test_utils::gen_account_id(&mut rng));
             testing_env!(context.build());
             let _ =
                 AuthenticatedParticipantId::new(proposed_parameters.participants()).unwrap_err();
@@ -205,7 +206,7 @@ pub mod tests {
             testing_env!(context.build());
             let _ = AuthenticatedAccountId::new(proposed_parameters.participants()).unwrap();
             let mut context = VMContextBuilder::new();
-            context.signer_account_id(test_utils::gen_account_id());
+            context.signer_account_id(test_utils::gen_account_id(&mut rng));
             testing_env!(context.build());
             let _ = AuthenticatedAccountId::new(proposed_parameters.participants()).unwrap_err();
         }

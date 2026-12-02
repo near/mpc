@@ -14,7 +14,7 @@ use mpc_contract::primitives::test_utils;
 use near_mpc_contract_interface::method_names;
 use near_mpc_contract_interface::types::{BlockCount, ProtocolContractState, Update};
 use near_mpc_sdk::update;
-use rand_core::OsRng;
+use rand::{SeedableRng, rngs::StdRng};
 
 pub fn dummy_contract_update() -> Update {
     Update::Code(vec![1, 2, 3])
@@ -31,6 +31,7 @@ pub fn current_contract_update() -> Update {
 #[tokio::test]
 async fn submit_contract_update__should_accept_a_payload_of_the_maximum_contract_size() {
     // Given
+    let mut rng = StdRng::seed_from_u64(42);
     let SandboxTestSetup {
         worker: _worker,
         contract,
@@ -38,7 +39,7 @@ async fn submit_contract_update__should_accept_a_payload_of_the_maximum_contract
         ..
     } = SandboxTestSetup::builder()
         .with_protocols(ALL_PROTOCOLS)
-        .build()
+        .build(&mut rng)
         .await;
     let update = Update::Code(vec![0; 1536 * 1024 - 400]); //3900 seems to not work locally
     common::approve_contract_update(&contract, &mpc_signer_accounts, update::hash(&update)).await;
@@ -60,13 +61,14 @@ async fn submit_contract_update__should_accept_a_payload_of_the_maximum_contract
 #[tokio::test]
 async fn vote_contract_update__should_reject_a_non_participant() {
     // Given
+    let mut rng = StdRng::seed_from_u64(42);
     let SandboxTestSetup {
         worker: _worker,
         contract,
         ..
     } = SandboxTestSetup::builder()
         .with_protocols(ALL_PROTOCOLS)
-        .build()
+        .build(&mut rng)
         .await;
 
     // When
@@ -83,6 +85,7 @@ async fn vote_contract_update__should_reject_a_non_participant() {
 #[tokio::test]
 async fn submit_contract_update__should_apply_an_approved_config() {
     // Given
+    let mut rng = StdRng::seed_from_u64(42);
     let SandboxTestSetup {
         worker: _worker,
         contract,
@@ -90,7 +93,7 @@ async fn submit_contract_update__should_apply_an_approved_config() {
         ..
     } = SandboxTestSetup::builder()
         .with_protocols(ALL_PROTOCOLS)
-        .build()
+        .build(&mut rng)
         .await;
     let new_config = near_mpc_contract_interface::types::Config {
         key_event_timeout_blocks: BlockCount::from(11),
@@ -139,6 +142,7 @@ async fn submit_contract_update__should_apply_an_approved_config() {
 
 #[tokio::test]
 async fn submit_contract_update__should_apply_an_approved_code_update() {
+    let mut rng = StdRng::seed_from_u64(42);
     let SandboxTestSetup {
         worker: _worker,
         contract,
@@ -146,7 +150,7 @@ async fn submit_contract_update__should_apply_an_approved_code_update() {
         ..
     } = SandboxTestSetup::builder()
         .with_protocols(ALL_PROTOCOLS)
-        .build()
+        .build(&mut rng)
         .await;
     common::vote_and_submit_contract_binary(
         &mpc_signer_accounts,
@@ -159,6 +163,7 @@ async fn submit_contract_update__should_apply_an_approved_code_update() {
 #[tokio::test]
 async fn submit_contract_update__should_keep_the_old_code_when_the_new_binary_is_invalid() {
     // Given
+    let mut rng = StdRng::seed_from_u64(42);
     let SandboxTestSetup {
         worker: _worker,
         contract,
@@ -166,7 +171,7 @@ async fn submit_contract_update__should_keep_the_old_code_when_the_new_binary_is
         ..
     } = SandboxTestSetup::builder()
         .with_protocols(ALL_PROTOCOLS)
-        .build()
+        .build(&mut rng)
         .await;
     let update = invalid_contract_update();
     common::approve_contract_update(&contract, &mpc_signer_accounts, update::hash(&update)).await;
@@ -204,6 +209,7 @@ async fn submit_contract_update__should_keep_the_old_code_when_the_new_binary_is
 #[tokio::test]
 async fn submit_contract_update__should_consume_the_approval() {
     // Given
+    let mut rng = StdRng::seed_from_u64(42);
     let SandboxTestSetup {
         worker: _worker,
         contract,
@@ -211,7 +217,7 @@ async fn submit_contract_update__should_consume_the_approval() {
         ..
     } = SandboxTestSetup::builder()
         .with_protocols(ALL_PROTOCOLS)
-        .build()
+        .build(&mut rng)
         .await;
     common::vote_and_submit_contract_binary(
         &mpc_signer_accounts,
@@ -239,6 +245,7 @@ async fn submit_contract_update__should_consume_the_approval() {
 /// thus we want to test whether some problem builds up eventually.
 #[tokio::test]
 async fn submit_contract_update__should_apply_several_updates_in_sequence() {
+    let mut rng = StdRng::seed_from_u64(42);
     let number_of_participants = PARTICIPANT_LEN;
     let SandboxTestSetup {
         worker: _worker,
@@ -248,7 +255,7 @@ async fn submit_contract_update__should_apply_several_updates_in_sequence() {
     } = SandboxTestSetup::builder()
         .with_protocols(ALL_PROTOCOLS)
         .with_number_of_participants(number_of_participants)
-        .build()
+        .build(&mut rng)
         .await;
     dbg!(contract.id());
     let number_of_updates = 3;
@@ -273,6 +280,7 @@ async fn submit_contract_update__should_apply_several_updates_in_sequence() {
 #[tokio::test]
 async fn vote_contract_update__should_replace_the_participants_earlier_vote() {
     // Given
+    let mut rng = StdRng::seed_from_u64(42);
     let SandboxTestSetup {
         worker: _worker,
         contract,
@@ -281,7 +289,7 @@ async fn vote_contract_update__should_replace_the_participants_earlier_vote() {
     } = SandboxTestSetup::builder()
         .with_protocols(ALL_PROTOCOLS)
         .with_number_of_participants(3)
-        .build()
+        .build(&mut rng)
         .await;
     let hash_a = update::hash(&dummy_contract_update());
     let hash_b = update::hash(&current_contract_update());
@@ -319,6 +327,7 @@ async fn vote_contract_update__should_replace_the_participants_earlier_vote() {
 /// the migration contract, [`contract_build::migration_contract`].
 #[tokio::test]
 async fn submit_contract_update__should_apply_a_code_update_that_migrates_state() {
+    let mut rng = StdRng::seed_from_u64(42);
     // We don't add any initial domains on init, since we will domains
     // in add_dummy_state_and_pending_sign_requests call below.
     let SandboxTestSetup {
@@ -326,7 +335,7 @@ async fn submit_contract_update__should_apply_a_code_update_that_migrates_state(
         contract,
         mpc_signer_accounts,
         ..
-    } = SandboxTestSetup::builder().build().await;
+    } = SandboxTestSetup::builder().build(&mut rng).await;
 
     let participants = utils::mpc_contract::assert_running_return_participants(&contract)
         .await
@@ -337,7 +346,7 @@ async fn submit_contract_update__should_apply_a_code_update_that_migrates_state(
         participants.into_contract_type(),
         &contract,
         &worker,
-        &mut OsRng,
+        &mut rng,
     )
     .await;
     common::vote_and_submit_contract_binary(
@@ -350,6 +359,7 @@ async fn submit_contract_update__should_apply_a_code_update_that_migrates_state(
 
 #[tokio::test]
 async fn migration_function_rejects_external_callers() {
+    let mut rng = StdRng::seed_from_u64(42);
     let SandboxTestSetup {
         worker: _worker,
         contract,
@@ -357,7 +367,7 @@ async fn migration_function_rejects_external_callers() {
         ..
     } = SandboxTestSetup::builder()
         .with_number_of_participants(2)
-        .build()
+        .build(&mut rng)
         .await;
 
     let execution_error = mpc_signer_accounts[0]

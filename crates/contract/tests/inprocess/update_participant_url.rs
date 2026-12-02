@@ -14,6 +14,7 @@ use near_mpc_contract_interface::types::{
     ParticipantInfo as DtoParticipantInfo, ParticipantUrl, ProtocolContractState,
 };
 use near_sdk::{NearToken, testing_env};
+use rand::{SeedableRng, rngs::StdRng};
 use std::{assert_matches, str::FromStr};
 
 fn relocated_url() -> ParticipantUrl {
@@ -37,7 +38,8 @@ fn participant_info(contract: &MpcContract, account_id: &AccountId) -> DtoPartic
 #[test]
 fn update_participant_url__should_change_url_keeping_tls_key_and_id() {
     // Given
-    let participants = test_utils::gen_participants(3);
+    let mut rng = StdRng::seed_from_u64(42);
+    let participants = test_utils::gen_participants(3, &mut rng);
     let participant_list = participants.participants().clone();
     let parameters =
         GovernanceThresholdParameters::new(participants, GovernanceThreshold::new(2)).unwrap();
@@ -66,7 +68,8 @@ fn update_participant_url__should_change_url_keeping_tls_key_and_id() {
 #[should_panic(expected = "Attached deposit is lower than required")]
 fn update_participant_url__should_reject_when_no_deposit_attached() {
     // Given
-    let participants = test_utils::gen_participants(3);
+    let mut rng = StdRng::seed_from_u64(42);
+    let participants = test_utils::gen_participants(3, &mut rng);
     let participant_list = participants.participants().clone();
     let parameters =
         GovernanceThresholdParameters::new(participants, GovernanceThreshold::new(2)).unwrap();
@@ -82,7 +85,8 @@ fn update_participant_url__should_reject_when_no_deposit_attached() {
 #[test]
 fn update_participant_url__should_reject_non_participant() {
     // Given
-    let participants = test_utils::gen_participants(3);
+    let mut rng = StdRng::seed_from_u64(42);
+    let participants = test_utils::gen_participants(3, &mut rng);
     let parameters =
         GovernanceThresholdParameters::new(participants, GovernanceThreshold::new(2)).unwrap();
     let mut contract = common::init_contract(&parameters, None);
@@ -102,7 +106,8 @@ fn update_participant_url__should_reject_non_participant() {
 #[test]
 fn update_participant_url__should_reject_when_not_running() {
     // Given
-    let participants = test_utils::gen_participants(3);
+    let mut rng = StdRng::seed_from_u64(42);
+    let participants = test_utils::gen_participants(3, &mut rng);
     let participant_list = participants.participants().clone();
     let parameters =
         GovernanceThresholdParameters::new(participants, GovernanceThreshold::new(2)).unwrap();

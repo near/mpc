@@ -1,7 +1,7 @@
 mod common;
 
 use blstrs::G2Projective;
-use rand_core::OsRng;
+use rand_core::{RngCore as _, SeedableRng as _};
 
 use threshold_signatures::{
     confidential_key_derivation::{
@@ -10,6 +10,7 @@ use threshold_signatures::{
         protocol,
     },
     participants::Participant,
+    test_utils::MockCryptoRng,
 };
 
 use crate::common::GenProtocol;
@@ -18,7 +19,7 @@ type Scalar = threshold_signatures::Scalar<C>;
 
 #[test]
 fn test_ckd() {
-    let mut rng = OsRng;
+    let mut rng = MockCryptoRng::seed_from_u64(42);
 
     // Create the app necessary items
     let app_id = AppId::try_from(b"Near App").unwrap();
@@ -29,12 +30,12 @@ fn test_ckd() {
     let threshold = 2;
     let participants = common::generate_participants(3);
 
-    let keys = common::run_keygen(&participants, threshold.into());
+    let keys = common::run_keygen(&participants, threshold.into(), &mut rng);
 
     assert_eq!(keys.len(), participants.len());
 
     let public_key = keys.get(&participants[0]).unwrap().public_key;
-    let coordinator = common::choose_coordinator_at_random(&participants);
+    let coordinator = common::choose_coordinator_at_random(&participants, &mut rng);
 
     let mut protocols: GenProtocol<CKDOutputOption> = Vec::with_capacity(participants.len());
 
@@ -48,7 +49,7 @@ fn test_ckd() {
             key_pair.clone(),
             app_id.clone(),
             app_pk,
-            OsRng,
+            MockCryptoRng::seed_from_u64(rng.next_u64()),
         )
         .unwrap();
 
@@ -86,6 +87,7 @@ fn test_ckd() {
         threshold.into(),
         new_threshold.into(),
         &new_participants,
+        &mut rng,
     );
     let new_public_key = new_keys.get(&participants[0]).unwrap().public_key;
 
@@ -94,7 +96,7 @@ fn test_ckd() {
 
 #[test]
 fn test_ckd_pv() {
-    let mut rng = OsRng;
+    let mut rng = MockCryptoRng::seed_from_u64(42);
 
     // Create the app necessary items
     let app_id = AppId::try_from(b"Near App").unwrap();
@@ -108,12 +110,12 @@ fn test_ckd_pv() {
     let threshold = 2;
     let participants = common::generate_participants(3);
 
-    let keys = common::run_keygen(&participants, threshold.into());
+    let keys = common::run_keygen(&participants, threshold.into(), &mut rng);
 
     assert_eq!(keys.len(), participants.len());
 
     let public_key = keys.get(&participants[0]).unwrap().public_key;
-    let coordinator = common::choose_coordinator_at_random(&participants);
+    let coordinator = common::choose_coordinator_at_random(&participants, &mut rng);
 
     let mut protocols: GenProtocol<CKDOutputOption> = Vec::with_capacity(participants.len());
 
@@ -127,7 +129,7 @@ fn test_ckd_pv() {
             key_pair.clone(),
             app_id.clone(),
             app_pk.clone(),
-            OsRng,
+            MockCryptoRng::seed_from_u64(rng.next_u64()),
         )
         .unwrap();
 
@@ -165,6 +167,7 @@ fn test_ckd_pv() {
         threshold.into(),
         new_threshold.into(),
         &new_participants,
+        &mut rng,
     );
     let new_public_key = new_keys.get(&participants[0]).unwrap().public_key;
 

@@ -283,7 +283,7 @@ pub mod tests {
 
             // check that randos can't vote.
             for _ in 0..20 {
-                env.set_signer(&primitives::test_utils::gen_account_id());
+                env.set_signer(&primitives::test_utils::gen_account_id(rng));
                 let _ = state.vote_reshared(key_event).unwrap_err();
                 let _ = state.vote_abort(key_event).unwrap_err();
             }

@@ -18,6 +18,7 @@ use mpc_contract::{
 use near_mpc_contract_interface::types::{
     Attestation, InitConfig, MockAttestation, NodeInfo, ProtocolContractState,
 };
+use rand::{SeedableRng, rngs::StdRng};
 use std::{
     assert_matches,
     collections::{BTreeMap, BTreeSet},
@@ -89,14 +90,14 @@ impl TestSetupBuilder {
         self
     }
 
-    fn build(self) -> TestSetup {
+    fn build(self, rng: &mut impl rand::Rng) -> TestSetup {
         let participant_count = self.participant_count.unwrap_or(DEFAULT_PARTICIPANT_COUNT);
         let threshold = self.threshold.unwrap_or(DEFAULT_THRESHOLD_SIZE);
         let contract_protocol_state = self
             .contract_protocol_state
             .unwrap_or(DEFAULT_CONTRACT_PROTOCOL_STATE);
 
-        let participants = primitives::test_utils::gen_participants(participant_count);
+        let participants = primitives::test_utils::gen_participants(participant_count, rng);
         let participants_list = participants.participants().clone();
         let parameters =
             GovernanceThresholdParameters::new(participants, GovernanceThreshold::new(threshold))
@@ -107,7 +108,7 @@ impl TestSetupBuilder {
             contract,
             participants_list,
         };
-        for node in setup.get_participant_nodes() {
+        for node in setup.get_participant_nodes(rng) {
             setup.prepay_and_submit_attestation_for_node(
                 &node,
                 Attestation::Mock(MockAttestation::Valid),
@@ -121,7 +122,7 @@ impl TestSetupBuilder {
                 common::transition_to_initializing(&mut setup.contract, &participants);
             }
             ContractProtocolState::Resharing => {
-                let all_nodes = setup.get_participant_nodes();
+                let all_nodes = setup.get_participant_nodes(rng);
                 let threshold_nodes = all_nodes.iter().take(threshold as usize);
 
                 for node in threshold_nodes {
@@ -212,11 +213,15 @@ impl TestSetup {
         }
     }
     /// Every participant's node, with a placeholder signer key these tests never read.
-    fn get_participant_nodes(&self) -> Vec<NodeInfo> {
+    fn get_participant_nodes(&self, rng: &mut impl rand::Rng) -> Vec<NodeInfo> {
         self.participants_list
             .iter()
             .map(|(account_id, _, participant_info)| {
-                primitives::test_utils::create_node(account_id, &participant_info.tls_public_key)
+                primitives::test_utils::create_node(
+                    account_id,
+                    &participant_info.tls_public_key,
+                    rng,
+                )
             })
             .collect()
     }
@@ -244,8 +249,9 @@ fn set_system_time(nano_seconds_since_unix_epoch: u64) {
 #[test]
 fn submit_participant_info__should_reject_a_new_entry_without_a_grant() {
     // Given
-    let mut setup = TestSetupBuilder::new().build();
-    let newcomer = primitives::test_utils::node_for(&"newcomer.near".parse().unwrap());
+    let mut rng = StdRng::seed_from_u64(42);
+    let mut setup = TestSetupBuilder::new().build(&mut rng);
+    let newcomer = primitives::test_utils::node_for(&"newcomer.near".parse().unwrap(), &mut rng);
 
     // When
     let result =
@@ -269,8 +275,9 @@ fn submit_participant_info__should_reject_a_new_entry_without_a_grant() {
 #[test]
 fn submit_participant_info__should_store_a_new_entry_and_consume_one_grant() {
     // Given
-    let mut setup = TestSetupBuilder::new().build();
-    let newcomer = primitives::test_utils::node_for(&"newcomer.near".parse().unwrap());
+    let mut rng = StdRng::seed_from_u64(42);
+    let mut setup = TestSetupBuilder::new().build(&mut rng);
+    let newcomer = primitives::test_utils::node_for(&"newcomer.near".parse().unwrap(), &mut rng);
     setup.prepay_grants(&newcomer.account_id, 1);
     assert_eq!(
         setup
@@ -305,10 +312,11 @@ fn submit_participant_info__should_store_a_new_entry_and_consume_one_grant() {
 #[test]
 fn submit_participant_info__should_allow_two_entries_for_two_grants() {
     // Given
-    let mut setup = TestSetupBuilder::new().build();
+    let mut rng = StdRng::seed_from_u64(42);
+    let mut setup = TestSetupBuilder::new().build(&mut rng);
     let account_id: AccountId = "operator-node.near".parse().unwrap();
-    let first = primitives::test_utils::node_for(&account_id);
-    let second = primitives::test_utils::node_for(&account_id);
+    let first = primitives::test_utils::node_for(&account_id, &mut rng);
+    let second = primitives::test_utils::node_for(&account_id, &mut rng);
     setup.prepay_grants(&account_id, 2);
 
     // When
@@ -338,8 +346,9 @@ fn submit_participant_info__should_reject_a_tls_key_owned_by_another_account(
     #[values(false, true)] is_attacker_prepaid: bool,
 ) {
     // Given
-    let mut setup = TestSetupBuilder::new().build();
-    let owner = setup.get_participant_nodes()[0].clone();
+    let mut rng = StdRng::seed_from_u64(42);
+    let mut setup = TestSetupBuilder::new().build(&mut rng);
+    let owner = setup.get_participant_nodes(&mut rng)[0].clone();
     setup.submit_attestation_for_node(&owner, Attestation::Mock(MockAttestation::Valid));
     let attacker: AccountId = "attacker.near".parse().unwrap();
     if is_attacker_prepaid {
@@ -348,7 +357,7 @@ fn submit_participant_info__should_reject_a_tls_key_owned_by_another_account(
 
     // When: the attacker submits for the owner's TLS key.
     let result = setup.try_submit_attestation_for_node(
-        &primitives::test_utils::create_node(&attacker, &owner.tls_public_key),
+        &primitives::test_utils::create_node(&attacker, &owner.tls_public_key, &mut rng),
         Attestation::Mock(MockAttestation::Valid),
     );
 
@@ -371,8 +380,9 @@ fn submit_participant_info__should_reject_a_tls_key_owned_by_another_account(
 #[test]
 fn submit_participant_info__should_reattest_with_zero_deposit() {
     // Given
-    let mut setup = TestSetupBuilder::new().build();
-    let node = setup.get_participant_nodes()[0].clone();
+    let mut rng = StdRng::seed_from_u64(42);
+    let mut setup = TestSetupBuilder::new().build(&mut rng);
+    let node = setup.get_participant_nodes(&mut rng)[0].clone();
     let attestation = Attestation::Mock(MockAttestation::Valid);
     setup.submit_attestation_for_node(&node, attestation.clone());
     let stored_before = setup
@@ -403,6 +413,7 @@ fn submit_participant_info__should_reattest_with_zero_deposit() {
 #[test]
 fn clean_invalid_attestations__should_remove_expired_nodes_not_in_use() {
     // Given
+    let mut rng = StdRng::seed_from_u64(42);
     const PARTICIPANT_COUNT: usize = 2;
     const THRESHOLD: u64 = 2;
     const EXPIRY_SECONDS: u64 = 1_000;
@@ -411,14 +422,14 @@ fn clean_invalid_attestations__should_remove_expired_nodes_not_in_use() {
     let mut setup = TestSetupBuilder::new()
         .with_participant_count(PARTICIPANT_COUNT)
         .with_threshold(THRESHOLD)
-        .build();
+        .build(&mut rng);
 
     let expiring_attestation = Attestation::Mock(attestation::mock_expiring_at(EXPIRY_SECONDS));
 
-    let participant_node = setup.get_participant_nodes()[0].clone();
+    let participant_node = setup.get_participant_nodes(&mut rng)[0].clone();
     setup.submit_attestation_for_node(&participant_node, expiring_attestation.clone());
 
-    let stale_node = primitives::test_utils::node_for(&"stale.near".parse().unwrap());
+    let stale_node = primitives::test_utils::node_for(&"stale.near".parse().unwrap(), &mut rng);
     setup.prepay_and_submit_attestation_for_node(&stale_node, expiring_attestation);
 
     const EXPECTED_STORED: usize = PARTICIPANT_COUNT + 1; // original mocks + outsider entry
@@ -437,7 +448,7 @@ fn clean_invalid_attestations__should_remove_expired_nodes_not_in_use() {
         .map(|node| node.tls_public_key)
         .collect();
     let participant_tls_keys: BTreeSet<_> = setup
-        .get_participant_nodes()
+        .get_participant_nodes(&mut rng)
         .into_iter()
         .map(|node| node.tls_public_key)
         .collect();
@@ -470,13 +481,14 @@ macro_rules! assert_allowed_docker_image_hashes {
 /// the next second on, only the latest remains.
 #[test]
 fn only_latest_hash_after_grace_period() {
+    let mut rng = StdRng::seed_from_u64(42);
     const FIRST_ENTRY_TIME_NS: u64 = NANOS_IN_SECOND; // 1s
     const SECOND_ENTRY_TIME_NS: u64 = 4 * NANOS_IN_SECOND; // 1s
     const GRACE_PERIOD_NS: u64 = 10 * NANOS_IN_SECOND; // 10s
 
     let mut setup = TestSetupBuilder::new()
         .with_tee_upgrade_grace_period_seconds(GRACE_PERIOD_NS / NANOS_IN_SECOND)
-        .build();
+        .build(&mut rng);
 
     let old_hash = [1; 32];
     let successor_hash = [2; 32];
@@ -511,12 +523,13 @@ fn only_latest_hash_after_grace_period() {
 /// After the grace period, only this latest hash is allowed.
 #[test]
 fn latest_inserted_image_hash_takes_precedence_on_equal_time_stamps() {
+    let mut rng = StdRng::seed_from_u64(42);
     const INITIAL_TIME: u64 = 1;
     const GRACE_PERIOD: u64 = 10;
 
     let mut setup = TestSetupBuilder::new()
         .with_tee_upgrade_grace_period_seconds(GRACE_PERIOD)
-        .build();
+        .build(&mut rng);
 
     let hash_1 = [1; 32];
     let hash_2 = [2; 32];
@@ -548,6 +561,7 @@ fn latest_inserted_image_hash_takes_precedence_on_equal_time_stamps() {
 /// Each hash expires individually once its successor’s grace period ends.
 #[test]
 fn hash_grace_period_depends_on_successor_entry_time_not_latest() {
+    let mut rng = StdRng::seed_from_u64(42);
     const FIRST_ENTRY_TIME_NS: u64 = NANOS_IN_SECOND;
     const SECOND_ENTRY_TIME_NS: u64 = 4 * NANOS_IN_SECOND;
     const THIRD_ENTRY_TIME_NS: u64 = 7 * NANOS_IN_SECOND;
@@ -555,7 +569,7 @@ fn hash_grace_period_depends_on_successor_entry_time_not_latest() {
 
     let mut test_setup = TestSetupBuilder::new()
         .with_tee_upgrade_grace_period_seconds(GRACE_PERIOD_TIME_NS / NANOS_IN_SECOND)
-        .build();
+        .build(&mut rng);
 
     let first_code_hash = [1; 32];
     let second_code_hash = [2; 32];
@@ -625,12 +639,13 @@ fn hash_grace_period_depends_on_successor_entry_time_not_latest() {
 /// blockchain time advances.
 #[test]
 fn latest_image_never_expires_if_its_not_superseded() {
+    let mut rng = StdRng::seed_from_u64(42);
     const START_TIME_SECONDS: u64 = 1;
     const GRACE_PERIOD_SECONDS: u64 = 10;
 
     let mut test_setup = TestSetupBuilder::new()
         .with_tee_upgrade_grace_period_seconds(GRACE_PERIOD_SECONDS)
-        .build();
+        .build(&mut rng);
 
     let only_image_code_hash = [123; 32];
     test_setup
@@ -678,6 +693,7 @@ fn latest_image_never_expires_if_its_not_superseded() {
 /// ```
 #[test]
 fn nodes_can_start_with_old_valid_hashes_during_grace_period() {
+    let mut rng = StdRng::seed_from_u64(42);
     const INITIAL_TIME_NANOS: u64 = NANOS_IN_SECOND;
     const GRACE_PERIOD_SECONDS: u64 = 15;
     const GRACE_PERIOD_NANOS: u64 = GRACE_PERIOD_SECONDS * NANOS_IN_SECOND;
@@ -685,7 +701,7 @@ fn nodes_can_start_with_old_valid_hashes_during_grace_period() {
 
     let mut test_setup = TestSetupBuilder::new()
         .with_tee_upgrade_grace_period_seconds(GRACE_PERIOD_SECONDS)
-        .build();
+        .build(&mut rng);
 
     let hash_v1 = [1; 32]; // Original version
     let hash_v2 = [2; 32]; // Updated version
@@ -714,7 +730,7 @@ fn nodes_can_start_with_old_valid_hashes_during_grace_period() {
     );
 
     // Use existing participant nodes for testing different hash versions
-    let nodes = test_setup.get_participant_nodes();
+    let nodes = test_setup.get_participant_nodes(&mut rng);
 
     // Test that nodes can submit attestations with all hash versions at T=10s
     // All attestations should succeed during grace period (current time: T=10s)
@@ -775,9 +791,10 @@ fn nodes_can_start_with_old_valid_hashes_during_grace_period() {
 fn vote_mpc_node_manifest_digest_works_in_contract_protocol_states(
     #[case] state: ContractProtocolState,
 ) {
+    let mut rng = StdRng::seed_from_u64(42);
     let mut setup = TestSetupBuilder::new()
         .with_contract_protocol_state(state)
-        .build();
+        .build(&mut rng);
 
     let code_hash = [1; 32];
 
@@ -790,8 +807,9 @@ fn vote_mpc_node_manifest_digest_works_in_contract_protocol_states(
 #[test]
 fn prepay_attestation_storage__should_let_one_account_fund_another() {
     // Given
-    let mut setup = TestSetupBuilder::new().build();
-    let node = primitives::test_utils::node_for(&"node.near".parse().unwrap());
+    let mut rng = StdRng::seed_from_u64(42);
+    let mut setup = TestSetupBuilder::new().build(&mut rng);
+    let node = primitives::test_utils::node_for(&"node.near".parse().unwrap(), &mut rng);
     let operator: AccountId = "operator.near".parse().unwrap();
     let fee = u128::from(setup.contract.config().attestation_storage_fee_millinear);
     testing_env!(common::participant_context_with_deposit(
@@ -835,11 +853,12 @@ fn prepay_attestation_storage__should_let_one_account_fund_another() {
 #[test]
 fn clean_invalid_attestations__should_return_the_grant_and_let_it_be_reused() {
     // Given
+    let mut rng = StdRng::seed_from_u64(42);
     const EXPIRY_SECONDS: u64 = 1_000;
     const NOW_NS: u64 = 5_000 * NANOS_IN_SECOND;
 
-    let mut setup = TestSetupBuilder::new().build();
-    let node = primitives::test_utils::node_for(&"churn.near".parse().unwrap());
+    let mut setup = TestSetupBuilder::new().build(&mut rng);
+    let node = primitives::test_utils::node_for(&"churn.near".parse().unwrap(), &mut rng);
     let expiring = Attestation::Mock(attestation::mock_expiring_at(EXPIRY_SECONDS));
     setup.prepay_grants(&node.account_id, 1);
     setup.submit_attestation_for_node(&node, expiring);
@@ -866,7 +885,7 @@ fn clean_invalid_attestations__should_return_the_grant_and_let_it_be_reused() {
     );
 
     // And: it can be spent again, with no further prepayment.
-    let replacement = primitives::test_utils::node_for(&node.account_id);
+    let replacement = primitives::test_utils::node_for(&node.account_id, &mut rng);
     let result = setup
         .try_submit_attestation_for_node(&replacement, Attestation::Mock(MockAttestation::Valid));
     assert_matches!(&result, Ok(()));

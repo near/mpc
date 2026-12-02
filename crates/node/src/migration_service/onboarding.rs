@@ -376,7 +376,7 @@ mod tests {
             .await
             .expect("Timed out waiting for log message");
         };
-        let (config, _temp_dir) = keyshare::generate_key_storage_config();
+        let (storage, _temp_dir) = keyshare::generate_key_storage().await;
         let builder = KeysetBuilder::new_populated(EPOCH_ID, NUM_KEYS, &mut rng);
         let cancel_import = CancellationToken::new();
         let (keyshare_sender, keyshare_receiver) = watch::channel(vec![]);
@@ -388,7 +388,7 @@ mod tests {
         // sanity check
         assert_ne!(wrong_builder.keyset(), contract_keyset);
 
-        let keyshare_storage = Arc::new(RwLock::new(config.create().await.unwrap()));
+        let keyshare_storage = Arc::new(RwLock::new(storage));
 
         let res = tokio::spawn(async move {
             wait_for_log(START_IMPORT_LOOP_MSG.into()).await;
@@ -420,16 +420,15 @@ mod tests {
     #[traced_test]
     async fn test_wait_for_and_import_keyshares_cancel() {
         let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
-        let (config, _temp_dir) = keyshare::generate_key_storage_config();
+        let (storage, _temp_dir) = keyshare::generate_key_storage().await;
         let builder = KeysetBuilder::new_populated(EPOCH_ID, NUM_KEYS, &mut rng);
         let cancel_import = CancellationToken::new();
         let (_keyshare_sender, keyshare_receiver) = watch::channel(vec![]);
         let contract_keyset = builder.keyset();
         cancel_import.cancel();
-        let keyshare_storage = Arc::new(RwLock::new(config.create().await.unwrap()));
         onboarding::wait_for_and_import_keyshares(
             &contract_keyset,
-            keyshare_storage,
+            Arc::new(RwLock::new(storage)),
             keyshare_receiver,
             cancel_import,
         )
@@ -443,7 +442,7 @@ mod tests {
     #[tokio::test]
     async fn test_wait_for_and_import_keyshares_drop_sender() {
         let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
-        let (config, _temp_dir) = keyshare::generate_key_storage_config();
+        let (storage, _temp_dir) = keyshare::generate_key_storage().await;
         let builder = KeysetBuilder::new_populated(EPOCH_ID, NUM_KEYS, &mut rng);
         let cancel_import = CancellationToken::new();
         let keyshare_receiver = {
@@ -451,10 +450,9 @@ mod tests {
             keyshare_receiver
         };
         let contract_keyset = builder.keyset();
-        let keyshare_storage = Arc::new(RwLock::new(config.create().await.unwrap()));
         let res = onboarding::wait_for_and_import_keyshares(
             &contract_keyset,
-            keyshare_storage,
+            Arc::new(RwLock::new(storage)),
             keyshare_receiver,
             cancel_import,
         )
@@ -553,7 +551,7 @@ mod tests {
     #[tokio::test]
     async fn test_start_onboarding_monitoring_task_running() {
         let mut rng = StdRng::seed_from_u64(42);
-        let non_participant = config::tests::gen_participant();
+        let non_participant = config::tests::gen_participant(&mut rng);
         let onboarding_node_p2p_public_key = non_participant.p2p_public_key;
         let (running_state_case, keyset) =
             tests::make_running_contract_case(onboarding_node_p2p_public_key, &mut rng);
@@ -590,7 +588,7 @@ mod tests {
     #[tokio::test]
     async fn test_start_onboarding_monitoring_task_resharing() {
         let mut rng = StdRng::seed_from_u64(42);
-        let non_participant = config::tests::gen_participant();
+        let non_participant = config::tests::gen_participant(&mut rng);
         let onboarding_node_p2p_public_key = non_participant.p2p_public_key;
         let resharing_state_case =
             tests::make_resharing_contract_case(onboarding_node_p2p_public_key, &mut rng);
@@ -611,7 +609,7 @@ mod tests {
     #[tokio::test]
     async fn test_start_onboarding_monitoring_task_initializing() {
         let mut rng = StdRng::seed_from_u64(42);
-        let non_participant = config::tests::gen_participant();
+        let non_participant = config::tests::gen_participant(&mut rng);
         let onboarding_node_p2p_public_key = non_participant.p2p_public_key;
         let initializing_contract_case =
             tests::make_initializing_contract_case(onboarding_node_p2p_public_key, &mut rng);

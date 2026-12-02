@@ -24,12 +24,14 @@ use mpc_contract::primitives::{
 use near_mpc_contract_interface::types as dtos;
 use near_mpc_contract_interface::types::ReconstructionThreshold;
 use near_workspaces::Account;
+use rand::{SeedableRng, rngs::StdRng};
 use rstest::rstest;
 use std::{assert_matches, collections::BTreeMap};
 use test_utils::sandbox::SandboxWorker;
 
 #[tokio::test]
 async fn test_keygen() -> anyhow::Result<()> {
+    let mut rng = StdRng::seed_from_u64(42);
     let SandboxTestSetup {
         worker: _worker,
         contract,
@@ -37,7 +39,7 @@ async fn test_keygen() -> anyhow::Result<()> {
         ..
     } = SandboxTestSetup::builder()
         .with_protocols(ALL_PROTOCOLS)
-        .build()
+        .build(&mut rng)
         .await;
     let init_state = utils::mpc_contract::get_state(&contract).await;
     let ProtocolContractState::Running(ref init_running) = init_state else {
@@ -131,6 +133,7 @@ async fn test_keygen() -> anyhow::Result<()> {
 
 #[tokio::test]
 async fn test_cancel_keygen() -> anyhow::Result<()> {
+    let mut rng = StdRng::seed_from_u64(42);
     let SandboxTestSetup {
         worker: _worker,
         contract,
@@ -138,7 +141,7 @@ async fn test_cancel_keygen() -> anyhow::Result<()> {
         ..
     } = SandboxTestSetup::builder()
         .with_protocols(ALL_PROTOCOLS)
-        .build()
+        .build(&mut rng)
         .await;
     let init_state = utils::mpc_contract::get_state(&contract).await;
     let ProtocolContractState::Running(ref init_running) = init_state else {
@@ -338,6 +341,7 @@ struct ResharingTestContext {
 async fn setup_resharing_state(
     #[default(PARTICIPANT_LEN)] number_of_participants: usize,
 ) -> ResharingTestContext {
+    let mut rng = StdRng::seed_from_u64(42);
     let SandboxTestSetup {
         worker,
         contract,
@@ -346,7 +350,7 @@ async fn setup_resharing_state(
     } = SandboxTestSetup::builder()
         .with_protocols(ALL_PROTOCOLS)
         .with_number_of_participants(number_of_participants)
-        .build()
+        .build(&mut rng)
         .await;
 
     let state: ProtocolContractState = utils::mpc_contract::get_state(&contract).await;
@@ -360,7 +364,7 @@ async fn setup_resharing_state(
 
     // Add a new participant
     let (new_account, new_account_id, new_participant_info) =
-        common::generate_participant_and_submit_attestation(&worker, &contract).await;
+        common::generate_participant_and_submit_attestation(&worker, &contract, &mut rng).await;
     let new_accounts = vec![new_account];
 
     new_participants
@@ -781,6 +785,7 @@ async fn test_successful_resharing_after_cancellation_clears_cancelled_epoch_id(
 
 #[tokio::test]
 async fn vote_new_parameters_errors_if_new_participant_is_missing_valid_attestation() {
+    let mut rng = StdRng::seed_from_u64(42);
     let SandboxTestSetup {
         worker,
         contract,
@@ -788,7 +793,7 @@ async fn vote_new_parameters_errors_if_new_participant_is_missing_valid_attestat
         ..
     } = SandboxTestSetup::builder()
         .with_protocols(ALL_PROTOCOLS)
-        .build()
+        .build(&mut rng)
         .await;
 
     let state = utils::mpc_contract::get_state(&contract).await;
@@ -801,7 +806,7 @@ async fn vote_new_parameters_errors_if_new_participant_is_missing_valid_attestat
         (&running_state.parameters.participants).into_contract_type();
 
     let (new_account, new_account_id) = common::gen_account(&worker).await;
-    let new_participant_info = common::gen_participant_info();
+    let new_participant_info = common::gen_participant_info(&mut rng);
 
     // Add the new participant to the participant set, and propose this to the contract.
     proposed_participants

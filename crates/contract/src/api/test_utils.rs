@@ -141,7 +141,7 @@ pub(crate) fn basic_setup_with_protocol(
     };
     let keyset = Keyset::new(epoch_id, vec![key_for_domain]);
     let parameters = GovernanceThresholdParameters::new(
-        primitives::test_utils::gen_participants(4),
+        primitives::test_utils::gen_participants(4, rng),
         GovernanceThreshold::new(3),
     )
     .unwrap();
@@ -155,7 +155,7 @@ pub(crate) fn basic_setup_with_protocol(
         None,
     )
     .unwrap();
-    prepay_and_attest_all_participants(&mut contract);
+    prepay_and_attest_all_participants(&mut contract, rng);
 
     let contract_account_id = AccountId::from_str("contract_account.near").unwrap();
     let context = VMContextBuilder::new()
@@ -197,7 +197,10 @@ pub(crate) fn init_running_with_domain(
 
 /// Prepays a grant for every participant and submits a valid mock attestation from each, as
 /// their nodes do right after initialization.
-pub(crate) fn prepay_and_attest_all_participants(contract: &mut MpcContract) {
+pub(crate) fn prepay_and_attest_all_participants(
+    contract: &mut MpcContract,
+    rng: &mut impl rand::Rng,
+) {
     let participants = contract
         .protocol_state
         .threshold_parameters()
@@ -205,7 +208,7 @@ pub(crate) fn prepay_and_attest_all_participants(contract: &mut MpcContract) {
         .participants()
         .clone();
     for (account_id, _, info) in participants.participants() {
-        prepay_and_submit_mock_attestation(contract, account_id, info.tls_public_key.clone())
+        prepay_and_submit_mock_attestation(contract, account_id, info.tls_public_key.clone(), rng)
             .expect("a participant's valid mock attestation should be accepted");
     }
     // Writes the attestations to storage as the end of their transactions would. Left pending,
@@ -249,6 +252,7 @@ pub(crate) fn prepay_and_submit_mock_attestation(
     contract: &mut MpcContract,
     account_id: &AccountId,
     tls_public_key: dtos::Ed25519PublicKey,
+    rng: &mut impl rand::Rng,
 ) -> Result<(), Error> {
     let fee = NearToken::from_millinear(u128::from(
         contract.config.attestation_storage_fee_millinear,
@@ -267,7 +271,7 @@ pub(crate) fn prepay_and_submit_mock_attestation(
         VMContextBuilder::new()
             .signer_account_id(account_id.clone())
             .predecessor_account_id(account_id.clone())
-            .signer_account_pk(primitives::test_utils::bogus_ed25519_near_public_key())
+            .signer_account_pk(primitives::test_utils::bogus_ed25519_near_public_key(rng))
             .block_timestamp(env::block_timestamp())
             .build()
     );
@@ -315,8 +319,9 @@ pub(crate) fn with_active_participant_and_attested_context(contract: &MpcContrac
 pub(crate) fn setup_tee_test_contract(
     num_participants: usize,
     threshold_value: u64,
+    rng: &mut impl rand::Rng,
 ) -> (MpcContract, Participants, AccountId) {
-    let participants = primitives::test_utils::gen_participants(num_participants);
+    let participants = primitives::test_utils::gen_participants(num_participants, rng);
     let first_participant_id = participants.participants()[0].0.clone();
 
     let threshold = GovernanceThreshold::new(threshold_value);
@@ -328,7 +333,7 @@ pub(crate) fn setup_tee_test_contract(
         None,
     )
     .unwrap();
-    prepay_and_attest_all_participants(&mut contract);
+    prepay_and_attest_all_participants(&mut contract, rng);
     (contract, participants, first_participant_id)
 }
 
@@ -377,8 +382,9 @@ pub(crate) fn submit_valid_attestations(
 pub(crate) fn must_attest_new_node(
     contract: &mut MpcContract,
     account_id: &AccountId,
+    rng: &mut impl rand::Rng,
 ) -> dtos::NodeInfo {
-    let node = primitives::test_utils::node_for(account_id);
+    let node = primitives::test_utils::node_for(account_id, rng);
     contract
         .tee_state
         .verify_and_store_mock(
