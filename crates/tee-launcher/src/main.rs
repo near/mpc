@@ -22,6 +22,7 @@ async fn main() {
     if let Ok(mut sigterm) = unix::signal(SignalKind::terminate()) {
         tokio::spawn(async move {
             sigterm.recv().await;
+            tracing::info!("received SIGTERM, exiting");
             std::process::exit(0);
         });
     }

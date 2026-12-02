@@ -68,10 +68,11 @@ fi
 
 echo "Container started: $CONTAINER_ID"
 
-# Check if container is actually running
+# Check that the container is still running, and was not restarted in the meantime
 WAIT_SECS=60
+STARTED_AT=$(docker inspect --format '{{.State.StartedAt}}' "$CONTAINER_ID")
 sleep $WAIT_SECS
-if [ -z "$(docker ps --filter "id=$CONTAINER_ID" --format "{{.ID}}")" ]; then
+if [ "$(docker inspect --format '{{.State.Running}} {{.State.StartedAt}}' "$CONTAINER_ID")" != "true $STARTED_AT" ]; then
   docker logs --tail 100 "$CONTAINER_ID" 2>&1
   echo "❌ Container cannot initialize/start properly"
   exit 1
