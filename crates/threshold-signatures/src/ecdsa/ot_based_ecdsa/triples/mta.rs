@@ -157,8 +157,8 @@ mod test {
 
     use crate::errors::ProtocolError;
     use crate::participants::Participant;
-    use crate::protocol::internal::{Comms, make_protocol};
-    use crate::test_utils::{MockCryptoRng, run_two_party_protocol};
+    use crate::protocol::internal::{self, Comms};
+    use crate::test_utils::{self, MockCryptoRng};
 
     /// Run the multiplicative to additive protocol
     fn run_mta(
@@ -171,15 +171,15 @@ mod test {
         let ctx_s = Comms::with_buffer_capacity(usize::MAX);
         let ctx_r = Comms::with_buffer_capacity(usize::MAX);
 
-        run_two_party_protocol(
+        test_utils::run_two_party_protocol(
             s,
             r,
-            &mut make_protocol(ctx_s.clone(), {
+            &mut internal::make_protocol(ctx_s.clone(), {
                 let delta = mta_sender_random_helper(v.len(), &mut rng);
                 let chan = ctx_s.private_channel(s, r);
                 async move { mta_sender(chan, &v, a, &delta).await }
             }),
-            &mut make_protocol(ctx_r.clone(), {
+            &mut internal::make_protocol(ctx_r.clone(), {
                 let seed = mta_receiver_random_helper(&mut rng);
                 let chan = ctx_r.private_channel(r, s);
                 async move { mta_receiver(chan, tv, b, &seed).await }

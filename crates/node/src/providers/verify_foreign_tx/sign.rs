@@ -25,7 +25,7 @@ use crate::foreign_chain_policy::SupportersByForeignChain;
 use crate::foreign_chain_rpc_policy::{self, RpcQuorumError};
 use crate::metrics;
 use crate::primitives::ParticipantId;
-use crate::providers::ecdsa::triple::participants_from_triples;
+use crate::providers::ecdsa::triple;
 use crate::providers::verify_foreign_tx::MeasuredFanOut;
 use crate::types::{SignatureRequest, VerifyForeignTxRequest};
 use crate::{
@@ -35,7 +35,7 @@ use crate::{
 use near_mpc_bounded_collections::BoundedVec;
 use near_mpc_contract_interface::types::{self as dtos, ECDSA_PAYLOAD_SIZE_BYTES};
 use near_mpc_contract_interface::types::{Payload, Tweak};
-use tokio::time::{Duration, timeout};
+use tokio::time::{self, Duration};
 
 pub(crate) const FOREIGN_CHAIN_INSPECTION_TIMEOUT: Duration = Duration::from_secs(5);
 const TRIPLE_TAKE_GRACE_PERIOD: Duration = Duration::from_secs(1);
@@ -74,7 +74,7 @@ async fn await_with_slow_hook<F: Future>(
     on_slow: impl FnOnce(),
 ) -> F::Output {
     tokio::pin!(fut);
-    match timeout(grace, &mut fut).await {
+    match time::timeout(grace, &mut fut).await {
         Ok(output) => output,
         Err(_) => {
             on_slow();
@@ -144,7 +144,7 @@ impl VerifyForeignTxProvider {
                 id,
                 paired_triple_id,
             },
-            participants_from_triples(&triples.0, &triples.1),
+            triple::participants_from_triples(&triples.0, &triples.1),
         )?;
         let (signature, public_key) = self
             .ecdsa_signature_provider
@@ -179,7 +179,7 @@ impl VerifyForeignTxProvider {
         id: SignatureId,
     ) -> anyhow::Result<SignatureRequest> {
         metrics::MPC_NUM_PASSIVE_SIGN_REQUESTS_RECEIVED.inc();
-        let foreign_tx_request = timeout(
+        let foreign_tx_request = time::timeout(
             Duration::from_secs(self.config.signature.timeout_sec),
             self.verify_foreign_tx_request_store.get(id),
         )

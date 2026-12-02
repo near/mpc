@@ -891,17 +891,14 @@ where
 #[cfg(test)]
 #[expect(non_snake_case)]
 mod tests {
-    use super::{
-        BlockCount, BlockHeight, NetworkAPIForRequests, PendingRequests, QueuedRequest,
-        majority_height,
-    };
+    use super::{BlockCount, BlockHeight, NetworkAPIForRequests, PendingRequests, QueuedRequest};
     use crate::primitives::ParticipantId;
     use crate::requests::queue::{
         CHECK_EACH_REQUEST_INTERVAL, LEADER_FAILOVER_INTERVAL,
         MAX_ATTEMPTS_PER_REQUEST_AS_FAILOVER_LEADER, MAX_ATTEMPTS_PER_REQUEST_AS_LEADER,
         MAX_LATENCY_BEFORE_EXPECTING_TRANSACTION_TO_FINALIZE, REQUEST_EXPIRATION_BLOCKS,
     };
-    use crate::tests::into_participant_ids;
+    use crate::tests;
     use crate::types::{RequestsUpdate, SignatureRequest};
     use chain_gateway::event_subscriber::recent_blocks_tracker::RecentBlocksTracker;
     use chain_gateway::event_subscriber::recent_blocks_tracker::test_utils::{
@@ -915,7 +912,7 @@ mod tests {
     use rstest::rstest;
     use std::collections::{HashMap, HashSet};
     use std::sync::{Arc, Mutex};
-    use threshold_signatures::test_utils::generate_participants;
+    use threshold_signatures::test_utils;
 
     /// Generates a signature request for testing, brute-forcing the signature ID until the leader
     /// selection order starts with the given.
@@ -1023,7 +1020,8 @@ mod tests {
             count: usize,
         ) -> (PendingRequests<TestRequest, TestRequestRespondArgs>, Self) {
             let clock = FakeClock::default();
-            let participants = into_participant_ids(&generate_participants(count));
+            let participants =
+                tests::into_participant_ids(&test_utils::generate_participants(count));
             let my_participant_id = participants[Self::MY_INDEX];
             let network_api = Arc::new(TestNetworkAPI::new(&participants));
 
@@ -1505,7 +1503,7 @@ mod tests {
         #[case] expected: Option<u64>,
     ) {
         // When
-        let majority = majority_height(heights.into_iter().map(BlockHeight::new));
+        let majority = super::majority_height(heights.into_iter().map(BlockHeight::new));
 
         // Then
         assert_eq!(majority, expected.map(BlockHeight::new));

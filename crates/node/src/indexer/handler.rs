@@ -4,7 +4,7 @@ use crate::types::CKDId;
 use crate::types::SignatureId;
 use crate::types::VerifyForeignTxId;
 use anyhow::Context;
-use chain_gateway::account_id_compat::from_near_internal;
+use chain_gateway::account_id_compat;
 use chain_gateway::event_subscriber::block_events::BlockContext;
 use futures::StreamExt;
 use mpc_primitives::domain::DomainId;
@@ -309,7 +309,7 @@ fn try_extract_function_call_args(receipt: &ReceiptView) -> Option<(&FunctionArg
 }
 
 fn try_convert_predecessor_id(receipt: &ReceiptView, method_name: &str) -> Option<AccountId> {
-    match from_near_internal(&receipt.predecessor_id) {
+    match account_id_compat::from_near_internal(&receipt.predecessor_id) {
         Ok(account_id) => Some(account_id),
         Err(err) => {
             tracing::error!(

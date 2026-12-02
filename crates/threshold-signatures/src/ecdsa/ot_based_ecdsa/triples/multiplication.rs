@@ -1,21 +1,14 @@
 use crate::crypto::constants::{BITS, SECURITY_PARAMETER};
+use crate::ecdsa::ot_based_ecdsa::triples;
 use crate::{
-    crypto::hash::{HashOutput, hash},
+    crypto::hash::{self, HashOutput},
     ecdsa::{
         Scalar,
         ot::{
-            base::co15::{
-                batch_random_ot_receiver, batch_random_ot_receiver_random_helper,
-                batch_random_ot_sender, batch_random_ot_sender_helper,
-            },
+            base::co15,
             bits::{BitVector, ChoiceVector, SEC_PARAM_64},
-            extension::kos15_roy22::random::{
-                RandomOtExtensionParams, random_ot_extension_receiver,
-                random_ot_extension_receiver_helper, random_ot_extension_sender,
-                random_ot_extension_sender_helper,
-            },
+            extension::kos15_roy22::random::{self, RandomOtExtensionParams},
         },
-        ot_based_ecdsa::triples::mta::{mta_receiver_random_helper, mta_sender_random_helper},
     },
     errors::ProtocolError,
     participants::{Participant, ParticipantList},
@@ -27,7 +20,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use zeroize::ZeroizeOnDrop;
 
-use super::mta::{mta_receiver, mta_sender};
+use super::mta;
 use std::collections::VecDeque;
 
 #[derive(derive_more::Constructor, ZeroizeOnDrop)]
@@ -41,12 +34,12 @@ struct MultiplicationSenderRandomPackage {
 
 impl MultiplicationSenderRandomPackage {
     fn generate_random_package(rng: &mut impl CryptoRngCore) -> Box<Self> {
-        let (delta, x) = batch_random_ot_receiver_random_helper(rng);
-        let seed = random_ot_extension_sender_helper(rng);
+        let (delta, x) = co15::batch_random_ot_receiver_random_helper(rng);
+        let seed = random::random_ot_extension_sender_helper(rng);
         // this is the `batch_size` from `multiplication_sender`
         let batch_size = BITS + SECURITY_PARAMETER;
-        let delta0 = mta_sender_random_helper(batch_size, rng);
-        let delta1 = mta_sender_random_helper(batch_size, rng);
+        let delta0 = triples::mta::mta_sender_random_helper(batch_size, rng);
+        let delta1 = triples::mta::mta_sender_random_helper(batch_size, rng);
         Box::new(Self::new(delta, x, seed, delta0, delta1))
     }
 }
@@ -59,7 +52,7 @@ async fn multiplication_sender(
     precomputed_values: Box<MultiplicationSenderRandomPackage>,
 ) -> Result<Scalar, ProtocolError> {
     // First, run a fresh batch random OT ourselves
-    let k = batch_random_ot_receiver(
+    let k = co15::batch_random_ot_receiver(
         chan.child(0),
         &precomputed_values.delta,
         &precomputed_values.x,
@@ -68,7 +61,7 @@ async fn multiplication_sender(
 
     let batch_size = BITS + SECURITY_PARAMETER;
     // Step 1
-    let mut res0 = random_ot_extension_sender(
+    let mut res0 = random::random_ot_extension_sender(
         chan.child(1),
         RandomOtExtensionParams {
             sid,
@@ -82,13 +75,13 @@ async fn multiplication_sender(
     let res1 = res0.split_off(batch_size);
 
     // Step 2
-    let task0 = mta_sender(
+    let task0 = mta::mta_sender(
         chan.child(2),
         res0.as_slice(),
         *a_i,
         &precomputed_values.delta0,
     );
-    let task1 = mta_sender(
+    let task1 = mta::mta_sender(
         chan.child(3),
         res1.as_slice(),
         *b_i,
@@ -111,12 +104,12 @@ struct MultiplicationReceiverRandomPackage {
 
 impl MultiplicationReceiverRandomPackage {
     fn generate_random_package(rng: &mut impl CryptoRngCore) -> Result<Box<Self>, ProtocolError> {
-        let y = batch_random_ot_sender_helper(rng);
+        let y = co15::batch_random_ot_sender_helper(rng);
         // This value must coincide with params.batch_size in `multiplication_receiver`
         let batch_size = 2 * (BITS + SECURITY_PARAMETER);
-        let b = random_ot_extension_receiver_helper(batch_size, rng)?;
-        let seed0 = mta_receiver_random_helper(rng);
-        let seed1 = mta_receiver_random_helper(rng);
+        let b = random::random_ot_extension_receiver_helper(batch_size, rng)?;
+        let seed0 = triples::mta::mta_receiver_random_helper(rng);
+        let seed1 = triples::mta::mta_receiver_random_helper(rng);
         Ok(Box::new(Self::new(y, b, seed0, seed1)))
     }
 }
@@ -129,11 +122,11 @@ async fn multiplication_receiver(
     precomputed_package: Box<MultiplicationReceiverRandomPackage>,
 ) -> Result<Scalar, ProtocolError> {
     // First, run a fresh batch random OT ourselves
-    let (k0, k1) = batch_random_ot_sender(chan.child(0), &precomputed_package.y).await?;
+    let (k0, k1) = co15::batch_random_ot_sender(chan.child(0), &precomputed_package.y).await?;
 
     let batch_size = BITS + SECURITY_PARAMETER;
     // Step 1
-    let mut res0 = random_ot_extension_receiver(
+    let mut res0 = random::random_ot_extension_receiver(
         chan.child(1),
         RandomOtExtensionParams {
             sid,
@@ -147,8 +140,8 @@ async fn multiplication_receiver(
     let res1 = res0.split_off(batch_size);
 
     // Step 2
-    let task0 = mta_receiver(chan.child(2), res0, *b_i, &precomputed_package.seed0);
-    let task1 = mta_receiver(chan.child(3), res1, *a_i, &precomputed_package.seed1);
+    let task0 = mta::mta_receiver(chan.child(2), res0, *b_i, &precomputed_package.seed0);
+    let task1 = mta::mta_receiver(chan.child(3), res1, *a_i, &precomputed_package.seed1);
 
     // Step 3
     let (gamma0, gamma1) = futures::future::join(task0, task1).await;
@@ -203,13 +196,13 @@ pub(super) async fn multiplication_many(
     let bv_iv_arc = Arc::new(bv_iv);
     let mut tasks = Vec::with_capacity(participants.len() - 1);
     for i in 0..batch_size {
-        let order_key_me = hash(&(i, me))?;
+        let order_key_me = hash::hash(&(i, me))?;
         for p in participants.others(me) {
             let sid_arc = sid_arc.clone();
             let av_iv_arc = av_iv_arc.clone();
             let bv_iv_arc = bv_iv_arc.clone();
             let chan = comms.private_channel(me, p).child(i as u64);
-            let order_key_other = hash(&(i, p))?;
+            let order_key_other = hash::hash(&(i, p))?;
             let fut: Pin<Box<dyn Future<Output = _> + Send>> = {
                 // Use a deterministic but random comparison function to decide who
                 // is the sender and who is the receiver. This allows the batched
@@ -286,11 +279,11 @@ mod test {
     use rand::{RngCore, SeedableRng};
 
     use crate::{
-        crypto::hash::hash,
-        ecdsa::ot_based_ecdsa::triples::multiplication::multiplication_many,
+        crypto::hash,
+        ecdsa::ot_based_ecdsa::triples::multiplication,
         participants::ParticipantList,
-        protocol::internal::{Comms, make_protocol},
-        test_utils::{GenProtocol, MockCryptoRng, generate_participants, run_protocol},
+        protocol::internal::{self, Comms},
+        test_utils::{self, GenProtocol, MockCryptoRng},
     };
 
     #[test]
@@ -298,7 +291,7 @@ mod test {
         const N: usize = 4;
         let mut rng = MockCryptoRng::seed_from_u64(42);
 
-        let participants = generate_participants(3);
+        let participants = test_utils::generate_participants(3);
 
         let prep: Vec<_> = participants
             .iter()
@@ -333,16 +326,16 @@ mod test {
         let mut protocols: GenProtocol<Vec<Scalar>> = Vec::with_capacity(prep.len());
 
         let sids = (0..N)
-            .map(|i| hash(&format!("sid{i}")))
+            .map(|i| hash::hash(&format!("sid{i}")))
             .collect::<Result<Vec<_>, _>>()
             .unwrap();
         for (p, a_iv, b_iv) in prep {
             let rng_p = MockCryptoRng::seed_from_u64(rng.next_u64());
             let ctx = Comms::with_buffer_capacity(usize::MAX);
 
-            let prot = make_protocol(
+            let prot = internal::make_protocol(
                 ctx.clone(),
-                multiplication_many(
+                multiplication::multiplication_many(
                     ctx,
                     sids.clone(),
                     ParticipantList::new(&participants).unwrap(),
@@ -355,7 +348,7 @@ mod test {
             protocols.push((*p, Box::new(prot)));
         }
 
-        let result = run_protocol(protocols).unwrap();
+        let result = test_utils::run_protocol(protocols).unwrap();
         let c_v: Vec<_> = result
             .into_iter()
             .fold(vec![Scalar::ZERO; N], |acc, (_, c_iv)| {

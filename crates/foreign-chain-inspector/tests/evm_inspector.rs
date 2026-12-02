@@ -4,7 +4,6 @@ pub mod common;
 
 use crate::common::{
     FixedResponseRpcClient, INSPECTION_TIMEOUT, SequentialResponseMockClientBuilder,
-    any_single_provider, fan_out_of, mock_client_from_fixed_response,
 };
 
 use foreign_chain_inspector::{
@@ -13,7 +12,6 @@ use foreign_chain_inspector::{
     base::inspector::Base,
     evm::inspector::{EvmChain, EvmExtractedValue, EvmExtractor, EvmInspector},
 };
-use foreign_chain_rpc_factory::build_http_client;
 use mpc_node_config::{AuthConfig, ForeignChainProviderConfig};
 
 use foreign_chain_rpc_interfaces::evm::{
@@ -264,12 +262,12 @@ macro_rules! evm_inspector_tests {
                         .build(),
                     )
                 };
-                let fan_out = fan_out_of(vec![honest(), malicious, honest()]);
+                let fan_out = common::fan_out_of(vec![honest(), malicious, honest()]);
 
                 // when
                 let response = fan_out
                 .extract_with_quorum(
-                    &any_single_provider(&fan_out),
+                    &common::any_single_provider(&fan_out),
                     INSPECTION_TIMEOUT,
                     tx_id,
                     EthereumFinality::Finalized,
@@ -386,7 +384,7 @@ macro_rules! evm_inspector_tests {
                     });
                 });
 
-                let client = build_http_client(&ForeignChainProviderConfig {
+                let client = foreign_chain_rpc_factory::build_http_client(&ForeignChainProviderConfig {
                     rpc_url: server.url("/"),
                     auth: AuthConfig::None,
                 })
@@ -670,8 +668,9 @@ const PADDED_CHAIN_ID_8453: &str = "0x002105";
 #[tokio::test]
 async fn network_fingerprint__should_return_the_chain_id_in_decimal() {
     // Given
-    let inspector =
-        EvmInspector::<_, Base>::new(mock_client_from_fixed_response(PADDED_CHAIN_ID_8453));
+    let inspector = EvmInspector::<_, Base>::new(common::mock_client_from_fixed_response(
+        PADDED_CHAIN_ID_8453,
+    ));
 
     // When
     let fingerprint = inspector
@@ -697,7 +696,7 @@ async fn network_fingerprint__should_ask_the_provider_for_its_chain_id() {
             }));
         })
         .await;
-    let client = build_http_client(&ForeignChainProviderConfig {
+    let client = foreign_chain_rpc_factory::build_http_client(&ForeignChainProviderConfig {
         rpc_url: server.url("/"),
         auth: AuthConfig::None,
     })

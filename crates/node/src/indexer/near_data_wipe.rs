@@ -9,8 +9,8 @@
 //! interrupted by a crash leaves only the trash behind — which is cleaned on the
 //! next startup.
 
-use crate::durable_fs::{sync_parent_dir, write_file_durably};
-use crate::home_paths::{near_data_trash_dir, wipe_token_file};
+use crate::durable_fs;
+use crate::home_paths;
 use std::path::{Component, Path};
 
 /// Cleans any leftover wipe trash, then — if `requested_token` is non-zero and
@@ -22,14 +22,14 @@ pub(crate) fn wipe_near_data_if_requested(
     requested_token: u64,
     is_archival: bool,
 ) -> std::io::Result<()> {
-    let trash_path = near_data_trash_dir(home_dir);
+    let trash_path = home_paths::near_data_trash_dir(home_dir);
     remove_trash(&trash_path);
 
     // 0 is the "off" value: never wipe.
     if requested_token == 0 {
         return Ok(());
     }
-    let token_path = wipe_token_file(home_dir);
+    let token_path = home_paths::wipe_token_file(home_dir);
     if requested_token == read_last_token(&token_path) {
         // Already applied this value, change it to any other non-zero value to wipe.
         return Ok(());
@@ -54,8 +54,8 @@ pub(crate) fn wipe_near_data_if_requested(
     match std::fs::rename(hot_store_path, &trash_path) {
         // Before deleting: if the move were lost, the recorded token would block a retry.
         Ok(()) => {
-            sync_parent_dir(hot_store_path)?;
-            sync_parent_dir(&trash_path)?;
+            durable_fs::sync_parent_dir(hot_store_path)?;
+            durable_fs::sync_parent_dir(&trash_path)?;
         }
         // Fresh node: nothing to wipe.
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
@@ -147,7 +147,7 @@ fn write_last_token(token_path: &Path, token: u64) -> std::io::Result<()> {
     if let Some(parent) = token_path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    write_file_durably(token_path, token.to_string().as_bytes())?;
+    durable_fs::write_file_durably(token_path, token.to_string().as_bytes())?;
     tracing::info!(?token_path, token, "recorded near-data wipe token");
     Ok(())
 }
@@ -156,11 +156,10 @@ fn write_last_token(token_path: &Path, token: u64) -> std::io::Result<()> {
 #[expect(non_snake_case)]
 mod tests {
     use super::*;
-    use crate::home_paths::near_data_dir;
     use rstest::rstest;
 
     fn read_recorded(home: &Path) -> Option<u64> {
-        std::fs::read_to_string(wipe_token_file(home))
+        std::fs::read_to_string(home_paths::wipe_token_file(home))
             .ok()
             .map(|s| s.trim().parse().unwrap())
     }
@@ -185,13 +184,13 @@ mod tests {
         // Given
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path();
-        let data_dir = near_data_dir(home);
+        let data_dir = home_paths::near_data_dir(home);
         if create_data_dir {
             std::fs::create_dir_all(&data_dir).unwrap();
             std::fs::write(data_dir.join("CURRENT"), b"db-content").unwrap();
         }
         if let Some(recorded) = recorded {
-            std::fs::write(wipe_token_file(home), recorded.to_string()).unwrap();
+            std::fs::write(home_paths::wipe_token_file(home), recorded.to_string()).unwrap();
         }
 
         // When
@@ -208,7 +207,7 @@ mod tests {
         // moves it aside, but deleting that file as a directory fails.
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path();
-        let not_a_dir = near_data_dir(home);
+        let not_a_dir = home_paths::near_data_dir(home);
         std::fs::write(&not_a_dir, b"not a directory").unwrap();
 
         // When
@@ -226,12 +225,12 @@ mod tests {
         // Given trash left by an earlier interrupted wipe, and no wipe requested now.
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path();
-        let trash = near_data_trash_dir(home);
+        let trash = home_paths::near_data_trash_dir(home);
         std::fs::create_dir_all(&trash).unwrap();
         std::fs::write(trash.join("leftover"), b"stale").unwrap();
 
         // When
-        wipe_near_data_if_requested(home, &near_data_dir(home), 0, false).unwrap();
+        wipe_near_data_if_requested(home, &home_paths::near_data_dir(home), 0, false).unwrap();
 
         // Then
         assert!(!trash.exists());

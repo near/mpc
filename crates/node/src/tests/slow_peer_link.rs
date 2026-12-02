@@ -10,11 +10,11 @@
 //! ```
 
 use crate::network::wire_format::EcdsaTaskId;
-use crate::network::{MeshNetworkClient, MeshNetworkTransportSender, run_network_client};
-use crate::p2p::new_tls_mesh_network;
-use crate::p2p::testing::{generate_test_p2p_configs, port_seed};
+use crate::network::{self, MeshNetworkClient, MeshNetworkTransportSender};
+use crate::p2p;
+use crate::p2p::testing::port_seed;
 use crate::primitives::UniqueId;
-use crate::tracking::{AutoAbortTask, testing::start_root_task_with_periodic_dump};
+use crate::tracking::{AutoAbortTask, testing};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -44,9 +44,9 @@ const SAMPLE_INTERVAL: Duration = Duration::from_millis(200);
 #[ignore = "timing-sensitive experiment for #4764; run manually with --run-ignored"]
 #[expect(non_snake_case)]
 async fn slow_peer_link__should_keep_peer_alive_while_bulk_traffic_saturates_it() {
-    start_root_task_with_periodic_dump(async move {
+    testing::start_root_task_with_periodic_dump(async move {
         // Given
-        let mut configs = generate_test_p2p_configs(
+        let mut configs = p2p::testing::generate_test_p2p_configs(
             &["test0".parse().unwrap(), "test1".parse().unwrap()],
             2,
             &port_seed::SLOW_PEER_LINK_TEST,
@@ -69,19 +69,19 @@ async fn slow_peer_link__should_keep_peer_alive_while_bulk_traffic_saturates_it(
         let (proxy_port, _proxy) = must_spawn_throttling_proxy(node1_address).await;
         p1_in_node0_config.port = proxy_port;
 
-        let (sender0, receiver0) = new_tls_mesh_network(&configs[0].0, &configs[0].1)
+        let (sender0, receiver0) = p2p::new_tls_mesh_network(&configs[0].0, &configs[0].1)
             .await
             .unwrap();
-        let (sender1, receiver1) = new_tls_mesh_network(&configs[1].0, &configs[1].1)
+        let (sender1, receiver1) = p2p::new_tls_mesh_network(&configs[1].0, &configs[1].1)
             .await
             .unwrap();
         sender0.wait_for_ready(2, &participants).await.unwrap();
         sender1.wait_for_ready(2, &participants).await.unwrap();
         let (client0, _channels0, _tasks0) =
-            run_network_client(Arc::new(sender0), Box::new(receiver0));
+            network::run_network_client(Arc::new(sender0), Box::new(receiver0));
         // Unread, so node 1's end of the bulk channel stays open and buffers the backlog.
         let (client1, _channels1, _tasks1) =
-            run_network_client(Arc::new(sender1), Box::new(receiver1));
+            network::run_network_client(Arc::new(sender1), Box::new(receiver1));
 
         let _heights = advance_heights(vec![client0.clone(), client1.clone()]);
         tokio::time::sleep(WARMUP).await;

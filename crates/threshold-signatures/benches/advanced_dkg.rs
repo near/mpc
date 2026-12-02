@@ -3,22 +3,16 @@ use rand::seq::SliceRandom as _;
 use rand_core::SeedableRng;
 
 mod bench_utils;
-use crate::bench_utils::{
-    MAX_MALICIOUS, PreparedOutputs, SAMPLE_SIZE, analyze_received_sizes, participant_rng,
-    prepare_dkg,
-};
+use crate::bench_utils::{MAX_MALICIOUS, PreparedOutputs, SAMPLE_SIZE};
 
 use threshold_signatures::{
     Ciphersuite, Element, KeygenOutput, ReconstructionThreshold, Scalar,
     confidential_key_derivation::ciphersuite::BLS12381SHA256,
     frost_ed25519::Ed25519Sha512,
     frost_secp256k1::Secp256K1Sha256,
-    keygen,
     participants::Participant,
     protocol::Protocol,
-    test_utils::{
-        MockCryptoRng, Simulator, run_protocol_and_take_snapshots, run_simulated_protocol,
-    },
+    test_utils::{self, MockCryptoRng, Simulator},
 };
 
 fn threshold() -> ReconstructionThreshold {
@@ -50,14 +44,18 @@ where
             b.iter_batched(
                 || prepare_simulated_dkg::<C>(&setup, threshold()),
                 |preps| {
-                    run_simulated_protocol(preps.participant, preps.protocol, preps.simulator)
-                        .expect("simulated replay should complete")
+                    test_utils::run_simulated_protocol(
+                        preps.participant,
+                        preps.protocol,
+                        preps.simulator,
+                    )
+                    .expect("simulated replay should complete")
                 },
                 criterion::BatchSize::SmallInput,
             );
         },
     );
-    analyze_received_sizes(&[size], true);
+    bench_utils::analyze_received_sizes(&[size], true);
 }
 
 fn bench_dkg_secp256k1(c: &mut Criterion) {
@@ -92,10 +90,10 @@ where
     Scalar<C>: Send,
 {
     let mut rng = MockCryptoRng::seed_from_u64(42);
-    let preps = prepare_dkg::<C, _>(participants_num(), threshold, &mut rng);
+    let preps = bench_utils::prepare_dkg::<C, _>(participants_num(), threshold, &mut rng);
     let participants: Vec<_> = preps.protocols.iter().map(|(p, _)| *p).collect();
     let seeds = preps.seeds;
-    let (_, protocol_snapshot) = run_protocol_and_take_snapshots(preps.protocols)
+    let (_, protocol_snapshot) = test_utils::run_protocol_and_take_snapshots(preps.protocols)
         .expect("Running protocol with snapshot should not have issues");
 
     // choose the real_participant at random
@@ -104,7 +102,7 @@ where
         .expect("participant list is not empty");
 
     // rebuild the exact rng the real participant used during snapshot capture
-    let rng_for_protocol = participant_rng(&seeds, real_participant);
+    let rng_for_protocol = bench_utils::participant_rng(&seeds, real_participant);
 
     let cached_simulator = Simulator::new(real_participant, &protocol_snapshot)
         .expect("Simulator should not be empty");
@@ -126,7 +124,7 @@ where
     Element<C>: Send,
     Scalar<C>: Send,
 {
-    let real_protocol = keygen::<C, _, _>(
+    let real_protocol = threshold_signatures::keygen::<C, _, _>(
         &setup.participants,
         setup.real_participant,
         threshold,
