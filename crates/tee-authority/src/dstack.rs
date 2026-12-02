@@ -41,6 +41,7 @@ impl TryFrom<TdxEvent> for EventLog {
     }
 }
 
+// TODO(#5472): drop once the contract takes platform and stack evidence instead of a `TcbInfo`
 pub(crate) fn tcb_info(
     info: InfoResponse,
     quote: &[u8],
