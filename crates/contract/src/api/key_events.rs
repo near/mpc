@@ -277,9 +277,8 @@ const RESHARE_CLEAN_INVALID_ATTESTATIONS_MAX_SCAN: u32 = 30;
 #[cfg(test)]
 #[expect(non_snake_case)]
 mod tests {
-    use crate::api::test_utils;
-    use rand::{SeedableRng, rngs::StdRng};
     use crate::MpcContract;
+    use crate::api::test_utils;
     use crate::api::test_utils::{
         init_running_with_domain, initializing_state, must_get_attested_signer_key,
         prepay_and_attest_all_participants, resharing_state,
@@ -303,6 +302,7 @@ mod tests {
     };
     use near_sdk::test_utils::VMContextBuilder;
     use near_sdk::testing_env;
+    use rand::{SeedableRng, rngs::StdRng};
     use rstest::rstest;
     use std::assert_matches;
     use std::collections::{BTreeMap, BTreeSet};
