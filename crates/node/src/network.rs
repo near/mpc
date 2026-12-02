@@ -3,11 +3,15 @@ pub mod conn;
 pub mod constants;
 pub mod handshake;
 pub mod indexer_heights;
+pub mod liveness;
 pub mod wire_format;
 
 use crate::metrics::networking_metrics;
 use crate::network::constants::{CONNECTED_PEERS_BROADCAST_INTERVAL, METRICS_EMIT_INTERVAL};
 use crate::network::indexer_heights::IndexerHeightTracker;
+use crate::network::liveness::{
+    ReadAllAliveParticipants, ReadBidirectionallyConnectedParticipants, ReadFirstHandIndexerHeights,
+};
 use crate::network::wire_format::{MpcMessageKind, MpcTaskId, Packet};
 use crate::primitives::{
     ChannelId, ConnectedPeersInfo, IndexerHeightMessage, MpcMessage, MpcPeerMessage,
@@ -19,9 +23,10 @@ use crate::tracking::{self, AutoAbortTask};
 use anyhow::Context as _;
 use conn::{ConnectionError, ConnectionVersion, NodeConnectivityInterface};
 use lru::LruCache;
+use near_contract_transport::BlockHeight;
 use rand::prelude::IteratorRandom;
 use std::collections::hash_map::Entry;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::option::Option;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -110,11 +115,45 @@ pub struct MeshNetworkClient {
 
 impl NetworkAPIForRequests for MeshNetworkClient {
     fn alive_participants(&self) -> HashSet<ParticipantId> {
-        self.all_alive_participant_ids().into_iter().collect()
+        self.read_alive_participants().into_iter().collect()
     }
 
     fn indexer_heights(&self) -> HashMap<ParticipantId, u64> {
         self.get_indexer_heights()
+    }
+}
+
+impl ReadBidirectionallyConnectedParticipants for MeshNetworkClient {
+    fn my_participant_id(&self) -> ParticipantId {
+        self.transport_sender.my_participant_id()
+    }
+
+    fn bidirectionally_connected_participants(&self) -> HashSet<ParticipantId> {
+        let my_participant_id = self.transport_sender.my_participant_id();
+        self.all_participant_ids()
+            .into_iter()
+            .filter(|participant| {
+                *participant != my_participant_id
+                    && self
+                        .transport_sender
+                        .connectivity(*participant)
+                        .is_bidirectionally_connected()
+            })
+            .collect()
+    }
+}
+
+impl ReadFirstHandIndexerHeights for MeshNetworkClient {
+    fn first_hand_indexer_heights_of(
+        &self,
+        participants: impl IntoIterator<Item = ParticipantId>,
+    ) -> BTreeMap<ParticipantId, BlockHeight> {
+        participants
+            .into_iter()
+            .filter_map(|participant| {
+                Some((participant, self.indexer_heights.height_of(participant)?))
+            })
+            .collect()
     }
 }
 
@@ -222,38 +261,13 @@ impl MeshNetworkClient {
         }
     }
 
-    /// Returns the participant IDs of all nodes in the network that are currently alive.
-    /// This is a subset of all_participant_ids, and includes our own participant ID.
-    pub fn all_alive_participant_ids(&self) -> Vec<ParticipantId> {
-        let mut result = Vec::new();
-        let indexer_heights = self.get_indexer_heights();
-        let my_height = *indexer_heights.get(&self.my_participant_id()).unwrap_or(&0);
-        for participant in self.all_participant_ids() {
-            if participant == self.my_participant_id() {
-                continue;
-            }
-            let peer_height = *indexer_heights.get(&participant).unwrap_or(&0);
-            if my_height <= peer_height.saturating_add(mpc_node_config::MAX_INDEXER_HEIGHT_DIFF)
-                && self
-                    .transport_sender
-                    .connectivity(participant)
-                    .is_bidirectionally_connected()
-            {
-                result.push(participant);
-            }
-        }
-        result.push(self.my_participant_id());
-        result.sort();
-        result
-    }
-
     pub fn select_random_active_participants_including_me(
         &self,
         total: usize,
         peers_to_consider: &[ParticipantId],
     ) -> anyhow::Result<Vec<ParticipantId>> {
         let me = self.my_participant_id();
-        let participants = self.all_alive_participant_ids();
+        let participants = self.read_alive_participants();
         anyhow::ensure!(
             participants.contains(&me),
             "There's no `me` in active participants"
@@ -419,18 +433,13 @@ impl MeshNetworkClient {
         let my_participant_id = self.my_participant_id();
         networking_metrics::NETWORK_LIVE_CONNECTIONS.reset();
 
+        let connected_participants = self.bidirectionally_connected_participants();
         for id in self.all_participant_ids() {
-            let metric = networking_metrics::NETWORK_LIVE_CONNECTIONS
-                .with_label_values(&[&my_participant_id.to_string(), &id.to_string()]);
-            if id == my_participant_id {
-                metric.set(1);
-            } else {
-                let is_live_participant = self
-                    .transport_sender
-                    .connectivity(id)
-                    .is_bidirectionally_connected();
-                metric.set(is_live_participant.into());
-            }
+            let is_live_participant =
+                id == my_participant_id || connected_participants.contains(&id);
+            networking_metrics::NETWORK_LIVE_CONNECTIONS
+                .with_label_values(&[&my_participant_id.to_string(), &id.to_string()])
+                .set(is_live_participant.into());
         }
     }
 
@@ -523,15 +532,9 @@ fn broadcast_connected_peers_info(client: &MeshNetworkClient) {
     let me = client.my_participant_id();
     let indexer_heights = client.get_indexer_heights();
     let peers = client
-        .all_participant_ids()
+        .bidirectionally_connected_participants()
         .into_iter()
-        .filter(|participant| {
-            *participant == me
-                || client
-                    .transport_sender
-                    .connectivity(*participant)
-                    .is_bidirectionally_connected()
-        })
+        .chain([me])
         .map(|participant| {
             let height = indexer_heights.get(&participant).copied().unwrap_or(0);
             (participant, height)
@@ -1350,6 +1353,7 @@ mod tests {
     use crate::metrics::{self, networking_metrics};
     use crate::network;
     use crate::network::indexer_heights::IndexerHeightTracker;
+    use crate::network::liveness::ReadAllAliveParticipants;
     use crate::network::testing::{TestMeshTransport, TestMeshTransportSender};
     use crate::network::wire_format::{EcdsaTaskId, MpcMessageKind, MpcTaskId, Packet};
     use crate::primitives::{
@@ -1511,7 +1515,7 @@ mod tests {
     }
 
     #[test]
-    fn all_alive_participant_ids__should_include_peer_reporting_maximum_height() {
+    fn read_alive_participants__should_include_peer_reporting_maximum_height() {
         // Given
         let participants = tests::into_participant_ids(&test_utils::generate_participants(2));
         let (me, peer) = (participants[0], participants[1]);
@@ -1520,12 +1524,10 @@ mod tests {
         client.indexer_heights.set_height(peer, u64::MAX);
 
         // When
-        let alive = client.all_alive_participant_ids();
+        let alive = client.read_alive_participants();
 
         // Then
-        let mut expected = participants;
-        expected.sort();
-        assert_eq!(alive, expected);
+        assert_eq!(alive, participants.into_iter().collect());
     }
 
     #[tokio::test]

@@ -124,7 +124,6 @@ mod tests {
     use crate::primitives::UniqueId;
     use rand::{SeedableRng, rngs::StdRng};
     use std::collections::BTreeSet;
-    use std::sync::{Arc, Mutex};
 
     fn assert_epoch_data_in_db_matches(ctx: &TestContext, expected: &EpochData) {
         let found = cleanup::get_epoch_data(&ctx.db).unwrap().unwrap();
@@ -153,8 +152,7 @@ mod tests {
             test_utils::gen_four_participants(&mut rng);
         let all_participants = test_utils::get_participant_ids(start_data.clone());
         let subset: Vec<_> = all_participants.iter().take(3).cloned().collect();
-        let alive_participants = Arc::new(Mutex::new(all_participants.clone()));
-        let ctx = TestContext::new(my_participant_id, alive_participants);
+        let ctx = TestContext::new(my_participant_id, all_participants.clone());
 
         // we start with no data
         ctx.assert_owned(0);

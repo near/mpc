@@ -93,7 +93,6 @@ mod tests {
     use crate::providers::ecdsa::triple::PairedTriple;
     use rand::{SeedableRng, rngs::StdRng};
     use serial_test::serial;
-    use std::sync::{Arc, Mutex};
 
     fn counts(available: usize, online: usize, offline: usize) -> OwnedAssetCounts {
         OwnedAssetCounts {
@@ -152,7 +151,7 @@ mod tests {
         // Given
         let mut rng = StdRng::seed_from_u64(42);
         let participants: Vec<ParticipantId> = (0..3).map(ParticipantId::from_raw).collect();
-        let ctx = TestContext::new(participants[0], Arc::new(Mutex::new(participants.clone())));
+        let ctx = TestContext::new(participants[0], participants.clone());
         let store = ctx.new_store::<PairedTriple>(DBCol::TripleV2, Vec::new());
         for _ in 0..2 {
             store.add_owned(

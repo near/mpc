@@ -5,6 +5,7 @@ pub mod test_utils;
 
 use crate::assets::metrics::OwnedAssetCounts;
 use crate::db::{DBCol, SecretDB, SecretDBUpdate};
+use crate::network::liveness::ReadAllAliveParticipants;
 use crate::primitives::{ParticipantId, UniqueId};
 use crate::providers::HasParticipants;
 use borsh::BorshDeserialize;
@@ -489,9 +490,18 @@ where
         prefix: Vec<u8>,
         my_participant_id: ParticipantId,
         condition: fn(&Vec<ParticipantId>, &T) -> bool,
-        alive_participant_ids_query: Arc<dyn Fn() -> Vec<ParticipantId> + Send + Sync>,
+        alive_participants: impl ReadAllAliveParticipants + Send + Sync + 'static,
     ) -> anyhow::Result<Self> {
-        let owned_queue = DoubleQueue::new(clock, condition, alive_participant_ids_query);
+        let owned_queue = DoubleQueue::new(
+            clock,
+            condition,
+            Arc::new(move || {
+                alive_participants
+                    .read_alive_participants()
+                    .into_iter()
+                    .collect()
+            }),
+        );
 
         // We're just going to replicate the owned assets to memory. It's not the most efficient,
         // but it's the simplest way to implement a multi-consumer, multi-producer queue that
@@ -686,6 +696,7 @@ mod tests {
     use crate::assets;
     use crate::async_testing::{self, MaybeReady};
     use crate::db::{DBCol, SecretDB};
+    use crate::network::liveness::testing::TestNetworkAPI;
     use crate::primitives::ParticipantId;
     use crate::providers::HasParticipants;
     use borsh::BorshDeserialize;
@@ -932,28 +943,18 @@ mod tests {
             ParticipantId::from_raw(2),
             ParticipantId::from_raw(3),
         ];
-        let first_participants_subset = vec![
-            ParticipantId::from_raw(0),
-            ParticipantId::from_raw(1),
-            ParticipantId::from_raw(2),
-        ];
-        let second_participants_subset = vec![
-            ParticipantId::from_raw(1),
-            ParticipantId::from_raw(2),
-            ParticipantId::from_raw(3),
-        ];
-        let alive_participants = Arc::new(Mutex::new(all_participants.clone()));
+        let offline_participant = all_participants[3];
+        let subset_without_offline_participant = all_participants[..3].to_vec();
+        let subset_with_offline_participant = all_participants[1..].to_vec();
+        let network = Arc::new(TestNetworkAPI::new(MY_PARTICIPANT_ID, &all_participants));
         let store = DistributedAssetStorage::<ParticipantsWithI32>::new(
             clock.clock(),
             db,
             crate::db::DBCol::TripleV2,
             Vec::new(),
-            ParticipantId::from_raw(42),
+            MY_PARTICIPANT_ID,
             |cond, val| val.is_subset_of_active_participants(cond),
-            {
-                let alive_participants = alive_participants.clone();
-                Arc::new(move || alive_participants.lock().unwrap().clone())
-            },
+            network.clone(),
         )
         .unwrap();
         assert_eq!(store.num_owned(), 0);
@@ -975,11 +976,11 @@ mod tests {
         assert_eq!(store.num_owned(), 1);
         store.add_owned(
             id3,
-            ParticipantsWithI32(second_participants_subset.clone(), 789),
+            ParticipantsWithI32(subset_with_offline_participant.clone(), 789),
         );
         assert_eq!(store.num_owned(), 2);
 
-        *alive_participants.lock().unwrap() = first_participants_subset.clone();
+        network.bring_down(offline_participant);
         let asset_fut = store.take_owned();
 
         let MaybeReady::Future(asset_fut) = async_testing::run_future_once(asset_fut) else {
@@ -988,7 +989,7 @@ mod tests {
 
         store.add_owned(
             id4,
-            ParticipantsWithI32(first_participants_subset.clone(), 101112),
+            ParticipantsWithI32(subset_without_offline_participant.clone(), 101112),
         );
 
         let asset3 = store.take_owned().now_or_never().unwrap();
@@ -996,7 +997,7 @@ mod tests {
             asset3,
             (
                 id4,
-                ParticipantsWithI32(first_participants_subset.clone(), 101112)
+                ParticipantsWithI32(subset_without_offline_participant.clone(), 101112)
             )
         );
 
@@ -1006,19 +1007,19 @@ mod tests {
 
         store.add_owned(
             id4,
-            ParticipantsWithI32(first_participants_subset.clone(), 131415),
+            ParticipantsWithI32(subset_without_offline_participant.clone(), 131415),
         );
         assert_eq!(
             asset_fut.now_or_never().unwrap(),
             (
                 id4,
-                ParticipantsWithI32(first_participants_subset.clone(), 131415)
+                ParticipantsWithI32(subset_without_offline_participant.clone(), 131415)
             )
         );
         assert_eq!(store.num_owned(), 0);
 
         // Now go back to all participants being available.
-        *alive_participants.lock().unwrap() = all_participants.clone();
+        network.bring_up(offline_participant);
         store.add_owned(id5, ParticipantsWithI32(all_participants.clone(), 161718));
         assert_eq!(store.num_owned(), 1);
 
@@ -1033,7 +1034,7 @@ mod tests {
             store.take_owned().now_or_never().unwrap(),
             (
                 id3,
-                ParticipantsWithI32(second_participants_subset.clone(), 789)
+                ParticipantsWithI32(subset_with_offline_participant.clone(), 789)
             )
         );
         assert_eq!(store.num_owned(), 1);
@@ -1243,7 +1244,7 @@ mod tests {
             Vec::new(),
             MY_PARTICIPANT_ID,
             |_, x| *x != 1,
-            Arc::new(Vec::new),
+            TestNetworkAPI::new(MY_PARTICIPANT_ID, &[]),
         )
         .unwrap();
 
@@ -1327,7 +1328,7 @@ mod tests {
             domain_id_to_prefix(domain),
             MY_PARTICIPANT_ID,
             |_, _| true,
-            Arc::new(Vec::new),
+            TestNetworkAPI::new(MY_PARTICIPANT_ID, &[]),
         )
         .unwrap()
     }
@@ -1343,7 +1344,7 @@ mod tests {
             domain_id_to_prefix(domain_id),
             MY_PARTICIPANT_ID,
             |cond, val| val.is_subset_of_active_participants(cond),
-            Arc::new(|| participant_ids(&[0, 1, 2, 3])),
+            TestNetworkAPI::new(MY_PARTICIPANT_ID, &participant_ids(&[0, 1, 2, 3])),
         )
         .unwrap()
     }
@@ -1568,16 +1569,16 @@ mod tests {
         let db = crate::db::SecretDB::new_for_test(dir.path());
         let condition: fn(&Vec<ParticipantId>, &u32) -> bool =
             |eligible, val| eligible.contains(&ParticipantId::from_raw(*val));
-        let alive = || vec![ParticipantId::from_raw(123), ParticipantId::from_raw(456)];
+        let alive = [ParticipantId::from_raw(123), ParticipantId::from_raw(456)];
         let new_store = |db: Arc<crate::db::SecretDB>| {
             DistributedAssetStorage::<u32>::new(
                 FakeClock::default().clock(),
                 db,
                 crate::db::DBCol::TripleV2,
                 Vec::new(),
-                ParticipantId::from_raw(42),
+                MY_PARTICIPANT_ID,
                 condition,
-                Arc::new(alive),
+                TestNetworkAPI::new(MY_PARTICIPANT_ID, &alive),
             )
             .unwrap()
         };

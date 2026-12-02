@@ -9,6 +9,7 @@
 //!     slow_peer_link --run-ignored all --no-capture
 //! ```
 
+use crate::network::liveness::ReadAllAliveParticipants;
 use crate::network::wire_format::EcdsaTaskId;
 use crate::network::{self, MeshNetworkClient, MeshNetworkTransportSender};
 use crate::p2p;
@@ -117,7 +118,7 @@ async fn slow_peer_link__should_keep_peer_alive_while_bulk_traffic_saturates_it(
             let heights = client1.get_indexer_heights();
             max_lag = max_lag.max(heights[&p1].saturating_sub(heights[&p0]));
             samples += 1;
-            if !client1.all_alive_participant_ids().contains(&p0) {
+            if !client1.read_alive_participants().contains(&p0) {
                 samples_not_alive += 1;
                 first_not_alive_after.get_or_insert(start.elapsed());
             }

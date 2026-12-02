@@ -1,5 +1,6 @@
 use crate::metrics;
 use crate::primitives::ParticipantId;
+use near_contract_transport::BlockHeight;
 use std::collections::HashMap;
 use std::sync::atomic::AtomicU64;
 
@@ -44,6 +45,15 @@ impl IndexerHeightTracker {
             })
             .collect()
     }
+
+    /// Returns `None` if `participant` has not reported a height.
+    pub fn height_of(&self, participant: ParticipantId) -> Option<BlockHeight> {
+        let height = self
+            .heights
+            .get(&participant)?
+            .load(std::sync::atomic::Ordering::Relaxed);
+        (height > 0).then_some(BlockHeight::new(height))
+    }
 }
 
 /// A tracker serves one participant set, so its series must not outlive it.
@@ -55,8 +65,28 @@ impl Drop for IndexerHeightTracker {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::IndexerHeightTracker;
+    use crate::metrics;
+    use crate::primitives::ParticipantId;
+    use near_contract_transport::BlockHeight;
     use serial_test::serial;
+
+    #[test]
+    #[serial(peers_indexer_heights)]
+    #[expect(non_snake_case)]
+    fn height_of__should_return_none_for_participants_without_a_reported_height() {
+        // Given
+        let [reported, not_reported, not_a_participant] = [0, 1, 2].map(ParticipantId::from_raw);
+        let tracker = IndexerHeightTracker::new(&[reported, not_reported]);
+        tracker.set_height(reported, 100);
+
+        // When
+        let heights = [reported, not_reported, not_a_participant]
+            .map(|participant| tracker.height_of(participant));
+
+        // Then
+        assert_eq!(heights, [Some(BlockHeight::new(100)), None, None]);
+    }
 
     #[test]
     #[serial(peers_indexer_heights)]

@@ -3,6 +3,7 @@ use crate::assets::cleanup::EpochData;
 use crate::config::ParticipantsConfig;
 use crate::db::SecretDB;
 use crate::indexer::participants;
+use crate::network::liveness::testing::TestNetworkAPI;
 use crate::network::testing;
 use crate::providers::HasParticipants;
 use crate::providers::ecdsa::triple::{PairedTriple, TripleStorage};
@@ -18,7 +19,7 @@ use mpc_primitives::{EpochId, ReconstructionThreshold};
 use near_time::FakeClock;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use threshold_signatures::ecdsa::Polynomial;
 use threshold_signatures::ecdsa::ot_based_ecdsa::triples::{
     TripleGenerationOutput, TriplePub, TripleShare,
@@ -77,7 +78,7 @@ pub struct TestContext {
     _db_dir: tempfile::TempDir,
     pub clock: FakeClock,
     pub my_participant_id: ParticipantId,
-    pub alive_participants: Arc<Mutex<Vec<ParticipantId>>>,
+    pub alive_participants: Vec<ParticipantId>,
     /// GovernanceThreshold whose [`TripleV2`] prefix `populate`/`assert_owned` operate on;
     /// matches the fixture from [`gen_four_participants`].
     pub triple_threshold: ReconstructionThreshold,
@@ -110,10 +111,7 @@ pub fn make_triple(
 }
 
 impl TestContext {
-    pub fn new(
-        my_participant_id: ParticipantId,
-        alive_participants: Arc<Mutex<Vec<ParticipantId>>>,
-    ) -> Self {
+    pub fn new(my_participant_id: ParticipantId, alive_participants: Vec<ParticipantId>) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let db = crate::db::SecretDB::new_for_test(dir.path());
         Self {
@@ -141,10 +139,7 @@ impl TestContext {
             prefix,
             self.my_participant_id,
             |cond, val| val.is_subset_of_active_participants(cond),
-            {
-                let alive = self.alive_participants.clone();
-                Arc::new(move || alive.lock().unwrap().clone())
-            },
+            TestNetworkAPI::new(self.my_participant_id, &self.alive_participants),
         )
         .unwrap()
     }

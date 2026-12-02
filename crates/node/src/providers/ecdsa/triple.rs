@@ -66,7 +66,7 @@ impl TripleStorage {
             reconstruction_threshold.value().to_be_bytes().to_vec(),
             client.my_participant_id(),
             |participants, pair| pair.is_subset_of_active_participants(participants),
-            Arc::new(move || client.all_alive_participant_ids()),
+            client,
         )?))
     }
 }
