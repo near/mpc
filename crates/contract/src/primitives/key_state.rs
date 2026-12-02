@@ -123,17 +123,17 @@ pub mod tests {
             AttemptId, AuthenticatedAccountId, AuthenticatedParticipantId, EpochId, KeyForDomain,
             Keyset,
         },
-        test_utils::{bogus_ed25519_public_key_extended, gen_account_id, gen_threshold_params},
+        test_utils,
     };
     use near_mpc_contract_interface::types::DomainId;
     use near_sdk::{test_utils::VMContextBuilder, testing_env};
-    use rand::Rng;
+    use rand::{Rng, SeedableRng, rngs::StdRng};
 
     const MAX_N: usize = 900;
 
     #[test]
     fn test_epoch_id() {
-        let id = rand::thread_rng().r#gen();
+        let id = StdRng::seed_from_u64(42).r#gen();
         let epoch_id = EpochId::new(id);
         assert_eq!(epoch_id.get(), id);
         assert_eq!(epoch_id.next().get(), id + 1);
@@ -148,10 +148,11 @@ pub mod tests {
 
     #[test]
     fn test_keyset() {
+        let mut rng = StdRng::seed_from_u64(42);
         let domain_id0 = DomainId(0);
         let domain_id1 = DomainId(3);
-        let key0 = bogus_ed25519_public_key_extended();
-        let key1 = bogus_ed25519_public_key_extended();
+        let key0 = test_utils::bogus_ed25519_public_key_extended(&mut rng);
+        let key1 = test_utils::bogus_ed25519_public_key_extended(&mut rng);
         let keyset = Keyset::new(
             EpochId::new(5),
             vec![
@@ -174,7 +175,8 @@ pub mod tests {
 
     #[test]
     fn test_authenticated_participant_id() {
-        let proposed_parameters = gen_threshold_params(MAX_N);
+        let mut rng = StdRng::seed_from_u64(42);
+        let proposed_parameters = test_utils::gen_threshold_params(MAX_N, &mut rng);
         proposed_parameters
             .validate()
             .expect("Proposed parameters should validate");
@@ -184,7 +186,7 @@ pub mod tests {
             testing_env!(context.build());
             let _ = AuthenticatedParticipantId::new(proposed_parameters.participants()).unwrap();
             let mut context = VMContextBuilder::new();
-            context.signer_account_id(gen_account_id());
+            context.signer_account_id(test_utils::gen_account_id(&mut rng));
             testing_env!(context.build());
             let _ =
                 AuthenticatedParticipantId::new(proposed_parameters.participants()).unwrap_err();
@@ -193,7 +195,8 @@ pub mod tests {
 
     #[test]
     fn test_authenticated_account_id() {
-        let proposed_parameters = gen_threshold_params(MAX_N);
+        let mut rng = StdRng::seed_from_u64(42);
+        let proposed_parameters = test_utils::gen_threshold_params(MAX_N, &mut rng);
         proposed_parameters
             .validate()
             .expect("Proposed parameters should validate");
@@ -203,7 +206,7 @@ pub mod tests {
             testing_env!(context.build());
             let _ = AuthenticatedAccountId::new(proposed_parameters.participants()).unwrap();
             let mut context = VMContextBuilder::new();
-            context.signer_account_id(gen_account_id());
+            context.signer_account_id(test_utils::gen_account_id(&mut rng));
             testing_env!(context.build());
             let _ = AuthenticatedAccountId::new(proposed_parameters.participants()).unwrap_err();
         }

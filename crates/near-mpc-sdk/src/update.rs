@@ -24,10 +24,10 @@ pub fn hash_with(update: &Update, sha256: impl FnOnce(&[u8]) -> [u8; 32]) -> Upd
 #[cfg(test)]
 #[cfg(all(feature = "non-contract-usage", not(target_arch = "wasm32")))]
 mod tests {
-    use super::{Hash256, Update, UpdateHash, hash, hash_with};
+    use super::{Hash256, Update, UpdateHash};
     use near_mpc_contract_interface::types::Config;
     use sha2::{Digest, Sha256};
-    use test_utils::contract_types::dummy_config;
+    use test_utils::contract_types;
 
     #[test]
     #[expect(non_snake_case)]
@@ -36,7 +36,7 @@ mod tests {
         let update = Update::Code(b"abc".to_vec());
 
         // When
-        let update_hash = hash(&update);
+        let update_hash = super::hash(&update);
 
         // Then
         let expected: [u8; 32] =
@@ -51,10 +51,10 @@ mod tests {
     #[expect(non_snake_case)]
     fn hash__should_be_sha256_of_the_config_json() {
         // Given
-        let config = dummy_config(1);
+        let config = contract_types::dummy_config(1);
 
         // When
-        let update_hash = hash(&Update::Config(config.clone()));
+        let update_hash = super::hash(&Update::Config(config.clone()));
 
         // Then
         let json = serde_json::to_vec(&config).unwrap();
@@ -68,11 +68,11 @@ mod tests {
     #[expect(non_snake_case)]
     fn hash_with__should_hash_the_config_json_and_keep_the_digest() {
         // Given
-        let config = dummy_config(1);
+        let config = contract_types::dummy_config(1);
         let mut hashed = Vec::new();
 
         // When
-        let update_hash = hash_with(&Update::Config(config.clone()), |bytes| {
+        let update_hash = super::hash_with(&Update::Config(config.clone()), |bytes| {
             hashed = bytes.to_vec();
             [9u8; 32]
         });

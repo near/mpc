@@ -472,7 +472,6 @@ impl MpcNodeSetup {
                 separate_asset_generation_runtime: true,
                 indexer: IndexerConfig {
                     validate_genesis: true,
-                    concurrency: std::num::NonZeroU16::new(1).unwrap(),
                     mpc_contract_id: mpc_contract,
                     genesis_hash: Some(self.near_genesis_hash),
                     finality: Finality::None,

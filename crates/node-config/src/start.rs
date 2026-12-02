@@ -386,7 +386,6 @@ migration_web_ui = "127.0.0.1:8078"
 [node.indexer]
 validate_genesis = false
 sync_mode = "Latest"
-concurrency = 1
 mpc_contract_id = "mpc-contract.test.near"
 finality = "optimistic"
 

@@ -1,5 +1,5 @@
 use crate::constants;
-use crate::keygen::raw_ed25519_secret_key_to_keypair;
+use crate::keygen;
 use anyhow::Context;
 use rustls::pki_types::PrivateKeyDer;
 use rustls::{pki_types::PrivatePkcs8KeyDer, server::WebPkiClientVerifier};
@@ -140,7 +140,7 @@ pub fn configure_tls(
     let root_cert_store = Arc::new(root_cert_store);
 
     // This is the keypair that is secret to this node, used in P2P handshakes.
-    let p2p_keypair: rcgen::KeyPair = raw_ed25519_secret_key_to_keypair(p2p_private_key)?;
+    let p2p_keypair: rcgen::KeyPair = keygen::raw_ed25519_secret_key_to_keypair(p2p_private_key)?;
     // Sign the public key of the secure keypair by the dummy certicificate authority
     let peer_certificate = issue_peer_certificate(&dummy_issuer_cert, &p2p_keypair)?;
 

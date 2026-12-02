@@ -5,7 +5,7 @@ use crate::{
         AffinePoint, Field, KeygenOutput, Scalar, Secp256K1ScalarField, Secp256K1Sha256, Tweak,
     },
     errors::{InitializationError, ProtocolError},
-    protocol::{helpers::recv_from_others, internal::SharedChannel},
+    protocol::{helpers, internal::SharedChannel},
 };
 use frost_secp256k1::{Group, Secp256K1Group};
 use rand_core::CryptoRngCore;
@@ -136,7 +136,7 @@ pub async fn nonce_generation_round(
 
     let mut k = k_me;
     for (_, k_p) in
-        recv_from_others::<SigningShare<C>>(chan, wait_round_1, participants, me).await?
+        helpers::recv_from_others::<SigningShare<C>>(chan, wait_round_1, participants, me).await?
     {
         k += k_p.to_scalar();
     }

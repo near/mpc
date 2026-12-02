@@ -429,7 +429,7 @@ mod tests {
 
     use rstest::rstest;
 
-    use super::{LatencyModel, run_simulation};
+    use super::LatencyModel;
     use crate::errors::{MessageError, ProtocolError};
     use crate::participants::Participant;
     use crate::protocol::{Action, MessageData, Protocol};
@@ -473,7 +473,7 @@ mod tests {
         )];
 
         // When
-        let (_, metrics) = run_simulation(protocols, &LatencyModel::Fixed(0));
+        let (_, metrics) = super::run_simulation(protocols, &LatencyModel::Fixed(0));
 
         // Then
         assert!(Duration::from_nanos(metrics.virtual_time_elapsed) >= POKE_WORK);
@@ -496,7 +496,7 @@ mod tests {
         )];
 
         // When
-        let (_, metrics) = run_simulation(protocols, &LatencyModel::Fixed(0));
+        let (_, metrics) = super::run_simulation(protocols, &LatencyModel::Fixed(0));
 
         // Then
         assert!(metrics.max_burst_time >= 3 * POKE_WORK);
@@ -514,7 +514,7 @@ mod tests {
         )];
 
         // When
-        let (_, metrics) = run_simulation(protocols, &LatencyModel::Fixed(0));
+        let (_, metrics) = super::run_simulation(protocols, &LatencyModel::Fixed(0));
 
         // Then
         assert!(metrics.max_burst_time < metrics.compute_time_per_participant[&me]);
@@ -545,7 +545,7 @@ mod tests {
         ];
 
         // When
-        let (_, metrics) = run_simulation(protocols, &LatencyModel::Fixed(0));
+        let (_, metrics) = super::run_simulation(protocols, &LatencyModel::Fixed(0));
 
         // Then
         assert_eq!(metrics.max_message_bytes, 10);

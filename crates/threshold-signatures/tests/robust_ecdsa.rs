@@ -1,10 +1,9 @@
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 mod common;
 
-use common::{choose_coordinator_at_random, generate_participants, run_keygen, run_reshare};
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
-use rand_core::{OsRng, RngCore};
+use rand_core::{RngCore as _, SeedableRng as _};
 
 use threshold_signatures::{
     self, MaxMalicious,
@@ -13,12 +12,13 @@ use threshold_signatures::{
         robust_ecdsa::{SignArguments, sign},
     },
     participants::Participant,
+    test_utils::MockCryptoRng,
 };
 
 // Note: This is required to use Scalar::from_repr
 use elliptic_curve::ff::PrimeField;
 
-use crate::common::{GenProtocol, run_protocol};
+use crate::common::GenProtocol;
 
 type C = Secp256K1Sha256;
 type KeygenOutput = threshold_signatures::KeygenOutput<C>;
@@ -26,11 +26,12 @@ type Scalar = threshold_signatures::Scalar<C>;
 type Tweak = threshold_signatures::Tweak<C>;
 
 fn run_sign(
-    participants: HashMap<Participant, KeygenOutput>,
+    participants: BTreeMap<Participant, KeygenOutput>,
     max_malicious: MaxMalicious,
     coordinator: Participant,
     tweak: Tweak,
     msg_hash: Scalar,
+    rng: &mut MockCryptoRng,
 ) -> Signature {
     let mut protocols: GenProtocol<SignatureOption> = Vec::with_capacity(participants.len());
 
@@ -46,13 +47,13 @@ fn run_sign(
             },
             tweak,
             msg_hash,
-            OsRng,
+            MockCryptoRng::seed_from_u64(rng.next_u64()),
         )
         .unwrap();
         protocols.push((p, Box::new(protocol)));
     }
 
-    run_protocol(protocols)
+    common::run_protocol(protocols)
         .unwrap()
         .into_iter()
         .find_map(|(p, signature)| (p == coordinator).then_some(signature).flatten())
@@ -61,10 +62,11 @@ fn run_sign(
 
 #[test]
 fn test_run_sign() {
-    let participants = generate_participants(11);
+    let mut rng = MockCryptoRng::seed_from_u64(42);
+    let participants = common::generate_participants(11);
     let max_malicious = 5;
     let threshold = max_malicious + 1;
-    let keys = run_keygen(&participants, threshold.into());
+    let keys = common::run_keygen(&participants, threshold.into(), &mut rng);
     let public_key = keys.get(&participants[0]).unwrap().public_key;
     assert_eq!(keys.len(), participants.len());
 
@@ -74,13 +76,13 @@ fn test_run_sign() {
         .expect("Couldn't construct k256 point");
     // generate a random tweak
     let mut tweak = [0u8; 32];
-    OsRng.fill_bytes(&mut tweak);
+    rng.fill_bytes(&mut tweak);
     let tweak = Tweak::new(
         Scalar::from_repr(tweak.into())
             .into_option()
             .expect("Couldn't construct k256 point"),
     );
-    let coordinator = choose_coordinator_at_random(&participants);
+    let coordinator = common::choose_coordinator_at_random(&participants, &mut rng);
 
     let signature = run_sign(
         keys.clone(),
@@ -88,6 +90,7 @@ fn test_run_sign() {
         coordinator,
         tweak,
         msg_hash,
+        &mut rng,
     );
 
     let derived_pk = tweak.derive_verifying_key(&public_key).to_element();
@@ -99,13 +102,14 @@ fn test_run_sign() {
     new_participants.push(Participant::from(20u32));
     let new_threshold = 6;
 
-    let new_keys = run_reshare(
+    let new_keys = common::run_reshare(
         &participants,
         &public_key,
         participant_keys.as_slice(),
         threshold.into(),
         new_threshold.into(),
         &new_participants,
+        &mut rng,
     );
     let new_public_key = new_keys.get(&participants[0]).unwrap().public_key;
 
