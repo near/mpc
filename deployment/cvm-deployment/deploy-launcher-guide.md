@@ -81,7 +81,7 @@ You can also use the example `.env` files under `configs/`:
 | Option                | Description                                                               |
 | --------------------- | ------------------------------------------------------------------------- |
 | `--env-file`, `-e`    | Path to a `.env` file with deployment parameters (default: `default.env`) |
-| `--base-path`, `-b`   | Path to the parent directory containing the `vmm` folder. For example, if your Dstack checkout is `/opt/mpc/dstack` (with `vmm/` inside), set `--base-path /opt/mpc/dstack`. |
+| `--base-path`, `-b`   | Path to the directory containing the `vmm` folder. From dstack v0.6 it is under `dstack/` in the repo: for a checkout at `/opt/mpc/dstack`, set `--base-path /opt/mpc/dstack/dstack`. |
 | `--python-exec`, `-p` | Path to the Python executable to use (default: under base path)           |
 | `COMPOSE_TEMPLATE` env | Launcher compose template to render (default: the one the contract derives its allowed hash from) |
 
@@ -101,7 +101,7 @@ You can also use the example `.env` files under `configs/`:
 
 # Override both base path (the dstack checkout) and Python path
 ./deploy-launcher.sh \
-  --base-path /opt/mpc/dstack \
+  --base-path /opt/mpc/dstack/dstack \
   --python-exec python3
 ```
 

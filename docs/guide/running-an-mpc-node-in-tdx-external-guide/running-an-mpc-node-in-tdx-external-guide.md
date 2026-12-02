@@ -157,10 +157,11 @@ All steps below assume the current user is `mpc` and the current directory is
    cd dstack
    git checkout 350a0a73ffdb6041bda69118f13d81591870b565 # dstack v0.6.5
 
-   cargo build --release -p dstack-vmm -p supervisor
+   # From v0.6, the code is under dstack/ in the repo
+   cargo build --release --manifest-path dstack/Cargo.toml -p dstack-vmm -p supervisor
    mkdir -p vmm-data
-   cp target/release/dstack-vmm vmm-data/
-   cp target/release/supervisor vmm-data/
+   cp dstack/target/release/dstack-vmm vmm-data/
+   cp dstack/target/release/supervisor vmm-data/
    cd vmm-data/
    ```
 
@@ -421,7 +422,7 @@ logic matches the image and the on-chain values:
 
 ```bash
 cd /opt/mpc/dstack
-cargo build --release -p dstack-mr-cli
+cargo build --release --manifest-path dstack/Cargo.toml -p dstack-mr-cli
 ```
 
 For more details, see the [Dstack attestation guide](https://github.com/Dstack-TEE/dstack/blob/v0.6.5/docs/attestation-tdx.md).
@@ -443,7 +444,7 @@ Run:
 `--hotplug-off false` matches `qemu_hotplug_off = false` in `vmm.toml`.
 
 ```bash
-/opt/mpc/dstack/target/release/dstack-mr measure \
+/opt/mpc/dstack/dstack/target/release/dstack-mr measure \
   -c 8 -m 64G --qemu-version 8.2.2 --hotplug-off false \
   /opt/mpc/dstack/vmm-data/images/dstack-0.6.5/metadata.json
 ```
@@ -1809,7 +1810,7 @@ The [`deploy-launcher.sh`](https://github.com/near/mpc/blob/main/deployment/cvm-
    cd deployment/cvm-deployment
    ./deploy-launcher.sh \
      --env-file <your-env-file> \
-     --base-path /opt/mpc/dstack
+     --base-path /opt/mpc/dstack/dstack
    ```
 
    The script will:
@@ -2627,7 +2628,7 @@ The new CVM needs a launcher compose rendered from the new template. Check out t
    ```
 
    `update-ports` replaces the whole list, so pass every forward the CVM has today (`$VMM_CLI lsvm --json` shows them under `ports`).
-4. **Deploy a new CVM on the 0.6.5 VMM**, bound to IP 2: use the IP and port-binding steps of [Running multiple MPC nodes on one host](../running-multiple-mpc-nodes-on-one-host.md). That guide prefers one VMM for both CVMs; here you run two, as in its "Two `dstack-vmm` instances" note, since the versions differ. Use `OS_IMAGE=dstack-0.6.5`, the new launcher compose, and `VMM_RPC` and `--base-path` pointing at the 0.6.5 VMM (for example `http://127.0.0.1:11000` and `/opt/mpc/dstack-0.6.5`). Its local ports (`3030`, the agent port) must differ from the old CVM's. Apart from the re-bind, leave the 0.5.8 VMM and its CVM running as they are.
+4. **Deploy a new CVM on the 0.6.5 VMM**, bound to IP 2: use the IP and port-binding steps of [Running multiple MPC nodes on one host](../running-multiple-mpc-nodes-on-one-host.md). That guide prefers one VMM for both CVMs; here you run two, as in its "Two `dstack-vmm` instances" note, since the versions differ. Use `OS_IMAGE=dstack-0.6.5`, the new launcher compose, and `VMM_RPC` and `--base-path` pointing at the 0.6.5 VMM (for example `http://127.0.0.1:11000` and `/opt/mpc/dstack-0.6.5/dstack`). Its local ports (`3030`, the agent port) must differ from the old CVM's. Apart from the re-bind, leave the 0.5.8 VMM and its CVM running as they are.
 5. **Check it** with [`attestation-cli verify`](#verify-node-attestation). Until the votes are in, the contract still rejects it.
 
 #### Then, for both options
@@ -2823,13 +2824,13 @@ You usually don't need to edit `user-config.toml` after initial deployment. Howe
 
 ### Via Command Line
 
-See the [VMM CLI user guide](https://github.com/Dstack-TEE/dstack/blob/v0.6.5/docs/vmm-cli-user-guide.md). The CLI script is at `/opt/mpc/dstack/vmm/src/vmm-cli.py`.
+See the [VMM CLI user guide](https://github.com/Dstack-TEE/dstack/blob/v0.6.5/docs/vmm-cli-user-guide.md). The CLI script is at `/opt/mpc/dstack/dstack/vmm/src/vmm-cli.py`.
 
 First, define environment variables (once per shell session):
 
 ```bash
 export VMM_URL=http://127.0.0.1:11100 # change to your port
-export VMM_CLI_PATH="/opt/mpc/dstack/vmm/src/vmm-cli.py" # change to your dstack location
+export VMM_CLI_PATH="/opt/mpc/dstack/dstack/vmm/src/vmm-cli.py" # change to your dstack location
 ```
 
 Then:
