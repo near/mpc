@@ -2,7 +2,9 @@
 
 pub mod common;
 
-use crate::common::{FixedResponseRpcClient, SequentialResponseMockClientBuilder};
+use crate::common::{
+    FixedResponseRpcClient, INSPECTION_TIMEOUT, SequentialResponseMockClientBuilder,
+};
 
 use foreign_chain_inspector::{
     EthereumFinality, ForeignChainInspectionError, ForeignChainInspector,
@@ -266,6 +268,7 @@ macro_rules! evm_inspector_tests {
                 let response = fan_out
                 .extract_with_quorum(
                     &common::any_single_provider(&fan_out),
+                    INSPECTION_TIMEOUT,
                     tx_id,
                     EthereumFinality::Finalized,
                     vec![EvmExtractor::BlockHash],

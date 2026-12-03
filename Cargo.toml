@@ -186,7 +186,7 @@ near-primitives = "0.38.1"
 near-sandbox = "0.4.0"
 near-sdk = { version = "5.30.1", features = ["unstable"] }
 near-token = "0.3.4"
-near-workspaces = { version = "0.24.0" }
+near-workspaces = { version = "0.24.0", default-features = false, features = ["rustls"] }
 num_enum = { version = "0.7.6", features = ["complex-expressions"] }
 pairing = { version = "0.23.0" }
 pprof = { version = "0.15.0", features = ["cpp"], default-features = false }
@@ -266,7 +266,7 @@ near-indexer-primitives = { git = "https://github.com/near/nearcore", tag = "2.1
 near-o11y = { git = "https://github.com/near/nearcore", tag = "2.15.0-rc.1" }
 near-store = { git = "https://github.com/near/nearcore", tag = "2.15.0-rc.1" }
 near-time = { git = "https://github.com/near/nearcore", tag = "2.15.0-rc.1" }
-nearcore = { git = "https://github.com/near/nearcore", tag = "2.15.0-rc.1" }
+nearcore = { git = "https://github.com/near/nearcore", tag = "2.15.0-rc.1", default-features = false }
 
 ## Outdated dependencies we cannot upgrade ##
 # This version needs to be exactly the same as in `near_sdk::schemars`
