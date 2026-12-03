@@ -227,7 +227,6 @@ where
         finality: Inspector::Finality,
         extractors: Vec<Inspector::Extractor>,
     ) -> Result<Verdict<Inspector::ExtractedValue>, ForeignChainInspectionError> {
-        let deadline = tokio::time::Instant::now() + timeout;
         let mut join_set = tokio::task::JoinSet::new();
         for (provider, inspector) in self.inspectors.iter() {
             let tx_id = tx_id.clone();
@@ -241,7 +240,7 @@ where
                 // before its first poll makes no call and reports nothing.
                 let timer = recorder.start_timer(&provider);
                 let call = inspector.extract(tx_id, finality, extractors);
-                let Ok(result) = tokio::time::timeout_at(deadline, call).await else {
+                let Ok(result) = tokio::time::timeout(timeout, call).await else {
                     tracing::warn!(
                         %provider,
                         ?timeout,
