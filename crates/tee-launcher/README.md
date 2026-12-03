@@ -15,6 +15,7 @@ This is the production launcher.
 6. Launches the MPC container via `docker compose up -d`; in TEE mode it runs as a non-root user
    on a read-only root filesystem
 7. Keeps running and restarts the MPC container whenever it fails, until it exits cleanly
+8. When stopped, stops the MPC container too
 
 The MPC container has no Docker restart policy, so Docker never starts it on its own, not even at
 boot. Every MPC node that runs was started by the launcher of the current boot, after the steps

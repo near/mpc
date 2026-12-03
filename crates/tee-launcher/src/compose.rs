@@ -97,6 +97,11 @@ fn restart_on_failure(
     }
 }
 
+pub fn stop_mpc_container() -> Result<(), LauncherError> {
+    docker(&["stop", MPC_CONTAINER_NAME])?;
+    Ok(())
+}
+
 fn docker(args: &[&str]) -> Result<String, LauncherError> {
     let output = Command::new("docker")
         .args(args)

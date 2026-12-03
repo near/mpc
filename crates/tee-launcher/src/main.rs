@@ -1,3 +1,4 @@
+use tee_launcher::compose;
 use tokio::signal::unix::{self, SignalKind};
 
 #[tokio::main]
@@ -17,12 +18,14 @@ async fn main() {
         )
         .init();
 
-    // As PID 1 of its container the launcher receives SIGTERM only if it handles it, and it has
-    // nothing to clean up
+    // As PID 1 of its container the launcher receives SIGTERM only if it handles it
     if let Ok(mut sigterm) = unix::signal(SignalKind::terminate()) {
         tokio::spawn(async move {
             sigterm.recv().await;
-            tracing::info!("received SIGTERM, exiting");
+            tracing::info!("received SIGTERM, stopping the MPC node");
+            if let Err(error) = compose::stop_mpc_container() {
+                tracing::warn!(%error, "failed to stop the MPC node");
+            }
             std::process::exit(0);
         });
     }
