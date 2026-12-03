@@ -19,7 +19,6 @@ use near_mpc_contract_interface::types::{
 };
 use near_mpc_contract_interface::types::{DomainConfig, DomainPurpose, Keyset};
 use near_time::Clock;
-use rand::rngs::OsRng;
 
 use super::OneNodeTestConfig;
 
@@ -136,7 +135,8 @@ async fn test_onboarding() {
             &mut setup.indexer,
             "user0",
             &domain,
-            std::time::Duration::from_mins(1)
+            std::time::Duration::from_mins(1),
+            &mut rng
         )
         .await
         .is_some()
@@ -159,7 +159,7 @@ async fn test_onboarding() {
         assert_ne!(init_participant_info, &destination_node_info);
     }
 
-    let backup_service_key = SigningKey::generate(&mut OsRng);
+    let backup_service_key = SigningKey::generate(&mut rng);
     {
         tracing::info!("Setting backup and destination node info");
         let mut contract = setup.indexer.contract_mut().await;
@@ -313,7 +313,8 @@ async fn test_onboarding() {
             &mut setup.indexer,
             "user1",
             &domain,
-            std::time::Duration::from_mins(1)
+            std::time::Duration::from_mins(1),
+            &mut rng
         )
         .await
         .is_some()
@@ -324,7 +325,8 @@ async fn test_onboarding() {
             &mut setup.indexer,
             "user2",
             &domain,
-            std::time::Duration::from_mins(1)
+            std::time::Duration::from_mins(1),
+            &mut rng
         )
         .await
         .is_some()
@@ -335,7 +337,8 @@ async fn test_onboarding() {
             &mut setup.indexer,
             "user3",
             &domain,
-            std::time::Duration::from_mins(1)
+            std::time::Duration::from_mins(1),
+            &mut rng
         )
         .await
         .is_some()

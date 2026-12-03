@@ -355,7 +355,8 @@ mod tests {
     }
     #[tokio::test]
     async fn test_spawn_expected_peer_info_monitoring_updates() {
-        let key1 = SigningKey::generate(&mut rand::thread_rng());
+        let mut rng = StdRng::seed_from_u64(42);
+        let key1 = SigningKey::generate(&mut rng);
         let migration_info1 = make_migration_info_with_key(&key1);
 
         let (migration_info_sender, migration_info_receiver) = watch::channel(migration_info1);
@@ -367,7 +368,7 @@ mod tests {
         assert_eq!(initial.expected_pk, expected);
         assert!(!initial.cancelled.is_cancelled());
 
-        let key2 = SigningKey::generate(&mut rand::thread_rng());
+        let key2 = SigningKey::generate(&mut rng);
         let migration_info2 = make_migration_info_with_key(&key2);
 
         // Send an updated migration info

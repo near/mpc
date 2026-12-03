@@ -204,6 +204,13 @@ impl TimeProviderCall for () {
     fn observe(&self, _: (), _: &ProviderId, _: Option<ProviderFailure>) {}
 }
 
+type JoinedCall<Value> = Result<(tokio::task::Id, ProviderAnswer<Value>), tokio::task::JoinError>;
+
+type ProviderAnswer<Value> = (
+    ProviderId,
+    Result<Verdict<Value>, ForeignChainInspectionError>,
+);
+
 impl<Inspector, Recorder> FanOut<Inspector, Recorder>
 where
     Inspector: ForeignChainInspector + Clone + Send + Sync + 'static,
@@ -256,7 +263,7 @@ where
         let mut verdicts: Vec<(ProviderId, Verdict<Inspector::ExtractedValue>)> = Vec::new();
         let mut first_error: Option<ForeignChainInspectionError> = None;
 
-        let mut account_for = |joined: JoinedCall<Inspector::ExtractedValue>| match joined {
+        let mut record_outcome = |joined: JoinedCall<Inspector::ExtractedValue>| match joined {
             Ok((_, (provider, result))) => match result {
                 Ok(verdict) => verdicts.push((provider, verdict)),
                 Err(err) => {
@@ -298,7 +305,7 @@ where
 
         let all_returned = async {
             while let Some(joined) = join_set.join_next_with_id().await {
-                account_for(joined);
+                record_outcome(joined);
             }
         };
         if tokio::time::timeout(timeout, all_returned).await.is_err() {
@@ -314,7 +321,10 @@ where
             if let Some(err) = first_error {
                 return Err(err);
             }
-            tracing::warn!(required = quorum.required, "fan-out: no provider answered");
+            tracing::warn!(
+                required = quorum.required,
+                "every fan-out inspector task failed"
+            );
             return Err(ForeignChainInspectionError::SubQuorum {
                 agreeing: 0,
                 required: quorum.required,
@@ -324,13 +334,6 @@ where
         judge(verdicts, quorum)
     }
 }
-
-type JoinedCall<Value> = Result<(tokio::task::Id, ProviderAnswer<Value>), tokio::task::JoinError>;
-
-type ProviderAnswer<Value> = (
-    ProviderId,
-    Result<Verdict<Value>, ForeignChainInspectionError>,
-);
 
 fn judge<Value: Clone + PartialEq + std::fmt::Debug>(
     verdicts: NonEmptyVec<(ProviderId, Verdict<Value>)>,

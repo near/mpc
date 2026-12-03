@@ -5,7 +5,6 @@ use std::{
 
 use ed25519_dalek::SigningKey;
 use near_mpc_contract_interface::types::BackupServiceInfo;
-use rand::rngs::OsRng;
 use tempfile::TempDir;
 use tokio::sync::{RwLock, watch};
 
@@ -30,10 +29,13 @@ pub struct TestSetup {
     pub _tmpdir: TempDir,
 }
 
-pub async fn setup(ports: TestPorts) -> TestSetup {
-    let backup_encryption_key: AesKey256 = rand::random::<[u8; 32]>().into();
-    let client_key = SigningKey::generate(&mut OsRng);
-    let server_key = SigningKey::generate(&mut OsRng);
+pub async fn setup(
+    ports: TestPorts,
+    rng: &mut (impl rand::CryptoRng + rand::RngCore),
+) -> TestSetup {
+    let backup_encryption_key = AesKey256::generate(rng);
+    let client_key = SigningKey::generate(rng);
+    let server_key = SigningKey::generate(rng);
 
     let port: u16 = ports.migration_web_ui_port(0);
     let target_address = SocketAddr::new(Ipv4Addr::LOCALHOST.into(), port);

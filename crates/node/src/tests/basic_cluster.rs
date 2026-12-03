@@ -94,7 +94,8 @@ async fn cluster__should_serve_every_domain_after_keygen() {
             &mut setup.indexer,
             "user0",
             &signature_domain_ecdsa,
-            DEFAULT_MAX_SIGNATURE_WAIT_TIME
+            DEFAULT_MAX_SIGNATURE_WAIT_TIME,
+            &mut rng
         )
         .await
         .is_some()
@@ -105,7 +106,8 @@ async fn cluster__should_serve_every_domain_after_keygen() {
             &mut setup.indexer,
             "user0",
             &signature_domain_eddsa,
-            DEFAULT_MAX_SIGNATURE_WAIT_TIME
+            DEFAULT_MAX_SIGNATURE_WAIT_TIME,
+            &mut rng
         )
         .await
         .is_some()
@@ -116,7 +118,8 @@ async fn cluster__should_serve_every_domain_after_keygen() {
             &mut setup.indexer,
             "user0",
             &ckd_domain,
-            DEFAULT_MAX_SIGNATURE_WAIT_TIME
+            DEFAULT_MAX_SIGNATURE_WAIT_TIME,
+            &mut rng
         )
         .await
         .is_some()
@@ -127,7 +130,8 @@ async fn cluster__should_serve_every_domain_after_keygen() {
             &mut setup.indexer,
             "user0",
             &ckd_domain,
-            DEFAULT_MAX_SIGNATURE_WAIT_TIME
+            DEFAULT_MAX_SIGNATURE_WAIT_TIME,
+            &mut rng
         )
         .await
         .is_some()
