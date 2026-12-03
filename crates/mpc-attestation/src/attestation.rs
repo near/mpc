@@ -83,9 +83,8 @@ impl AcceptedAttestation {
     /// so a [`MockAttestation::Valid`] mock does not pass re-verification forever and can be
     /// cleaned up.
     fn mock(mock_attestation: &MockAttestation, current_timestamp_seconds: u64) -> Self {
-        let expiry_timestamp_seconds = current_timestamp_seconds
-            .checked_add(MOCK_EXPIRATION_DURATION_SECONDS)
-            .expect("mock attestation expiry overflow");
+        let expiry_timestamp_seconds =
+            current_timestamp_seconds.saturating_add(MOCK_EXPIRATION_DURATION_SECONDS);
         Self {
             attestation: VerifiedAttestation::Mock(
                 mock_attestation
