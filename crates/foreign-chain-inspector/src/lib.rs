@@ -313,7 +313,7 @@ where
             // recorder observes that call, so its answer must count too.
             join_set.abort_all();
             while let Some(joined) = join_set.join_next_with_id().await {
-                account_for(joined);
+                record_outcome(joined);
             }
         }
 
