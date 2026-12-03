@@ -24,7 +24,10 @@ where
 {
     /// Takes one choice bit per transfer and samples an exponent for each.
     pub fn new(choices: impl IntoIterator<Item = Choice>, rng: &mut impl CryptoRngCore) -> Self {
-        let choices: Vec<u8> = choices.into_iter().map(|choice| choice.unwrap_u8()).collect();
+        let choices: Vec<u8> = choices
+            .into_iter()
+            .map(|choice| choice.unwrap_u8())
+            .collect();
         // A zero exponent would yield the identity, which the sender rejects.
         let exponents = choices
             .iter()
