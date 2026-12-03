@@ -2,7 +2,9 @@
 
 pub mod common;
 
-use crate::common::{FixedResponseRpcClient, SequentialResponseMockClientBuilder};
+use crate::common::{
+    FixedResponseRpcClient, INSPECTION_TIMEOUT, SequentialResponseMockClientBuilder,
+};
 use foreign_chain_inspector::Verdict;
 
 use foreign_chain_inspector::{
@@ -209,6 +211,7 @@ async fn fan_out__should_return_mismatch_when_one_provider_fabricates_a_transact
     let response = fan_out
         .extract_with_quorum(
             &common::any_single_provider(&fan_out),
+            INSPECTION_TIMEOUT,
             tx_id,
             BlockConfirmations::from(1u64),
             vec![BitcoinExtractor::BlockHash],
