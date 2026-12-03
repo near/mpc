@@ -180,7 +180,7 @@ Two more failures show only in logs:
 
 | Level | Message | What to do |
 | --- | --- | --- |
-| WARN | `fan-out: fewer whitelisted providers reached the verdict than the quorum requires` | Check this chain's errors. |
+| WARN | `fan-out: fewer whitelisted providers reached the verdict than the quorum requires` | Check this chain's errors and dropped checks. |
 | ERROR | `fan-out: inspectors returned mismatching verdicts` | Fix or replace the wrong provider. The line lists providers by config name, split by agreement with the first answer, so it can be on either list. |
 
 Reading the numbers:

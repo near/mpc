@@ -721,9 +721,12 @@ mod deadline {
         let start = tokio::time::Instant::now();
 
         // When
-        let result = fan_out
-            .extract_with_quorum(&quorum(1, &[0]), INSPECTION_TIMEOUT, (), (), vec![])
-            .await;
+        let result = tokio::time::timeout(
+            INSPECTION_TIMEOUT * 10,
+            fan_out.extract_with_quorum(&quorum(1, &[0]), INSPECTION_TIMEOUT, (), (), vec![]),
+        )
+        .await
+        .expect("the fan out must judge at its deadline");
 
         // Then
         assert_eq!(result.unwrap(), Verdict::Extracted(vec![1]));
