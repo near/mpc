@@ -519,7 +519,7 @@ pub mod tests {
     use rand::SeedableRng as _;
 
     use super::KeyshareStorage;
-    use crate::keyshare::permanent::{PermanentKeyStorageBackend, StorageIdentifier};
+    use crate::keyshare::permanent::{PermanentKeyStorageBackend, PermanentKeyshareData};
     use crate::keyshare::test_utils;
     use crate::keyshare::{Keyshare, test_utils::KeysetBuilder};
 
@@ -1294,11 +1294,17 @@ pub mod tests {
         let keysets: Vec<KeysetBuilder> = (0..3)
             .map(|epoch_id| KeysetBuilder::new_populated(epoch_id, 1, &mut rng))
             .collect();
-        for keyset in &keysets {
-            let data = keyset.permanent_key_data();
-            let identifier = StorageIdentifier::new(data.epoch_id(), data.keyshares().len());
+        let stored: Vec<PermanentKeyshareData> = keysets
+            .iter()
+            .map(KeysetBuilder::permanent_key_data)
+            .collect();
+        let identifiers: Vec<String> = stored
+            .iter()
+            .map(|keyset| keyset.storage_identifier().to_string())
+            .collect();
+        for (keyset, identifier) in stored.iter().zip(&identifiers) {
             backend
-                .store(&serde_json::to_vec(&data).unwrap(), &identifier.to_string())
+                .store(&serde_json::to_vec(keyset).unwrap(), identifier)
                 .await
                 .unwrap();
         }
@@ -1313,7 +1319,7 @@ pub mod tests {
         // Then
         assert_eq!(
             test_utils::list_permanent_key_files(&storage_config.home_dir),
-            ["epoch_1_with_1_domains", "epoch_2_with_1_domains"]
+            identifiers[1..]
         );
     }
 }

@@ -80,13 +80,18 @@ mod tests {
         let mut rng = rand::rngs::StdRng::seed_from_u64(42);
         let temp_dir = tempfile::tempdir().unwrap();
         let backend = test_utils::open_test_permanent_backend(temp_dir.path()).await;
-        for epoch_id in 0..3 {
-            let keyset = KeysetBuilder::new_populated(epoch_id, 1, &mut rng).permanent_key_data();
+        let keysets: Vec<PermanentKeyshareData> = (0..3)
+            .map(|epoch_id| {
+                KeysetBuilder::new_populated(epoch_id, 1, &mut rng).permanent_key_data()
+            })
+            .collect();
+        let identifiers: Vec<String> = keysets
+            .iter()
+            .map(|keyset| keyset.storage_identifier().to_string())
+            .collect();
+        for (keyset, identifier) in keysets.iter().zip(&identifiers) {
             backend
-                .store(
-                    &serde_json::to_vec(&keyset).unwrap(),
-                    &format!("epoch_{epoch_id}_with_1_domains"),
-                )
+                .store(&serde_json::to_vec(keyset).unwrap(), identifier)
                 .await
                 .unwrap();
         }
@@ -97,7 +102,7 @@ mod tests {
         // Then
         assert_eq!(
             test_utils::list_permanent_key_files(temp_dir.path()),
-            ["epoch_1_with_1_domains", "epoch_2_with_1_domains"]
+            identifiers[1..]
         );
     }
 

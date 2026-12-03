@@ -91,7 +91,8 @@ impl PermanentKeyshareData {
         })
     }
 
-    fn storage_identifier(&self) -> StorageIdentifier {
+    /// The identifier under which [`PermanentKeyStorage`] stores this keyset.
+    pub fn storage_identifier(&self) -> StorageIdentifier {
         StorageIdentifier::new(self.epoch_id, self.keyshares().len())
     }
 }
@@ -277,7 +278,7 @@ fn identifiers_to_delete(current: StorageIdentifier, stored: &[String]) -> Vec<S
 /// a keyset only ever gains domains within an epoch.
 #[derive(PartialEq, Eq, PartialOrd, Ord, derive_more::Display)]
 #[display("epoch_{epoch_id}_with_{num_domains}_domains")]
-pub(crate) struct StorageIdentifier {
+pub struct StorageIdentifier {
     epoch_id: EpochId,
     num_domains: usize,
 }
