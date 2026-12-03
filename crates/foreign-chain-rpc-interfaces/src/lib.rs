@@ -1,3 +1,18 @@
+// Provider responses are untrusted, and the release build aborts on a panic.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable,
+    clippy::todo,
+    clippy::unimplemented,
+    clippy::indexing_slicing,
+    clippy::get_unwrap,
+    clippy::as_conversions
+)]
+// clippy.toml has no test option for these two lints.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects, clippy::string_slice))]
+
 pub mod aptos;
 pub mod bitcoin;
 pub mod evm;

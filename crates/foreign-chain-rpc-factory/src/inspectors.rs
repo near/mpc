@@ -38,7 +38,7 @@ impl BuildInspectors for InspectorFactory {
                     url,
                     auth_header,
                     timeout,
-                )))
+                )?))
             }
             ForeignChain::Arbitrum => {
                 RpcInspector::Arbitrum(EvmInspector::new(crate::build_http_client(provider)?))

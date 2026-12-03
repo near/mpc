@@ -19,6 +19,7 @@ EXCLUDE_ARGS=(
     -e "check-todo-format"
     -e "check-todo-closed-issues"
     -e "CHANGELOG.md"
+    -e "clippy::todo"
 )
 INVALID_TODOS=$(echo "$INVALID_TODOS" | grep -vF "${EXCLUDE_ARGS[@]}" || true)
 

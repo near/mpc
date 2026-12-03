@@ -6,6 +6,7 @@ use crate::{
 use foreign_chain_rpc_interfaces::aptos::{
     self, AptosRpcClient, AptosRpcError, TransactionResponse,
 };
+use hex::FromHex as _;
 use near_mpc_contract_interface::types::{AptosAddress, AptosEvent};
 use std::borrow::Cow;
 
@@ -255,8 +256,8 @@ fn parse_aptos_address(s: &str) -> Result<AptosAddress, String> {
         return Err(format!("address hex string too long: {s}"));
     }
     let padded = format!("{hex_str:0>64}");
-    let bytes = hex::decode(&padded).map_err(|e| format!("invalid hex in address '{s}': {e}"))?;
-    let array: [u8; 32] = bytes.try_into().expect("padded to exactly 32 bytes");
+    let array =
+        <[u8; 32]>::from_hex(&padded).map_err(|e| format!("invalid hex in address '{s}': {e}"))?;
     Ok(AptosAddress(array))
 }
 
@@ -271,9 +272,10 @@ mod tests {
     use rstest::rstest;
     use std::assert_matches;
 
+    /// Stores failure statuses as `u16` because [`AptosRpcError`] does not implement [`Clone`].
     struct MockAptosClient {
-        response: Result<TransactionResponse, AptosRpcError>,
-        ledger_info: Result<LedgerInfoResponse, AptosRpcError>,
+        response: Result<TransactionResponse, u16>,
+        ledger_info: Result<LedgerInfoResponse, u16>,
     }
 
     impl MockAptosClient {
@@ -288,8 +290,8 @@ mod tests {
 
         fn api_error(status: u16) -> Self {
             Self {
-                response: Err(Self::error(status)),
-                ledger_info: Err(Self::error(status)),
+                response: Err(status),
+                ledger_info: Err(status),
             }
         }
 
@@ -313,29 +315,13 @@ mod tests {
             &self,
             _tx_hash_hex: &str,
         ) -> impl Future<Output = Result<TransactionResponse, AptosRpcError>> + Send {
-            let r = match &self.response {
-                Ok(tx) => Ok(tx.clone()),
-                Err(AptosRpcError::ApiError { status, body }) => Err(AptosRpcError::ApiError {
-                    status: *status,
-                    body: body.clone(),
-                }),
-                Err(other) => unreachable!("MockAptosClient models only ApiError, got {other}"),
-            };
-            std::future::ready(r)
+            std::future::ready(self.response.clone().map_err(Self::error))
         }
 
         fn get_ledger_info(
             &self,
         ) -> impl Future<Output = Result<LedgerInfoResponse, AptosRpcError>> + Send {
-            let r = match &self.ledger_info {
-                Ok(info) => Ok(info.clone()),
-                Err(AptosRpcError::ApiError { status, body }) => Err(AptosRpcError::ApiError {
-                    status: *status,
-                    body: body.clone(),
-                }),
-                Err(other) => unreachable!("MockAptosClient models only ApiError, got {other}"),
-            };
-            std::future::ready(r)
+            std::future::ready(self.ledger_info.clone().map_err(Self::error))
         }
     }
 
