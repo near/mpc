@@ -44,9 +44,9 @@ jobs:
         with:
           tool: nextest@0.9.126
 
-      - name: Run contract-history tests
+      - name: Run historic-contracts tests
         if: always()
-        run: cargo nextest run -p contract-history --features external-services-tests --cargo-profile test-release --locked
+        run: cargo nextest run -p historic-contracts --features external-services-tests --cargo-profile test-release --locked
 
       - name: Run tee-launcher registry tests
         if: always()

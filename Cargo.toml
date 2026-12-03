@@ -9,7 +9,6 @@ members = [
     "crates/chain-gateway-test-contract",
     "crates/ckd-example-cli",
     "crates/contract",
-    "crates/contract-history",
     "crates/devnet",
     "crates/e2e-tests",
     "crates/foreign-chain-config-tester",
@@ -17,6 +16,7 @@ members = [
     "crates/foreign-chain-inspector",
     "crates/foreign-chain-rpc-factory",
     "crates/foreign-chain-rpc-interfaces",
+    "crates/historic-contracts",
     "crates/include-measurements",
     "crates/launcher-interface",
     "crates/mpc-attestation",
@@ -58,11 +58,11 @@ attestation = { path = "crates/attestation" }
 attestation-types = { path = "crates/attestation-types" }
 chain-gateway = { path = "crates/chain-gateway" }
 chain-gateway-test-contract = { path = "crates/chain-gateway-test-contract" }
-contract-history = { path = "crates/contract-history" }
 foreign-chain-health-check = { path = "crates/foreign-chain-health-check" }
 foreign-chain-inspector = { path = "crates/foreign-chain-inspector" }
 foreign-chain-rpc-factory = { path = "crates/foreign-chain-rpc-factory" }
 foreign-chain-rpc-interfaces = { path = "crates/foreign-chain-rpc-interfaces" }
+historic-contracts = { path = "crates/historic-contracts" }
 include-measurements = { path = "crates/include-measurements" }
 launcher-interface = { path = "crates/launcher-interface" }
 mpc-attestation = { path = "crates/mpc-attestation" }
