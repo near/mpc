@@ -1,5 +1,6 @@
 use std::io::Write;
 use std::process::Command;
+use std::time::Duration;
 
 use launcher_interface::types::DockerSha256Digest;
 
@@ -10,6 +11,7 @@ use crate::types::{Platform, PortMapping};
 const COMPOSE_TEMPLATE: &str = include_str!("../assets/mpc-node-docker-compose.template.yml");
 const COMPOSE_TEE_TEMPLATE: &str =
     include_str!("../assets/mpc-node-docker-compose.tee.template.yml");
+const MPC_RESTART_DELAY: Duration = Duration::from_secs(10);
 
 pub fn render_compose_file(
     platform: Platform,
@@ -64,37 +66,68 @@ pub fn launch_mpc_container(
     // container is reused across restarts rather than recreated, preserving its
     // logs. Compose recreates it only when the rendered config (e.g. image
     // digest) changes.
-    let run_output = Command::new("docker")
-        .args(["compose", "-f", &compose_path, "up", "-d"])
-        .output()
-        .map_err(|inner| LauncherError::DockerRunFailed {
-            image_hash: manifest_digest.clone(),
-            inner,
-        })?;
-
-    if !run_output.status.success() {
-        let stderr = String::from_utf8_lossy(&run_output.stderr);
-        let stdout = String::from_utf8_lossy(&run_output.stdout);
-        tracing::error!(%stderr, %stdout, "docker compose up failed");
-        return Err(LauncherError::DockerRunFailedExitStatus {
-            image_hash: manifest_digest.clone(),
-            output: stderr.into_owned(),
-        });
-    }
+    docker(&["compose", "-f", &compose_path, "up", "-d"])?;
 
     tracing::info!("MPC launched successfully.");
     Ok(())
 }
 
+pub fn keep_mpc_container_running() -> Result<(), LauncherError> {
+    restart_on_failure(
+        |command| docker(&[command, MPC_CONTAINER_NAME]),
+        MPC_RESTART_DELAY,
+    )
+}
+
+fn restart_on_failure(
+    mut docker: impl FnMut(&str) -> Result<String, LauncherError>,
+    delay: Duration,
+) -> Result<(), LauncherError> {
+    // Waiting on a container that has already stopped returns at once, so no exit is missed and
+    // a failed start is retried after the delay
+    loop {
+        match docker("wait")?.trim() {
+            "0" => return Ok(()),
+            exit_code => tracing::warn!(exit_code, "MPC node failed, restarting it"),
+        }
+        std::thread::sleep(delay);
+        if let Err(error) = docker("start") {
+            tracing::warn!(%error, "failed to restart the MPC node");
+        }
+    }
+}
+
+pub fn stop_mpc_container() -> Result<(), LauncherError> {
+    docker(&["stop", MPC_CONTAINER_NAME])?;
+    Ok(())
+}
+
+fn docker(args: &[&str]) -> Result<String, LauncherError> {
+    let output = Command::new("docker")
+        .args(args)
+        .output()
+        .map_err(LauncherError::DockerSpawn)?;
+    if !output.status.success() {
+        return Err(LauncherError::DockerFailed {
+            args: args.join(" "),
+            output,
+        });
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
 #[cfg(test)]
 #[expect(non_snake_case)]
 mod tests {
+    use std::io::ErrorKind;
     use std::num::NonZeroU16;
 
     use launcher_interface::types::DockerSha256Digest;
+    use rstest::rstest;
 
     use super::*;
     use crate::constants::MPC_HOME_DIR;
+    use DockerCall::{NodeExitedCleanly, NodeStarted, NodeWasKilled, StartFailed, WaitFailed};
 
     const SAMPLE_IMAGE_NAME: &str = "nearone/mpc-node";
 
@@ -151,7 +184,7 @@ services:
     user: "{MPC_UID}:{MPC_UID}"
     read_only: true
     tmpfs: /tmp
-    restart: on-failure
+    restart: "no"
     security_opt:
       - no-new-privileges:true
     ports: []
@@ -204,17 +237,54 @@ volumes:
         assert!(rendered.contains(&format!("container_name: \"{MPC_CONTAINER_NAME}\"")));
     }
 
-    #[test]
-    fn nontee_mode_includes_restart_on_failure() {
-        // given
-        let port_mappings = empty_port_mappings();
-        let digest = sample_digest();
+    enum DockerCall {
+        NodeExitedCleanly,
+        NodeWasKilled,
+        WaitFailed,
+        NodeStarted,
+        StartFailed,
+    }
 
-        // when
-        let rendered = render(Platform::NonTee, &port_mappings, &digest);
+    #[rstest]
+    #[case::clean_exit(&[NodeExitedCleanly], Ok(()))]
+    #[case::failure_then_clean_exit(&[NodeWasKilled, NodeStarted, NodeExitedCleanly], Ok(()))]
+    #[case::start_fails_once(
+        &[NodeWasKilled, StartFailed, NodeWasKilled, NodeStarted, NodeExitedCleanly],
+        Ok(())
+    )]
+    #[case::wait_fails(&[WaitFailed], Err(()))]
+    fn restart_on_failure__should_restart_the_node_until_it_exits_cleanly_or_docker_wait_fails(
+        #[case] docker_calls: &[DockerCall],
+        #[case] expected_result: Result<(), ()>,
+    ) {
+        // Given
+        let mut outputs = docker_calls.iter().map(|call| match call {
+            NodeExitedCleanly => Ok("0\n".to_owned()),
+            NodeWasKilled => Ok("137\n".to_owned()),
+            NodeStarted => Ok(String::new()),
+            WaitFailed | StartFailed => Err(LauncherError::DockerSpawn(ErrorKind::Other.into())),
+        });
+        let mut commands = vec![];
 
-        // then
-        assert!(rendered.contains("restart: on-failure"));
+        // When
+        let result = restart_on_failure(
+            |command| {
+                commands.push(command.to_owned());
+                outputs.next().unwrap()
+            },
+            Duration::ZERO,
+        );
+
+        // Then
+        let expected_commands: Vec<&str> = docker_calls
+            .iter()
+            .map(|call| match call {
+                NodeExitedCleanly | NodeWasKilled | WaitFailed => "wait",
+                NodeStarted | StartFailed => "start",
+            })
+            .collect();
+        assert_eq!(result.map_err(|_| ()), expected_result);
+        assert_eq!(commands, expected_commands);
     }
 
     #[test]

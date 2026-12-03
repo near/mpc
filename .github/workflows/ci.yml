@@ -76,7 +76,7 @@ jobs:
       - name: Check mpc-node docker image can initialize and start
         run: |
           export NODE_IMAGE_NAME=test_image_tag_ci
-          ./scripts/check-mpc-node-docker-starts.sh
+          ./scripts/check-mpc-node-docker-lifecycle.sh
 
       - name: Check mpc-node docker image rejects the compromised eMudhra intermediates
         run: |
@@ -118,7 +118,7 @@ jobs:
       - name: Run Rust launcher non-TEE runtime check
         shell: bash
         run: |
-          ./scripts/check-mpc-node-docker-starts.sh --rust-launcher
+          ./scripts/check-mpc-node-docker-lifecycle.sh --rust-launcher
 
   mpc-unittests:
     name: "Cargo test: ${{ matrix.group }}"
