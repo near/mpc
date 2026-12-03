@@ -197,6 +197,7 @@ pprof = { version = "0.15.0", features = ["cpp"], default-features = false }
 pprof_util = "0.8"
 proc-macro2 = "1.0"
 prometheus = { version = "0.14.0", default-features = false }
+proptest = { version = "1.11.0", default-features = false, features = ["std"] }
 quote = "1.0"
 # TODO(#2051): updating this brings considerable breaking changes
 rcgen = "0.13.2"

@@ -1,8 +1,13 @@
 #![allow(non_snake_case)]
 
+pub mod common;
+
+use crate::common::provider_answers;
+
 use foreign_chain_inspector::Verdict;
 use foreign_chain_inspector::{
-    ForeignChainInspectionError, ForeignChainInspector, NetworkFingerprintInspector,
+    ForeignChainInspectionError, ForeignChainInspector, NetworkFingerprint,
+    NetworkFingerprintInspector,
     sui::{
         MAINNET_GENESIS_CHECKPOINT_DIGEST, SuiExtractedValue, SuiTransactionDigest,
         inspector::{SuiExtractor, SuiFinality, SuiInspector},
@@ -14,6 +19,8 @@ use foreign_chain_rpc_interfaces::sui::proto::{
 };
 use foreign_chain_rpc_interfaces::sui::{Status, SuiRpcClient};
 use near_mpc_contract_interface::types::{SuiAddress, SuiEvent};
+use proptest::arbitrary;
+use proptest::prelude::*;
 use rstest::rstest;
 use std::assert_matches;
 
@@ -355,4 +362,266 @@ async fn network_fingerprint__should_report_a_not_found_service_as_rejected() {
         fingerprint,
         Err(ForeignChainInspectionError::RpcRequestRejected(_))
     );
+}
+
+fn any_sui_address() -> impl Strategy<Value = String> {
+    prop_oneof!["0x[0-9a-fA-F]{0,70}", arbitrary::any::<String>()]
+}
+
+/// Builds Move type tags with generic arguments nested a few levels deep. Uses addresses of
+/// arbitrary length, so some tags are invalid.
+fn any_move_type_tag() -> impl Strategy<Value = String> {
+    let struct_head = "0x[0-9a-fA-F]{0,66}::[a-zA-Z_][a-zA-Z0-9_]{0,8}::[a-zA-Z_][a-zA-Z0-9_]{0,8}";
+    let leaf = prop_oneof![
+        prop::sample::select(vec!["u8", "u64", "u256", "bool", "address", "signer"])
+            .prop_map(String::from),
+        struct_head,
+    ];
+    leaf.prop_recursive(3, 16, 3, move |inner| {
+        prop_oneof![
+            (struct_head, prop::collection::vec(inner.clone(), 0..3))
+                .prop_map(|(head, arguments)| format!("{head}<{}>", arguments.join(", "))),
+            inner.prop_map(|argument| format!("vector<{argument}>")),
+        ]
+    })
+}
+
+fn any_type_tag_text() -> impl Strategy<Value = String> {
+    prop_oneof![
+        Just(STAKING_REQUEST_EVENT_TYPE.to_string()),
+        any_move_type_tag(),
+        arbitrary::any::<String>(),
+    ]
+}
+
+fn any_event() -> impl Strategy<Value = Event> {
+    let contents = (
+        prop::option::of(any_type_tag_text()),
+        prop::option::weighted(0.9, arbitrary::any::<Vec<u8>>()),
+    )
+        .prop_map(|(name, value)| {
+            let mut contents = Bcs::default();
+            contents.name = name;
+            contents.value = value.map(Into::into);
+            contents
+        });
+    (
+        prop::option::weighted(0.9, any_sui_address()),
+        prop::option::weighted(0.9, arbitrary::any::<String>()),
+        prop::option::weighted(0.9, any_sui_address()),
+        prop::option::weighted(0.9, any_type_tag_text()),
+        prop::option::weighted(0.9, contents),
+    )
+        .prop_map(|(package_id, module, sender, event_type, contents)| {
+            let mut event = Event::default();
+            event.package_id = package_id;
+            event.module = module;
+            event.sender = sender;
+            event.event_type = event_type;
+            event.contents = contents;
+            event
+        })
+}
+
+fn any_digest() -> impl Strategy<Value = String> {
+    prop_oneof![
+        12 => Just(tx_digest_base58()),
+        1 => "[1-9A-HJ-NP-Za-km-z]{0,50}",
+        1 => arbitrary::any::<String>(),
+    ]
+}
+
+/// Usually builds a successful checkpointed transaction with the requested digest, so most
+/// answers reach the event checks.
+fn any_transaction() -> impl Strategy<Value = ExecutedTransaction> {
+    let success = prop_oneof![18 => Just(Some(true)), 1 => Just(Some(false)), 1 => Just(None)];
+    let status = prop::option::weighted(0.97, success);
+    let effects = prop::option::weighted(0.97, status);
+    let events = prop::option::weighted(0.97, prop::collection::vec(any_event(), 0..4));
+    (
+        prop::option::weighted(0.97, any_digest()),
+        prop::option::weighted(0.97, arbitrary::any::<u64>()),
+        effects,
+        events,
+    )
+        .prop_map(|(digest, checkpoint, effects, events)| {
+            let mut tx = ExecutedTransaction::default();
+            tx.digest = digest;
+            tx.checkpoint = checkpoint;
+            tx.effects = effects.map(|status| {
+                let mut effects = TransactionEffects::default();
+                effects.status = status.map(|success| {
+                    let mut status = ExecutionStatus::default();
+                    status.success = success;
+                    status
+                });
+                effects
+            });
+            tx.events = events.map(|events| TransactionEvents::default().with_events(events));
+            tx
+        })
+}
+
+fn any_transaction_response() -> impl Strategy<Value = GetTransactionResponse> {
+    prop::option::weighted(0.97, any_transaction()).prop_map(|transaction| {
+        let mut response = GetTransactionResponse::default();
+        response.transaction = transaction;
+        response
+    })
+}
+
+fn any_extractors() -> impl Strategy<Value = Vec<SuiExtractor>> {
+    let event_index = prop_oneof![9 => 0usize..2, 1 => arbitrary::any::<usize>()];
+    prop::collection::vec(
+        event_index.prop_map(|event_index| SuiExtractor::Event { event_index }),
+        0..4,
+    )
+}
+
+fn not_a_type_tag() -> impl Strategy<Value = String> {
+    prop_oneof![
+        Just(String::new()),
+        Just("0x3::validator_set".to_string()),
+        Just("0x3::validator_set::ValidatorEpochInfoEventV2<".to_string()),
+        "[!@#$%^&*()]{1,8}",
+    ]
+}
+
+fn not_a_sui_address() -> impl Strategy<Value = String> {
+    prop_oneof![
+        Just(String::new()),
+        Just("0x".to_string()),
+        "0x[0-9a-f]{65,80}",
+        "0x[0-9a-f]{0,31}[g-z][0-9a-f]{0,31}",
+    ]
+}
+
+/// Leaves out base58 text that decodes to fewer than 32 bytes, because the digest parser pads it
+/// with zeros and reads it as a different digest.
+fn not_a_digest() -> impl Strategy<Value = String> {
+    prop_oneof![
+        "[1-9A-HJ-NP-Za-km-z]{0,20}[0OIl][1-9A-HJ-NP-Za-km-z]{0,20}",
+        prop::collection::vec(arbitrary::any::<u8>(), 33..40)
+            .prop_map(|bytes| bs58::encode(bytes).into_string()),
+    ]
+}
+
+/// Each variant breaks the answer to `checkpointed_tx` with `framework_event` by removing or
+/// invalidating one field the inspector needs.
+#[derive(Debug, Clone)]
+enum Breakage {
+    NoTransaction,
+    NoDigest,
+    Digest(String),
+    NoEffects,
+    NoStatus,
+    NoSuccessFlag,
+    NoPackageId,
+    PackageId(String),
+    NoSender,
+    Sender(String),
+    NoModule,
+    NoEventType,
+    EventType(String),
+    NoContents,
+    ContentsName(String),
+    NoContentsValue,
+}
+
+impl Breakage {
+    fn apply(self) -> GetTransactionResponse {
+        let mut event = framework_event();
+        let mut tx = checkpointed_tx(vec![]);
+        match self {
+            Self::NoTransaction => return GetTransactionResponse::default(),
+            Self::NoDigest => tx.digest = None,
+            Self::Digest(digest) => tx.digest = Some(digest),
+            Self::NoEffects => tx.effects = None,
+            Self::NoStatus => tx.effects = Some(TransactionEffects::default()),
+            Self::NoSuccessFlag => {
+                tx.effects =
+                    Some(TransactionEffects::default().with_status(ExecutionStatus::default()));
+            }
+            Self::NoPackageId => event.package_id = None,
+            Self::PackageId(package_id) => event.package_id = Some(package_id),
+            Self::NoSender => event.sender = None,
+            Self::Sender(sender) => event.sender = Some(sender),
+            Self::NoModule => event.module = None,
+            Self::NoEventType => event.event_type = None,
+            Self::EventType(event_type) => event.event_type = Some(event_type),
+            Self::NoContents => event.contents = None,
+            Self::ContentsName(name) => event.contents.as_mut().unwrap().name = Some(name),
+            Self::NoContentsValue => event.contents.as_mut().unwrap().value = None,
+        }
+        tx.events = Some(TransactionEvents::default().with_events(vec![event]));
+        GetTransactionResponse::default().with_transaction(tx)
+    }
+}
+
+fn any_breakage() -> impl Strategy<Value = Breakage> {
+    prop_oneof![
+        Just(Breakage::NoTransaction),
+        Just(Breakage::NoDigest),
+        not_a_digest().prop_map(Breakage::Digest),
+        Just(Breakage::NoEffects),
+        Just(Breakage::NoStatus),
+        Just(Breakage::NoSuccessFlag),
+        Just(Breakage::NoPackageId),
+        not_a_sui_address().prop_map(Breakage::PackageId),
+        Just(Breakage::NoSender),
+        not_a_sui_address().prop_map(Breakage::Sender),
+        Just(Breakage::NoModule),
+        Just(Breakage::NoEventType),
+        not_a_type_tag().prop_map(Breakage::EventType),
+        Just(Breakage::NoContents),
+        prop_oneof![
+            not_a_type_tag(),
+            Just(STAKING_REQUEST_EVENT_TYPE.to_string()),
+        ]
+        .prop_map(Breakage::ContentsName),
+        Just(Breakage::NoContentsValue),
+    ]
+}
+
+proptest! {
+    #[test]
+    fn extract__should_reject_a_malformed_answer(breakage in any_breakage()) {
+        // Given
+        let client = MockSuiClient::answering(breakage.apply());
+
+        // When
+        let result = provider_answers::block_on(extract_from(
+            client,
+            vec![SuiExtractor::Event { event_index: 0 }],
+        ));
+
+        // Then
+        assert_matches!(result, Err(ForeignChainInspectionError::MalformedRpcResponse(_)));
+    }
+
+    #[test]
+    fn extract__should_not_panic_on_any_answer(
+        response in any_transaction_response(),
+        extractors in any_extractors(),
+    ) {
+        // When
+        let _ = provider_answers::block_on(extract_from(
+            MockSuiClient::answering(response),
+            extractors,
+        ));
+    }
+
+    #[test]
+    fn network_fingerprint__should_report_any_chain_id_as_served(chain_id in arbitrary::any::<String>()) {
+        // Given
+        let inspector = SuiInspector::new(MockSuiClient::serving(
+            GetServiceInfoResponse::default().with_chain_id(chain_id.clone()),
+        ));
+
+        // When
+        let fingerprint = provider_answers::block_on(inspector.network_fingerprint());
+
+        // Then
+        assert_eq!(fingerprint.unwrap(), NetworkFingerprint::new(chain_id));
+    }
 }

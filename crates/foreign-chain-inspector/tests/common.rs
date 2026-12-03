@@ -155,3 +155,175 @@ pub fn any_single_provider<Inspector, Recorder>(
         whitelisted: fan_out.provider_ids().cloned().collect(),
     }
 }
+
+/// Property test strategies and helpers for simulated provider answers.
+pub mod provider_answers {
+    use std::future::Future;
+    use std::iter;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use jsonrpsee::core::client::error::Error as RpcClientError;
+    use proptest::arbitrary;
+    use proptest::prelude::*;
+    use serde_json::Value;
+
+    use super::FixedResponseRpcClient;
+
+    /// Parses each body in call order as a JSON RPC `result` value. Calls past the last body
+    /// return an error.
+    pub fn mock_client_from_raw_bodies(
+        bodies: Vec<Vec<u8>>,
+    ) -> FixedResponseRpcClient<
+        impl Fn() -> Result<Value, RpcClientError> + Clone + Send + Sync + 'static,
+    > {
+        let call_count = Arc::new(AtomicUsize::new(0));
+        let bodies = Arc::new(bodies);
+        FixedResponseRpcClient::new(move || {
+            let index = call_count.fetch_add(1, Ordering::SeqCst);
+            let body = bodies
+                .get(index)
+                .ok_or_else(|| RpcClientError::Custom(format!("no answer for call #{index}")))?;
+            serde_json::from_slice(body).map_err(RpcClientError::ParseError)
+        })
+    }
+
+    pub fn block_on<F: Future>(future: F) -> F::Output {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(future)
+    }
+
+    /// Includes small integers and hex strings among the leaves, so replaced fields often keep their
+    /// expected type.
+    pub fn any_json() -> impl Strategy<Value = Value> {
+        let leaf = prop_oneof![
+            Just(Value::Null),
+            arbitrary::any::<bool>().prop_map(Value::from),
+            (0u64..300).prop_map(Value::from),
+            arbitrary::any::<u64>().prop_map(Value::from),
+            arbitrary::any::<i64>().prop_map(Value::from),
+            arbitrary::any::<f64>().prop_map(Value::from),
+            "0x[0-9a-fA-F]{0,70}".prop_map(Value::from),
+            arbitrary::any::<String>().prop_map(Value::from),
+        ];
+        leaf.prop_recursive(4, 64, 8, |inner| {
+            prop_oneof![
+                prop::collection::vec(inner.clone(), 0..8).prop_map(Value::from),
+                prop::collection::btree_map(arbitrary::any::<String>(), inner, 0..8)
+                    .prop_map(|fields| Value::Object(fields.into_iter().collect())),
+            ]
+        })
+    }
+
+    /// Mixes arbitrary bytes with JSON, because random bytes almost never parse as JSON.
+    pub fn any_body() -> impl Strategy<Value = Vec<u8>> {
+        prop_oneof![
+            arbitrary::any::<Vec<u8>>(),
+            any_json().prop_map(|value| serde_json::to_vec(&value).unwrap()),
+        ]
+    }
+
+    /// `valid` lists the expected answers in call order, and each entry must be an object, an
+    /// array or a string. Every truncated prefix is then invalid JSON, and a number or a boolean has
+    /// the wrong type.
+    pub fn with_one_malformed(valid: Vec<Value>) -> impl Strategy<Value = Vec<Vec<u8>>> {
+        assert!(
+            valid
+                .iter()
+                .all(|answer| answer.is_object() || answer.is_array() || answer.is_string())
+        );
+        (0..valid.len()).prop_flat_map(move |index| {
+            let valid = valid.clone();
+            let answer = serde_json::to_vec(&valid[index]).unwrap();
+            let cut_short = (0..answer.len()).prop_map(move |length| answer[..length].to_vec());
+            let wrong_type = prop_oneof![
+                arbitrary::any::<bool>().prop_map(Value::from),
+                arbitrary::any::<i64>().prop_map(Value::from),
+            ]
+            .prop_map(|value| serde_json::to_vec(&value).unwrap());
+            prop_oneof![not_json(), cut_short, wrong_type]
+                .prop_map(move |malformed| replace_answer(&valid, index, malformed))
+        })
+    }
+
+    /// Replaces or removes one JSON node in `valid`. Pass the expected answers in call order.
+    pub fn with_one_mutated(valid: Vec<Value>) -> impl Strategy<Value = Vec<Vec<u8>>> {
+        (0..valid.len()).prop_flat_map(move |index| {
+            let valid = valid.clone();
+            let answer = valid[index].clone();
+            let pointers = json_pointers(&answer);
+            (prop::sample::select(pointers), prop::option::of(any_json())).prop_map(
+                move |(pointer, replacement)| {
+                    let mutated = mutate(answer.clone(), &pointer, replacement);
+                    replace_answer(&valid, index, serde_json::to_vec(&mutated).unwrap())
+                },
+            )
+        })
+    }
+
+    fn not_json() -> impl Strategy<Value = Vec<u8>> {
+        arbitrary::any::<Vec<u8>>().prop_filter("must not parse as JSON", |bytes| {
+            serde_json::from_slice::<Value>(bytes).is_err()
+        })
+    }
+
+    fn replace_answer(valid: &[Value], index: usize, body: Vec<u8>) -> Vec<Vec<u8>> {
+        valid
+            .iter()
+            .enumerate()
+            .map(|(position, answer)| {
+                if position == index {
+                    body.clone()
+                } else {
+                    serde_json::to_vec(answer).unwrap()
+                }
+            })
+            .collect()
+    }
+
+    fn json_pointers(value: &Value) -> Vec<String> {
+        let children: Vec<(String, &Value)> = match value {
+            Value::Object(fields) => fields
+                .iter()
+                .map(|(key, child)| (key.replace('~', "~0").replace('/', "~1"), child))
+                .collect(),
+            Value::Array(items) => items
+                .iter()
+                .enumerate()
+                .map(|(position, child)| (position.to_string(), child))
+                .collect(),
+            _ => Vec::new(),
+        };
+        iter::once(String::new())
+            .chain(children.into_iter().flat_map(|(token, child)| {
+                json_pointers(child)
+                    .into_iter()
+                    .map(move |rest| format!("/{token}{rest}"))
+            }))
+            .collect()
+    }
+
+    fn mutate(mut answer: Value, pointer: &str, replacement: Option<Value>) -> Value {
+        match (replacement, pointer.rsplit_once('/')) {
+            (Some(replacement), _) => {
+                if let Some(node) = answer.pointer_mut(pointer) {
+                    *node = replacement;
+                }
+            }
+            (None, None) => answer = Value::Null,
+            (None, Some((parent, token))) => match answer.pointer_mut(parent) {
+                Some(Value::Object(fields)) => {
+                    fields.remove(&token.replace("~1", "/").replace("~0", "~"));
+                }
+                Some(Value::Array(items)) => {
+                    items.remove(token.parse::<usize>().unwrap());
+                }
+                _ => {}
+            },
+        }
+        answer
+    }
+}
