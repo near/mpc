@@ -7,7 +7,7 @@ use subtle::{Choice, ConditionallySelectable};
 
 use crate::{
     Ciphersuite, Element, crypto::constants::NEAR_PVW08_CRS_DOMAIN, ecdsa::Secp256K1Sha256,
-    errors::ProtocolError,
+    errors::ProtocolError, participants::Participant,
 };
 
 /// Common reference string `(g0, h0, g1, h1)` of the dual-mode cryptosystem.
@@ -23,11 +23,19 @@ pub struct Crs<C: Ciphersuite> {
 }
 
 impl<C: HashToElement> Crs<C> {
-    /// Derives the string from the session identifier.
+    /// Derives the string from the session identifier and the two parties.
     ///
-    /// Both parties must use the same `sid`, and it must be unique to the run.
-    pub fn derive(sid: &[u8]) -> Result<Self, ProtocolError> {
-        let point = |index: u8| C::hash_to_element(NEAR_PVW08_CRS_DOMAIN, &[sid, &[index]]);
+    /// Both parties must use the same `sid`, `sender` and `receiver`.
+    pub fn derive(
+        sid: &[u8],
+        sender: Participant,
+        receiver: Participant,
+    ) -> Result<Self, ProtocolError> {
+        // The fixed-width suffix makes the encoding injective.
+        let (sender, receiver) = (sender.bytes(), receiver.bytes());
+        let point = |index: u8| {
+            C::hash_to_element(NEAR_PVW08_CRS_DOMAIN, &[sid, &sender, &receiver, &[index]])
+        };
         Ok(Self {
             g0: point(0)?,
             h0: point(1)?,
@@ -69,11 +77,19 @@ impl HashToElement for Secp256K1Sha256 {
 mod test {
     use frost_core::Group;
     use k256::{ProjectivePoint, elliptic_curve::sec1::ToEncodedPoint};
+    use rstest::rstest;
 
     use super::*;
     use crate::ecdsa::Secp256K1Group;
 
     type C = Secp256K1Sha256;
+
+    const SENDER: u32 = 0;
+    const RECEIVER: u32 = 1;
+
+    fn derive(sid: &[u8], sender: u32, receiver: u32) -> Crs<C> {
+        Crs::derive(sid, Participant::from(sender), Participant::from(receiver)).unwrap()
+    }
 
     fn points(crs: &Crs<C>) -> [ProjectivePoint; 4] {
         [crs.g0, crs.h0, crs.g1, crs.h1]
@@ -118,8 +134,8 @@ mod test {
         let sid = b"session";
 
         // When
-        let first = Crs::<C>::derive(sid).unwrap();
-        let second = Crs::<C>::derive(sid).unwrap();
+        let first = derive(sid, SENDER, RECEIVER);
+        let second = derive(sid, SENDER, RECEIVER);
 
         // Then
         assert_eq!(points(&first), points(&second));
@@ -131,7 +147,7 @@ mod test {
         let sid = b"session";
 
         // When
-        let crs = Crs::<C>::derive(sid).unwrap();
+        let crs = derive(sid, SENDER, RECEIVER);
 
         // Then
         let points = points(&crs);
@@ -150,8 +166,29 @@ mod test {
         let other_sid = b"session'";
 
         // When
-        let crs = Crs::<C>::derive(sid).unwrap();
-        let other_crs = Crs::<C>::derive(other_sid).unwrap();
+        let crs = derive(sid, SENDER, RECEIVER);
+        let other_crs = derive(other_sid, SENDER, RECEIVER);
+
+        // Then
+        for point in points(&crs) {
+            assert!(!points(&other_crs).contains(&point));
+        }
+    }
+
+    #[rstest]
+    #[case::swapped_roles(RECEIVER, SENDER)]
+    #[case::other_sender(2, RECEIVER)]
+    #[case::other_receiver(SENDER, 2)]
+    fn derive__should_yield_unrelated_strings_for_different_parties(
+        #[case] sender: u32,
+        #[case] receiver: u32,
+    ) {
+        // Given
+        let sid = b"session";
+
+        // When
+        let crs = derive(sid, SENDER, RECEIVER);
+        let other_crs = derive(sid, sender, receiver);
 
         // Then
         for point in points(&crs) {
@@ -165,7 +202,7 @@ mod test {
         let sid = b"session";
 
         // When
-        let crs = Crs::<C>::derive(sid).unwrap();
+        let crs = derive(sid, SENDER, RECEIVER);
 
         // Then
         let serialized = points(&crs).map(|point| {
@@ -178,7 +215,7 @@ mod test {
     #[test]
     fn branch__should_select_the_pair_of_the_choice_bit() {
         // Given
-        let crs = Crs::<C>::derive(b"session").unwrap();
+        let crs = derive(b"session", SENDER, RECEIVER);
 
         // When
         let branch0 = crs.branch(Choice::from(0));
