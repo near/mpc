@@ -1,0 +1,14 @@
+---
+source: crates/threshold-signatures/src/ecdsa/ot/base/pvw08/receiver.rs
+expression: public_keys
+---
+[
+  {
+    "p": "03d970e5617ad8db16d7aa6c5829d7590716d798eeec12d5ab761e72f4128cab19",
+    "q": "030d5dcdb8fb00f266a983167acd444c72a34548827a30e346c02d383247216792"
+  },
+  {
+    "p": "025e340cc27cfb34d7b384c7f03dd857eb98d53bc9d9ad52bf582f5d95bc0e3c16",
+    "q": "029b3fc9dd95190bca3e1f055b0bcc9c42d4c976fe93bcf06166e587df59a5fe73"
+  }
+]

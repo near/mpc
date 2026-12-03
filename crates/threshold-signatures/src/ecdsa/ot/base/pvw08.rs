@@ -4,7 +4,9 @@
 //! The protocol is specified in `docs/ecdsa/pvw08.md`.
 
 mod crs;
+mod receiver;
 mod sid;
 
 pub use crs::{Crs, HashToElement};
+pub use receiver::{ReceiverPublicKey, ReceiverSecrets};
 pub use sid::{PublicInfo, SessionId};
