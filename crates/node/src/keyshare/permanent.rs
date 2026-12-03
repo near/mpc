@@ -108,7 +108,7 @@ pub trait PermanentKeyStorageBackend: Send + Sync {
     /// Lists the identifiers that data is stored under, in no particular order.
     async fn list(&self) -> anyhow::Result<Vec<String>>;
     /// Deletes the data stored under `identifiers`. Never changes what [`Self::load`] returns.
-    async fn delete(&self, identifiers: &[String]) -> anyhow::Result<()>;
+    async fn delete(&self, identifiers: Vec<String>) -> anyhow::Result<()>;
 }
 
 /// Manages permanent keyshares. These are the keyshares we see from the Running state.
@@ -151,7 +151,7 @@ impl PermanentKeyStorage {
     async fn delete_outdated(&self, current: StorageIdentifier) -> anyhow::Result<()> {
         let stored = self.backend.list().await?;
         self.backend
-            .delete(&identifiers_to_delete(current, &stored))
+            .delete(identifiers_to_delete(current, &stored))
             .await
     }
 
@@ -494,7 +494,7 @@ mod tests {
         &["epoch_1_with_1_domains", "epoch_2_with_1_domains", "epoch_3_with_1_domains"],
     )]
     #[tokio::test]
-    async fn prune__should_delete_only_the_keysets_older_than_the_stored_one_and_its_predecessor(
+    async fn prune__should_delete_only_older_keysets_except_the_newest_of_an_earlier_epoch(
         #[case] epochs_in_storing_order: &[u64],
         #[case] expected_files: &[&str],
     ) {
@@ -537,11 +537,9 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let backend = test_utils::open_test_permanent_backend(temp.path()).await;
         let keyset = KeysetBuilder::new_populated(0, 1, &mut rng).permanent_key_data();
+        let identifier = keyset.storage_identifier().to_string();
         backend
-            .store(
-                &serde_json::to_vec(&keyset).unwrap(),
-                &keyset.storage_identifier().to_string(),
-            )
+            .store(&serde_json::to_vec(&keyset).unwrap(), &identifier)
             .await
             .unwrap();
         std::fs::remove_file(home_paths::permanent_key_link(temp.path())).unwrap();
@@ -553,7 +551,7 @@ mod tests {
         // Then
         assert_eq!(
             test_utils::list_permanent_key_files(temp.path()),
-            vec![keyset.storage_identifier().to_string()]
+            [identifier]
         );
     }
 

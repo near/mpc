@@ -79,26 +79,20 @@ impl PermanentKeyStorageBackend for LocalPermanentKeyStorageBackend {
     }
 
     async fn list(&self) -> anyhow::Result<Vec<String>> {
+        let context = "Failed to list the permanent keys directory";
         let mut entries = tokio::fs::read_dir(&self.permanent_key_dir)
             .await
-            .context("Failed to list the permanent keys directory")?;
+            .context(context)?;
         let mut identifiers = Vec::new();
-        while let Some(entry) = entries
-            .next_entry()
-            .await
-            .context("Failed to list the permanent keys directory")?
-        {
-            if let Ok(identifier) = entry.file_name().into_string() {
-                identifiers.push(identifier);
-            }
+        while let Some(entry) = entries.next_entry().await.context(context)? {
+            identifiers.extend(entry.file_name().into_string().ok());
         }
         Ok(identifiers)
     }
 
     /// `key` is a hard link, so it keeps its data even if its file here is removed.
-    async fn delete(&self, identifiers: &[String]) -> anyhow::Result<()> {
+    async fn delete(&self, identifiers: Vec<String>) -> anyhow::Result<()> {
         let permanent_key_dir = self.permanent_key_dir.clone();
-        let identifiers = identifiers.to_vec();
         tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
             for identifier in identifiers {
                 let path = permanent_key_dir.join(identifier);
@@ -153,15 +147,17 @@ mod tests {
         // Given
         let dir = tempfile::tempdir().unwrap();
         let storage = test_utils::open_test_permanent_backend(dir.path()).await;
-        storage.store(b"123", "id1").await.unwrap();
-        storage.store(b"456", "id2").await.unwrap();
+        let stored = ["id1", "id2"];
+        for identifier in stored {
+            storage.store(b"123", identifier).await.unwrap();
+        }
 
         // When
         let mut identifiers = storage.list().await.unwrap();
 
         // Then
         identifiers.sort();
-        assert_eq!(identifiers, ["id1", "id2"]);
+        assert_eq!(identifiers, stored);
     }
 
     #[rstest]
@@ -180,7 +176,7 @@ mod tests {
         let identifiers: Vec<String> = identifiers.iter().map(ToString::to_string).collect();
 
         // When
-        storage.delete(&identifiers).await.unwrap();
+        storage.delete(identifiers).await.unwrap();
 
         // Then
         assert_eq!(
