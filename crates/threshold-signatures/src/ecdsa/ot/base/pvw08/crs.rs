@@ -35,7 +35,10 @@ impl<C: HashToElement> Crs<C> {
         // The fixed-width suffix makes the encoding injective.
         let (sender, receiver) = (sender.bytes(), receiver.bytes());
         let point = |index: u8| {
-            C::hash_to_element(NEAR_PVW08_CRS_DOMAIN, &[sid.as_bytes(), &sender, &receiver, &[index]])
+            C::hash_to_element(
+                NEAR_PVW08_CRS_DOMAIN,
+                &[sid.as_bytes(), &sender, &receiver, &[index]],
+            )
         };
         Ok(Self {
             g0: point(0)?,
