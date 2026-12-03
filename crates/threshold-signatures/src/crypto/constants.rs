@@ -78,6 +78,8 @@ pub const NEAR_BATCH_RANDOM_OT_HASH: &[u8] = b"Near threshold signatures batch R
 // PVW08 Batched OT Constants
 /// Hash-to-curve domain separation tag for the PVW08 common reference string.
 pub const NEAR_PVW08_CRS_DOMAIN: &[u8] = b"Near threshold signatures PVW08 CRS";
+/// Hash domain separator for the PVW08 session identifier.
+pub const NEAR_PVW08_SID_DOMAIN: &[u8] = b"Near threshold signatures PVW08 sid";
 
 // Correlated OT PRG Constants
 /// Correlated OT PRG context.

@@ -5,6 +5,7 @@ use k256::{
 use sha2::Sha256;
 use subtle::{Choice, ConditionallySelectable};
 
+use super::SessionId;
 use crate::{
     Ciphersuite, Element, crypto::constants::NEAR_PVW08_CRS_DOMAIN, ecdsa::Secp256K1Sha256,
     errors::ProtocolError, participants::Participant,
@@ -27,14 +28,14 @@ impl<C: HashToElement> Crs<C> {
     ///
     /// Both parties must use the same `sid`, `sender` and `receiver`.
     pub fn derive(
-        sid: &[u8],
+        sid: &SessionId,
         sender: Participant,
         receiver: Participant,
     ) -> Result<Self, ProtocolError> {
         // The fixed-width suffix makes the encoding injective.
         let (sender, receiver) = (sender.bytes(), receiver.bytes());
         let point = |index: u8| {
-            C::hash_to_element(NEAR_PVW08_CRS_DOMAIN, &[sid, &sender, &receiver, &[index]])
+            C::hash_to_element(NEAR_PVW08_CRS_DOMAIN, &[sid.as_bytes(), &sender, &receiver, &[index]])
         };
         Ok(Self {
             g0: point(0)?,
@@ -75,8 +76,8 @@ impl HashToElement for Secp256K1Sha256 {
 #[cfg(test)]
 #[expect(non_snake_case)]
 mod test {
-    use frost_core::Group;
-    use k256::{ProjectivePoint, elliptic_curve::sec1::ToEncodedPoint};
+    use frost_core::{Group, VerifyingKey};
+    use k256::{ProjectivePoint, Scalar, elliptic_curve::sec1::ToEncodedPoint};
     use rstest::rstest;
 
     use super::*;
@@ -87,7 +88,12 @@ mod test {
     const SENDER: u32 = 0;
     const RECEIVER: u32 = 1;
 
-    fn derive(sid: &[u8], sender: u32, receiver: u32) -> Crs<C> {
+    fn session_id(master_secret: u64) -> SessionId {
+        let point = Secp256K1Group::generator() * Scalar::from(master_secret);
+        SessionId::derive(&VerifyingKey::<C>::new(point), b"info").unwrap()
+    }
+
+    fn derive(sid: &SessionId, sender: u32, receiver: u32) -> Crs<C> {
         Crs::derive(sid, Participant::from(sender), Participant::from(receiver)).unwrap()
     }
 
@@ -131,11 +137,11 @@ mod test {
     #[test]
     fn derive__should_be_deterministic() {
         // Given
-        let sid = b"session";
+        let sid = session_id(1);
 
         // When
-        let first = derive(sid, SENDER, RECEIVER);
-        let second = derive(sid, SENDER, RECEIVER);
+        let first = derive(&sid, SENDER, RECEIVER);
+        let second = derive(&sid, SENDER, RECEIVER);
 
         // Then
         assert_eq!(points(&first), points(&second));
@@ -144,10 +150,10 @@ mod test {
     #[test]
     fn derive__should_yield_distinct_non_identity_points() {
         // Given
-        let sid = b"session";
+        let sid = session_id(1);
 
         // When
-        let crs = derive(sid, SENDER, RECEIVER);
+        let crs = derive(&sid, SENDER, RECEIVER);
 
         // Then
         let points = points(&crs);
@@ -162,12 +168,12 @@ mod test {
     #[test]
     fn derive__should_yield_unrelated_strings_for_different_sids() {
         // Given
-        let sid = b"session";
-        let other_sid = b"session'";
+        let sid = session_id(1);
+        let other_sid = session_id(2);
 
         // When
-        let crs = derive(sid, SENDER, RECEIVER);
-        let other_crs = derive(other_sid, SENDER, RECEIVER);
+        let crs = derive(&sid, SENDER, RECEIVER);
+        let other_crs = derive(&other_sid, SENDER, RECEIVER);
 
         // Then
         for point in points(&crs) {
@@ -184,11 +190,11 @@ mod test {
         #[case] receiver: u32,
     ) {
         // Given
-        let sid = b"session";
+        let sid = session_id(1);
 
         // When
-        let crs = derive(sid, SENDER, RECEIVER);
-        let other_crs = derive(sid, sender, receiver);
+        let crs = derive(&sid, SENDER, RECEIVER);
+        let other_crs = derive(&sid, sender, receiver);
 
         // Then
         for point in points(&crs) {
@@ -199,10 +205,10 @@ mod test {
     #[test]
     fn derive__should_match_snapshot() {
         // Given
-        let sid = b"session";
+        let sid = session_id(1);
 
         // When
-        let crs = derive(sid, SENDER, RECEIVER);
+        let crs = derive(&sid, SENDER, RECEIVER);
 
         // Then
         let serialized = points(&crs).map(|point| {
@@ -215,7 +221,7 @@ mod test {
     #[test]
     fn branch__should_select_the_pair_of_the_choice_bit() {
         // Given
-        let crs = derive(b"session", SENDER, RECEIVER);
+        let crs = derive(&session_id(1), SENDER, RECEIVER);
 
         // When
         let branch0 = crs.branch(Choice::from(0));

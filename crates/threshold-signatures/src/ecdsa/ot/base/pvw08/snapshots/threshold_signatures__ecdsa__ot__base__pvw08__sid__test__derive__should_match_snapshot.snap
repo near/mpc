@@ -1,0 +1,5 @@
+---
+source: crates/threshold-signatures/src/ecdsa/ot/base/pvw08/sid.rs
+expression: "hex::encode(sid.as_bytes())"
+---
+71a62c15f0b0142340b293a3c34b298499d5fa5f64500f0538b468862ab107ea
