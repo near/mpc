@@ -37,7 +37,7 @@ impl EpochId {
     }
 
     pub const fn next(&self) -> Self {
-        EpochId(self.0 + 1)
+        EpochId(self.0.checked_add(1).expect("epoch id overflow"))
     }
 
     pub fn get(&self) -> u64 {
@@ -78,7 +78,7 @@ impl AttemptId {
     }
 
     pub fn next(&self) -> Self {
-        AttemptId(self.0 + 1)
+        AttemptId(self.0.checked_add(1).expect("attempt id overflow"))
     }
 
     pub fn get(&self) -> u64 {

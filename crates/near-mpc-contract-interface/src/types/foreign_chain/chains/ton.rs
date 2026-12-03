@@ -180,17 +180,16 @@ impl TonCellBody {
                 byte_len: bytes.len(),
             });
         }
-        // When `bit_length` is not byte-aligned, the final byte's low `unused_bits` bits lie
-        // beyond the significant data and must be zero. Otherwise two bodies sharing a
+        // When `bit_length` is not byte-aligned, only the final byte's top `bit_length % 8`
+        // bits are significant and the rest must be zero. Otherwise two bodies sharing a
         // `bit_length` but differing in padding would be distinct under `Eq`/`Hash` and
         // hash differently under `compute_msg_hash`, despite encoding the same cell.
-        let unused_bits = (8 - (bit_length % 8)) % 8;
-        if unused_bits != 0 {
+        let significant_bits = bit_length % 8;
+        if significant_bits != 0 {
             let last_byte = *bytes
                 .last()
                 .expect("non-zero bit_length implies a final byte");
-            let padding_mask = (1u8 << unused_bits) - 1;
-            if last_byte & padding_mask != 0 {
+            if last_byte.checked_shl(u32::from(significant_bits)) != Some(0) {
                 return Err(TonCellBodyError::TrailingBitsNotZero {
                     bit_length,
                     last_byte,
