@@ -57,10 +57,6 @@ pub async fn run() -> Result<(), LauncherError> {
     )
     .await?;
 
-    if args.platform == Platform::Tee {
-        extend_rtmr3_with_dstack_util(&manifest_digest)?;
-    }
-
     let tee_config = build_tee_config(args.platform, manifest_digest.clone());
     let mpc_node_config = config::intercept_node_config(
         config.mpc_node_config,
@@ -71,6 +67,11 @@ pub async fn run() -> Result<(), LauncherError> {
 
     write_config_atomically(&mpc_node_config)?;
 
+    // Extended last: a launcher that fails a check must not leave RTMR3 naming an image
+    if args.platform == Platform::Tee {
+        extend_rtmr3_with_dstack_util(&manifest_digest)?;
+    }
+
     compose::launch_mpc_container(
         args.platform,
         &manifest_digest,
@@ -78,7 +79,7 @@ pub async fn run() -> Result<(), LauncherError> {
         &config.launcher_config.port_mappings,
     )?;
 
-    Ok(())
+    compose::keep_mpc_container_running()
 }
 
 fn load_config() -> Result<Config, LauncherError> {

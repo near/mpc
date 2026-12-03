@@ -7,7 +7,7 @@ services:
     user: "{{UID}}:{{UID}}"
     read_only: true
     tmpfs: /tmp
-    restart: on-failure
+    restart: "no"
     stop_grace_period: 60s
     security_opt:
       - no-new-privileges:true
