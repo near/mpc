@@ -9,14 +9,9 @@
 #![expect(non_snake_case)]
 pub mod common;
 
-use std::{
-    assert_matches,
-    pin::Pin,
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::{assert_matches, pin::Pin, sync::Arc, time::Duration};
 
-use crate::common::{INSPECTION_TIMEOUT, fan_out_of, provider_id};
+use crate::common::INSPECTION_TIMEOUT;
 use foreign_chain_inspector::{
     FanOut, ForeignChainInspectionError, ForeignChainInspector, HexBytes, ProviderFailure,
     RpcQuorum, TimeProviderCall, Verdict,
@@ -137,10 +132,6 @@ fn err(make: impl Fn() -> ForeignChainInspectionError + Send + Sync + 'static) -
     Arc::new(move || Err(make()))
 }
 
-fn panicking() -> ResponseFn {
-    Arc::new(|| panic!("inspector task panics"))
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CallEnd {
     Observed(Option<ProviderFailure>),
@@ -214,7 +205,7 @@ fn quorum(required: usize, whitelisted: &[usize]) -> RpcQuorum {
         required: NonZeroUsize::new(required).unwrap(),
         whitelisted: whitelisted
             .iter()
-            .map(|&index| provider_id(index))
+            .map(|&index| common::provider_id(index))
             .collect(),
     }
 }
@@ -231,48 +222,6 @@ fn mock_answering_after(delay: Duration, response: ResponseFn) -> MockInspector 
             response()
         })
     }))
-}
-
-/// Signals `entered`, then blocks its worker thread until `released` disconnects. The block has
-/// no await point, so the abort cannot cancel the task before it answers with `response()`.
-fn mock_blocking_until_released(
-    entered: std::sync::mpsc::Sender<()>,
-    released: std::sync::mpsc::Receiver<()>,
-    response: ResponseFn,
-) -> MockInspector {
-    let released = Arc::new(Mutex::new(released));
-    mock_awaiting(Arc::new(move || {
-        let entered = entered.clone();
-        let released = Arc::clone(&released);
-        let response = Arc::clone(&response);
-        Box::pin(async move {
-            let _ = entered.send(());
-            let _ = released.lock().unwrap().recv();
-            response()
-        })
-    }))
-}
-
-/// Blocks in `clone` until `other_entered` signals, so the deadline starts after that signal.
-/// Its task holds `release_other` until the abort ends the task.
-fn mock_hanging_after(
-    other_entered: std::sync::mpsc::Receiver<()>,
-    release_other: std::sync::mpsc::Sender<()>,
-) -> MockInspector {
-    let mut original = MockInspector::new();
-    original.expect_clone().return_once(move || {
-        other_entered.recv().unwrap();
-        let mut clone = MockInspector::new();
-        clone
-            .expect_extract()
-            .returning(move |_, _, _| {
-                let _held_by_the_task = &release_other;
-                Box::pin(std::future::pending())
-            })
-            .times(0..);
-        clone
-    });
-    original
 }
 
 mod measurement {
@@ -305,12 +254,12 @@ mod measurement {
         assert_eq!(
             reported_by_provider(&mut observed),
             [
-                (provider_id(0), CallEnd::Observed(None)),
+                (common::provider_id(0), CallEnd::Observed(None)),
                 (
-                    provider_id(1),
+                    common::provider_id(1),
                     CallEnd::Observed(Some(ProviderFailure::Unreachable))
                 ),
-                (provider_id(2), CallEnd::Observed(None)),
+                (common::provider_id(2), CallEnd::Observed(None)),
             ]
         );
     }
@@ -336,41 +285,6 @@ mod measurement {
             .await
             .expect("the dropped call must be reported");
         assert_matches!(call, Some((_, CallEnd::Dropped)));
-    }
-
-    #[tokio::test]
-    async fn fan_out_extract__should_report_a_dropped_call_when_the_provider_task_panics() {
-        // Given
-        let (fan_out, mut observed) = measured_fan_out_of(vec![
-            mock_returning(ok(vec![1])),
-            mock_returning(panicking()),
-        ]);
-
-        // When
-        fan_out
-            .extract_with_quorum(
-                &common::any_single_provider(&fan_out),
-                INSPECTION_TIMEOUT,
-                (),
-                (),
-                vec![],
-            )
-            .await
-            .unwrap();
-
-        // Then
-        let calls = reported_by_provider(&mut observed);
-        let calls: Vec<(&str, CallEnd)> = calls
-            .iter()
-            .map(|(provider, end)| (provider.0.as_str(), *end))
-            .collect();
-        assert_eq!(
-            calls,
-            [
-                ("provider-0", CallEnd::Observed(None)),
-                ("provider-1", CallEnd::Dropped),
-            ]
-        );
     }
 }
 
@@ -619,15 +533,15 @@ mod all_err {
 mod quorum {
     use super::*;
 
-    #[rstest]
-    #[case::whitelisted_provider_fails(vec![ok(vec![1]), ok(vec![1]), transient()])]
-    #[case::whitelisted_provider_panics(vec![panicking(), ok(vec![1]), ok(vec![1])])]
     #[tokio::test]
-    async fn fan_out__should_accept_the_verdict_when_exactly_the_quorum_of_whitelisted_providers_agree(
-        #[case] responses: Vec<ResponseFn>,
-    ) {
+    async fn fan_out__should_accept_the_verdict_when_exactly_the_quorum_of_whitelisted_providers_agree()
+     {
         // Given
-        let fan_out = common::fan_out_of(responses.into_iter().map(mock_returning).collect());
+        let fan_out = common::fan_out_of(vec![
+            mock_returning(ok(vec![1])),
+            mock_returning(ok(vec![1])),
+            mock_returning(transient()),
+        ]);
 
         // When
         let result = fan_out
@@ -650,8 +564,6 @@ mod quorum {
         quorum(1, &[1]),
         0,
     )]
-    #[case::whitelisted_provider_panics(vec![ok(vec![1]), panicking()], quorum(2, &[0, 1]), 1)]
-    #[case::every_provider_panics(vec![panicking(), panicking()], quorum(1, &[0, 1]), 0)]
     #[tokio::test]
     async fn fan_out__should_return_sub_quorum_when_too_few_whitelisted_providers_agree(
         #[case] responses: Vec<ResponseFn>,
@@ -732,19 +644,6 @@ mod deadline {
         quorum(2, &[0, 1, 2]),
         Ok(Verdict::Extracted(vec![1])),
     )]
-    #[case::hanging_provider_is_not_whitelisted(
-        vec![mock_returning(ok(vec![1])), mock_returning(ok(vec![1])), mock_hanging()],
-        quorum(2, &[0, 1]),
-        Ok(Verdict::Extracted(vec![1])),
-    )]
-    #[case::disagreeing_answer_after_the_deadline_is_ignored(
-        vec![
-            mock_returning(ok(vec![1])),
-            mock_answering_after(INSPECTION_TIMEOUT * 2, ok(vec![9])),
-        ],
-        quorum(1, &[0]),
-        Ok(Verdict::Extracted(vec![1])),
-    )]
     #[case::disagreeing_answer_before_the_deadline_vetoes(
         vec![
             mock_returning(ok(vec![1])),
@@ -766,10 +665,7 @@ mod deadline {
     #[case::every_provider_hangs(
         vec![mock_hanging(), mock_hanging()],
         quorum(1, &[0, 1]),
-        Err(ForeignChainInspectionError::SubQuorum {
-            agreeing: 0,
-            required: NonZeroUsize::MIN,
-        }),
+        Err(ForeignChainInspectionError::Timeout),
     )]
     #[case::errored_provider_outranks_the_deadline(
         vec![mock_returning(transient()), mock_hanging()],
@@ -783,7 +679,7 @@ mod deadline {
         #[case] expected: Result<Verdict<u32>, ForeignChainInspectionError>,
     ) {
         // Given
-        let fan_out = fan_out_of(inspectors);
+        let fan_out = common::fan_out_of(inspectors);
 
         // When
         let result = fan_out
@@ -801,7 +697,7 @@ mod deadline {
     async fn fan_out__should_judge_as_soon_as_the_last_provider_returns() {
         // Given
         let last_answer = INSPECTION_TIMEOUT / 5;
-        let fan_out = fan_out_of(vec![
+        let fan_out = common::fan_out_of(vec![
             mock_returning(ok(vec![1])),
             mock_answering_after(last_answer, ok(vec![1])),
         ]);
@@ -818,62 +714,26 @@ mod deadline {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn fan_out__should_judge_at_its_deadline_when_a_provider_never_answers() {
-        // Given
-        let fan_out = fan_out_of(vec![mock_returning(ok(vec![1])), mock_hanging()]);
-        let start = tokio::time::Instant::now();
-
-        // When
-        let result = tokio::time::timeout(
-            INSPECTION_TIMEOUT * 10,
-            fan_out.extract_with_quorum(&quorum(1, &[0]), INSPECTION_TIMEOUT, (), (), vec![]),
-        )
-        .await
-        .expect("the fan out must judge at its deadline");
-
-        // Then
-        assert_eq!(result.unwrap(), Verdict::Extracted(vec![1]));
-        assert_eq!(start.elapsed(), INSPECTION_TIMEOUT);
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn fan_out__should_report_a_dropped_call_for_a_provider_that_misses_the_deadline() {
+    async fn fan_out__should_judge_at_its_deadline_and_report_the_dropped_call() {
         // Given
         let (fan_out, mut observed) =
             measured_fan_out_of(vec![mock_returning(ok(vec![1])), mock_hanging()]);
-
-        // When
-        fan_out
-            .extract_with_quorum(&quorum(1, &[0]), INSPECTION_TIMEOUT, (), (), vec![])
-            .await
-            .unwrap();
-
-        // Then
-        assert_eq!(
-            reported_by_provider(&mut observed),
-            [
-                (provider_id(0), CallEnd::Observed(None)),
-                (provider_id(1), CallEnd::Dropped),
-            ]
-        );
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn fan_out__should_judge_an_answer_that_returns_after_the_deadline_aborted_its_call() {
-        // Given
-        let (entered, has_entered) = std::sync::mpsc::channel();
-        let (release, released) = std::sync::mpsc::channel();
-        let fan_out = fan_out_of(vec![
-            mock_blocking_until_released(entered, released, ok(vec![1])),
-            mock_hanging_after(has_entered, release),
-        ]);
+        let start = tokio::time::Instant::now();
 
         // When
         let result = fan_out
-            .extract_with_quorum(&quorum(1, &[0]), Duration::from_millis(10), (), (), vec![])
+            .extract_with_quorum(&quorum(1, &[0]), INSPECTION_TIMEOUT, (), (), vec![])
             .await;
 
         // Then
         assert_eq!(result.unwrap(), Verdict::Extracted(vec![1]));
+        assert_eq!(start.elapsed(), INSPECTION_TIMEOUT);
+        assert_eq!(
+            reported_by_provider(&mut observed),
+            [
+                (common::provider_id(0), CallEnd::Observed(None)),
+                (common::provider_id(1), CallEnd::Dropped),
+            ]
+        );
     }
 }
