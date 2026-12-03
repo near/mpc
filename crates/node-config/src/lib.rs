@@ -122,8 +122,6 @@ pub struct IndexerConfig {
     pub sync_mode: SyncMode,
     /// Sets the finality level at which blocks are streamed
     pub finality: Finality,
-    /// Sets the concurrency for indexing
-    pub concurrency: std::num::NonZeroU16,
     /// MPC contract id
     pub mpc_contract_id: AccountId,
     /// Genesis hash of the chain the MPC contract runs on. If set, the node refuses to follow any

@@ -39,7 +39,7 @@ To regenerate test assets from real TDX attestation, from the repo root on the T
 prerequisites and required variables from [single-node-readme.md](single-node-readme.md) set up.
 
 ```bash
-export BASE_PATH=/path/to/dstack
+export BASE_PATH=/path/to/dstack/dstack  # the folder containing vmm/src/vmm-cli.py
 export WORKDIR=/tmp/mpc-fixture-collection
 
 # Reuse the fixture's current image digests unless changing images: measurements then stay put.

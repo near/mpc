@@ -134,7 +134,8 @@ mod tests {
     async fn test_get_keyshares() {
         let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
         // Given
-        let test_setup = test_utils::setup(port_seed::BACKUP_CLI_WEBSERVER_GET_KEYSHARES).await;
+        let test_setup =
+            test_utils::setup(port_seed::BACKUP_CLI_WEBSERVER_GET_KEYSHARES, &mut rng).await;
         let addr: NodeAddress = test_setup.target_address.to_string().parse().unwrap();
         let client = MpcP2PClient::new(
             addr,
@@ -172,7 +173,8 @@ mod tests {
     async fn test_put_keyshares() {
         let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
         // Given
-        let mut test_setup = test_utils::setup(port_seed::BACKUP_CLI_WEBSERVER_PUT_KEYSHARES).await;
+        let mut test_setup =
+            test_utils::setup(port_seed::BACKUP_CLI_WEBSERVER_PUT_KEYSHARES, &mut rng).await;
         let addr: NodeAddress = test_setup.target_address.to_string().parse().unwrap();
         let client = MpcP2PClient::new(
             addr,
@@ -232,8 +234,11 @@ mod tests {
     async fn test_put_keyshares_with_hostname() {
         let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
         // Given
-        let mut test_setup =
-            test_utils::setup(port_seed::BACKUP_CLI_WEBSERVER_PUT_KEYSHARES_HOSTNAME).await;
+        let mut test_setup = test_utils::setup(
+            port_seed::BACKUP_CLI_WEBSERVER_PUT_KEYSHARES_HOSTNAME,
+            &mut rng,
+        )
+        .await;
         let addr: NodeAddress = format!("localhost:{}", test_setup.target_address.port())
             .parse()
             .unwrap();

@@ -594,7 +594,6 @@ signature:
 indexer:
   validate_genesis: false
   sync_mode: Latest
-  concurrency: 1
   mpc_contract_id: mpc-contract.test.near
   finality: optimistic
 ckd:
@@ -636,7 +635,6 @@ signature:
 indexer:
   validate_genesis: false
   sync_mode: Latest
-  concurrency: 1
   mpc_contract_id: mpc-contract.test.near
   finality: optimistic
 ckd:
@@ -749,7 +747,6 @@ signature:
 indexer:
   validate_genesis: false
   sync_mode: Latest
-  concurrency: 1
   mpc_contract_id: mpc-contract.test.near
   finality: optimistic
 ckd:

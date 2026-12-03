@@ -1,5 +1,6 @@
 use elliptic_curve::{
     bigint::U256,
+    group::prime::PrimeCurveAffine as _,
     ops::{Invert, Reduce},
     point::AffineCoordinates,
     scalar::IsHigh,
@@ -33,9 +34,13 @@ pub struct Signature {
 
 impl Signature {
     /// Verifies the signature, including whether `s` has been normalized.
+    /// Returns `false` if `public_key` is the identity point.
     ///
     /// Runs in variable time (early returns, [`Invert::invert_vartime`]).
     pub fn verify(&self, public_key: &AffinePoint, msg_hash: &Scalar) -> bool {
+        if public_key.is_identity().into() {
+            return false;
+        }
         let r: Scalar = x_coordinate(&self.big_r);
         if r.is_zero().into() || self.s.is_zero().into() {
             return false;
@@ -112,6 +117,22 @@ mod test {
         let is_verified = full_sig.verify(&pk.to_affine(), &z);
         // Should always be ok as signature contains Uint i.e. normalized elements
         assert!(is_verified);
+    }
+
+    #[test]
+    fn verify__should_reject_identity_public_key() {
+        // Given
+        let forged_sig = Signature {
+            big_r: AffinePoint::GENERATOR,
+            s: Scalar::ONE,
+        };
+        let msg_hash = Scalar::ONE;
+
+        // When
+        let is_verified = forged_sig.verify(&AffinePoint::IDENTITY, &msg_hash);
+
+        // Then
+        assert!(!is_verified);
     }
 
     #[test]
