@@ -185,6 +185,7 @@ services:
     read_only: true
     tmpfs: /tmp
     restart: "no"
+    stop_grace_period: 60s
     security_opt:
       - no-new-privileges:true
     ports: []
