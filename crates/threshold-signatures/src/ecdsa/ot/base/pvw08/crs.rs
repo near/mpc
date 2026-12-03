@@ -81,7 +81,7 @@ mod test {
     use rstest::rstest;
 
     use super::*;
-    use crate::ecdsa::Secp256K1Group;
+    use crate::ecdsa::{Secp256K1Group, pvw08::PublicInfo};
 
     type C = Secp256K1Sha256;
 
@@ -90,7 +90,8 @@ mod test {
 
     fn session_id(master_secret: u64) -> SessionId {
         let point = Secp256K1Group::generator() * Scalar::from(master_secret);
-        SessionId::derive(&VerifyingKey::<C>::new(point), b"info").unwrap()
+        let public_info = PublicInfo::new(b"info");
+        SessionId::derive(&VerifyingKey::<C>::new(point), public_info).unwrap()
     }
 
     fn derive(sid: &SessionId, sender: u32, receiver: u32) -> Crs<C> {

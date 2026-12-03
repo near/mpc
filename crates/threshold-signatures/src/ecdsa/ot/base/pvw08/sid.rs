@@ -9,6 +9,18 @@ use crate::{
     errors::ProtocolError,
 };
 
+/// Public information bound into the session identifier.
+///
+/// Both parties must use the same value.
+#[derive(Clone, Copy)]
+pub struct PublicInfo<'a>(&'a [u8]);
+
+impl<'a> PublicInfo<'a> {
+    pub fn new(bytes: &'a [u8]) -> Self {
+        Self(bytes)
+    }
+}
+
 /// Session identifier of the protocol.
 ///
 /// The only constructor is [`SessionId::derive`], as the specification requires.
@@ -16,16 +28,14 @@ pub struct SessionId(HashOutput);
 
 impl SessionId {
     /// Hashes the master public key of the signing session with `public_info`.
-    ///
-    /// Both parties must use the same `public_info`.
     pub fn derive<C: Ciphersuite>(
         master_public_key: &VerifyingKey<C>,
-        public_info: &[u8],
+        public_info: PublicInfo<'_>,
     ) -> Result<Self, ProtocolError> {
         let key = master_public_key
             .serialize()
             .map_err(|_| ProtocolError::PointSerialization)?;
-        hash(&(NEAR_PVW08_SID_DOMAIN, key, public_info)).map(Self)
+        hash(&(NEAR_PVW08_SID_DOMAIN, key, public_info.0)).map(Self)
     }
 
     pub(crate) fn as_bytes(&self) -> &[u8] {
@@ -46,7 +56,7 @@ mod test {
     fn derive(master_secret: u64, public_info: &[u8]) -> SessionId {
         let point = Secp256K1Group::generator() * Scalar::from(master_secret);
         let key = VerifyingKey::<Secp256K1Sha256>::new(point);
-        SessionId::derive(&key, public_info).unwrap()
+        SessionId::derive(&key, PublicInfo::new(public_info)).unwrap()
     }
 
     #[test]

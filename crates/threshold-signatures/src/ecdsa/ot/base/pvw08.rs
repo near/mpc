@@ -7,4 +7,4 @@ mod crs;
 mod sid;
 
 pub use crs::{Crs, HashToElement};
-pub use sid::SessionId;
+pub use sid::{PublicInfo, SessionId};
