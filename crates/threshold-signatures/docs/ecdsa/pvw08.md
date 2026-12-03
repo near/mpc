@@ -104,7 +104,6 @@ The four inputs must be distinct: equal inputs give $x_ 0 = x_ 1$.
 of parties and each direction its own string.
 $\mathsf{sid}$ binds the string to the master public key and the public information.
 The pair reuses the string across runs with the same $\mathsf{sid}$, which PVW08 allows.
-Public information unique to a run gives that run its own string.
 
 **Identity check.** The pair $(0, 0)$ gives $V_ {i, 0} = V_ {i, 1} = 0$, which
 sends both messages in the clear, so the sender rejects it in round 1.
