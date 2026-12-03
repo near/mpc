@@ -699,19 +699,23 @@ async fn migration_service__should_migrate_nodes_via_backup_cli() {
     }
 }
 
-/// Polls the backup service's storage until it holds only the keyshare file for `epoch_id`:
-/// the new file appears before the one it replaces is deleted.
-async fn wait_for_backed_up_epoch(
+/// Polls the backup service's storage until it holds exactly the keyshare files of `keysets`,
+/// each given as `(epoch_id, num_domains)`: a new file appears before the one it replaces is
+/// deleted.
+async fn wait_for_backed_up_keysets(
     backup_service: &BackupService,
-    epoch_id: u64,
-    num_domains: usize,
+    keysets: &[(u64, usize)],
 ) -> anyhow::Result<()> {
-    let expected = vec![format!("epoch_{epoch_id}_with_{num_domains}_domains")];
+    let mut expected: Vec<String> = keysets
+        .iter()
+        .map(|(epoch_id, num_domains)| format!("epoch_{epoch_id}_with_{num_domains}_domains"))
+        .collect();
+    expected.sort();
     (|| async {
         let stored = backup_service.stored_keyshare_files();
         anyhow::ensure!(
             stored == expected,
-            "backup service does not hold only {expected:?} yet, found {stored:?}"
+            "backup service does not hold exactly {expected:?} yet, found {stored:?}"
         );
         Ok(())
     })
@@ -723,7 +727,7 @@ async fn wait_for_backed_up_epoch(
             ),
     )
     .await
-    .with_context(|| format!("timed out waiting for the backup service to store epoch {epoch_id}"))
+    .with_context(|| format!("timed out waiting for the backup service to store {keysets:?}"))
 }
 
 fn must_get_running_epoch_and_domains(state: &ProtocolContractState) -> (u64, usize) {
@@ -801,7 +805,7 @@ async fn backup_service_run__should_back_up_keyshares_on_startup_and_after_resha
         .expect("failed to start backup-cli run");
 
     // Then
-    wait_for_backed_up_epoch(&backup_service, initial_epoch_id, num_domains)
+    wait_for_backed_up_keysets(&backup_service, &[(initial_epoch_id, num_domains)])
         .await
         .expect("service did not back up the initial epoch");
     // Epoch 0 is indistinguishable from an unset gauge, so this only proves the metric is
@@ -825,9 +829,15 @@ async fn backup_service_run__should_back_up_keyshares_on_startup_and_after_resha
     );
 
     // Then
-    wait_for_backed_up_epoch(&backup_service, resharing_epoch_id, resharing_num_domains)
-        .await
-        .expect("service did not back up the epoch produced by the resharing");
+    wait_for_backed_up_keysets(
+        &backup_service,
+        &[
+            (initial_epoch_id, num_domains),
+            (resharing_epoch_id, resharing_num_domains),
+        ],
+    )
+    .await
+    .expect("service did not back up the epoch produced by the resharing next to the initial one");
     assert_eq!(
         last_backup_served_epoch(&cluster, source_idx).await,
         Some(i64::try_from(resharing_epoch_id).unwrap()),

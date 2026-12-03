@@ -268,7 +268,7 @@ impl KeyshareStorage {
     ///
     /// Since this is only expected to be called when we already know which attempt to use, this
     /// function also deletes keyshares in temporary storage that are below the keyset's epoch ID,
-    /// and the permanent keysets that the stored one replaced.
+    /// and the permanent keysets that [`PermanentKeyStorage`] no longer keeps.
     /// (We could also delete attempts in the same epoch ID but this is not necessary from a
     /// security perspective, since the same epoch ID corresponds to the same set of participants
     /// and the threshold value.)
@@ -281,10 +281,10 @@ impl KeyshareStorage {
             .await?
         {
             LoadedKeyset::Permanent(keyshares) => {
-                // Storing deletes the replaced keysets, but earlier versions kept them all, and a
-                // failed deletion leaves some behind.
-                if let Err(err) = self.permanent.delete_replaced().await {
-                    tracing::error!(?err, "failed to delete the replaced permanent keyshares");
+                // Storing prunes the keysets, but earlier versions kept them all, and a failed
+                // deletion leaves some behind.
+                if let Err(err) = self.permanent.prune().await {
+                    tracing::error!(?err, "failed to delete outdated permanent keyshares");
                 }
                 Ok(keyshares)
             }
@@ -519,8 +519,7 @@ pub mod tests {
     use rand::SeedableRng as _;
 
     use super::KeyshareStorage;
-    use crate::keyshare;
-    use crate::keyshare::permanent::PermanentKeyStorageBackend;
+    use crate::keyshare::permanent::{PermanentKeyStorageBackend, StorageIdentifier};
     use crate::keyshare::test_utils;
     use crate::keyshare::{Keyshare, test_utils::KeysetBuilder};
 
@@ -1292,14 +1291,14 @@ pub mod tests {
         let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
         let (storage_config, _tempdir) = super::generate_key_storage_config();
         let backend = test_utils::open_test_permanent_backend(&storage_config.home_dir).await;
-        let older = KeysetBuilder::new_populated(0, 1, &mut rng);
-        let latest = KeysetBuilder::new_populated(1, 1, &mut rng);
-        for keyset in [&older, &latest] {
+        let keysets: Vec<KeysetBuilder> = (0..3)
+            .map(|epoch_id| KeysetBuilder::new_populated(epoch_id, 1, &mut rng))
+            .collect();
+        for keyset in &keysets {
             let data = keyset.permanent_key_data();
-            let identifier =
-                keyshare::permanent::storage_identifier(data.epoch_id(), data.keyshares().len());
+            let identifier = StorageIdentifier::new(data.epoch_id(), data.keyshares().len());
             backend
-                .store(&serde_json::to_vec(&data).unwrap(), &identifier)
+                .store(&serde_json::to_vec(&data).unwrap(), &identifier.to_string())
                 .await
                 .unwrap();
         }
@@ -1307,14 +1306,14 @@ pub mod tests {
 
         // When
         storage
-            .update_permanent_keyshares(&latest.keyset())
+            .update_permanent_keyshares(&keysets[2].keyset())
             .await
             .unwrap();
 
         // Then
         assert_eq!(
             test_utils::list_permanent_key_files(&storage_config.home_dir),
-            vec![keyshare::permanent::storage_identifier(EpochId::new(1), 1)]
+            ["epoch_1_with_1_domains", "epoch_2_with_1_domains"]
         );
     }
 }

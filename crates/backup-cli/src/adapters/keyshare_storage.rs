@@ -16,9 +16,15 @@ pub struct KeyshareStorageAdapter {
 }
 
 impl KeyshareStorageAdapter {
+    /// Also deletes the stored keysets that [`PermanentKeyStorage::prune`] does not keep.
     pub async fn new(home_dir: PathBuf, encryption_key: AesKey128) -> anyhow::Result<Self> {
         let backend = LocalPermanentKeyStorageBackend::new(home_dir, encryption_key).await?;
         let storage = PermanentKeyStorage::new(Box::new(backend)).await?;
+        // Storing prunes the keysets, but earlier versions kept them all, and a failed deletion
+        // leaves some behind.
+        if let Err(err) = storage.prune().await {
+            tracing::error!(?err, "failed to delete outdated permanent keyshares");
+        }
 
         Ok(Self { storage })
     }
@@ -51,9 +57,11 @@ impl KeyShareRepository for KeyshareStorageAdapter {
 }
 
 #[cfg(test)]
+#[expect(non_snake_case)]
 mod tests {
     use super::*;
-    use mpc_node::keyshare::test_utils;
+    use mpc_node::keyshare::permanent::PermanentKeyStorageBackend;
+    use mpc_node::keyshare::test_utils::{self, KeysetBuilder};
     use rand::SeedableRng;
     use std::path::Path;
 
@@ -64,6 +72,33 @@ mod tests {
         )
         .await
         .unwrap()
+    }
+
+    #[tokio::test]
+    async fn new__should_delete_keysets_left_by_earlier_versions() {
+        // Given
+        let mut rng = rand::rngs::StdRng::seed_from_u64(42);
+        let temp_dir = tempfile::tempdir().unwrap();
+        let backend = test_utils::open_test_permanent_backend(temp_dir.path()).await;
+        for epoch_id in 0..3 {
+            let keyset = KeysetBuilder::new_populated(epoch_id, 1, &mut rng).permanent_key_data();
+            backend
+                .store(
+                    &serde_json::to_vec(&keyset).unwrap(),
+                    &format!("epoch_{epoch_id}_with_1_domains"),
+                )
+                .await
+                .unwrap();
+        }
+
+        // When
+        let _storage = open_test_storage(temp_dir.path()).await;
+
+        // Then
+        assert_eq!(
+            test_utils::list_permanent_key_files(temp_dir.path()),
+            ["epoch_1_with_1_domains", "epoch_2_with_1_domains"]
+        );
     }
 
     #[tokio::test]

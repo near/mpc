@@ -78,20 +78,32 @@ impl PermanentKeyStorageBackend for LocalPermanentKeyStorageBackend {
         Ok(())
     }
 
+    async fn list(&self) -> anyhow::Result<Vec<String>> {
+        let mut entries = tokio::fs::read_dir(&self.permanent_key_dir)
+            .await
+            .context("Failed to list the permanent keys directory")?;
+        let mut identifiers = Vec::new();
+        while let Some(entry) = entries
+            .next_entry()
+            .await
+            .context("Failed to list the permanent keys directory")?
+        {
+            if let Ok(identifier) = entry.file_name().into_string() {
+                identifiers.push(identifier);
+            }
+        }
+        Ok(identifiers)
+    }
+
     /// `key` is a hard link, so it keeps its data even if its file here is removed.
-    async fn delete_all_except(&self, identifier: &str) -> anyhow::Result<()> {
+    async fn delete(&self, identifiers: &[String]) -> anyhow::Result<()> {
         let permanent_key_dir = self.permanent_key_dir.clone();
-        let identifier = identifier.to_owned();
+        let identifiers = identifiers.to_vec();
         tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
-            for entry in std::fs::read_dir(&permanent_key_dir)
-                .context("Failed to list the permanent keys directory")?
-            {
-                let entry = entry.context("Failed to list the permanent keys directory")?;
-                if entry.file_name() != identifier.as_str() {
-                    let path = entry.path();
-                    std::fs::remove_file(&path)
-                        .with_context(|| format!("Failed to remove {path:?}"))?;
-                }
+            for identifier in identifiers {
+                let path = permanent_key_dir.join(identifier);
+                std::fs::remove_file(&path)
+                    .with_context(|| format!("Failed to remove {path:?}"))?;
             }
             durable_fs::sync_dir(&permanent_key_dir)
                 .context("Failed to sync the permanent keys directory")
@@ -136,14 +148,8 @@ mod tests {
         assert!(!std::fs::exists(dir.path().join("key.tmp")).unwrap());
     }
 
-    #[rstest]
-    #[case::the_latest("id2", &["id2"])]
-    #[case::an_unknown_one("id3", &[])]
     #[tokio::test]
-    async fn delete_all_except__should_keep_only_the_given_file_and_the_latest_data(
-        #[case] identifier: &str,
-        #[case] expected_files: &[&str],
-    ) {
+    async fn list__should_return_the_stored_identifiers() {
         // Given
         let dir = tempfile::tempdir().unwrap();
         let storage = test_utils::open_test_permanent_backend(dir.path()).await;
@@ -151,7 +157,30 @@ mod tests {
         storage.store(b"456", "id2").await.unwrap();
 
         // When
-        storage.delete_all_except(identifier).await.unwrap();
+        let mut identifiers = storage.list().await.unwrap();
+
+        // Then
+        identifiers.sort();
+        assert_eq!(identifiers, ["id1", "id2"]);
+    }
+
+    #[rstest]
+    #[case::an_older_one(&["id1"], &["id2"])]
+    #[case::the_latest(&["id2"], &["id1"])]
+    #[tokio::test]
+    async fn delete__should_remove_only_the_given_files_and_keep_the_latest_data(
+        #[case] identifiers: &[&str],
+        #[case] expected_files: &[&str],
+    ) {
+        // Given
+        let dir = tempfile::tempdir().unwrap();
+        let storage = test_utils::open_test_permanent_backend(dir.path()).await;
+        storage.store(b"123", "id1").await.unwrap();
+        storage.store(b"456", "id2").await.unwrap();
+        let identifiers: Vec<String> = identifiers.iter().map(ToString::to_string).collect();
+
+        // When
+        storage.delete(&identifiers).await.unwrap();
 
         // Then
         assert_eq!(
