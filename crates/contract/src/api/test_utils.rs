@@ -451,6 +451,7 @@ impl MpcContract {
             parameters_votes: Default::default(),
             genesis_hash: Some(primitives::test_utils::bogus_genesis_hash()),
             add_domains_votes: Default::default(),
+            pending_read_rpc_requests: Default::default(),
         }
     }
 }

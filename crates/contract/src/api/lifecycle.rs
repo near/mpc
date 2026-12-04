@@ -10,6 +10,7 @@ use crate::dto_mapping::{IntoInterfaceType, TryIntoContractType};
 use crate::errors::{DomainError, Error, InvalidState};
 use crate::foreign_chains_metadata::ForeignChainsMetadata;
 use crate::node_migrations::NodeMigrations;
+use crate::pending_read_rpc_requests::PendingReadRpcRequests;
 use crate::primitives::domain::{self, AddDomainsVotes, DomainRegistry};
 use crate::primitives::key_state::{EpochId, Keyset};
 use crate::primitives::threshold_votes::GovernanceThresholdParametersVotes;
@@ -79,6 +80,7 @@ impl MpcContract {
             parameters_votes: GovernanceThresholdParametersVotes::default(),
             genesis_hash: Some(genesis_hash),
             add_domains_votes: AddDomainsVotes::default(),
+            pending_read_rpc_requests: PendingReadRpcRequests::default(),
         })
     }
 
@@ -158,6 +160,7 @@ impl MpcContract {
             parameters_votes: GovernanceThresholdParametersVotes::default(),
             genesis_hash: Some(genesis_hash),
             add_domains_votes: AddDomainsVotes::default(),
+            pending_read_rpc_requests: PendingReadRpcRequests::default(),
         })
     }
 
