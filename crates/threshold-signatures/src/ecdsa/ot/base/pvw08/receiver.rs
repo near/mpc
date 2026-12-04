@@ -1,27 +1,20 @@
-use frost_core::keys::CoefficientCommitment;
 use rand_core::CryptoRngCore;
 use serde::{Deserialize, Serialize};
-use subtle::{Choice, ConditionallySelectable};
-use zeroize::{Zeroize, ZeroizeOnDrop};
+use subtle::Choice;
+use zeroize::ZeroizeOnDrop;
 
 use super::crs::Crs;
-use crate::{Ciphersuite, Element, Scalar};
+use crate::ecdsa::{CoefficientCommitment, Scalar, Secp256K1Sha256};
 
 /// The receiver's choice bits and secret exponents for a batch of transfers.
 #[derive(ZeroizeOnDrop)]
-pub struct ReceiverSecrets<C: Ciphersuite>
-where
-    Scalar<C>: Zeroize,
-{
+pub struct ReceiverSecrets {
     /// One bit per transfer, each 0 or 1.
     choices: Vec<u8>,
-    exponents: Vec<Scalar<C>>,
+    exponents: Vec<Scalar>,
 }
 
-impl<C: Ciphersuite> ReceiverSecrets<C>
-where
-    Scalar<C>: Zeroize,
-{
+impl ReceiverSecrets {
     /// Takes one choice bit per transfer and samples an exponent for each.
     pub fn new(choices: impl IntoIterator<Item = Choice>, rng: &mut impl CryptoRngCore) -> Self {
         let choices: Vec<u8> = choices
@@ -31,17 +24,14 @@ where
         // A zero exponent would yield the identity, which the sender rejects.
         let exponents = choices
             .iter()
-            .map(|_| frost_core::random_nonzero::<C, _>(rng))
+            .map(|_| frost_core::random_nonzero::<Secp256K1Sha256, _>(rng))
             .collect();
         Self { choices, exponents }
     }
 
     /// Computes the public key of every transfer: the pair of the chosen
     /// branch of `crs`, raised to the transfer's exponent.
-    pub fn public_keys(&self, crs: &Crs<C>) -> Vec<ReceiverPublicKey<C>>
-    where
-        Element<C>: ConditionallySelectable,
-    {
+    pub fn public_keys(&self, crs: &Crs) -> Vec<ReceiverPublicKey> {
         self.choices
             .iter()
             .zip(&self.exponents)
@@ -59,37 +49,25 @@ where
 /// The receiver's message for one transfer. Deserialization rejects the
 /// identity.
 #[derive(Serialize, Deserialize)]
-#[serde(bound = "C: Ciphersuite")]
-pub struct ReceiverPublicKey<C: Ciphersuite> {
-    p: CoefficientCommitment<C>,
-    q: CoefficientCommitment<C>,
+pub struct ReceiverPublicKey {
+    p: CoefficientCommitment,
+    q: CoefficientCommitment,
 }
 
 #[cfg(test)]
 #[expect(non_snake_case)]
 mod test {
-    use frost_core::{Group, VerifyingKey};
     use rand::SeedableRng;
 
     use super::*;
-    use crate::{
-        ecdsa::{
-            Secp256K1Group, Secp256K1Sha256,
-            pvw08::{PublicInfo, SessionId},
-        },
-        participants::Participant,
-        test_utils::MockCryptoRng,
-    };
+    use crate::{crypto::hash, participants::Participant, test_utils::MockCryptoRng};
 
-    type C = Secp256K1Sha256;
-
-    fn hashed_crs() -> Crs<C> {
-        let key = VerifyingKey::<C>::new(Secp256K1Group::generator());
-        let sid = SessionId::derive(&key, PublicInfo::new(b"info")).unwrap();
+    fn hashed_crs() -> Crs {
+        let sid = hash::hash(&"session").unwrap().into();
         Crs::derive(&sid, Participant::from(0u32), Participant::from(1u32)).unwrap()
     }
 
-    fn random_secrets(batch_size: usize, rng: &mut impl CryptoRngCore) -> ReceiverSecrets<C> {
+    fn random_secrets(batch_size: usize, rng: &mut impl CryptoRngCore) -> ReceiverSecrets {
         let mut bits = vec![0u8; batch_size];
         rng.fill_bytes(&mut bits);
         let choices = bits.iter().map(|bit| Choice::from(bit & 1));
@@ -103,7 +81,7 @@ mod test {
         let choices = [0u8, 1, 1, 0];
 
         // When
-        let secrets = ReceiverSecrets::<C>::new(choices.map(Choice::from), &mut rng);
+        let secrets = ReceiverSecrets::new(choices.map(Choice::from), &mut rng);
 
         // Then
         assert_eq!(secrets.choices, choices);
@@ -114,7 +92,7 @@ mod test {
     fn public_keys__should_be_decryptable_on_the_chosen_branch_only() {
         // Given
         let mut rng = MockCryptoRng::seed_from_u64(42);
-        let (crs, trapdoor) = Crs::<C>::messy_with_trapdoor(&mut rng);
+        let (crs, trapdoor) = Crs::messy_with_trapdoor(&mut rng);
         let secrets = random_secrets(100, &mut rng);
 
         // When
@@ -138,7 +116,7 @@ mod test {
 
         // When
         let bytes = rmp_serde::to_vec(&public_keys).unwrap();
-        let decoded: Vec<ReceiverPublicKey<C>> = rmp_serde::from_slice(&bytes).unwrap();
+        let decoded: Vec<ReceiverPublicKey> = rmp_serde::from_slice(&bytes).unwrap();
 
         // Then
         for (decoded, original) in decoded.iter().zip(&public_keys) {
