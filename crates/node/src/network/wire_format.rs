@@ -10,7 +10,7 @@ use crate::primitives::{
 use crate::protocol_version::NetworkProtocolVersion;
 use crate::types::{CKDId, SignatureId, VerifyForeignTxId};
 use borsh::{BorshDeserialize, BorshSerialize};
-use near_mpc_contract_interface::types::KeyEventId;
+use near_mpc_contract_interface::types::{KeyEventId, ReadRpcOutcome};
 use std::fmt::Debug;
 
 #[derive(Debug, Clone, BorshSerialize, BorshDeserialize)]
@@ -132,6 +132,9 @@ impl MpcTaskId {
             MpcTaskId::VerifyForeignTxTaskId(VerifyForeignTxTaskId::VerifyForeignTx { .. }) => {
                 NetworkProtocolVersion::Oct2026
             }
+            MpcTaskId::VerifyForeignTxTaskId(VerifyForeignTxTaskId::ReadRpc { .. }) => {
+                NetworkProtocolVersion::Dec2026
+            }
         }
     }
 }
@@ -217,6 +220,11 @@ pub enum VerifyForeignTxTaskId {
         id: VerifyForeignTxId,
         paired_triple_id: UniqueId,
     } = 1,
+    ReadRpc {
+        id: VerifyForeignTxId,
+        paired_triple_id: UniqueId,
+        outcome: ReadRpcOutcome,
+    } = 2,
 }
 
 impl From<VerifyForeignTxTaskId> for MpcTaskId {
