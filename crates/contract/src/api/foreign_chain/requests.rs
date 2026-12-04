@@ -127,7 +127,7 @@ impl MpcContract {
         }
 
         self.verify_foreign_tx_signature(
-            request.domain_id.0.into(),
+            request.domain_id,
             &response.payload_hash,
             &response.signature,
         )?;
@@ -521,6 +521,88 @@ mod tests {
                 .get_pending_verify_foreign_tx_request(&request)
                 .is_some(),
             "the pending request must remain unresolved",
+        );
+    }
+
+    const SIGNED_PAYLOAD_HASH: dtos::Hash256 = dtos::Hash256([1; 32]);
+
+    fn domain_key(domain_secret_key: k256::Scalar) -> k256::Scalar {
+        domain_secret_key
+    }
+
+    fn other_key(_domain_secret_key: k256::Scalar) -> k256::Scalar {
+        k256::Scalar::from(7u64)
+    }
+
+    #[rstest]
+    #[case::domain_key_over_the_payload_hash(domain_key, SIGNED_PAYLOAD_HASH, Ok(()))]
+    #[case::other_key(
+        other_key,
+        SIGNED_PAYLOAD_HASH,
+        Err(RespondError::InvalidSignature.into())
+    )]
+    #[case::other_payload_hash(
+        domain_key,
+        dtos::Hash256([2; 32]),
+        Err(RespondError::InvalidSignature.into())
+    )]
+    fn verify_foreign_tx_signature__should_accept_only_a_domain_key_signature_over_the_payload_hash(
+        #[case] signing_key: fn(k256::Scalar) -> k256::Scalar,
+        #[case] payload_hash: dtos::Hash256,
+        #[case] expected: Result<(), Error>,
+    ) {
+        // Given
+        let mut rng = rand::rngs::StdRng::from_seed([42u8; 32]);
+        let (_context, contract, secret_key) = test_utils::basic_setup_with_protocol(
+            Protocol::CaitSith,
+            dtos::DomainPurpose::ForeignTx,
+            &mut rng,
+        );
+        let SharedSecretKey::Secp256k1(domain_secret_key) = secret_key else {
+            unreachable!();
+        };
+        let signature = foreign_chain::test_utils::sign_payload_hash(
+            &signing_key(domain_secret_key),
+            &SIGNED_PAYLOAD_HASH,
+        );
+
+        // When
+        let result =
+            contract.verify_foreign_tx_signature(DomainId::default(), &payload_hash, &signature);
+
+        // Then
+        assert_eq!(result, expected);
+    }
+
+    #[test]
+    fn verify_foreign_tx_signature__should_reject_an_ed25519_signature_for_a_secp256k1_domain() {
+        // Given
+        let mut rng = rand::rngs::StdRng::from_seed([42u8; 32]);
+        let (_context, contract, _secret_key) = test_utils::basic_setup_with_protocol(
+            Protocol::CaitSith,
+            dtos::DomainPurpose::ForeignTx,
+            &mut rng,
+        );
+        let signature = dtos::SignatureResponse::Ed25519 {
+            signature: dtos::Ed25519Signature::from([0; 64]),
+        };
+        let domain_public_key = contract.public_key_extended(DomainId::default()).unwrap();
+
+        // When
+        let result = contract.verify_foreign_tx_signature(
+            DomainId::default(),
+            &SIGNED_PAYLOAD_HASH,
+            &signature,
+        );
+
+        // Then
+        assert_eq!(
+            result,
+            Err(RespondError::SignatureSchemeMismatch {
+                mpc_scheme: Box::new(signature),
+                user_scheme: Box::new(domain_public_key),
+            }
+            .into())
         );
     }
 
