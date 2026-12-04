@@ -7,6 +7,7 @@ use foreign_chain_inspector::ConclusiveOutcome;
 use near_contract_transport::BlockHeight;
 use near_indexer_primitives::CryptoHash;
 use near_mpc_contract_interface::types::{ExtractedValue, YieldId};
+use tokio::sync::watch;
 
 use crate::requests::queue::REQUEST_EXPIRATION_BLOCKS;
 use crate::types::{ReadRpcId, ReadRpcRequest};
@@ -25,7 +26,23 @@ use crate::types::{ReadRpcId, ReadRpcRequest};
 /// indexes again.
 pub(crate) struct OpenReadRpcRequests {
     limits: Limits,
+    shared: Arc<Shared>,
+}
+
+/// Orders concurrent inspections in [`OpenReadRpcRequests::finish_inspection`]. The inspection
+/// stays in flight while this ticket lives.
+pub(crate) struct InspectionTicket {
+    shared: Arc<Shared>,
+    id: ReadRpcId,
+    sequence: u64,
+}
+
+/// [`InspectionTicket`] holds this part too, so a scheduled inspection can move into a task.
+#[derive(Default)]
+struct Shared {
     state: Mutex<State>,
+    /// Wakes waiters after each block and each inspection that ends.
+    updates: watch::Sender<()>,
 }
 
 /// Caps memory use under a flood of `read_rpc` calls.
@@ -67,6 +84,10 @@ struct TrackedRequest {
     /// Sequence number of [`Self::latest_inspection`], or of entry creation before any
     /// inspection finishes. Earlier inspections do not update this entry.
     latest_sequence: u64,
+    /// Sequence number of entry creation. Tickets issued before an eviction have smaller sequence
+    /// numbers and do not change the count of inspections in flight.
+    created_sequence: u64,
+    inspections_in_flight: usize,
 }
 
 struct Execution {
@@ -91,12 +112,6 @@ pub(crate) enum LatestInspection {
     Conclusive(ConclusiveOutcome),
 }
 
-/// Lets [`OpenReadRpcRequests::finish_inspection`] tell an older inspection from a newer one.
-pub(crate) struct InspectionTicket {
-    id: ReadRpcId,
-    sequence: u64,
-}
-
 #[cfg_attr(test, derive(Clone))]
 pub(crate) struct ReadRpcBlockUpdate {
     pub(crate) block_hash: CryptoHash,
@@ -117,7 +132,7 @@ impl OpenReadRpcRequests {
     fn with_limits(limits: Limits) -> Self {
         Self {
             limits,
-            state: Mutex::default(),
+            shared: Arc::default(),
         }
     }
 
@@ -155,6 +170,7 @@ impl OpenReadRpcRequests {
             state.drop_settled();
             admissions
         };
+        self.shared.updates.send_replace(());
         if admissions.refused > 0 || admissions.evicted > 0 {
             tracing::warn!(
                 target: "mpc",
@@ -165,9 +181,9 @@ impl OpenReadRpcRequests {
         }
     }
 
-    /// Returns up to `max` open requests from final blocks, oldest first. Skips requests an
-    /// earlier call already returned.
-    pub(crate) fn take_final_uninspected(&self, max: usize) -> Vec<ReadRpcId> {
+    /// Issues an [`InspectionTicket`] for up to `max` uninspected open requests from final
+    /// blocks, oldest first.
+    pub(crate) fn take_final_uninspected(&self, max: usize) -> Vec<InspectionTicket> {
         if max == 0 {
             return Vec::new();
         }
@@ -194,7 +210,7 @@ impl OpenReadRpcRequests {
             .filter_map(|(_, id)| {
                 let tracked = state.requests.get_mut(&id)?;
                 tracked.inspected_at_finality = true;
-                Some(id)
+                self.issue_ticket(&mut state, id)
             })
             .collect()
     }
@@ -212,13 +228,17 @@ impl OpenReadRpcRequests {
 
     /// Returns `None` if the store does not track `id`.
     pub(crate) fn start_inspection(&self, id: ReadRpcId) -> Option<InspectionTicket> {
-        let mut state = self.state();
-        if !state.requests.contains_key(&id) {
-            return None;
-        }
+        self.issue_ticket(&mut self.state(), id)
+    }
+
+    fn issue_ticket(&self, state: &mut State, id: ReadRpcId) -> Option<InspectionTicket> {
+        let sequence = state.next_sequence();
+        let tracked = state.requests.get_mut(&id)?;
+        tracked.inspections_in_flight = tracked.inspections_in_flight.saturating_add(1);
         Some(InspectionTicket {
+            shared: self.shared.clone(),
             id,
-            sequence: state.next_sequence(),
+            sequence,
         })
     }
 
@@ -229,23 +249,35 @@ impl OpenReadRpcRequests {
         outcome: Option<ConclusiveOutcome>,
     ) {
         let mut state = self.state();
-        let Some(tracked) = state.requests.get_mut(&ticket.id) else {
-            return;
-        };
-        if ticket.sequence > tracked.latest_sequence {
+        if let Some(tracked) = state.requests.get_mut(&ticket.id)
+            && ticket.sequence > tracked.latest_sequence
+        {
             tracked.latest_sequence = ticket.sequence;
             tracked.latest_inspection = outcome.map_or(
                 LatestInspection::NoConclusiveOutcome,
                 LatestInspection::Conclusive,
             );
         }
+        drop(state);
+        drop(ticket);
     }
 
     pub(crate) fn latest_inspection(&self, id: ReadRpcId) -> Option<LatestInspection> {
-        self.open_request(id)?;
-        Some(self.state().requests.get(&id)?.latest_inspection)
+        let state = self.state();
+        let tracked = state.requests.get(&id)?;
+        tracked
+            .executions
+            .iter()
+            .any(|execution| execution.is_open(&state.responses))
+            .then_some(tracked.latest_inspection)
     }
 
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.shared.state()
+    }
+}
+
+impl Shared {
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -318,6 +350,8 @@ impl State {
                 inspected_at_finality: false,
                 latest_inspection: LatestInspection::Pending,
                 latest_sequence: sequence,
+                created_sequence: sequence,
+                inspections_in_flight: 0,
             })
             .executions
             .push(execution);
@@ -450,6 +484,10 @@ impl Execution {
         responses.get(&self.request.yield_id).into_iter().flatten()
     }
 }
+
+mod waits;
+
+pub(crate) use waits::MAX_WAIT_FOR_INSPECTION;
 
 #[cfg(test)]
 #[expect(non_snake_case)]
