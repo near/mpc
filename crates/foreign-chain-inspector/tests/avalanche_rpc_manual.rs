@@ -7,6 +7,7 @@ use foreign_chain_inspector::{
     },
 };
 use std::assert_matches;
+use std::time::Duration;
 
 const AVALANCHE_RPC_URL: &str = "https://api.avax.network/ext/bc/C/rpc";
 
@@ -32,6 +33,7 @@ async fn inspector_extracts_block_hash_against_live_rpc_provider() {
             rpc_url: AVALANCHE_RPC_URL.to_string(),
             auth: mpc_node_config::AuthConfig::None,
         },
+        Duration::from_secs(10),
     )
     .unwrap();
     let inspector = AvalancheInspector::new(http_client);
@@ -73,6 +75,7 @@ async fn network_fingerprint_matches_the_shipped_config_value_against_live_rpc_p
             rpc_url: AVALANCHE_RPC_URL.to_string(),
             auth: mpc_node_config::AuthConfig::None,
         },
+        Duration::from_secs(10),
     )
     .unwrap();
     let inspector = AvalancheInspector::new(http_client);

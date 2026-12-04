@@ -3,7 +3,8 @@
 pub mod common;
 
 use crate::common::{
-    FixedResponseRpcClient, INSPECTION_TIMEOUT, SequentialResponseMockClientBuilder,
+    FixedResponseRpcClient, INSPECTION_TIMEOUT, PROVIDER_TIMEOUT,
+    SequentialResponseMockClientBuilder,
 };
 
 use foreign_chain_inspector::{
@@ -384,10 +385,13 @@ macro_rules! evm_inspector_tests {
                     });
                 });
 
-                let client = foreign_chain_rpc_factory::build_http_client(&ForeignChainProviderConfig {
-                    rpc_url: server.url("/"),
-                    auth: AuthConfig::None,
-                })
+                let client = foreign_chain_rpc_factory::build_http_client(
+                    &ForeignChainProviderConfig {
+                        rpc_url: server.url("/"),
+                        auth: AuthConfig::None,
+                    },
+                    PROVIDER_TIMEOUT,
+                )
                 .unwrap();
                 let inspector = Inspector::new(client);
 
@@ -696,10 +700,13 @@ async fn network_fingerprint__should_ask_the_provider_for_its_chain_id() {
             }));
         })
         .await;
-    let client = foreign_chain_rpc_factory::build_http_client(&ForeignChainProviderConfig {
-        rpc_url: server.url("/"),
-        auth: AuthConfig::None,
-    })
+    let client = foreign_chain_rpc_factory::build_http_client(
+        &ForeignChainProviderConfig {
+            rpc_url: server.url("/"),
+            auth: AuthConfig::None,
+        },
+        PROVIDER_TIMEOUT,
+    )
     .unwrap();
     let inspector = EvmInspector::<_, Base>::new(client);
 
