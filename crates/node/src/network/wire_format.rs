@@ -103,17 +103,13 @@ pub enum MpcTaskId {
 
 impl MpcTaskId {
     /// Lowest handshake version a peer must negotiate to receive [`MpcMessageKind::Start`] for
-    /// this task. Tasks added before [`NetworkProtocolVersion::Dec2026`] allow any peer version.
+    /// this task.
     pub fn min_protocol_version(&self) -> NetworkProtocolVersion {
         match self {
-            MpcTaskId::VerifyForeignTxTaskId(VerifyForeignTxTaskId::ReadRpc { .. }) => {
-                NetworkProtocolVersion::Dec2026
-            }
             MpcTaskId::EcdsaTaskId(
                 EcdsaTaskId::KeyGeneration { .. }
                 | EcdsaTaskId::KeyResharing { .. }
-                | EcdsaTaskId::ManyTriples { .. }
-                | EcdsaTaskId::OnlinePresignSignature { .. },
+                | EcdsaTaskId::ManyTriples { .. },
             )
             | MpcTaskId::EddsaTaskId(
                 EddsaTaskId::KeyGeneration { .. }
@@ -129,9 +125,15 @@ impl MpcTaskId {
                 RobustEcdsaTaskId::KeyGeneration { .. }
                 | RobustEcdsaTaskId::KeyResharing { .. }
                 | RobustEcdsaTaskId::Signature { .. },
-            )
-            | MpcTaskId::VerifyForeignTxTaskId(VerifyForeignTxTaskId::VerifyForeignTx { .. }) => {
-                NetworkProtocolVersion::Dec2025
+            ) => NetworkProtocolVersion::Dec2025,
+            MpcTaskId::EcdsaTaskId(EcdsaTaskId::OnlinePresignSignature { .. }) => {
+                NetworkProtocolVersion::Sep2026
+            }
+            MpcTaskId::VerifyForeignTxTaskId(VerifyForeignTxTaskId::VerifyForeignTx { .. }) => {
+                NetworkProtocolVersion::Oct2026
+            }
+            MpcTaskId::VerifyForeignTxTaskId(VerifyForeignTxTaskId::ReadRpc { .. }) => {
+                NetworkProtocolVersion::Dec2026
             }
         }
     }
