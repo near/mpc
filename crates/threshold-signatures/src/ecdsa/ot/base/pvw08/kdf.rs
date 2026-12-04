@@ -1,10 +1,11 @@
-use frost_core::Group;
 use sha2::{Digest, Sha256};
 
 use crate::{
-    Ciphersuite, Element,
     crypto::constants::NEAR_PVW08_KDF_LABEL,
-    ecdsa::ot::bits::{BitVector, SEC_PARAM_8},
+    ecdsa::{
+        Group, ProjectivePoint, Secp256K1Group,
+        ot::bits::{BitVector, SEC_PARAM_8},
+    },
     errors::ProtocolError,
 };
 
@@ -43,10 +44,10 @@ pub(super) fn derive_key(
     Ok(BitVector::from_bytes(key))
 }
 
-pub(super) fn serialize<C: Ciphersuite>(
-    element: &Element<C>,
-) -> Result<<C::Group as Group>::Serialization, ProtocolError> {
-    <C::Group as Group>::serialize(element).map_err(|_| ProtocolError::PointSerialization)
+pub(super) fn serialize(
+    element: &ProjectivePoint,
+) -> Result<<Secp256K1Group as Group>::Serialization, ProtocolError> {
+    Secp256K1Group::serialize(element).map_err(|_| ProtocolError::PointSerialization)
 }
 
 #[cfg(test)]

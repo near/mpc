@@ -1,8 +1,7 @@
-use frost_core::{Field, Group, keys::CoefficientCommitment};
 use rand_core::CryptoRngCore;
 use serde::{Deserialize, Serialize};
-use subtle::{Choice, ConditionallySelectable};
-use zeroize::{Zeroize, ZeroizeOnDrop};
+use subtle::Choice;
+use zeroize::ZeroizeOnDrop;
 
 use super::{
     crs::Crs,
@@ -10,29 +9,26 @@ use super::{
     receiver::ReceiverPublicKey,
 };
 use crate::{
-    Ciphersuite, Element, Scalar,
-    ecdsa::ot::bits::{BitMatrix, BitVector},
+    crypto::session_id::SessionId,
+    ecdsa::{
+        CoefficientCommitment, Field, ProjectivePoint, Scalar, Secp256K1ScalarField,
+        ot::bits::{BitMatrix, BitVector},
+    },
     errors::ProtocolError,
     participants::Participant,
 };
 
 /// The sender's secret exponents for a batch of transfers.
 #[derive(ZeroizeOnDrop)]
-pub struct SenderRandomness<C: Ciphersuite>
-where
-    Scalar<C>: Zeroize,
-{
+pub struct SenderRandomness {
     /// For every transfer, the pair `(s, t)` of branch 0 and of branch 1.
-    exponents: Vec<[(Scalar<C>, Scalar<C>); 2]>,
+    exponents: Vec<[(Scalar, Scalar); 2]>,
 }
 
-impl<C: Ciphersuite> SenderRandomness<C>
-where
-    Scalar<C>: Zeroize,
-{
+impl SenderRandomness {
     /// Samples independent exponents for both branches of `batch_size` transfers.
     pub fn random(batch_size: usize, rng: &mut impl CryptoRngCore) -> Self {
-        let mut scalar = || <<C::Group as Group>::Field as Field>::random(rng);
+        let mut scalar = || Secp256K1ScalarField::random(rng);
         let exponents = (0..batch_size)
             .map(|_| [(scalar(), scalar()), (scalar(), scalar())])
             .collect();
@@ -45,14 +41,11 @@ where
     /// if it does not hold one key per transfer, or holds the identity.
     pub fn encapsulate(
         &self,
-        crs: &Crs<C>,
-        sid: &[u8],
+        crs: &Crs,
+        sid: &SessionId,
         receiver: Participant,
-        public_keys: &[ReceiverPublicKey<C>],
-    ) -> Result<(Vec<SenderCiphertext<C>>, SenderOutput), ProtocolError>
-    where
-        Element<C>: ConditionallySelectable,
-    {
+        public_keys: &[ReceiverPublicKey],
+    ) -> Result<(Vec<SenderCiphertext>, SenderOutput), ProtocolError> {
         if public_keys.len() != self.exponents.len() {
             return Err(ProtocolError::UnexpectedLength {
                 expected: self.exponents.len(),
@@ -61,7 +54,7 @@ where
             });
         }
 
-        let identity = <C::Group as Group>::identity();
+        let identity = ProjectivePoint::IDENTITY;
         let mut ciphertexts = Vec::with_capacity(public_keys.len());
         let mut k0 = Vec::with_capacity(public_keys.len());
         let mut k1 = Vec::with_capacity(public_keys.len());
@@ -75,21 +68,21 @@ where
             if p == identity || q == identity {
                 return Err(ProtocolError::IdentityElement);
             }
-            let p_bytes = serialize::<C>(&p)?;
-            let q_bytes = serialize::<C>(&q)?;
+            let p_bytes = serialize(&p)?;
+            let q_bytes = serialize(&q)?;
 
-            let encapsulate = |branch: u8, (s, t): (Scalar<C>, Scalar<C>)| {
+            let encapsulate = |branch: u8, (s, t): (Scalar, Scalar)| {
                 let (g, h) = crs.branch(Choice::from(branch));
                 let u = g * s + h * t;
                 let v = p * s + q * t;
                 let key: BitVector = derive_key(
-                    sid,
+                    sid.as_ref(),
                     index,
                     branch,
                     p_bytes.as_ref(),
                     q_bytes.as_ref(),
-                    serialize::<C>(&u)?.as_ref(),
-                    serialize::<C>(&v)?.as_ref(),
+                    serialize(&u)?.as_ref(),
+                    serialize(&v)?.as_ref(),
                 )?;
                 Ok::<_, ProtocolError>((CoefficientCommitment::new(u), key))
             };
@@ -112,10 +105,9 @@ where
 /// The sender's message for one transfer. Deserialization rejects the
 /// identity.
 #[derive(Serialize, Deserialize)]
-#[serde(bound = "C: Ciphersuite")]
-pub struct SenderCiphertext<C: Ciphersuite> {
-    pub(super) u0: CoefficientCommitment<C>,
-    pub(super) u1: CoefficientCommitment<C>,
+pub struct SenderCiphertext {
+    pub(super) u0: CoefficientCommitment,
+    pub(super) u1: CoefficientCommitment,
 }
 
 /// The sender's two keys for every transfer: row `i` of `k0` and of `k1`.
@@ -132,23 +124,27 @@ mod test {
 
     use super::*;
     use crate::{
-        ecdsa::{Secp256K1Group, Secp256K1Sha256, ot::base::pvw08::ReceiverSecrets},
-        test_utils::MockCryptoRng,
+        crypto::hash, ecdsa::ot::base::pvw08::ReceiverSecrets, test_utils::MockCryptoRng,
     };
 
-    type C = Secp256K1Sha256;
+    fn session_id(label: &str) -> SessionId {
+        hash::hash(&label).unwrap().into()
+    }
 
-    const SID: &[u8] = b"session";
+    fn sender() -> Participant {
+        Participant::from(0u32)
+    }
 
     fn receiver() -> Participant {
         Participant::from(1u32)
     }
 
-    fn setup(batch_size: usize) -> (Crs<C>, Vec<ReceiverPublicKey<C>>, SenderRandomness<C>) {
+    fn setup(batch_size: usize) -> (Crs, Vec<ReceiverPublicKey>, SenderRandomness) {
         let mut rng = MockCryptoRng::seed_from_u64(42);
-        let crs = Crs::<C>::derive(SID).unwrap();
-        let public_keys = ReceiverSecrets::<C>::random(batch_size, &mut rng).public_keys(&crs);
-        let randomness = SenderRandomness::<C>::random(batch_size, &mut rng);
+        let crs = Crs::derive(&session_id("session"), sender(), receiver()).unwrap();
+        let choices = (0..batch_size).map(|i| Choice::from(u8::from(i % 2 == 1)));
+        let public_keys = ReceiverSecrets::new(choices, &mut rng).public_keys(&crs);
+        let randomness = SenderRandomness::random(batch_size, &mut rng);
         (crs, public_keys, randomness)
     }
 
@@ -160,7 +156,7 @@ mod test {
 
         // When
         let (ciphertexts, output) = randomness
-            .encapsulate(&crs, SID, receiver(), &public_keys)
+            .encapsulate(&crs, &session_id("session"), receiver(), &public_keys)
             .unwrap();
 
         // Then
@@ -180,10 +176,10 @@ mod test {
 
         // When
         let (_, output) = randomness
-            .encapsulate(&crs, SID, receiver(), &public_keys)
+            .encapsulate(&crs, &session_id("session"), receiver(), &public_keys)
             .unwrap();
         let (_, other_output) = randomness
-            .encapsulate(&crs, b"other session", receiver(), &public_keys)
+            .encapsulate(&crs, &session_id("other session"), receiver(), &public_keys)
             .unwrap();
 
         // Then
@@ -199,7 +195,7 @@ mod test {
         public_keys.pop();
 
         // When
-        let result = randomness.encapsulate(&crs, SID, receiver(), &public_keys);
+        let result = randomness.encapsulate(&crs, &session_id("session"), receiver(), &public_keys);
 
         // Then
         assert_eq!(
@@ -216,10 +212,10 @@ mod test {
     fn encapsulate__should_reject_the_identity_as_first_point() {
         // Given
         let (crs, mut public_keys, randomness) = setup(4);
-        public_keys[2].p = CoefficientCommitment::new(Secp256K1Group::identity());
+        public_keys[2].p = CoefficientCommitment::new(ProjectivePoint::IDENTITY);
 
         // When
-        let result = randomness.encapsulate(&crs, SID, receiver(), &public_keys);
+        let result = randomness.encapsulate(&crs, &session_id("session"), receiver(), &public_keys);
 
         // Then
         assert_eq!(result.err(), Some(ProtocolError::IdentityElement));
@@ -229,10 +225,10 @@ mod test {
     fn encapsulate__should_reject_the_identity_as_second_point() {
         // Given
         let (crs, mut public_keys, randomness) = setup(4);
-        public_keys[2].q = CoefficientCommitment::new(Secp256K1Group::identity());
+        public_keys[2].q = CoefficientCommitment::new(ProjectivePoint::IDENTITY);
 
         // When
-        let result = randomness.encapsulate(&crs, SID, receiver(), &public_keys);
+        let result = randomness.encapsulate(&crs, &session_id("session"), receiver(), &public_keys);
 
         // Then
         assert_eq!(result.err(), Some(ProtocolError::IdentityElement));
@@ -245,7 +241,7 @@ mod test {
 
         // When
         let (ciphertexts, output) = randomness
-            .encapsulate(&crs, SID, receiver(), &public_keys)
+            .encapsulate(&crs, &session_id("session"), receiver(), &public_keys)
             .unwrap();
 
         // Then
