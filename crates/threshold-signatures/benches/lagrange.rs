@@ -2,11 +2,8 @@ use criterion::{Criterion, criterion_group, criterion_main};
 use frost_core::Field;
 use frost_secp256k1::{Secp256K1ScalarField, Secp256K1Sha256};
 use rand::SeedableRng;
-use std::hint::black_box;
-use threshold_signatures::{
-    batch_compute_lagrange_coefficients, compute_lagrange_coefficient, participants::Participant,
-    test_utils::MockCryptoRng,
-};
+use std::hint;
+use threshold_signatures::{participants::Participant, test_utils::MockCryptoRng};
 
 type C = Secp256K1Sha256;
 
@@ -28,9 +25,13 @@ fn bench_lagrange_computation(c: &mut Criterion) {
             |b, (ids, point)| {
                 b.iter(|| {
                     for id in ids {
-                        let coeff = compute_lagrange_coefficient::<C>(ids, id, point.as_ref())
-                            .expect("Lagrange coefficient computation should not abort");
-                        black_box(coeff);
+                        let coeff = threshold_signatures::compute_lagrange_coefficient::<C>(
+                            ids,
+                            id,
+                            point.as_ref(),
+                        )
+                        .expect("Lagrange coefficient computation should not abort");
+                        hint::black_box(coeff);
                     }
                 });
             },
@@ -41,9 +42,12 @@ fn bench_lagrange_computation(c: &mut Criterion) {
             &(ids.clone(), point),
             |b, (ids, point)| {
                 b.iter(|| {
-                    let coeff = batch_compute_lagrange_coefficients::<C>(ids, point.as_ref())
-                        .expect("Batch Lagrange coefficient computation should not abort");
-                    black_box(coeff);
+                    let coeff = threshold_signatures::batch_compute_lagrange_coefficients::<C>(
+                        ids,
+                        point.as_ref(),
+                    )
+                    .expect("Batch Lagrange coefficient computation should not abort");
+                    hint::black_box(coeff);
                 });
             },
         );
@@ -52,12 +56,15 @@ fn bench_lagrange_computation(c: &mut Criterion) {
         let point_x0 = Some(Secp256K1ScalarField::zero());
         group.bench_with_input(
             format!("batch_x0_degree_{degree}"),
-            &(ids.clone(), point_x0),
+            &(ids, point_x0),
             |b, (ids, point)| {
                 b.iter(|| {
-                    let coeff = batch_compute_lagrange_coefficients::<C>(ids, point.as_ref())
-                        .expect("Batch Lagrange coefficient computation should not abort");
-                    black_box(coeff);
+                    let coeff = threshold_signatures::batch_compute_lagrange_coefficients::<C>(
+                        ids,
+                        point.as_ref(),
+                    )
+                    .expect("Batch Lagrange coefficient computation should not abort");
+                    hint::black_box(coeff);
                 });
             },
         );
@@ -72,7 +79,7 @@ pub fn bench_inversion_vs_multiplication(c: &mut Criterion) {
     group.bench_function("single_inversion", |b| {
         b.iter(|| {
             let value_to_invert = Secp256K1ScalarField::random(&mut rng);
-            black_box(value_to_invert.invert().unwrap());
+            hint::black_box(value_to_invert.invert().unwrap());
         });
     });
 
@@ -81,7 +88,7 @@ pub fn bench_inversion_vs_multiplication(c: &mut Criterion) {
             let a = Secp256K1ScalarField::random(&mut rng);
             let b = Secp256K1ScalarField::random(&mut rng);
             let c = Secp256K1ScalarField::random(&mut rng);
-            black_box(a * b * c);
+            hint::black_box(a * b * c);
         });
     });
 

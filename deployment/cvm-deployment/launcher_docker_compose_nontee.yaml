@@ -6,7 +6,9 @@ services:
     environment:
       - PLATFORM=NONTEE
       - DOCKER_CONTENT_TRUST=1
-      - DEFAULT_IMAGE_DIGEST=sha256:5d1e604dcf3197f8b465c854f8073eaa89b9733f646248d59f86a15b81110ef5
+      - DEFAULT_IMAGE_DIGEST=sha256:65116576fe547b25e5a403aadce9b53a4825bfa6ec48d1959ed79e7cd956d41e
+      - MPC_CONTRACT_ID=v1.signer
+      - NEAR_GENESIS_HASH=EPnLgE7iEq9s7yTkos96M3cWymH5avBAPm3qx3NXqR8H
 
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock

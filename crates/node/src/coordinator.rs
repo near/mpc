@@ -1,28 +1,22 @@
-use crate::assets::cleanup::{EpochData, delete_stale_triples_and_presignatures};
+use crate::assets::cleanup::{self, EpochData};
 use crate::config::{MpcConfig, ParticipantInfo, ParticipantsConfig, SecretsConfig};
 use crate::db::SecretDB;
-use crate::foreign_chain_policy::{
-    SupportersByForeignChain, foreign_tx_required_active_signers, spawn_supporters_by_foreign_chain,
-};
-use crate::foreign_chain_registrar::spawn_foreign_chains_registrar;
+use crate::foreign_chain_policy::{self, SupportersByForeignChain};
+use crate::foreign_chain_registrar;
 use crate::indexer::foreign_chain::{ForeignChainSupporters, ForeignChainWhitelist};
 use crate::indexer::handler::ChainBlockUpdate;
 use crate::indexer::participants::{
     ContractKeyEventInstance, ContractResharingState, ContractRunningState, ContractState,
 };
 use crate::indexer::{IndexerAPI, tx_sender};
-use crate::key_events::{
-    ResharingArgs, keygen_follower, keygen_leader, resharing_follower, resharing_leader,
-};
+use crate::key_events::{self, ResharingArgs};
 use crate::keyshare::{KeyshareData, KeyshareStorage};
 use crate::metrics;
-use crate::metrics::tokio_runtime_metrics::run_monitor_loop;
+use crate::metrics::tokio_runtime_metrics;
 use crate::mpc_client::MpcClient;
 use crate::network::wire_format::{EcdsaTaskId, EddsaTaskId, MpcTaskId};
-use crate::network::{
-    MeshNetworkClient, MeshNetworkTransportSender, NetworkTaskChannel, run_network_client,
-};
-use crate::p2p::{new_tls_mesh_network, new_tls_mesh_network_with_address_updates};
+use crate::network::{self, MeshNetworkClient, MeshNetworkTransportSender, NetworkTaskChannel};
+use crate::p2p;
 use crate::primitives::ParticipantId;
 use crate::providers::ckd::CKDProvider;
 use crate::providers::ecdsa::triple;
@@ -30,7 +24,7 @@ use crate::providers::eddsa::EddsaSignatureProvider;
 use crate::providers::robust_ecdsa::RobustEcdsaSignatureProvider;
 use crate::providers::verify_foreign_tx::VerifyForeignTxProvider;
 use crate::providers::{DomainKeyshare, EcdsaSignatureProvider};
-use crate::runtime::{AsyncDroppableRuntime, build_lower_priority_runtime};
+use crate::runtime::{self, AsyncDroppableRuntime};
 use crate::storage::SignRequestStorage;
 use crate::storage::{CKDRequestStorage, VerifyForeignTransactionRequestStorage};
 use crate::tracking::{self};
@@ -48,7 +42,6 @@ use std::future::Future;
 use std::sync::{Arc, Mutex};
 use threshold_signatures::{confidential_key_derivation, ecdsa, frost::eddsa};
 use tokio::select;
-use tokio::sync::mpsc::unbounded_channel;
 use tokio::sync::{RwLock, broadcast, mpsc, watch};
 use tokio_metrics::RuntimeMonitor;
 use tokio_util::sync::CancellationToken;
@@ -266,7 +259,10 @@ where
         let runtime_monitor = RuntimeMonitor::new(runtime_handle);
 
         // run as long as the runtime is alive
-        mpc_runtime.spawn(run_monitor_loop("mpc", runtime_monitor));
+        mpc_runtime.spawn(tokio_runtime_metrics::run_monitor_loop(
+            "mpc",
+            runtime_monitor,
+        ));
 
         let mpc_runtime = AsyncDroppableRuntime::new(mpc_runtime);
         let fut = mpc_runtime.spawn(task_handle.scope(description, task));
@@ -294,14 +290,14 @@ where
                         .map(|n| n.get())
                         .unwrap_or(1)
                 });
-                build_lower_priority_runtime(worker_threads, "mpc-gen")
+                runtime::build_lower_priority_runtime(worker_threads, "mpc-gen")
                     .map(AsyncDroppableRuntime::new)
             })
             .transpose()?;
         if let Some(runtime) = &gen_runtime {
             // Metrics published under the "gen" runtime label (the MPC runtime
             // uses "mpc"), so the two runtimes stay distinct series.
-            runtime.spawn(run_monitor_loop(
+            runtime.spawn(tokio_runtime_metrics::run_monitor_loop(
                 "gen",
                 RuntimeMonitor::new(runtime.handle()),
             ));
@@ -340,12 +336,12 @@ where
             mpc_config.my_participant_id
         ));
 
-        let (sender, receiver) = new_tls_mesh_network(&mpc_config, p2p_key).await?;
+        let (sender, receiver) = p2p::new_tls_mesh_network(&mpc_config, p2p_key).await?;
         let (network_client, channel_receiver, _handle) =
-            run_network_client(Arc::new(sender), Box::new(receiver));
+            network::run_network_client(Arc::new(sender), Box::new(receiver));
         let expected_participant_ids = mpc_config.participants.participant_id_set();
         if mpc_config.is_leader_for_key_event() {
-            keygen_leader(
+            key_events::keygen_leader(
                 network_client,
                 keyshare_storage,
                 key_event_receiver,
@@ -354,7 +350,7 @@ where
             )
             .await?;
         } else {
-            keygen_follower(
+            key_events::keygen_follower(
                 channel_receiver,
                 keyshare_storage,
                 key_event_receiver,
@@ -406,7 +402,7 @@ where
                 participants: current_participants_config,
             };
             let triple_thresholds = triple::caitsith_triple_thresholds(&running_state.domains);
-            delete_stale_triples_and_presignatures(
+            cleanup::delete_stale_triples(
                 &secret_db,
                 current_epoch_data,
                 my_participant_id,
@@ -437,7 +433,7 @@ where
             return Ok(MpcJobResult::HaltUntilInterrupted);
         };
 
-        let _foreign_chains_registrar = spawn_foreign_chains_registrar(
+        let _foreign_chains_registrar = foreign_chain_registrar::spawn_foreign_chains_registrar(
             chain_txn_sender.clone(),
             foreign_chain_whitelist_receiver.clone(),
             foreign_chains_configs_receiver,
@@ -449,22 +445,25 @@ where
             move |participant_id| peer_address_from_state(&contract_state_receiver, participant_id);
 
         tracing::info!("Creating tls mesh");
-        let (sender, receiver) =
-            new_tls_mesh_network_with_address_updates(&mpc_config, p2p_key, resolve_peer_address)
-                .await?;
+        let (sender, receiver) = p2p::new_tls_mesh_network_with_address_updates(
+            &mpc_config,
+            p2p_key,
+            resolve_peer_address,
+        )
+        .await?;
         let sender = Arc::new(sender);
 
         tracing::info!("Creating network client.");
         let (network_client, mut channel_receiver, _handle) =
-            run_network_client(sender.clone(), Box::new(receiver));
+            network::run_network_client(sender.clone(), Box::new(receiver));
 
         let cancellation_token = CancellationToken::new();
         let cancellation_token_child = cancellation_token.child_token();
         let _drop_guard = cancellation_token.drop_guard();
 
         let (running_network_receiver, resharing_network_receiver) = {
-            let (running_sender, running_receiver) = unbounded_channel();
-            let (resharing_sender, resharing_receiver) = unbounded_channel();
+            let (running_sender, running_receiver) = mpsc::unbounded_channel();
+            let (resharing_sender, resharing_receiver) = mpsc::unbounded_channel();
 
             let _multiplexer_handle = tokio::spawn(async move {
                 loop {
@@ -712,15 +711,18 @@ where
                 // domain nothing can be available, so the resolver isn't
                 // spawned and the provider sees a constant empty map.
                 let foreign_tx_required_active_signers =
-                    foreign_tx_required_active_signers(&running_state.domains);
+                    foreign_chain_policy::foreign_tx_required_active_signers(
+                        &running_state.domains,
+                    );
                 let (supporters_by_foreign_chain, _supporters_resolver_task) =
                     match foreign_tx_required_active_signers {
                         Some(required_active_signers) => {
-                            let (receiver, task) = spawn_supporters_by_foreign_chain(
-                                foreign_chain_supporters_receiver,
-                                running_mpc_config.participants.clone(),
-                                required_active_signers,
-                            );
+                            let (receiver, task) =
+                                foreign_chain_policy::spawn_supporters_by_foreign_chain(
+                                    foreign_chain_supporters_receiver,
+                                    running_mpc_config.participants.clone(),
+                                    required_active_signers,
+                                );
                             (receiver, Some(task))
                         }
                         None => {
@@ -845,7 +847,7 @@ where
         });
 
         if mpc_config.is_leader_for_key_event() {
-            resharing_leader(
+            key_events::resharing_leader(
                 network_client,
                 keyshare_storage,
                 key_event_receiver,
@@ -854,7 +856,7 @@ where
             )
             .await?;
         } else {
-            resharing_follower(
+            key_events::resharing_follower(
                 channel_receiver,
                 keyshare_storage,
                 key_event_receiver,
@@ -1098,14 +1100,8 @@ fn make_initializing_stop_fn(
 #[cfg(test)]
 #[expect(non_snake_case)]
 mod tests {
-    use super::{
-        current_epoch_id, participants_change_requires_restart, peer_address_from_state,
-        stop_running,
-    };
     use crate::indexer::participants::ContractState;
-    use crate::indexer::participants::test_utils::{
-        base_config, me, participant, resharing, running,
-    };
+    use crate::indexer::participants::test_utils;
     use crate::primitives::ParticipantId;
     use ed25519_dalek::SigningKey;
     use mpc_primitives::EpochId;
@@ -1117,137 +1113,169 @@ mod tests {
     #[test]
     fn participants_change_requires_restart__should_be_false_for_peer_address_change() {
         // Given
-        let old = base_config();
-        let mut new = base_config();
+        let old = test_utils::base_config();
+        let mut new = test_utils::base_config();
         new.participants[1].address = "bob-new.example.com".to_string();
         new.participants[1].port = 9090;
 
         // When / Then
-        assert!(!participants_change_requires_restart(&old, &new, &me()));
+        assert!(!super::participants_change_requires_restart(
+            &old,
+            &new,
+            &test_utils::me()
+        ));
     }
 
     #[test]
     fn participants_change_requires_restart__should_be_true_for_own_port_change() {
         // Given
-        let old = base_config();
-        let mut new = base_config();
+        let old = test_utils::base_config();
+        let mut new = test_utils::base_config();
         new.participants[0].port = 9090;
 
         // When / Then
-        assert!(participants_change_requires_restart(&old, &new, &me()));
+        assert!(super::participants_change_requires_restart(
+            &old,
+            &new,
+            &test_utils::me()
+        ));
     }
 
     /// Our own host is not dialed by us (we bind 0.0.0.0), so a change to it needs no restart.
     #[test]
     fn participants_change_requires_restart__should_be_false_for_own_address_change() {
         // Given
-        let old = base_config();
-        let mut new = base_config();
+        let old = test_utils::base_config();
+        let mut new = test_utils::base_config();
         new.participants[0].address = "alice-new.example.com".to_string();
 
         // When / Then
-        assert!(!participants_change_requires_restart(&old, &new, &me()));
+        assert!(!super::participants_change_requires_restart(
+            &old,
+            &new,
+            &test_utils::me()
+        ));
     }
 
     #[test]
     fn participants_change_requires_restart__should_be_true_for_tls_key_change() {
         // Given
-        let old = base_config();
-        let mut new = base_config();
+        let old = test_utils::base_config();
+        let mut new = test_utils::base_config();
         new.participants[1].p2p_public_key =
             SigningKey::generate(&mut StdRng::seed_from_u64(42)).verifying_key();
 
         // When / Then
-        assert!(participants_change_requires_restart(&old, &new, &me()));
+        assert!(super::participants_change_requires_restart(
+            &old,
+            &new,
+            &test_utils::me()
+        ));
     }
 
     #[test]
     fn participants_change_requires_restart__should_be_true_for_membership_change() {
         // Given
-        let old = base_config();
-        let mut new = base_config();
-        new.participants
-            .push(participant(2, "carol.near", "carol.example.com", 8080, 3));
+        let old = test_utils::base_config();
+        let mut new = test_utils::base_config();
+        new.participants.push(test_utils::participant(
+            2,
+            "carol.near",
+            "carol.example.com",
+            8080,
+            3,
+        ));
 
         // When / Then
-        assert!(participants_change_requires_restart(&old, &new, &me()));
+        assert!(super::participants_change_requires_restart(
+            &old,
+            &new,
+            &test_utils::me()
+        ));
     }
 
     #[test]
     fn participants_change_requires_restart__should_be_false_for_governance_threshold_change() {
         // Given
-        let old = base_config();
-        let mut new = base_config();
+        let old = test_utils::base_config();
+        let mut new = test_utils::base_config();
         new.threshold = 1;
 
         // When / Then
-        assert!(!participants_change_requires_restart(&old, &new, &me()));
+        assert!(!super::participants_change_requires_restart(
+            &old,
+            &new,
+            &test_utils::me()
+        ));
     }
 
     #[test]
     fn stop_running__should_be_false_for_peer_address_change() {
         // Given
-        let current = base_config();
-        let mut updated = base_config();
+        let current = test_utils::base_config();
+        let mut updated = test_utils::base_config();
         updated.participants[1].address = "bob-new.example.com".to_string();
 
         // When / Then
-        assert!(!stop_running(
-            &running(updated, 5),
+        assert!(!super::stop_running(
+            &test_utils::running(updated, 5),
             EpochId::new(5),
             &current,
-            &me()
+            &test_utils::me()
         ));
     }
 
     #[test]
     fn stop_running__should_be_true_for_epoch_change() {
         // Given
-        let current = base_config();
+        let current = test_utils::base_config();
 
         // When / Then
-        assert!(stop_running(
-            &running(base_config(), 6),
+        assert!(super::stop_running(
+            &test_utils::running(test_utils::base_config(), 6),
             EpochId::new(5),
             &current,
-            &me()
+            &test_utils::me()
         ));
     }
 
     #[test]
     fn stop_running__should_be_true_when_no_longer_running() {
         // Given
-        let current = base_config();
+        let current = test_utils::base_config();
 
         // When / Then
-        assert!(stop_running(
+        assert!(super::stop_running(
             &ContractState::Invalid,
             EpochId::new(5),
             &current,
-            &me()
+            &test_utils::me()
         ));
     }
 
     #[rstest]
-    #[case::running(running(base_config(), 7), Some(7))]
-    #[case::resharing_keeps_the_old_epoch(resharing(base_config(), base_config(), 7), Some(7))]
+    #[case::running(test_utils::running(test_utils::base_config(), 7), Some(7))]
+    #[case::resharing_keeps_the_old_epoch(
+        test_utils::resharing(test_utils::base_config(), test_utils::base_config(), 7),
+        Some(7)
+    )]
     #[case::invalid(ContractState::Invalid, None)]
-    #[case::epoch_id_beyond_i64(running(base_config(), u64::MAX), None)]
+    #[case::epoch_id_beyond_i64(test_utils::running(test_utils::base_config(), u64::MAX), None)]
     fn current_epoch_id__should_report_the_running_keyset_epoch(
         #[case] state: ContractState,
         #[case] expected: Option<i64>,
     ) {
         // When / Then
-        assert_eq!(current_epoch_id(&state), expected);
+        assert_eq!(super::current_epoch_id(&state), expected);
     }
 
     #[test]
     fn peer_address_from_state__should_resolve_running_peer_host_and_port() {
         // Given
-        let (_tx, rx) = watch::channel(running(base_config(), 5));
+        let (_tx, rx) = watch::channel(test_utils::running(test_utils::base_config(), 5));
 
         // When
-        let address = peer_address_from_state(&rx, ParticipantId::from_raw(1));
+        let address = super::peer_address_from_state(&rx, ParticipantId::from_raw(1));
 
         // Then
         assert_eq!(address, Some("bob.example.com:8080".to_string()));
@@ -1256,17 +1284,17 @@ mod tests {
     #[test]
     fn peer_address_from_state__should_reflect_updated_address() {
         // Given
-        let (tx, rx) = watch::channel(running(base_config(), 5));
-        let mut updated = base_config();
+        let (tx, rx) = watch::channel(test_utils::running(test_utils::base_config(), 5));
+        let mut updated = test_utils::base_config();
         updated.participants[1].address = "bob-new.example.com".to_string();
         updated.participants[1].port = 9090;
 
         // When
-        tx.send(running(updated, 5)).unwrap();
+        tx.send(test_utils::running(updated, 5)).unwrap();
 
         // Then
         assert_eq!(
-            peer_address_from_state(&rx, ParticipantId::from_raw(1)),
+            super::peer_address_from_state(&rx, ParticipantId::from_raw(1)),
             Some("bob-new.example.com:9090".to_string())
         );
     }
@@ -1278,7 +1306,7 @@ mod tests {
 
         // When / Then
         assert_eq!(
-            peer_address_from_state(&rx, ParticipantId::from_raw(1)),
+            super::peer_address_from_state(&rx, ParticipantId::from_raw(1)),
             None
         );
     }
@@ -1286,21 +1314,25 @@ mod tests {
     #[test]
     fn peer_address_from_state__should_resolve_against_new_participants_during_resharing() {
         // Given
-        let mut new_participants = base_config();
+        let mut new_participants = test_utils::base_config();
         new_participants.participants[1].address = "bob-reshared.example.com".to_string();
         new_participants.participants[1].port = 9090;
-        new_participants.participants.push(participant(
+        new_participants.participants.push(test_utils::participant(
             2,
             "carol.near",
             "carol.example.com",
             7000,
             3,
         ));
-        let (_tx, rx) = watch::channel(resharing(base_config(), new_participants, 5));
+        let (_tx, rx) = watch::channel(test_utils::resharing(
+            test_utils::base_config(),
+            new_participants,
+            5,
+        ));
 
         // When
-        let moved_peer = peer_address_from_state(&rx, ParticipantId::from_raw(1));
-        let joining_peer = peer_address_from_state(&rx, ParticipantId::from_raw(2));
+        let moved_peer = super::peer_address_from_state(&rx, ParticipantId::from_raw(1));
+        let joining_peer = super::peer_address_from_state(&rx, ParticipantId::from_raw(2));
 
         // Then
         assert_eq!(

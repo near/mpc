@@ -46,7 +46,9 @@ pub trait MeshNetworkTransportSender: Send + Sync + 'static {
     ///
     /// For packets P = [p_0, p_1, p_2, ..., p_n] sent via this method to the same recipient
     /// for which this method returned Ok, it is guaranteed that the recipient will receive
-    /// P[0..i] for some 0 <= i <= n.
+    /// P[0..i] for some 0 <= i <= n. This holds separately for [`Packet::MpcMessage`]s and
+    /// for control packets (all other variants): a control packet may overtake MPC messages
+    /// queued before it.
     ///
     /// The connection_version is used to detect if the connection is broken, in which case
     /// such a guarantee is no longer possible. Without one, the packet is sent on whichever
@@ -218,19 +220,6 @@ impl MeshNetworkClient {
                 .connectivity(participant)
                 .peer_network_protocol_version()
         }
-    }
-
-    /// Requires a bidirectional connection, but ignores indexer height, so it is still not a full
-    /// liveness check: intersect with [`Self::all_alive_participant_ids`] when picking a
-    /// participant set.
-    pub fn participants_supporting(&self, required: NetworkProtocolVersion) -> Vec<ParticipantId> {
-        self.all_participant_ids()
-            .into_iter()
-            .filter(|participant| {
-                self.peer_network_protocol_version(*participant)
-                    .is_some_and(|version| version.supports(required))
-            })
-            .collect()
     }
 
     /// Returns the participant IDs of all nodes in the network that are currently alive.
@@ -1357,21 +1346,18 @@ mod tests {
     use super::{
         InvalidChannelId, InvalidStartMessage, MeshNetworkClient, MeshNetworkTransportReceiver,
         MeshNetworkTransportSender, NetworkTaskChannel, NetworkTaskChannelManager,
-        broadcast_connected_peers_info, emit_metrics_periodically, run_receive_message,
     };
     use crate::metrics::{self, networking_metrics};
+    use crate::network;
     use crate::network::indexer_heights::IndexerHeightTracker;
-    use crate::network::testing::{
-        TestMeshTransport, TestMeshTransportSender, current_protocol_versions, new_test_client,
-        new_test_client_over, new_test_client_with_versions, new_test_transports, run_test_clients,
-    };
+    use crate::network::testing::{TestMeshTransport, TestMeshTransportSender};
     use crate::network::wire_format::{EcdsaTaskId, MpcMessageKind, MpcTaskId, Packet};
     use crate::primitives::{
         ChannelId, ConnectedPeersInfo, MpcMessage, MpcStartMessage, ParticipantId, UniqueId,
     };
     use crate::protocol_version::NetworkProtocolVersion;
-    use crate::tests::into_participant_ids;
-    use crate::tracking::testing::start_root_task_with_periodic_dump;
+    use crate::tests;
+    use crate::tracking::testing;
     use crate::tracking::{self, AutoAbortTaskCollection};
     use borsh::{BorshDeserialize, BorshSerialize};
     use rstest::rstest;
@@ -1380,38 +1366,19 @@ mod tests {
     use std::sync::atomic::AtomicU64;
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
-    use threshold_signatures::test_utils::generate_participants;
+    use threshold_signatures::test_utils;
     use tokio::sync::mpsc;
 
     /// Just some big prime number
     static MOD: u64 = 1_000_000_007;
 
     #[tokio::test]
-    async fn participants_supporting__should_include_self_and_peers_at_or_above_version() {
-        // Given
-        let me = ParticipantId::from_raw(1);
-        let peers = [2, 3, 4].map(ParticipantId::from_raw);
-        let participants = vec![me, peers[0], peers[1], peers[2]];
-        let versions = HashMap::from([
-            (peers[0], NetworkProtocolVersion::Jan2026),
-            (peers[1], NetworkProtocolVersion::Dec2025),
-        ]);
-        let (client, _) = new_test_client_with_versions(participants, me, versions);
-
-        // When
-        let supporting = client.participants_supporting(NetworkProtocolVersion::Jan2026);
-
-        // Then
-        assert_eq!(supporting, vec![me, peers[0]]);
-    }
-
-    #[tokio::test]
     #[serial(network_live_connections)]
     async fn emit_metrics_periodically__should_remove_every_series_when_aborted() {
         // Given
         let participants = [0, 1, 2].map(ParticipantId::from_raw).to_vec();
-        let client = new_test_client(participants.clone(), participants[0]);
-        let emitter = tokio::spawn(emit_metrics_periodically(client));
+        let client = network::testing::new_test_client(participants.clone(), participants[0]);
+        let emitter = tokio::spawn(super::emit_metrics_periodically(client));
         tokio::time::timeout(Duration::from_secs(5), async {
             while metrics::series_count(&*networking_metrics::NETWORK_LIVE_CONNECTIONS)
                 < participants.len()
@@ -1468,10 +1435,11 @@ mod tests {
             (current_peer, NetworkProtocolVersion::Oct2026),
             (newer_peer, NetworkProtocolVersion::Unknown(42)),
         ]);
-        let (client, transport) = new_test_client_with_versions(participants, me, versions);
+        let (client, transport) =
+            network::testing::new_test_client_with_versions(participants, me, versions);
 
         // When
-        broadcast_connected_peers_info(&client);
+        super::broadcast_connected_peers_info(&client);
 
         // Then
         let sent = connected_peers_infos_sent(&transport);
@@ -1490,11 +1458,12 @@ mod tests {
             (older_peer, NetworkProtocolVersion::Sep2026),
             (current_peer, NetworkProtocolVersion::Oct2026),
         ]);
-        let (client, transport) = new_test_client_with_versions(participants, me, versions);
+        let (client, transport) =
+            network::testing::new_test_client_with_versions(participants, me, versions);
         client.update_indexer_height(100);
 
         // When
-        broadcast_connected_peers_info(&client);
+        super::broadcast_connected_peers_info(&client);
 
         // Then
         assert_eq!(indexer_heights_sent(&transport), vec![(older_peer, 100)]);
@@ -1508,13 +1477,13 @@ mod tests {
         let participants = vec![me, connected, disconnected];
         let mut transport = TestMeshTransport::all_connected(
             participants.clone(),
-            current_protocol_versions(&participants),
+            network::testing::current_protocol_versions(&participants),
         );
         transport.disconnected = HashSet::from([disconnected]);
-        let (client, transport) = new_test_client_over(transport, me);
+        let (client, transport) = network::testing::new_test_client_over(transport, me);
 
         // When
-        broadcast_connected_peers_info(&client);
+        super::broadcast_connected_peers_info(&client);
 
         // Then
         let [(_, message)]: [_; 1] = connected_peers_infos_sent(&transport).try_into().unwrap();
@@ -1527,13 +1496,14 @@ mod tests {
         // Given
         let [me, peer] = [1, 2].map(ParticipantId::from_raw);
         let participants = vec![me, peer];
-        let versions = current_protocol_versions(&participants);
-        let (client, transport) = new_test_client_with_versions(participants, me, versions);
+        let versions = network::testing::current_protocol_versions(&participants);
+        let (client, transport) =
+            network::testing::new_test_client_with_versions(participants, me, versions);
         client.update_indexer_height(100);
         client.indexer_heights.set_height(peer, 90);
 
         // When
-        broadcast_connected_peers_info(&client);
+        super::broadcast_connected_peers_info(&client);
 
         // Then
         let [(_, message)]: [_; 1] = connected_peers_infos_sent(&transport).try_into().unwrap();
@@ -1543,9 +1513,9 @@ mod tests {
     #[test]
     fn all_alive_participant_ids__should_include_peer_reporting_maximum_height() {
         // Given
-        let participants = into_participant_ids(&generate_participants(2));
+        let participants = tests::into_participant_ids(&test_utils::generate_participants(2));
         let (me, peer) = (participants[0], participants[1]);
-        let client = new_test_client(participants.clone(), me);
+        let client = network::testing::new_test_client(participants.clone(), me);
         client.update_indexer_height(100);
         client.indexer_heights.set_height(peer, u64::MAX);
 
@@ -1560,9 +1530,9 @@ mod tests {
 
     #[tokio::test]
     async fn test_network_basic() {
-        start_root_task_with_periodic_dump(async move {
-            run_test_clients(
-                into_participant_ids(&generate_participants(4)),
+        testing::start_root_task_with_periodic_dump(async move {
+            network::testing::run_test_clients(
+                tests::into_participant_ids(&test_utils::generate_participants(4)),
                 run_test_client,
             )
             .await
@@ -1710,8 +1680,9 @@ mod tests {
     fn select_random_active_participants_including_me_should_return_not_enough_active_participants_when_peers_to_consider_is_empty()
      {
         let num_participants = 4;
-        let participant_ids = into_participant_ids(&generate_participants(num_participants));
-        let transports = new_test_transports(participant_ids.clone());
+        let participant_ids =
+            tests::into_participant_ids(&test_utils::generate_participants(num_participants));
+        let transports = network::testing::new_test_transports(participant_ids.clone());
         let indexer_heights = {
             let heights = participant_ids
                 .iter()
@@ -1965,7 +1936,7 @@ mod tests {
     impl ReceivingNode {
         fn new() -> Self {
             let participants = vec![ME, ORIGINATOR, THIRD_PARTY];
-            let mut transports = new_test_transports(participants.clone());
+            let mut transports = network::testing::new_test_transports(participants.clone());
             let (my_transport_sender, my_receiver) = transports.remove(0);
             let indexer_heights = Arc::new(IndexerHeightTracker::new(&participants));
             let client = Arc::new(MeshNetworkClient::new(
@@ -1999,7 +1970,7 @@ mod tests {
                     Some(ConnectionVersion::default()),
                 )
                 .unwrap();
-            run_receive_message(
+            super::run_receive_message(
                 self.client.clone(),
                 &mut self.my_receiver,
                 &self.new_channel_sender,
@@ -2016,7 +1987,7 @@ mod tests {
             self.peer_senders[&from]
                 .send(ME, Packet::ConnectedPeersInfo(info), None)
                 .unwrap();
-            run_receive_message(
+            super::run_receive_message(
                 self.client.clone(),
                 &mut self.my_receiver,
                 &self.new_channel_sender,
@@ -2046,13 +2017,13 @@ mod tests {
 mod fault_handling_tests {
     use super::computation::MpcLeaderCentricComputation;
     use super::{MeshNetworkClient, NetworkTaskChannel};
-    use crate::network::testing::run_test_clients;
+    use crate::network;
     use crate::network::wire_format::EcdsaTaskId;
     use crate::primitives::{ParticipantId, UniqueId};
-    use crate::tests::into_participant_ids;
-    use crate::tracking::testing::start_root_task_with_periodic_dump;
+    use crate::tests;
+    use crate::tracking::testing;
     use std::sync::Arc;
-    use threshold_signatures::test_utils::generate_participants;
+    use threshold_signatures::test_utils;
     use tokio::sync::mpsc;
     use tokio_util::sync::CancellationToken;
 
@@ -2073,9 +2044,9 @@ mod fault_handling_tests {
         for test_case in test_cases {
             tracing::info!("Running test case: {:?}", test_case);
             let test_case = Arc::new(test_case);
-            start_root_task_with_periodic_dump(async move {
-                run_test_clients(
-                    into_participant_ids(&generate_participants(4)),
+            testing::start_root_task_with_periodic_dump(async move {
+                network::testing::run_test_clients(
+                    tests::into_participant_ids(&test_utils::generate_participants(4)),
                     move |client, channel_receiver| {
                         let test_case = test_case.clone();
                         async move {

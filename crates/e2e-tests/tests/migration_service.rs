@@ -13,12 +13,11 @@ use e2e_tests::mpc_node::{MpcNodeSetup, ProcessGuard};
 use e2e_tests::{MpcNodeState, PARTICIPANT_ATTESTATIONS_TIMEOUT};
 use near_contract_transport::WatchContractState;
 use near_mpc_contract_interface::types::{
-    BackupServiceInfo, DestinationNodeInfo, Ed25519PublicKey, MigrationInfo, ParticipantInfo,
-    ProtocolContractState,
+    BackupServiceInfo, DestinationNodeInfo, Ed25519PublicKey, Keyset, MigrationInfo,
+    ParticipantInfo, ProtocolContractState,
 };
 use rand::SeedableRng;
 use rstest::rstest;
-use test_port_allocator::reserve_port;
 
 const MIGRATION_PORT_TIMEOUT: Duration = Duration::from_mins(2);
 const MIGRATION_COMPLETION_TIMEOUT: Duration = Duration::from_mins(1);
@@ -75,8 +74,10 @@ impl BackupService {
             .expect("failed to read the node's NEAR config");
         let mut config: serde_json::Value =
             serde_json::from_slice(&config).expect("failed to parse the node's NEAR config");
-        config["rpc"]["addr"] = format!("127.0.0.1:{}", reserve_port()).into();
-        config["network"]["addr"] = format!("127.0.0.1:{}", reserve_port()).into();
+        config["rpc"]["addr"] = format!("127.0.0.1:{}", test_port_allocator::reserve_port()).into();
+        let network_addr = format!("127.0.0.1:{}", test_port_allocator::reserve_port());
+        config["network"]["addr"] = network_addr.clone().into();
+        config["network"]["experimental"]["tier3_public_addr"] = network_addr.into();
 
         let sandbox_config =
             std::fs::read(sandbox_config_path).expect("failed to read the sandbox's NEAR config");
@@ -108,12 +109,12 @@ impl BackupService {
         Ok(Ed25519PublicKey::from(&signing_key.verifying_key()))
     }
 
-    fn set_contract_state(&self, state: &ProtocolContractState) -> anyhow::Result<()> {
-        let state_path = self.home_dir.path().join("contract_state.json");
-        let json =
-            serde_json::to_string_pretty(state).context("failed to serialize contract state")?;
-        std::fs::write(&state_path, json)
-            .with_context(|| format!("failed to write {}", state_path.display()))?;
+    fn set_current_keyset(&self, current_keyset: &Option<Keyset>) -> anyhow::Result<()> {
+        let keyset_path = self.home_dir.path().join("current_keyset.json");
+        let json = serde_json::to_string_pretty(current_keyset)
+            .context("failed to serialize current keyset")?;
+        std::fs::write(&keyset_path, json)
+            .with_context(|| format!("failed to write {}", keyset_path.display()))?;
         Ok(())
     }
 
@@ -385,11 +386,13 @@ async fn get_keyshares_from_source(
     source_idx: usize,
     backup_service: &BackupService,
 ) -> anyhow::Result<()> {
-    let contract_state = cluster
-        .get_contract_state()
+    let current_keyset = cluster
+        .mpc_contract_handle
+        .current_keyset()
         .await
-        .context("failed to get contract state")?;
-    backup_service.set_contract_state(&contract_state)?;
+        .context("failed to get current keyset")?
+        .value;
+    backup_service.set_current_keyset(&current_keyset)?;
 
     let source_migration_addr = match &cluster.nodes[source_idx] {
         MpcNodeState::Running(n) => n.migration_web_ui_address(),
@@ -506,12 +509,6 @@ async fn put_keyshares_to_target(
         _ => bail!("target node not running"),
     };
     wait_for_migration_port(&target_migration_addr).await?;
-
-    let contract_state = cluster
-        .get_contract_state()
-        .await
-        .context("failed to get contract state")?;
-    backup_service.set_contract_state(&contract_state)?;
 
     let target_p2p_key = cluster.nodes[target_idx].p2p_public_key_str();
     backup_service.put_keyshares(
@@ -702,18 +699,19 @@ async fn migration_service__should_migrate_nodes_via_backup_cli() {
     }
 }
 
-/// Poll the backup service's storage until it holds a keyshare file for `epoch_id`.
-async fn wait_for_backed_up_epoch(
+/// Polls the backup service's storage until it holds exactly `keysets`: a new file appears
+/// before the one it replaces is deleted.
+async fn wait_for_backed_up_keysets(
     backup_service: &BackupService,
-    epoch_id: u64,
-    num_domains: usize,
+    keysets: &[KeysetFile],
 ) -> anyhow::Result<()> {
-    let expected = format!("epoch_{epoch_id}_with_{num_domains}_domains");
+    let mut expected: Vec<String> = keysets.iter().map(KeysetFile::name).collect();
+    expected.sort();
     (|| async {
         let stored = backup_service.stored_keyshare_files();
         anyhow::ensure!(
-            stored.contains(&expected),
-            "backup service has not stored {expected} yet, found {stored:?}"
+            stored == expected,
+            "backup service does not hold exactly {expected:?} yet, found {stored:?}"
         );
         Ok(())
     })
@@ -725,14 +723,30 @@ async fn wait_for_backed_up_epoch(
             ),
     )
     .await
-    .with_context(|| format!("timed out waiting for the backup service to store epoch {epoch_id}"))
+    .with_context(|| format!("timed out waiting for the backup service to store {keysets:?}"))
 }
 
-fn must_get_running_epoch_and_domains(state: &ProtocolContractState) -> (u64, usize) {
+fn must_get_running_keyset_file(state: &ProtocolContractState) -> KeysetFile {
     let ProtocolContractState::Running(running) = state else {
         panic!("expected Running state, got {state:?}");
     };
-    (running.keyset.epoch_id.get(), running.keyset.domains.len())
+    KeysetFile {
+        epoch_id: running.keyset.epoch_id.get(),
+        num_domains: running.keyset.domains.len(),
+    }
+}
+
+/// A keyshare file of the backup service, named after its keyset's epoch and number of domains.
+#[derive(Debug, Clone, Copy)]
+struct KeysetFile {
+    epoch_id: u64,
+    num_domains: usize,
+}
+
+impl KeysetFile {
+    fn name(&self) -> String {
+        format!("epoch_{}_with_{}_domains", self.epoch_id, self.num_domains)
+    }
 }
 
 enum ContractStateSource {
@@ -775,8 +789,7 @@ async fn backup_service_run__should_back_up_keyshares_on_startup_and_after_resha
         .await
         .expect("migration port never became reachable");
 
-    let (initial_epoch_id, num_domains) =
-        must_get_running_epoch_and_domains(&cluster.get_contract_state().await.unwrap());
+    let initial = must_get_running_keyset_file(&cluster.get_contract_state().await.unwrap());
 
     let rpc_url = match contract_state_source {
         ContractStateSource::JsonRpc => Some(cluster.sandbox.rpc_url()),
@@ -803,15 +816,16 @@ async fn backup_service_run__should_back_up_keyshares_on_startup_and_after_resha
         .expect("failed to start backup-cli run");
 
     // Then
-    wait_for_backed_up_epoch(&backup_service, initial_epoch_id, num_domains)
+    wait_for_backed_up_keysets(&backup_service, &[initial])
         .await
         .expect("service did not back up the initial epoch");
     // Epoch 0 is indistinguishable from an unset gauge, so this only proves the metric is
     // registered; the assert after the resharing pins the value.
     assert_eq!(
         last_backup_served_epoch(&cluster, source_idx).await,
-        Some(i64::try_from(initial_epoch_id).unwrap()),
-        "node should report having served epoch {initial_epoch_id}"
+        Some(i64::try_from(initial.epoch_id).unwrap()),
+        "node should report having served epoch {}",
+        initial.epoch_id
     );
 
     // When
@@ -819,28 +833,25 @@ async fn backup_service_run__should_back_up_keyshares_on_startup_and_after_resha
         .start_resharing_and_wait(&[0, 1], 2)
         .await
         .expect("resharing failed");
-    let (resharing_epoch_id, resharing_num_domains) =
-        must_get_running_epoch_and_domains(&cluster.get_contract_state().await.unwrap());
+    let reshared = must_get_running_keyset_file(&cluster.get_contract_state().await.unwrap());
     assert!(
-        resharing_epoch_id > initial_epoch_id,
-        "resharing should advance the epoch, got {resharing_epoch_id} after {initial_epoch_id}"
+        reshared.epoch_id > initial.epoch_id,
+        "resharing should advance the epoch, got {} after {}",
+        reshared.epoch_id,
+        initial.epoch_id
     );
 
     // Then
-    wait_for_backed_up_epoch(&backup_service, resharing_epoch_id, resharing_num_domains)
+    wait_for_backed_up_keysets(&backup_service, &[initial, reshared])
         .await
-        .expect("service did not back up the epoch produced by the resharing");
+        .expect(
+            "service did not back up the epoch produced by the resharing next to the initial one",
+        );
     assert_eq!(
         last_backup_served_epoch(&cluster, source_idx).await,
-        Some(i64::try_from(resharing_epoch_id).unwrap()),
-        "node should report having served epoch {resharing_epoch_id}"
-    );
-    let stored = backup_service.stored_keyshare_files();
-    assert!(
-        stored.contains(&format!(
-            "epoch_{initial_epoch_id}_with_{num_domains}_domains"
-        )),
-        "the pre-resharing backup should be kept, found {stored:?}"
+        Some(i64::try_from(reshared.epoch_id).unwrap()),
+        "node should report having served epoch {}",
+        reshared.epoch_id
     );
 }
 

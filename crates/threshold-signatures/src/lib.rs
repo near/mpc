@@ -22,18 +22,18 @@ pub use frost_ed25519;
 pub use frost_secp256k1;
 
 pub use crypto::ciphersuite::Ciphersuite;
+pub use crypto::session_id::SessionId;
 pub use participants::ParticipantList;
 // For benchmark
 pub use crypto::polynomials::{
     batch_compute_lagrange_coefficients, batch_invert, compute_lagrange_coefficient,
 };
-use zeroize::ZeroizeOnDrop;
+use zeroize::{ZeroizeOnDrop, Zeroizing};
 
-use crate::dkg::{assert_key_invariants, assert_reshare_keys_invariants, do_keygen, do_reshare};
 use crate::errors::InitializationError;
 use crate::participants::Participant;
 use crate::protocol::Protocol;
-use crate::protocol::internal::{Comms, make_protocol};
+use crate::protocol::internal::{self, Comms};
 pub use crate::thresholds::{MaxMalicious, ReconstructionThreshold};
 use rand_core::CryptoRngCore;
 use std::marker::Send;
@@ -120,9 +120,9 @@ where
     R: CryptoRngCore + Send + 'static,
 {
     let comms = Comms::with_buffer_capacity(DKG_MAX_INCOMING_BUFFER_ENTRIES);
-    let participants = assert_key_invariants(participants, me, threshold)?;
-    let fut = do_keygen::<C>(comms.shared_channel(), participants, me, threshold, rng);
-    Ok(make_protocol(comms, fut))
+    let participants = dkg::assert_key_invariants(participants, me, threshold)?;
+    let fut = dkg::do_keygen::<C>(comms.shared_channel(), participants, me, threshold, rng);
+    Ok(internal::make_protocol(comms, fut))
 }
 
 /// Performs the key reshare protocol
@@ -130,7 +130,7 @@ where
 pub fn reshare<C, OT, NT, R>(
     old_participants: &[Participant],
     old_threshold: OT,
-    old_signing_key: Option<SigningShare<C>>,
+    old_signing_key: Option<Zeroizing<SigningShare<C>>>,
     old_public_key: VerifyingKey<C>,
     new_participants: &[Participant],
     new_threshold: NT,
@@ -145,15 +145,15 @@ where
 {
     let comms = Comms::with_buffer_capacity(DKG_MAX_INCOMING_BUFFER_ENTRIES);
     let threshold = new_threshold;
-    let (participants, old_participants) = assert_reshare_keys_invariants::<C>(
+    let (participants, old_participants) = dkg::assert_reshare_keys_invariants::<C>(
         new_participants,
         me,
         threshold,
-        old_signing_key,
+        old_signing_key.as_deref(),
         old_threshold,
         old_participants,
     )?;
-    let fut = do_reshare(
+    let fut = dkg::do_reshare(
         comms.shared_channel(),
         participants,
         me,
@@ -163,12 +163,12 @@ where
         old_participants,
         rng,
     );
-    Ok(make_protocol(comms, fut))
+    Ok(internal::make_protocol(comms, fut))
 }
 
 /// Performs the refresh protocol
 pub fn refresh<C, T, R>(
-    old_signing_key: Option<SigningShare<C>>,
+    old_signing_key: Option<Zeroizing<SigningShare<C>>>,
     old_public_key: VerifyingKey<C>,
     old_participants: &[Participant],
     old_threshold: T,
@@ -189,15 +189,15 @@ where
     // NOTE: this equality must be kept, as changing the threshold during `key refresh`
     // might lead to insecure scenarios. For more information see https://github.com/ZcashFoundation/frost/security/advisories/GHSA-wgq8-vr6r-mqxm
     let threshold = old_threshold;
-    let (participants, old_participants) = assert_reshare_keys_invariants::<C>(
+    let (participants, old_participants) = dkg::assert_reshare_keys_invariants::<C>(
         old_participants,
         me,
         threshold,
-        old_signing_key,
+        old_signing_key.as_deref(),
         threshold,
         old_participants,
     )?;
-    let fut = do_reshare(
+    let fut = dkg::do_reshare(
         comms.shared_channel(),
         participants,
         me,
@@ -207,7 +207,7 @@ where
         old_participants,
         rng,
     );
-    Ok(make_protocol(comms, fut))
+    Ok(internal::make_protocol(comms, fut))
 }
 
 #[cfg(test)]

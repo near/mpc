@@ -215,6 +215,7 @@ mod tests {
     use mpc_primitives::domain::DomainId;
     use near_indexer_primitives::CryptoHash;
     use near_mpc_contract_interface::types::{Payload, Tweak};
+    use rand::{Rng, SeedableRng, rngs::StdRng};
 
     use crate::types::CKDRequest;
     use crate::{
@@ -225,15 +226,15 @@ mod tests {
 
     #[tokio::test]
     async fn test_sig_request_storage() {
+        let mut rng = StdRng::seed_from_u64(42);
         let dir = tempfile::tempdir().unwrap();
-        let db = SecretDB::new(dir.path(), [1; 16]).unwrap();
+        let db = SecretDB::new_for_test(dir.path());
         let storage = SignRequestStorage::new(db).unwrap();
 
         let req1 = SignatureRequest {
-            id: CryptoHash(rand::random()),
+            id: CryptoHash(rng.r#gen()),
             // All other fields are irrelevant for the test.
             receipt_id: CryptoHash([0; 32]),
-            entropy: [0; 32],
             payload: Payload::from_legacy_ecdsa([0; 32]),
             timestamp_nanosec: 0,
             tweak: Tweak::new([0; 32]),
@@ -246,10 +247,9 @@ mod tests {
             .await
             .expect("Stored signature request should be retrievable");
         let req2 = SignatureRequest {
-            id: CryptoHash(rand::random()),
+            id: CryptoHash(rng.r#gen()),
             // All other fields are irrelevant for the test.
             receipt_id: CryptoHash([0; 32]),
-            entropy: [0; 32],
             payload: Payload::from_legacy_ecdsa([0; 32]),
             timestamp_nanosec: 0,
             tweak: Tweak::new([0; 32]),
@@ -268,12 +268,13 @@ mod tests {
 
     #[tokio::test]
     async fn test_ckd_request_storage() {
+        let mut rng = StdRng::seed_from_u64(42);
         let dir = tempfile::tempdir().unwrap();
-        let db = SecretDB::new(dir.path(), [1; 16]).unwrap();
+        let db = SecretDB::new_for_test(dir.path());
         let storage = CKDRequestStorage::new(db).unwrap();
 
         let req1 = CKDRequest {
-            id: CryptoHash(rand::random()),
+            id: CryptoHash(rng.r#gen()),
             // All other fields are irrelevant for the test.
             receipt_id: CryptoHash([0; 32]),
             app_public_key: near_mpc_contract_interface::types::CKDAppPublicKey::AppPublicKey(
@@ -282,7 +283,6 @@ mod tests {
                     .unwrap(),
             ),
             app_id: [1u8; 32].into(),
-            entropy: [0; 32],
             timestamp_nanosec: 0,
             domain_id: DomainId::legacy_ecdsa_id(),
         };
@@ -293,7 +293,7 @@ mod tests {
             .await
             .expect("Stored CKD request should be retrievable");
         let req2 = CKDRequest {
-            id: CryptoHash(rand::random()),
+            id: CryptoHash(rng.r#gen()),
             // All other fields are irrelevant for the test.
             receipt_id: CryptoHash([0; 32]),
             app_public_key: near_mpc_contract_interface::types::CKDAppPublicKey::AppPublicKey(
@@ -302,7 +302,6 @@ mod tests {
                     .unwrap(),
             ),
             app_id: [1u8; 32].into(),
-            entropy: [0; 32],
             timestamp_nanosec: 0,
             domain_id: DomainId::legacy_ecdsa_id(),
         };

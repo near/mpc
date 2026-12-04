@@ -5,20 +5,22 @@ use crate::{
         key_state::{AuthenticatedAccountId, AuthenticatedParticipantId},
         participants::{ParticipantInfo, ParticipantUrl, Participants},
         thresholds::{
-            GovernanceThreshold, GovernanceThresholdParameters,
-            ProposedGovernanceThresholdParameters, governance_threshold_lower_relative_bound,
-            governance_threshold_upper_relative_bound,
+            self, GovernanceThreshold, GovernanceThresholdParameters,
+            ProposedGovernanceThresholdParameters,
         },
     },
 };
 use curve25519_dalek::edwards::CompressedEdwardsY;
+use mpc_primitives::hash::GenesisHash;
 use near_account_id::AccountId;
 use near_mpc_contract_interface::types::{
     self as dtos, DomainConfig, DomainId, DomainPurpose, Ed25519PublicKey, Protocol,
     ReconstructionThreshold,
 };
 use near_sdk::{test_utils::VMContextBuilder, testing_env};
-use rand::{Rng, SeedableRng, distributions::Uniform, rngs::StdRng};
+use rand::{Rng, distributions::Uniform};
+#[cfg(test)]
+use rand::{SeedableRng, rngs::StdRng};
 use std::collections::BTreeMap;
 
 const ALL_PROTOCOLS: [Protocol; 4] = [
@@ -66,14 +68,13 @@ pub fn gen_domains_to_add(registry: &DomainRegistry, num_domains: usize) -> Vec<
     }
     new_domains
 }
-fn gen_random_edwards_point() -> (SerializableEdwardsPoint, CompressedEdwardsY) {
-    let rng = rand::thread_rng();
+fn gen_random_edwards_point(rng: &mut impl Rng) -> (SerializableEdwardsPoint, CompressedEdwardsY) {
     let edwards_point = SerializableEdwardsPoint::random(rng);
     (edwards_point, edwards_point.compress())
 }
 
-pub fn bogus_ed25519_public_key_extended() -> PublicKeyExtended {
-    let (edwards_point, compressed_edwards_point) = gen_random_edwards_point();
+pub fn bogus_ed25519_public_key_extended(rng: &mut impl Rng) -> PublicKeyExtended {
+    let (edwards_point, compressed_edwards_point) = gen_random_edwards_point(rng);
 
     PublicKeyExtended::Ed25519 {
         near_public_key_compressed: Ed25519PublicKey::from(compressed_edwards_point),
@@ -81,13 +82,15 @@ pub fn bogus_ed25519_public_key_extended() -> PublicKeyExtended {
     }
 }
 
-pub fn bogus_ed25519_public_key() -> near_mpc_contract_interface::types::Ed25519PublicKey {
-    let (_, compressed_edwards_point) = gen_random_edwards_point();
+pub fn bogus_ed25519_public_key(
+    rng: &mut impl Rng,
+) -> near_mpc_contract_interface::types::Ed25519PublicKey {
+    let (_, compressed_edwards_point) = gen_random_edwards_point(rng);
     near_mpc_contract_interface::types::Ed25519PublicKey::from(compressed_edwards_point)
 }
 
-pub fn bogus_ed25519_near_public_key() -> near_sdk::PublicKey {
-    let (_, compressed_edwards_point) = gen_random_edwards_point();
+pub fn bogus_ed25519_near_public_key(rng: &mut impl Rng) -> near_sdk::PublicKey {
+    let (_, compressed_edwards_point) = gen_random_edwards_point(rng);
     near_sdk::PublicKey::from_parts(
         near_sdk::CurveType::ED25519,
         compressed_edwards_point.as_bytes().into(),
@@ -99,16 +102,21 @@ pub fn bogus_tee_verifier_account_id() -> AccountId {
     "tee-verifier.near".parse().unwrap()
 }
 
+pub fn bogus_genesis_hash() -> GenesisHash {
+    GenesisHash::from([1; 32])
+}
+
 #[test]
 fn test_random_public_key() {
-    let pk1 = bogus_ed25519_near_public_key();
-    let pk2 = bogus_ed25519_near_public_key();
+    let mut rng = StdRng::seed_from_u64(42);
+    let pk1 = bogus_ed25519_near_public_key(&mut rng);
+    let pk2 = bogus_ed25519_near_public_key(&mut rng);
     assert_ne!(pk1, pk2, "Random keys should be different");
 }
 
-pub fn gen_account_id() -> AccountId {
+pub fn gen_account_id(rng: &mut impl Rng) -> AccountId {
     let lower_case = Uniform::new_inclusive(b'a', b'z');
-    let random_string: String = rand::thread_rng()
+    let random_string: String = rng
         .sample_iter(&lower_case)
         .take(12)
         .map(char::from)
@@ -119,8 +127,9 @@ pub fn gen_account_id() -> AccountId {
 
 #[test]
 fn test_random_account_id() {
-    let acc1 = gen_account_id();
-    let acc2 = gen_account_id();
+    let mut rng = StdRng::seed_from_u64(42);
+    let acc1 = gen_account_id(&mut rng);
+    let acc2 = gen_account_id(&mut rng);
     assert_ne!(acc1, acc2, "Random keys should be different");
 }
 
@@ -128,39 +137,44 @@ pub fn gen_participant_url(i: usize) -> ParticipantUrl {
     format!("https://www.near{}.com", i).try_into().unwrap()
 }
 
-pub fn gen_participant(i: usize) -> (AccountId, ParticipantInfo) {
+pub fn gen_participant(i: usize, rng: &mut impl Rng) -> (AccountId, ParticipantInfo) {
     (
-        gen_account_id(),
+        gen_account_id(rng),
         ParticipantInfo {
             url: gen_participant_url(i),
-            tls_public_key: bogus_ed25519_public_key(),
+            tls_public_key: bogus_ed25519_public_key(rng),
         },
     )
 }
 
-pub fn gen_accounts_and_info(n: usize) -> BTreeMap<AccountId, ParticipantInfo> {
-    (0..n).map(gen_participant).collect()
+pub fn gen_accounts_and_info(n: usize, rng: &mut impl Rng) -> BTreeMap<AccountId, ParticipantInfo> {
+    (0..n).map(|i| gen_participant(i, rng)).collect()
 }
 
-pub fn gen_participants(n: usize) -> Participants {
+pub fn gen_participants(n: usize, rng: &mut impl Rng) -> Participants {
     let mut participants = Participants::new();
     for i in 0..n {
-        let (account_id, info) = gen_participant(i);
+        let (account_id, info) = gen_participant(i, rng);
         let _ = participants.insert(account_id, info);
     }
     participants
 }
 
-pub fn create_node(account_id: &AccountId, tls_public_key: &Ed25519PublicKey) -> dtos::NodeInfo {
+pub fn create_node(
+    account_id: &AccountId,
+    tls_public_key: &Ed25519PublicKey,
+    rng: &mut impl Rng,
+) -> dtos::NodeInfo {
     dtos::NodeInfo {
         account_id: account_id.clone(),
         tls_public_key: tls_public_key.clone(),
-        account_public_key: bogus_ed25519_public_key(),
+        account_public_key: bogus_ed25519_public_key(rng),
     }
 }
 
-pub fn node_for(account_id: &AccountId) -> dtos::NodeInfo {
-    create_node(account_id, &bogus_ed25519_public_key())
+pub fn node_for(account_id: &AccountId, rng: &mut impl Rng) -> dtos::NodeInfo {
+    let tls_public_key = bogus_ed25519_public_key(rng);
+    create_node(account_id, &tls_public_key, rng)
 }
 
 pub fn authenticate_as(
@@ -185,8 +199,11 @@ pub fn authenticate_account_as(
 
 /// Build `n` participants and pre-authenticate each, returning the set alongside
 /// each participant's [`AuthenticatedParticipantId`].
-pub fn gen_authenticated_participants(n: usize) -> (Participants, Vec<AuthenticatedParticipantId>) {
-    let participants = gen_participants(n);
+pub fn gen_authenticated_participants(
+    n: usize,
+    rng: &mut impl Rng,
+) -> (Participants, Vec<AuthenticatedParticipantId>) {
+    let participants = gen_participants(n, rng);
     let auth_ids = participants
         .participants()
         .iter()
@@ -195,31 +212,32 @@ pub fn gen_authenticated_participants(n: usize) -> (Participants, Vec<Authentica
     (participants, auth_ids)
 }
 
-pub fn gen_seed() -> [u8; 32] {
-    let mut rng = rand::thread_rng();
+pub fn gen_seed(rng: &mut impl Rng) -> [u8; 32] {
     let mut seed = [0u8; 32];
     rng.fill(&mut seed);
     seed
 }
 
-pub fn gen_threshold_params(max_n: usize) -> GovernanceThresholdParameters {
+pub fn gen_threshold_params(max_n: usize, rng: &mut impl Rng) -> GovernanceThresholdParameters {
     // Lower bound is 3 (not 2) so the produced parameters are compatible with
     // every protocol — `RobustEcdsa` requires `n >= 2t - 1`, which forces
     // `n >= 3` even at the minimum `t = 2`.
-    let mut rng = StdRng::seed_from_u64(42);
     let n: usize = rng.gen_range(3..max_n + 1);
-    let k_min = governance_threshold_lower_relative_bound(n as u64) as usize;
-    let k_max = governance_threshold_upper_relative_bound(n as u64) as usize;
+    let k_min = thresholds::governance_threshold_lower_relative_bound(n as u64) as usize;
+    let k_max = thresholds::governance_threshold_upper_relative_bound(n as u64) as usize;
     let k = rng.gen_range(k_min..k_max + 1);
-    GovernanceThresholdParameters::new(gen_participants(n), GovernanceThreshold::new(k as u64))
+    GovernanceThresholdParameters::new(gen_participants(n, rng), GovernanceThreshold::new(k as u64))
         .unwrap()
 }
 
 /// Like [`gen_threshold_params`] but wrapped as a proposal with an empty
 /// (no-change) set of per-domain threshold updates — the shape
 /// `vote_new_parameters` accepts.
-pub fn gen_proposed_threshold_params(max_n: usize) -> ProposedGovernanceThresholdParameters {
-    ProposedGovernanceThresholdParameters::new(gen_threshold_params(max_n), BTreeMap::new())
+pub fn gen_proposed_threshold_params(
+    max_n: usize,
+    rng: &mut impl Rng,
+) -> ProposedGovernanceThresholdParameters {
+    ProposedGovernanceThresholdParameters::new(gen_threshold_params(max_n, rng), BTreeMap::new())
 }
 
 /// Infer a default purpose from the protocol.

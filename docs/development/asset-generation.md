@@ -222,7 +222,7 @@ for a discarded asset, those copies remain in borrowers' `RocksDB` indefinitely.
 `clean_db()` cannot find them either — it only iterates keys namespaced by
 `my_participant_id`, while unowned assets are keyed by the original owner's
 participant ID. This also means the same-epoch TLS-key-change cleanup
-(`KeepOnly` branch in `delete_stale_triples_and_presignatures()`) misses
+(`KeepOnly` branch in `delete_stale_triples()`) misses
 unowned assets, since it delegates to `clean_db()`. The only event that
 clears them is a full asset wipe on epoch change (resharing). In normal
 operation this constitutes a slow disk storage leak.
@@ -239,7 +239,7 @@ section of the node configuration specifies:
 If a node owns fewer triples than configured, it initiates new generation
 computations (see
 [`providers/ecdsa/triple.rs`](https://github.com/near/mpc/blob/main/crates/node/src/providers/ecdsa/triple.rs)).
-Triples are generated in batches of `triple.batch_size` (64 by default).
+Triples are generated in batches of `triple.batch_size` (16 by default).
 There is one triple generation loop per triple store, that is, per
 distinct reconstruction threshold `t` among the OT-based ECDSA domains.
 
@@ -278,10 +278,7 @@ and they sign in one computation.
 
 Source: `crates/node/src/assets/cleanup.rs`
 
-Every time the node enters the Running state,
-`delete_stale_triples_and_presignatures()` deletes every presignature
-still stored, owned or not: no protocol uses stored presignatures any
-more, and these are left over from node versions that did. It also
+Every time the node enters the Running state, `delete_stale_triples()`
 compares the current epoch data with what was stored in `RocksDB`:
 
 | Scenario | Action |
@@ -290,10 +287,6 @@ compares the current epoch data with what was stored in `RocksDB`:
 | **Epoch ID changed** (resharing occurred) | **Delete all** triples |
 | Same epoch, no participant TLS key changes | Keep all assets |
 | Same epoch, some participant changed TLS key | Delete only assets involving changed participants |
-
-Deleting all triples on epoch change is a conservative choice: triples
-are independent of key shares and could theoretically be preserved if
-the participant set remains compatible.
 
 A participant's P2P public key changes when they regenerate their
 `secrets.json` (e.g. the node is redeployed from scratch). The P2P key
@@ -337,7 +330,7 @@ Defined in `crates/node-config/src/lib.rs` and set in `config.yaml`.
 | `desired_triples_to_buffer` | `usize` | Target number of owned triples to maintain. Generation pauses when `num_owned + in_flight >= desired`. |
 | `timeout_sec` | `u64` | Timeout for a single triple generation protocol execution. |
 | `parallel_triple_generation_stagger_time_sec` | `u64` | Delay between spawning successive triple generation tasks, to prevent all tasks from starting at the same time. |
-| `batch_size` | `usize` | Triples produced per generation computation. Even, non-zero and at most 64; defaults to 64. Only the leader reads it; followers take the size from the leader's task id. |
+| `batch_size` | `usize` | Triples produced per generation computation. Even, non-zero and at most 64; defaults to 16. Only the leader reads it; followers take the size from the leader's task id. |
 
 ### `SignatureConfig`
 
@@ -360,7 +353,6 @@ loop {
     if num_owned + in_flight < desired_triples_to_buffer
        AND in_flight < concurrency * 2 * batch_size:
         pick threshold random online participants
-        (64 instead of batch_size if one of them does not accept it)
         reserve batch of batch_size IDs
         spawn async task (semaphore-limited to `concurrency`):
             run MPC triple protocol → batch_size triples
@@ -377,9 +369,7 @@ loop {
 
 - Each batch produces `batch_size` raw triples, paired into half as many
   `PairedTriple` values, which is why the size must be even.
-- The leader selects `threshold` random online participants, and generates at
-  64 instead of `batch_size` unless all of them advertise the protocol version
-  that made the size configurable.
+- The leader selects `threshold` random online participants.
 - `InFlightGenerationTracker` counts how many triples are "in flight"
   (spawned but not yet completed) using an atomic counter with a drop guard.
 - A tokio semaphore limits actual concurrent protocol executions to

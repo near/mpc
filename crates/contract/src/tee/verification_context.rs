@@ -16,8 +16,9 @@ pub struct VerificationContext {
 #[expect(non_snake_case)]
 mod tests {
     use super::*;
-    use crate::primitives::test_utils::node_for;
-    use test_utils::attestation::mock_tcb_info;
+    use crate::primitives;
+    use rand::{SeedableRng, rngs::StdRng};
+    use test_utils::attestation;
 
     /// Every dstack submission pays for these bytes twice, once to send the callback
     /// receipt and once to execute it. Sized to reject a re-added quote (the smaller of
@@ -28,9 +29,10 @@ mod tests {
     #[test]
     fn verification_context__should_serialize_within_the_callback_arg_budget() {
         // Given
+        let mut rng = StdRng::seed_from_u64(42);
         let context = VerificationContext {
-            node: node_for(&"alice.near".parse().unwrap()),
-            tcb_info: mock_tcb_info(),
+            node: primitives::test_utils::node_for(&"alice.near".parse().unwrap(), &mut rng),
+            tcb_info: attestation::mock_tcb_info(),
         };
 
         // When

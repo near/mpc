@@ -1,11 +1,12 @@
-pub mod compat;
 pub mod local;
 pub mod permanent;
 #[cfg(any(test, feature = "test-utils"))]
 pub mod test_utils;
 
+mod secret_json;
 mod temporary;
 
+use crate::config::AesKey128;
 use anyhow::Context;
 use mpc_primitives::{EpochId, KeyEventId};
 use near_mpc_contract_interface::types::{
@@ -13,6 +14,7 @@ use near_mpc_contract_interface::types::{
 };
 use near_mpc_crypto_types::{KeyForDomain, Keyset};
 use permanent::{PermanentKeyStorage, PermanentKeyshareData};
+pub(crate) use secret_json::to_json_zeroizing;
 use serde::{Deserialize, Serialize};
 use temporary::{PendingKeyshareStorageHandle, TemporaryKeyStorage};
 
@@ -87,13 +89,14 @@ impl Keyshare {
 ///
 /// Whenever the contract transitions into the Running state (which certifies the exact key to
 /// use for each domain), the keyshares are promoted from temporary key storage to permanent key
-/// storage. This is done by calling `load_keyset` when handling the Running state.
+/// storage. This is done by calling [`Self::update_permanent_keyshares`] when handling the
+/// Running state.
 ///
 /// A subtle detail is that we may miss the Running state if it quickly transitions into
 /// another state (Initializing or Resharing). For the initializing state we do not actually need
 /// the existing keyshares, but for the resharing state we do. And that's not a problem:
-/// in the resharing state we also need to call `load_keyset`, and that will promote the keys into
-/// permanent storage if needed.
+/// in the resharing state we also need to call [`Self::update_permanent_keyshares`], and that
+/// will promote the keys into permanent storage if needed.
 pub struct KeyshareStorage {
     temporary: TemporaryKeyStorage,
     permanent: PermanentKeyStorage,
@@ -264,7 +267,8 @@ impl KeyshareStorage {
     /// The returned keys are in increasing order of DomainId.
     ///
     /// Since this is only expected to be called when we already know which attempt to use, this
-    /// function also deletes keyshares in temporary storage that are below the keyset's epoch ID.
+    /// function also deletes keyshares in temporary storage that are below the keyset's epoch ID,
+    /// and the permanent keysets that [`PermanentKeyStorage`] no longer keeps.
     /// (We could also delete attempts in the same epoch ID but this is not necessary from a
     /// security perspective, since the same epoch ID corresponds to the same set of participants
     /// and the threshold value.)
@@ -276,7 +280,14 @@ impl KeyshareStorage {
             ._load_keyshares_from_permanent_or_temporary(keyset)
             .await?
         {
-            LoadedKeyset::Permanent(keyshares) => Ok(keyshares),
+            LoadedKeyset::Permanent(keyshares) => {
+                // Storing prunes the keysets, but earlier versions kept them all, and a failed
+                // deletion leaves some behind.
+                if let Err(err) = self.permanent.prune().await {
+                    tracing::error!(?err, "failed to delete outdated permanent keyshares");
+                }
+                Ok(keyshares)
+            }
             LoadedKeyset::PermanentAndTemporary(keyshares) => {
                 self._store_new_permanent_keyset_data_delete_temporary(
                     keyset.epoch_id,
@@ -455,18 +466,19 @@ impl KeyshareStorage {
 /// Config for how to construct a KeyshareStorage.
 pub struct KeyStorageConfig {
     pub home_dir: std::path::PathBuf,
-    pub local_encryption_key: [u8; 16],
+    pub local_encryption_key: AesKey128,
 }
 
 impl KeyStorageConfig {
     pub async fn create(&self) -> anyhow::Result<KeyshareStorage> {
         let backend = local::LocalPermanentKeyStorageBackend::new(
             self.home_dir.clone(),
-            self.local_encryption_key,
+            self.local_encryption_key.clone(),
         )
         .await?;
         let permanent = PermanentKeyStorage::new(Box::new(backend)).await?;
-        let temporary = TemporaryKeyStorage::new(self.home_dir.clone(), self.local_encryption_key)?;
+        let temporary =
+            TemporaryKeyStorage::new(self.home_dir.clone(), self.local_encryption_key.clone())?;
         Ok(KeyshareStorage {
             temporary,
             permanent,
@@ -478,7 +490,7 @@ impl KeyStorageConfig {
 pub fn generate_key_storage_config() -> (KeyStorageConfig, tempfile::TempDir) {
     let tempdir = tempfile::tempdir().unwrap();
     let home_dir = tempdir.path().to_path_buf();
-    let local_encryption_key = [3; 16];
+    let local_encryption_key = test_utils::test_local_encryption_key();
     (
         KeyStorageConfig {
             home_dir,
@@ -500,21 +512,21 @@ pub async fn generate_key_storage() -> (KeyshareStorage, tempfile::TempDir) {
     clippy::cloned_ref_to_slice_refs,
     reason = "tests build single-element keyshare slices; clarity beats `slice::from_ref` here."
 )]
+#[expect(non_snake_case)]
 pub mod tests {
     use mpc_primitives::domain::DomainId;
     use mpc_primitives::{AttemptId, EpochId, KeyEventId};
     use rand::SeedableRng as _;
 
-    use super::{KeyshareStorage, generate_key_storage};
-    use crate::keyshare::{
-        Keyshare,
-        test_utils::{KeysetBuilder, generate_dummy_keyshare, generate_dummy_keyshares},
-    };
+    use super::KeyshareStorage;
+    use crate::keyshare::permanent::{PermanentKeyStorageBackend, PermanentKeyshareData};
+    use crate::keyshare::test_utils;
+    use crate::keyshare::{Keyshare, test_utils::KeysetBuilder};
 
     #[tokio::test]
     async fn test_key_storage() {
         let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
-        let (mut storage, _tempdir) = generate_key_storage().await;
+        let (mut storage, _tempdir) = super::generate_key_storage().await;
 
         let mut keyset = KeysetBuilder::new(0);
 
@@ -526,10 +538,12 @@ pub mod tests {
         assert!(&loaded0.is_empty());
 
         // Store some keyshares.
-        let key_1_epoch_0_non_final = generate_dummy_keyshare(0, 1, 1, &mut rng);
-        let (key_1_epoch_0, key_1_epoch_0_alternate) = generate_dummy_keyshares(0, 1, 2, &mut rng);
-        let (key_2_epoch_0, key_2_epoch_0_alternate) = generate_dummy_keyshares(0, 2, 1, &mut rng);
-        let key_2_epoch_0_final = generate_dummy_keyshare(0, 2, 2, &mut rng);
+        let key_1_epoch_0_non_final = test_utils::generate_dummy_keyshare(0, 1, 1, &mut rng);
+        let (key_1_epoch_0, key_1_epoch_0_alternate) =
+            test_utils::generate_dummy_keyshares(0, 1, 2, &mut rng);
+        let (key_2_epoch_0, key_2_epoch_0_alternate) =
+            test_utils::generate_dummy_keyshares(0, 2, 1, &mut rng);
+        let key_2_epoch_0_final = test_utils::generate_dummy_keyshare(0, 2, 2, &mut rng);
 
         {
             // Before starting the good path, let's test that start_generating_key fails if called
@@ -613,8 +627,8 @@ pub mod tests {
             key_id: KeyEventId::new(EpochId::new(1), DomainId(1), AttemptId::new().next()),
             data: key_1_epoch_0_alternate.data.clone(),
         };
-        let key_1_epoch_1_invalid = generate_dummy_keyshare(1, 1, 2, &mut rng);
-        let key_2_epoch_1_invalid = generate_dummy_keyshare(1, 2, 1, &mut rng);
+        let key_1_epoch_1_invalid = test_utils::generate_dummy_keyshare(1, 1, 2, &mut rng);
+        let key_2_epoch_1_invalid = test_utils::generate_dummy_keyshare(1, 2, 1, &mut rng);
         let key_2_epoch_1 = Keyshare {
             key_id: KeyEventId::new(EpochId::new(1), DomainId(2), AttemptId::new().next().next()),
             data: key_2_epoch_0_alternate.data.clone(),
@@ -700,7 +714,7 @@ pub mod tests {
             .unwrap_err();
 
         // Add another key to the same epoch via key generation; this is fine.
-        let key_3_epoch_1 = generate_dummy_keyshare(1, 3, 1, &mut rng);
+        let key_3_epoch_1 = test_utils::generate_dummy_keyshare(1, 3, 1, &mut rng);
         storage
             .start_generating_key(&keyset.generated(), key_3_epoch_1.key_id)
             .await
@@ -741,11 +755,11 @@ pub mod tests {
     async fn test_import_backup_success_empty() {
         let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
         let epoch_id = 1;
-        let key_1 = generate_dummy_keyshare(epoch_id, 1, 0, &mut rng);
-        let key_2 = generate_dummy_keyshare(epoch_id, 2, 3, &mut rng);
+        let key_1 = test_utils::generate_dummy_keyshare(epoch_id, 1, 0, &mut rng);
+        let key_2 = test_utils::generate_dummy_keyshare(epoch_id, 2, 3, &mut rng);
         let keyset = KeysetBuilder::from_keyshares(epoch_id, &[key_1, key_2]);
 
-        let (mut storage, _tempdir) = generate_key_storage().await;
+        let (mut storage, _tempdir) = super::generate_key_storage().await;
         storage
             .import_backup(keyset.keyshares().to_vec(), &keyset.keyset())
             .await
@@ -764,11 +778,11 @@ pub mod tests {
     async fn test_import_backup_success_existing_shares_permanent() {
         let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
         let epoch_id = 1;
-        let key_1 = generate_dummy_keyshare(epoch_id, 1, 0, &mut rng);
-        let key_2 = generate_dummy_keyshare(epoch_id, 2, 3, &mut rng);
+        let key_1 = test_utils::generate_dummy_keyshare(epoch_id, 1, 0, &mut rng);
+        let key_2 = test_utils::generate_dummy_keyshare(epoch_id, 2, 3, &mut rng);
         let full_keyset = KeysetBuilder::from_keyshares(epoch_id, &[key_1.clone(), key_2]);
 
-        let (mut storage, _tempdir) = generate_key_storage().await;
+        let (mut storage, _tempdir) = super::generate_key_storage().await;
         {
             // populate the permanent keystore with the first key, but not the second
             let mut partial_keyset = KeysetBuilder::from_keyshares(epoch_id, &[]);
@@ -793,7 +807,8 @@ pub mod tests {
     async fn test_import_backup_failure_existing_shares_permanent() {
         let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
         let epoch_id = 1;
-        let (keyshare, alternate_keyshare) = generate_dummy_keyshares(epoch_id, 1, 0, &mut rng);
+        let (keyshare, alternate_keyshare) =
+            test_utils::generate_dummy_keyshares(epoch_id, 1, 0, &mut rng);
         // ensure that the keyshares are different
         assert!(alternate_keyshare.data != keyshare.data);
         // ensure that the keyshares are for the same public key
@@ -804,7 +819,7 @@ pub mod tests {
         let keyset = KeysetBuilder::from_keyshares(epoch_id, &[keyshare.clone()]);
 
         // populate the key storage with the alternate keyshare
-        let (mut storage, _tempdir) = generate_key_storage().await;
+        let (mut storage, _tempdir) = super::generate_key_storage().await;
         let mut expected = KeysetBuilder::from_keyshares(epoch_id, &[]);
         populate_permanent_keystore(alternate_keyshare, &mut expected, &mut storage).await;
 
@@ -826,12 +841,12 @@ pub mod tests {
     async fn test_import_backup_success_existing_shares_temporary() {
         let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
         let epoch_id = 1;
-        let key_1 = generate_dummy_keyshare(epoch_id, 1, 0, &mut rng);
-        let key_2 = generate_dummy_keyshare(epoch_id, 2, 3, &mut rng);
+        let key_1 = test_utils::generate_dummy_keyshare(epoch_id, 1, 0, &mut rng);
+        let key_2 = test_utils::generate_dummy_keyshare(epoch_id, 2, 3, &mut rng);
 
         let expected = KeysetBuilder::from_keyshares(epoch_id, &[key_1.clone(), key_2]);
 
-        let (mut storage, _tempdir) = generate_key_storage().await;
+        let (mut storage, _tempdir) = super::generate_key_storage().await;
         storage
             .start_generating_key(&[], key_1.key_id)
             .await
@@ -859,7 +874,8 @@ pub mod tests {
     async fn test_import_backup_failure_existing_shares_temporary() {
         let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
         let epoch_id = 1;
-        let (key_1, key_1_alternate) = generate_dummy_keyshares(epoch_id, 1, 0, &mut rng);
+        let (key_1, key_1_alternate) =
+            test_utils::generate_dummy_keyshares(epoch_id, 1, 0, &mut rng);
         // ensure that the keyshares are different
         assert!(key_1_alternate.data != key_1.data);
         // ensure that the keyshares are for the same public key
@@ -867,10 +883,10 @@ pub mod tests {
             key_1_alternate.public_key().unwrap(),
             key_1.public_key().unwrap()
         );
-        let key_2 = generate_dummy_keyshare(epoch_id, 2, 3, &mut rng);
+        let key_2 = test_utils::generate_dummy_keyshare(epoch_id, 2, 3, &mut rng);
         let keyset_1 = KeysetBuilder::from_keyshares(epoch_id, &[key_1, key_2]);
 
-        let (mut storage, _tempdir) = generate_key_storage().await;
+        let (mut storage, _tempdir) = super::generate_key_storage().await;
         storage
             .start_generating_key(&[], key_1_alternate.key_id)
             .await
@@ -903,7 +919,8 @@ pub mod tests {
         let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
         let previous_epoch = 0;
         let epoch_id = 1;
-        let (current_key_1, previous_key_1) = generate_dummy_keyshares(epoch_id, 1, 0, &mut rng);
+        let (current_key_1, previous_key_1) =
+            test_utils::generate_dummy_keyshares(epoch_id, 1, 0, &mut rng);
         // ensure that the keyshares are different
         assert!(previous_key_1.data != current_key_1.data);
         // ensure that the keyshares are for the same public key
@@ -921,10 +938,10 @@ pub mod tests {
             data: previous_key_1.data,
         };
 
-        let key_2 = generate_dummy_keyshare(epoch_id, 2, 3, &mut rng);
+        let key_2 = test_utils::generate_dummy_keyshare(epoch_id, 2, 3, &mut rng);
         let current_keyset = KeysetBuilder::from_keyshares(epoch_id, &[current_key_1, key_2]);
 
-        let (mut storage, _tempdir) = generate_key_storage().await;
+        let (mut storage, _tempdir) = super::generate_key_storage().await;
 
         // Populate a valid keyshare for previous epoch in permanent storage.
         let mut previous_keyset = KeysetBuilder::from_keyshares(previous_epoch, &[]);
@@ -953,13 +970,13 @@ pub mod tests {
         let previous_epoch = 0;
 
         // Populate share for a different public key for the previous epoch in permanent storage.
-        let (mut storage, _tempdir) = generate_key_storage().await;
+        let (mut storage, _tempdir) = super::generate_key_storage().await;
         let mut previous_keyset = KeysetBuilder::from_keyshares(previous_epoch, &[]);
-        let prevous_key = generate_dummy_keyshare(previous_epoch, 1, 8, &mut rng);
+        let prevous_key = test_utils::generate_dummy_keyshare(previous_epoch, 1, 8, &mut rng);
         populate_permanent_keystore(prevous_key, &mut previous_keyset, &mut storage).await;
 
         let epoch_id = 1;
-        let dummy_key = generate_dummy_keyshare(epoch_id, 1, 0, &mut rng);
+        let dummy_key = test_utils::generate_dummy_keyshare(epoch_id, 1, 0, &mut rng);
         let dummy_keyset = KeysetBuilder::from_keyshares(epoch_id, &[dummy_key.clone()]);
 
         let _ = storage
@@ -993,13 +1010,13 @@ pub mod tests {
     async fn test_import_backup_failure_inconsistent_backup_public_keys() {
         let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
         let epoch_id = 1;
-        let key = generate_dummy_keyshare(epoch_id, 1, 0, &mut rng);
+        let key = test_utils::generate_dummy_keyshare(epoch_id, 1, 0, &mut rng);
         let keyset = KeysetBuilder::from_keyshares(epoch_id, &[key]);
 
-        let dummy_key = generate_dummy_keyshare(epoch_id, 1, 0, &mut rng);
+        let dummy_key = test_utils::generate_dummy_keyshare(epoch_id, 1, 0, &mut rng);
         let dummy_keyset = KeysetBuilder::from_keyshares(epoch_id, &[dummy_key]);
 
-        let (mut storage, _tempdir) = generate_key_storage().await;
+        let (mut storage, _tempdir) = super::generate_key_storage().await;
         let _ = storage
             .import_backup(keyset.keyshares().to_vec(), &dummy_keyset.keyset())
             .await
@@ -1018,13 +1035,13 @@ pub mod tests {
     async fn test_import_backup_failure_inconsistent_backup_missing_keyshare() {
         let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
         let epoch_id = 1;
-        let key_1_epoch_1 = generate_dummy_keyshare(epoch_id, 1, 0, &mut rng);
+        let key_1_epoch_1 = test_utils::generate_dummy_keyshare(epoch_id, 1, 0, &mut rng);
         let partial_keyset = KeysetBuilder::from_keyshares(epoch_id, &[key_1_epoch_1.clone()]);
 
-        let key_2_epoch_1 = generate_dummy_keyshare(epoch_id, 2, 3, &mut rng);
+        let key_2_epoch_1 = test_utils::generate_dummy_keyshare(epoch_id, 2, 3, &mut rng);
         let full_keyset = KeysetBuilder::from_keyshares(epoch_id, &[key_1_epoch_1, key_2_epoch_1]);
 
-        let (mut storage, _tempdir) = generate_key_storage().await;
+        let (mut storage, _tempdir) = super::generate_key_storage().await;
 
         let _ = storage
             .import_backup(partial_keyset.keyshares().to_vec(), &full_keyset.keyset())
@@ -1046,13 +1063,13 @@ pub mod tests {
         let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
         let epoch_id = 1;
 
-        let key_1_epoch_1 = generate_dummy_keyshare(epoch_id, 1, 0, &mut rng);
+        let key_1_epoch_1 = test_utils::generate_dummy_keyshare(epoch_id, 1, 0, &mut rng);
         let partial_keyset = KeysetBuilder::from_keyshares(epoch_id, &[key_1_epoch_1.clone()]);
 
-        let key_2_epoch_1 = generate_dummy_keyshare(epoch_id, 2, 3, &mut rng);
+        let key_2_epoch_1 = test_utils::generate_dummy_keyshare(epoch_id, 2, 3, &mut rng);
         let full_keyset = KeysetBuilder::from_keyshares(epoch_id, &[key_1_epoch_1, key_2_epoch_1]);
 
-        let (mut storage, _tempdir) = generate_key_storage().await;
+        let (mut storage, _tempdir) = super::generate_key_storage().await;
         let _ = storage
             .import_backup(full_keyset.keyshares().to_vec(), &partial_keyset.keyset())
             .await
@@ -1072,11 +1089,11 @@ pub mod tests {
         let epoch_id = 1;
 
         let mut expected_keyset = KeysetBuilder::from_keyshares(epoch_id, &[]);
-        let (mut storage_2, _tempdir) = generate_key_storage().await;
+        let (mut storage_2, _tempdir) = super::generate_key_storage().await;
 
-        let key = generate_dummy_keyshare(epoch_id, 1, 0, &mut rng);
+        let key = test_utils::generate_dummy_keyshare(epoch_id, 1, 0, &mut rng);
         populate_permanent_keystore(key.clone(), &mut expected_keyset, &mut storage_2).await;
-        let key_2 = generate_dummy_keyshare(epoch_id, 2, 3, &mut rng);
+        let key_2 = test_utils::generate_dummy_keyshare(epoch_id, 2, 3, &mut rng);
         populate_permanent_keystore(key_2, &mut expected_keyset, &mut storage_2).await;
 
         let partial_keyset = KeysetBuilder::from_keyshares(epoch_id, &[key]);
@@ -1104,10 +1121,10 @@ pub mod tests {
     async fn test_get_keyshares() {
         let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
         let epoch_id = 1;
-        let key_0 = generate_dummy_keyshare(epoch_id, 1, 0, &mut rng);
-        let key_1 = generate_dummy_keyshare(epoch_id, 2, 3, &mut rng);
+        let key_0 = test_utils::generate_dummy_keyshare(epoch_id, 1, 0, &mut rng);
+        let key_1 = test_utils::generate_dummy_keyshare(epoch_id, 2, 3, &mut rng);
         let mut keyset = KeysetBuilder::from_keyshares(epoch_id, &[]);
-        let (mut storage, _tempdir) = generate_key_storage().await;
+        let (mut storage, _tempdir) = super::generate_key_storage().await;
         populate_permanent_keystore(key_1.clone(), &mut keyset, &mut storage).await;
         let keyset0 = KeysetBuilder::from_keyshares(epoch_id, &[key_0]).keyset();
 
@@ -1125,8 +1142,8 @@ pub mod tests {
     async fn test_get_keyshare_from_temporary() {
         let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
         let epoch_id = 1;
-        let key_0 = generate_dummy_keyshare(epoch_id, 1, 0, &mut rng);
-        let (mut storage, _tempdir) = generate_key_storage().await;
+        let key_0 = test_utils::generate_dummy_keyshare(epoch_id, 1, 0, &mut rng);
+        let (mut storage, _tempdir) = super::generate_key_storage().await;
         storage
             .start_generating_key(&[], key_0.key_id)
             .await
@@ -1152,12 +1169,12 @@ pub mod tests {
     async fn test_get_keyshare_does_not_mutate_state() {
         let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
         let epoch_id = 1;
-        let key_0 = generate_dummy_keyshare(epoch_id, 1, 0, &mut rng);
-        let key_1 = generate_dummy_keyshare(epoch_id, 2, 1, &mut rng);
+        let key_0 = test_utils::generate_dummy_keyshare(epoch_id, 1, 0, &mut rng);
+        let key_1 = test_utils::generate_dummy_keyshare(epoch_id, 2, 1, &mut rng);
         let keyset0 = KeysetBuilder::from_keyshares(epoch_id, &[key_0.clone()]);
         let keyset1 = KeysetBuilder::from_keyshares(epoch_id, &[key_0.clone(), key_1.clone()]);
         let keyset2 = KeysetBuilder::from_keyshares(epoch_id, &[key_1.clone(), key_0.clone()]);
-        let (mut storage, _tempdir) = generate_key_storage().await;
+        let (mut storage, _tempdir) = super::generate_key_storage().await;
         storage
             .start_generating_key(&[], key_0.key_id)
             .await
@@ -1239,11 +1256,11 @@ pub mod tests {
         let epoch_id = 1;
 
         // Generate keys for domains 1 and 2 in order
-        let key_1 = generate_dummy_keyshare(epoch_id, 1, 0, &mut rng);
-        let key_2 = generate_dummy_keyshare(epoch_id, 2, 1, &mut rng);
+        let key_1 = test_utils::generate_dummy_keyshare(epoch_id, 1, 0, &mut rng);
+        let key_2 = test_utils::generate_dummy_keyshare(epoch_id, 2, 1, &mut rng);
 
         // Store them in permanent storage via the normal path (domain 1 first, then domain 2)
-        let (mut storage, _tempdir) = generate_key_storage().await;
+        let (mut storage, _tempdir) = super::generate_key_storage().await;
         let mut keyset_ordered = KeysetBuilder::from_keyshares(epoch_id, &[]);
         populate_permanent_keystore(key_1.clone(), &mut keyset_ordered, &mut storage).await;
         populate_permanent_keystore(key_2.clone(), &mut keyset_ordered, &mut storage).await;
@@ -1266,5 +1283,43 @@ pub mod tests {
             .await
             .unwrap();
         assert_eq!(loaded, vec![key_1, key_2]);
+    }
+
+    #[tokio::test]
+    async fn update_permanent_keyshares__should_delete_keysets_left_by_earlier_versions() {
+        // Given
+        let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
+        let (storage_config, _tempdir) = super::generate_key_storage_config();
+        let backend = test_utils::open_test_permanent_backend(&storage_config.home_dir).await;
+        let keysets: Vec<KeysetBuilder> = (0..3)
+            .map(|epoch_id| KeysetBuilder::new_populated(epoch_id, 1, &mut rng))
+            .collect();
+        let stored: Vec<PermanentKeyshareData> = keysets
+            .iter()
+            .map(KeysetBuilder::permanent_key_data)
+            .collect();
+        let identifiers: Vec<String> = stored
+            .iter()
+            .map(|keyset| keyset.storage_identifier().to_string())
+            .collect();
+        for (keyset, identifier) in stored.iter().zip(&identifiers) {
+            backend
+                .store(&serde_json::to_vec(keyset).unwrap(), identifier)
+                .await
+                .unwrap();
+        }
+        let mut storage = storage_config.create().await.unwrap();
+
+        // When
+        storage
+            .update_permanent_keyshares(&keysets[2].keyset())
+            .await
+            .unwrap();
+
+        // Then
+        assert_eq!(
+            test_utils::list_permanent_key_files(&storage_config.home_dir),
+            identifiers[1..]
+        );
     }
 }

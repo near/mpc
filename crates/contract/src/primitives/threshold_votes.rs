@@ -1,10 +1,9 @@
+use crate::primitives::key_state::AuthenticatedAccountId;
 use crate::primitives::proposal_hash::{Borsh, ProposalHash, Sha256, ToProposalHash};
-use crate::primitives::thresholds::ProposedGovernanceThresholdParameters;
-use crate::primitives::votes::Votes;
-use crate::primitives::{
-    key_state::AuthenticatedAccountId,
-    participants::{ParticipantCount, Participants},
+use crate::primitives::thresholds::{
+    GovernanceThresholdParameters, ProposedGovernanceThresholdParameters,
 };
+use crate::primitives::votes::Votes;
 use crate::storage_keys::StorageKey;
 use near_sdk::near;
 use std::collections::{BTreeMap, BTreeSet};
@@ -29,32 +28,20 @@ impl Default for GovernanceThresholdParametersVotes {
 }
 
 impl GovernanceThresholdParametersVotes {
-    /// return the number of votes for `proposal` cast by members of `participants`
-    pub fn n_votes(
-        &self,
-        proposal: &ProposedGovernanceThresholdParameters,
-        participants: &Participants,
-    ) -> ParticipantCount {
-        self.0
-            .voters_for(&proposal.to_proposal_hash())
-            .map_or(ParticipantCount::new(0), |voters| {
-                voters.count_participants(participants)
-            })
-    }
-
     /// Registers a vote by `participant` for `proposal`, replacing any existing vote by
-    /// `participant`. Returns `true` once every proposed participant voted for `proposal`.
+    /// `participant`. Returns `true` once the participants of `current` who voted for
+    /// `proposal` meet its governance threshold.
     pub fn vote(
         &mut self,
         proposal: &ProposedGovernanceThresholdParameters,
         participant: AuthenticatedAccountId,
+        current: &GovernanceThresholdParameters,
     ) -> bool {
-        let proposed_participants = proposal.participants();
         let n_votes = self
             .0
             .vote(participant, proposal.to_proposal_hash())
-            .count_participants(proposed_participants);
-        n_votes == proposed_participants.count()
+            .count_participants(current.participants());
+        current.threshold().is_met_by(n_votes)
     }
 
     pub fn clear(&mut self) {
@@ -74,83 +61,75 @@ impl GovernanceThresholdParametersVotes {
 #[cfg(test)]
 mod tests {
     use super::GovernanceThresholdParametersVotes;
+    use crate::primitives;
     use crate::primitives::{
         key_state::AuthenticatedAccountId,
-        participants::{ParticipantCount, Participants},
-        test_utils::{
-            authenticate_account_as, gen_participant, gen_participants,
-            gen_proposed_threshold_params,
-        },
-        thresholds::{
-            GovernanceThreshold, GovernanceThresholdParameters,
-            ProposedGovernanceThresholdParameters,
-        },
+        participants::Participants,
+        thresholds::{GovernanceThreshold, GovernanceThresholdParameters},
     };
+    use crate::state::test_utils;
     use near_mpc_contract_interface::types::{DomainId, ReconstructionThreshold};
     use near_sdk::{test_utils::VMContextBuilder, testing_env};
+    use rand::{SeedableRng, rngs::StdRng};
     use std::collections::BTreeMap;
 
-    #[test]
-    fn test_voting_and_removal() {
-        let mut participants = Participants::default();
-        let p0 = gen_participant(0);
-        participants.insert(p0.0.clone(), p0.1).expect("error");
-        let mut ctx = VMContextBuilder::new();
-        ctx.signer_account_id(p0.0);
-        testing_env!(ctx.build());
-        let participant =
-            AuthenticatedAccountId::new(&participants).expect("expected authentication");
-        let params = gen_proposed_threshold_params(30);
-        let mut votes = GovernanceThresholdParametersVotes::default();
-        assert!(!votes.vote(&params, participant.clone()));
-        assert_eq!(
-            votes.n_votes(&params, &participants),
-            ParticipantCount::new(1)
-        );
-        let params2 = gen_proposed_threshold_params(30);
-        assert!(!votes.vote(&params2, participant));
-        assert_eq!(
-            votes.n_votes(&params2, &participants),
-            ParticipantCount::new(1)
-        );
-        assert_eq!(
-            votes.n_votes(&params, &participants),
-            ParticipantCount::new(0)
-        );
+    /// Above the number of votes any test in this module casts against `never_accepting`.
+    const UNREACHED_GOVERNANCE_THRESHOLD: u64 = 3;
 
-        // new participant
-        let p1 = gen_participant(1);
-        participants.insert(p1.0.clone(), p1.1).expect("error");
-        ctx.signer_account_id(p1.0);
-        testing_env!(ctx.build());
-        let participant =
-            AuthenticatedAccountId::new(&participants).expect("expected authentication");
-        assert!(!votes.vote(&params, participant.clone()));
-        assert_eq!(
-            votes.n_votes(&params2, &participants),
-            ParticipantCount::new(1)
+    /// `participants` under `UNREACHED_GOVERNANCE_THRESHOLD`, so no proposal is accepted.
+    fn never_accepting(participants: &Participants) -> GovernanceThresholdParameters {
+        GovernanceThresholdParameters::new_unvalidated(
+            participants.clone(),
+            GovernanceThreshold::new(UNREACHED_GOVERNANCE_THRESHOLD),
+        )
+    }
+
+    /// Had `first` kept its vote for `proposal`, the vote of `second` would meet the threshold.
+    #[test]
+    #[expect(non_snake_case)]
+    fn vote__should_replace_the_voters_previous_vote() {
+        // Given
+        let mut rng = StdRng::seed_from_u64(42);
+        let current = GovernanceThresholdParameters::new(
+            primitives::test_utils::gen_participants(3, &mut rng),
+            GovernanceThreshold::new(2),
+        )
+        .unwrap();
+        let mut voters = test_utils::threshold_voters(&current)
+            .into_iter()
+            .map(|account_id| {
+                primitives::test_utils::authenticate_account_as(&account_id, current.participants())
+            });
+        let first = voters.next().unwrap();
+        let second = voters.next().unwrap();
+        let proposal = primitives::test_utils::gen_proposed_threshold_params(30, &mut rng);
+        let other_proposal = primitives::test_utils::gen_proposed_threshold_params(
+            proposal.participants().len(),
+            &mut rng,
         );
-        assert!(!votes.vote(&params2, participant));
-        assert_eq!(
-            votes.n_votes(&params2, &participants),
-            ParticipantCount::new(2)
-        );
-        assert_eq!(
-            votes.n_votes(&params2, params2.participants()),
-            ParticipantCount::new(0)
-        );
-        assert_eq!(
-            votes.n_votes(&params, &participants),
-            ParticipantCount::new(0)
-        );
+        let mut votes = GovernanceThresholdParametersVotes::default();
+
+        // When
+        let accepted = [
+            votes.vote(&proposal, first.clone(), &current),
+            votes.vote(&other_proposal, first, &current),
+            votes.vote(&proposal, second, &current),
+        ];
+
+        // Then
+        assert_eq!(accepted, [false, false, false]);
     }
 
     #[test]
     #[expect(non_snake_case)]
     fn vote__should_tally_distinct_per_domain_threshold_updates_separately() {
-        // Given two voters and two proposals identical except for per_domain_thresholds
+        // Given
+        let mut rng = StdRng::seed_from_u64(42);
         let mut participants = Participants::default();
-        let (p0, p1) = (gen_participant(0), gen_participant(1));
+        let (p0, p1) = (
+            primitives::test_utils::gen_participant(0, &mut rng),
+            primitives::test_utils::gen_participant(1, &mut rng),
+        );
         participants.insert(p0.0.clone(), p0.1).unwrap();
         participants.insert(p1.0.clone(), p1.1).unwrap();
 
@@ -166,35 +145,37 @@ mod tests {
             AuthenticatedAccountId::new(&participants).unwrap()
         };
 
-        let base = gen_proposed_threshold_params(30);
+        let base = primitives::test_utils::gen_proposed_threshold_params(30, &mut rng);
         let mut updates_a = BTreeMap::new();
         updates_a.insert(DomainId(0), ReconstructionThreshold::new(2));
         let mut updates_b = BTreeMap::new();
         updates_b.insert(DomainId(0), ReconstructionThreshold::new(3));
         let proposal_a = base.clone().with_per_domain_thresholds(updates_a);
         let proposal_b = base.with_per_domain_thresholds(updates_b);
-
-        // When each voter casts a different proposal
+        let current =
+            GovernanceThresholdParameters::new(participants, GovernanceThreshold::new(2)).unwrap();
         let mut votes = GovernanceThresholdParametersVotes::default();
-        votes.vote(&proposal_a, auth_p0);
-        votes.vote(&proposal_b, auth_p1);
 
-        // Then the two proposals are tallied independently
-        assert_eq!(
-            votes.n_votes(&proposal_a, &participants),
-            ParticipantCount::new(1)
-        );
-        assert_eq!(
-            votes.n_votes(&proposal_b, &participants),
-            ParticipantCount::new(1)
-        );
+        // When
+        let accepted = [
+            votes.vote(&proposal_a, auth_p0, &current),
+            votes.vote(&proposal_b, auth_p1, &current),
+        ];
+
+        // Then
+        assert_eq!(accepted, [false, false]);
     }
 
     #[test]
-    fn test_non_participant_votes_not_counted() {
-        // given: two participants vote for a proposal
+    #[expect(non_snake_case)]
+    fn vote__should_not_count_votes_from_former_participants() {
+        // Given
+        let mut rng = StdRng::seed_from_u64(42);
         let mut old_participants = Participants::default();
-        let (p0, p1) = (gen_participant(0), gen_participant(1));
+        let (p0, p1) = (
+            primitives::test_utils::gen_participant(0, &mut rng),
+            primitives::test_utils::gen_participant(1, &mut rng),
+        );
         old_participants.insert(p0.0.clone(), p0.1.clone()).unwrap();
         old_participants.insert(p1.0.clone(), p1.1.clone()).unwrap();
 
@@ -210,63 +191,87 @@ mod tests {
             AuthenticatedAccountId::new(&old_participants).unwrap()
         };
 
-        let params = gen_proposed_threshold_params(30);
+        let params = primitives::test_utils::gen_proposed_threshold_params(30, &mut rng);
         let mut votes = GovernanceThresholdParametersVotes::default();
-        votes.vote(&params, auth_p0);
-        votes.vote(&params, auth_p1);
-        assert_eq!(
-            votes.n_votes(&params, &old_participants),
-            ParticipantCount::new(2)
-        );
+        votes.vote(&params, auth_p0, &never_accepting(&old_participants));
+        votes.vote(&params, auth_p1, &never_accepting(&old_participants));
 
-        // when: checking votes against a different participant set (simulating post-resharing)
         let mut new_participants = Participants::default();
-        let p2 = gen_participant(2);
-        new_participants.insert(p2.0.clone(), p2.1).unwrap();
-
-        // then: votes from non-participants are not counted
-        assert_eq!(
-            votes.n_votes(&params, &new_participants),
-            ParticipantCount::new(0)
+        let (p2, p3) = (
+            primitives::test_utils::gen_participant(2, &mut rng),
+            primitives::test_utils::gen_participant(3, &mut rng),
         );
-
+        new_participants.insert(p2.0.clone(), p2.1).unwrap();
+        new_participants.insert(p3.0, p3.1).unwrap();
+        let current =
+            GovernanceThresholdParameters::new(new_participants, GovernanceThreshold::new(2))
+                .unwrap();
         ctx.signer_account_id(p2.0);
         testing_env!(ctx.build());
-        let auth_p2 = AuthenticatedAccountId::new(&new_participants).unwrap();
-        votes.vote(&params, auth_p2);
-        assert_eq!(
-            votes.n_votes(&params, &new_participants),
-            ParticipantCount::new(1)
-        );
+        let auth_p2 = AuthenticatedAccountId::new(current.participants()).unwrap();
+
+        // When
+        let accepted = votes.vote(&params, auth_p2, &current);
+
+        // Then
+        assert!(!accepted);
     }
 
     #[test]
     #[expect(non_snake_case)]
-    fn vote__should_accept_once_all_proposed_participants_voted() {
+    fn vote__should_accept_once_current_participants_meet_the_governance_threshold() {
         // Given
-        let participants = gen_participants(3);
-        let proposal = ProposedGovernanceThresholdParameters::new(
-            GovernanceThresholdParameters::new(participants.clone(), GovernanceThreshold::new(2))
-                .unwrap(),
-            BTreeMap::new(),
-        );
-        let voters: Vec<AuthenticatedAccountId> = participants
-            .participants()
+        let mut rng = StdRng::seed_from_u64(42);
+        let current = GovernanceThresholdParameters::new(
+            primitives::test_utils::gen_participants(4, &mut rng),
+            GovernanceThreshold::new(3),
+        )
+        .unwrap();
+        let proposal = primitives::test_utils::gen_proposed_threshold_params(30, &mut rng);
+        let voters: Vec<AuthenticatedAccountId> = test_utils::threshold_voters(&current)
             .iter()
-            .map(|(account_id, _, _)| authenticate_account_as(account_id, &participants))
+            .map(|account_id| {
+                primitives::test_utils::authenticate_account_as(account_id, current.participants())
+            })
             .collect();
         let mut votes = GovernanceThresholdParametersVotes::default();
-        assert!(!votes.vote(&proposal, voters[0].clone()));
-        assert!(!votes.vote(&proposal, voters[1].clone()));
 
         // When
-        let accepted = votes.vote(&proposal, voters[2].clone());
+        let accepted: Vec<bool> = voters
+            .into_iter()
+            .map(|voter| votes.vote(&proposal, voter, &current))
+            .collect();
 
         // Then
-        assert!(accepted);
-        assert_eq!(
-            votes.n_votes(&proposal, &participants),
-            ParticipantCount::new(3)
-        );
+        assert_eq!(accepted, [false, false, true]);
+    }
+
+    #[test]
+    #[expect(non_snake_case)]
+    fn vote__should_not_count_votes_from_outside_the_current_participants() {
+        // Given
+        let mut rng = StdRng::seed_from_u64(42);
+        let current = GovernanceThresholdParameters::new(
+            primitives::test_utils::gen_participants(3, &mut rng),
+            GovernanceThreshold::new(2),
+        )
+        .unwrap();
+        let outsiders =
+            primitives::test_utils::gen_participants(current.participants().len(), &mut rng);
+        let proposal = primitives::test_utils::gen_proposed_threshold_params(30, &mut rng);
+        let mut votes = GovernanceThresholdParametersVotes::default();
+
+        // When
+        let accepted: Vec<bool> = outsiders
+            .participants()
+            .iter()
+            .map(|(account_id, _, _)| {
+                let voter = primitives::test_utils::authenticate_account_as(account_id, &outsiders);
+                votes.vote(&proposal, voter, &current)
+            })
+            .collect();
+
+        // Then
+        assert!(accepted.iter().all(|accepted| !accepted));
     }
 }

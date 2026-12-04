@@ -891,17 +891,14 @@ where
 #[cfg(test)]
 #[expect(non_snake_case)]
 mod tests {
-    use super::{
-        BlockCount, BlockHeight, NetworkAPIForRequests, PendingRequests, QueuedRequest,
-        majority_height,
-    };
+    use super::{BlockCount, BlockHeight, NetworkAPIForRequests, PendingRequests, QueuedRequest};
     use crate::primitives::ParticipantId;
     use crate::requests::queue::{
         CHECK_EACH_REQUEST_INTERVAL, LEADER_FAILOVER_INTERVAL,
         MAX_ATTEMPTS_PER_REQUEST_AS_FAILOVER_LEADER, MAX_ATTEMPTS_PER_REQUEST_AS_LEADER,
         MAX_LATENCY_BEFORE_EXPECTING_TRANSACTION_TO_FINALIZE, REQUEST_EXPIRATION_BLOCKS,
     };
-    use crate::tests::into_participant_ids;
+    use crate::tests;
     use crate::types::{RequestsUpdate, SignatureRequest};
     use chain_gateway::event_subscriber::recent_blocks_tracker::RecentBlocksTracker;
     use chain_gateway::event_subscriber::recent_blocks_tracker::test_utils::{
@@ -915,21 +912,24 @@ mod tests {
     use rstest::rstest;
     use std::collections::{HashMap, HashSet};
     use std::sync::{Arc, Mutex};
-    use threshold_signatures::test_utils::generate_participants;
+    use threshold_signatures::test_utils;
 
     /// Generates a signature request for testing, brute-forcing the signature ID until the leader
     /// selection order starts with the given.
-    fn make_request(participants: &[ParticipantId], desired_leader_order: &[usize]) -> TestRequest {
+    fn make_request(
+        participants: &[ParticipantId],
+        desired_leader_order: &[usize],
+        rng: &mut impl rand::Rng,
+    ) -> TestRequest {
         let desired_leader_order = desired_leader_order
             .iter()
             .map(|i| participants[*i])
             .collect::<Vec<_>>();
         loop {
             let request = SignatureRequest {
-                id: CryptoHash(rand::random()),
+                id: CryptoHash(rng.r#gen()),
                 // All other fields are irrelevant for the test.
                 receipt_id: CryptoHash([0; 32]),
-                entropy: [0; 32],
                 payload: Payload::from_legacy_ecdsa([0; 32]),
                 timestamp_nanosec: 0,
                 tweak: Tweak::new([0; 32]),
@@ -1024,7 +1024,8 @@ mod tests {
             count: usize,
         ) -> (PendingRequests<TestRequest, TestRequestRespondArgs>, Self) {
             let clock = FakeClock::default();
-            let participants = into_participant_ids(&generate_participants(count));
+            let participants =
+                tests::into_participant_ids(&test_utils::generate_participants(count));
             let my_participant_id = participants[Self::MY_INDEX];
             let network_api = Arc::new(TestNetworkAPI::new(&participants));
 
@@ -1064,7 +1065,8 @@ mod tests {
         }
 
         fn add_request_leader(&mut self) -> TestRequest {
-            let request = make_request(&self.participant_ids, &[TestSetup::MY_INDEX]);
+            let request =
+                make_request(&self.participant_ids, &[TestSetup::MY_INDEX], &mut self.rng);
             self.requests_to_submit.push(request.clone());
             request
         }
@@ -1073,13 +1075,13 @@ mod tests {
             let n = self.participant_ids.len();
             let r = <rand::rngs::StdRng as rand::Rng>::gen_range(&mut self.rng, 0..n - 1);
             let leader_idx = if r >= TestSetup::MY_INDEX { r + 1 } else { r };
-            let request = make_request(&self.participant_ids, &[leader_idx]);
+            let request = make_request(&self.participant_ids, &[leader_idx], &mut self.rng);
             self.requests_to_submit.push(request.clone());
             request
         }
 
         fn add_request_leader_order(&mut self, leader_order: &[usize]) -> TestRequest {
-            let request = make_request(&self.participant_ids, leader_order);
+            let request = make_request(&self.participant_ids, leader_order, &mut self.rng);
             self.requests_to_submit.push(request.clone());
             request
         }
@@ -1506,7 +1508,7 @@ mod tests {
         #[case] expected: Option<u64>,
     ) {
         // When
-        let majority = majority_height(heights.into_iter().map(BlockHeight::new));
+        let majority = super::majority_height(heights.into_iter().map(BlockHeight::new));
 
         // Then
         assert_eq!(majority, expected.map(BlockHeight::new));

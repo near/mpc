@@ -1,22 +1,26 @@
 use near_mpc_bounded_collections::NonEmptyBTreeMap;
 use near_mpc_contract_interface::types::{
-    AuthScheme, ChainEntry, ChainRouting, ForeignChain, Protocol, ProviderConfig, ProviderId,
+    AuthScheme, ChainEntry, ChainRouting, ForeignChain, Protocol, ProtocolContractState,
+    ProviderConfig, ProviderId,
 };
 use near_sdk::{CurveType, PublicKey};
+use rand::{SeedableRng, rngs::StdRng};
 use std::str::FromStr;
 
 use crate::sandbox::common::SandboxTestSetup;
+use crate::sandbox::utils::mpc_contract;
 use crate::sandbox::utils::transactions::CallMpcContract;
 
 #[tokio::test]
 async fn test_public_key() -> anyhow::Result<()> {
+    let mut rng = StdRng::seed_from_u64(42);
     let SandboxTestSetup {
         worker: _worker,
         contract,
         ..
     } = SandboxTestSetup::builder()
         .with_protocols(&[Protocol::CaitSith])
-        .build()
+        .build(&mut rng)
         .await;
 
     let key = contract.public_key(None).await?.value;
@@ -27,13 +31,14 @@ async fn test_public_key() -> anyhow::Result<()> {
 
 #[tokio::test]
 async fn test_derived_public_key() -> anyhow::Result<()> {
+    let mut rng = StdRng::seed_from_u64(42);
     let SandboxTestSetup {
         worker: _worker,
         contract,
         ..
     } = SandboxTestSetup::builder()
         .with_protocols(&[Protocol::CaitSith])
-        .build()
+        .build(&mut rng)
         .await;
 
     let key = contract
@@ -47,8 +52,37 @@ async fn test_derived_public_key() -> anyhow::Result<()> {
 
 #[tokio::test]
 #[expect(non_snake_case)]
+async fn current_keyset__should_return_the_keyset_of_the_running_state() {
+    // Given
+    let mut rng = StdRng::seed_from_u64(42);
+    let SandboxTestSetup {
+        worker: _worker,
+        contract,
+        ..
+    } = SandboxTestSetup::builder()
+        .with_protocols(&[
+            Protocol::CaitSith,
+            Protocol::Frost,
+            Protocol::ConfidentialKeyDerivation,
+        ])
+        .build(&mut rng)
+        .await;
+    let ProtocolContractState::Running(running) = mpc_contract::get_state(&contract).await else {
+        panic!("expected a running contract");
+    };
+
+    // When
+    let keyset = contract.current_keyset().await.unwrap().value;
+
+    // Then
+    assert_eq!(keyset, Some(running.keyset));
+}
+
+#[tokio::test]
+#[expect(non_snake_case)]
 async fn vote_update_foreign_chain_providers__should_apply_chain_state_after_threshold()
 -> anyhow::Result<()> {
+    let mut rng = StdRng::seed_from_u64(42);
     let SandboxTestSetup {
         worker: _worker,
         contract,
@@ -56,7 +90,7 @@ async fn vote_update_foreign_chain_providers__should_apply_chain_state_after_thr
         ..
     } = SandboxTestSetup::builder()
         .with_protocols(&[Protocol::CaitSith])
-        .build()
+        .build(&mut rng)
         .await;
 
     let proposed_id = ProviderId("alchemy".to_string());

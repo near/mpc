@@ -35,7 +35,7 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc;
-use tokio::time::{sleep, timeout};
+use tokio::time;
 
 /// A one-time delay before processing requests on startup. This is to prevent the case
 /// where we have not yet connected to all participants, and the signature/ckd request processing code thinks
@@ -74,8 +74,6 @@ fn is_heavy_generation_task(task_id: &MpcTaskId) -> bool {
             EcdsaTaskId::ManyTriples { .. } => true,
             EcdsaTaskId::KeyGeneration { .. }
             | EcdsaTaskId::KeyResharing { .. }
-            | EcdsaTaskId::Presignature { .. }
-            | EcdsaTaskId::Signature { .. }
             | EcdsaTaskId::OnlinePresignSignature { .. } => false,
         },
         MpcTaskId::RobustEcdsaTaskId(id) => match id {
@@ -94,7 +92,7 @@ async fn run_led_computation<T>(
     deadline: Duration,
     computation: impl Future<Output = anyhow::Result<T>>,
 ) -> anyhow::Result<T> {
-    let (outcome_label, result) = match timeout(deadline, computation).await {
+    let (outcome_label, result) = match time::timeout(deadline, computation).await {
         Ok(Ok(value)) => (metrics::SUCCEEDED_OUTCOME_LABEL, Ok(value)),
         Ok(Err(error)) => (metrics::FAILED_OUTCOME_LABEL, Err(error)),
         Err(elapsed) => (
@@ -199,7 +197,7 @@ impl MpcClient {
                         return;
                     }
                     metrics::VERIFY_TEE_REQUESTS_SENT.inc();
-                    sleep(TEE_CONTRACT_VERIFICATION_INVOCATION_INTERVAL_DURATION).await;
+                    time::sleep(TEE_CONTRACT_VERIFICATION_INVOCATION_INTERVAL_DURATION).await;
                 }
             })
         };
@@ -345,10 +343,6 @@ impl MpcClient {
                 debug_request = debug_receiver.recv() => {
                     if let Ok(debug_request) = debug_request {
                         match debug_request.kind {
-                            DebugRequestKind::RecentBlocks => {
-                                let debug_output = format!("{:?}", recent_blocks);
-                                debug_request.respond(debug_output);
-                            }
                             DebugRequestKind::RecentSignatures => {
                                 let debug_output = format!("{:?}", pending_signatures);
                                 debug_request.respond(debug_output);
@@ -757,24 +751,6 @@ mod tests {
                 .into(),
                 false,
             ),
-            // ECDSA: retired stored-presignature tasks are only rejected.
-            (
-                EcdsaTaskId::Presignature {
-                    id: uid(),
-                    domain_id: DomainId(0),
-                    paired_triple_id: uid(),
-                }
-                .into(),
-                false,
-            ),
-            (
-                EcdsaTaskId::Signature {
-                    id: CryptoHash::default(),
-                    presignature_id: uid(),
-                }
-                .into(),
-                false,
-            ),
             (
                 RobustEcdsaTaskId::Signature {
                     id: CryptoHash::default(),
@@ -813,14 +789,6 @@ mod tests {
             ),
             (
                 VerifyForeignTxTaskId::VerifyForeignTx {
-                    id: CryptoHash::default(),
-                    presignature_id: uid(),
-                }
-                .into(),
-                false,
-            ),
-            (
-                VerifyForeignTxTaskId::VerifyForeignTxOnlinePresign {
                     id: CryptoHash::default(),
                     paired_triple_id: uid(),
                 }

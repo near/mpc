@@ -250,6 +250,7 @@ where
 }
 
 #[cfg(test)]
+#[expect(non_snake_case)]
 mod tests {
     use super::{BlockCount, BlockHeight, CompletedRequest, CompletedRequests};
     use crate::types::{CKDRequest, SignatureRequest};
@@ -257,37 +258,42 @@ mod tests {
     use near_indexer_primitives::CryptoHash;
     use near_mpc_contract_interface::call_args as contract_args;
     use near_mpc_contract_interface::types::{Payload, Tweak};
-    use rand::seq::SliceRandom;
+    use rand::{Rng, SeedableRng, rngs::StdRng, seq::SliceRandom};
 
     #[test]
-    fn test_completed_ckd_requests() {
+    fn completed_requests__should_keep_the_latest_ckd_requests() {
+        // Given
+        let mut rng = StdRng::seed_from_u64(42);
         let mut completed =
             CompletedRequests::<CKDRequest, contract_args::CKDRespondArgs>::default();
         let mut indices = (0..200).collect::<Vec<_>>();
-        indices.shuffle(&mut rand::thread_rng());
+        indices.shuffle(&mut rng);
+
+        // When
         for i in indices {
             completed.add_completed_request(CompletedRequest {
                 request: CKDRequest {
-                    id: CryptoHash(rand::random()),
-                    receipt_id: CryptoHash(rand::random()),
+                    id: CryptoHash(rng.r#gen()),
+                    receipt_id: CryptoHash(rng.r#gen()),
                     app_public_key: near_mpc_contract_interface::types::CKDAppPublicKey::AppPublicKey("bls12381g1:6KtVVcAAGacrjNGePN8bp3KV6fYGrw1rFsyc7cVJCqR16Zc2ZFg3HX3hSZxSfv1oH6".parse().unwrap()),
                     app_id: [1u8; 32].into(),
-                    entropy: [0; 32],
                     timestamp_nanosec: 0,
                     domain_id: DomainId::legacy_ecdsa_id(),
                 },
                 progress: Default::default(),
                 indexed_block_height: BlockHeight::new(i),
-                completion_delay: if rand::random::<bool>() {
+                completion_delay: if rng.r#gen::<bool>() {
                     None
                 } else {
                     Some((
-                        BlockCount::new(rand::random::<u64>() % 100),
+                        BlockCount::new(rng.r#gen::<u64>() % 100),
                         near_time::Duration::milliseconds(100),
                     ))
                 },
             });
         }
+
+        // Then
         let mut kept_indices = completed
             .requests
             .iter()
@@ -301,34 +307,39 @@ mod tests {
     }
 
     #[test]
-    fn test_completed_signature_requests() {
+    fn completed_requests__should_keep_the_latest_signature_requests() {
+        // Given
+        let mut rng = StdRng::seed_from_u64(42);
         let mut completed =
             CompletedRequests::<SignatureRequest, contract_args::SignatureRespondArgs>::default();
         let mut indices = (0..200).collect::<Vec<_>>();
-        indices.shuffle(&mut rand::thread_rng());
+        indices.shuffle(&mut rng);
+
+        // When
         for i in indices {
             completed.add_completed_request(CompletedRequest {
                 request: SignatureRequest {
-                    id: CryptoHash(rand::random()),
-                    receipt_id: CryptoHash(rand::random()),
+                    id: CryptoHash(rng.r#gen()),
+                    receipt_id: CryptoHash(rng.r#gen()),
                     payload: Payload::from_legacy_ecdsa([0; 32]),
                     tweak: Tweak::new([0; 32]),
-                    entropy: Default::default(),
                     timestamp_nanosec: Default::default(),
                     domain: DomainId::legacy_ecdsa_id(),
                 },
                 progress: Default::default(),
                 indexed_block_height: BlockHeight::new(i),
-                completion_delay: if rand::random::<bool>() {
+                completion_delay: if rng.r#gen::<bool>() {
                     None
                 } else {
                     Some((
-                        BlockCount::new(rand::random::<u64>() % 100),
+                        BlockCount::new(rng.r#gen::<u64>() % 100),
                         near_time::Duration::milliseconds(100),
                     ))
                 },
             });
         }
+
+        // Then
         let mut kept_indices = completed
             .requests
             .iter()

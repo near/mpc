@@ -16,11 +16,10 @@ pub enum NetworkProtocolVersion {
     /// Adds [`EcdsaTaskId::OnlinePresignSignature`](crate::network::wire_format::EcdsaTaskId::OnlinePresignSignature).
     Sep2026 = 9,
     /// Adds [`Packet::ConnectedPeersInfo`](crate::network::wire_format::Packet::ConnectedPeersInfo)
-    /// and [`VerifyForeignTxTaskId::VerifyForeignTxOnlinePresign`](crate::network::wire_format::VerifyForeignTxTaskId::VerifyForeignTxOnlinePresign).
+    /// and [`VerifyForeignTxTaskId::VerifyForeignTx`](crate::network::wire_format::VerifyForeignTxTaskId::VerifyForeignTx).
     /// Also honours the `count` of
     /// [`EcdsaTaskId::ManyTriples`](crate::network::wire_format::EcdsaTaskId::ManyTriples)
-    /// instead of requiring it to equal
-    /// [`TripleBatchSize::LEGACY`](mpc_node_config::TripleBatchSize::LEGACY).
+    /// instead of requiring it to equal 64.
     Oct2026 = 10,
     #[num_enum(catch_all)]
     Unknown(u32),

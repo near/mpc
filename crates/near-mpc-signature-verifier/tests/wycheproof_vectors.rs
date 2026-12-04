@@ -1,6 +1,7 @@
 //! Wycheproof test-vector coverage for the consumer-facing signature verifiers.
 //!
-//! EdDSA vectors map directly onto [`verify_eddsa_signature`]. ECDSA vectors are
+//! EdDSA vectors map directly onto
+//! [`near_mpc_signature_verifier::verify_eddsa_signature`]. ECDSA vectors are
 //! DER-encoded `(r, s)` with no recovery id, and many [`Valid`] vectors carry a
 //! high-S signature; our verifier recovers the key and enforces low-S, so ECDSA
 //! results are mapped rather than compared one-to-one:
@@ -16,7 +17,6 @@ use k256::ecdsa::{RecoveryId, Signature as K256EcdsaSignature};
 use near_mpc_contract_interface::types::{
     Ed25519PublicKey, Ed25519Signature, K256Signature, Secp256k1PublicKey,
 };
-use near_mpc_signature_verifier::{verify_ecdsa_signature, verify_eddsa_signature};
 use sha2::{Digest, Sha256};
 use wycheproof::TestResult;
 
@@ -41,7 +41,11 @@ fn verify_eddsa_signature__should_match_all_wycheproof_ed25519_vectors() {
             };
             let signature = Ed25519Signature::from(sig_bytes);
 
-            let result = verify_eddsa_signature(&signature, test.msg.as_ref(), &public_key);
+            let result = near_mpc_signature_verifier::verify_eddsa_signature(
+                &signature,
+                test.msg.as_ref(),
+                &public_key,
+            );
 
             match test.result {
                 TestResult::Valid => {
@@ -189,6 +193,6 @@ fn recover_model_accepts(
             return false;
         };
         let dto = K256Signature::from_ecdsa_recoverable(sig, recovery_id);
-        verify_ecdsa_signature(&dto, digest, public_key).is_ok()
+        near_mpc_signature_verifier::verify_ecdsa_signature(&dto, digest, public_key).is_ok()
     })
 }

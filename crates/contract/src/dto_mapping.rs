@@ -27,13 +27,7 @@ use crate::{
         thresholds::{GovernanceThresholdParameters, ProposedGovernanceThresholdParameters},
         votes::Votes,
     },
-    state::{
-        ProtocolContractState,
-        initializing::InitializingContractState,
-        key_event::{KeyEvent, KeyEventInstance},
-        resharing::ResharingContractState,
-        running::RunningContractState,
-    },
+    state::key_event::{KeyEvent, KeyEventInstance},
     tee::tee_state::Node,
 };
 
@@ -476,6 +470,7 @@ impl IntoInterfaceType<dtos::Config> for &Config {
             resolve_verification_tera_gas: self.resolve_verification_tera_gas,
             launcher_hash_unused_ttl_seconds: self.launcher_hash_unused_ttl_seconds,
             attestation_storage_fee_millinear: self.attestation_storage_fee_millinear,
+            migration_genesis_hash: self.migration_genesis_hash,
         }
     }
 }
@@ -575,6 +570,7 @@ impl From<&Config> for near_mpc_contract_interface::types::Config {
             resolve_verification_tera_gas: value.resolve_verification_tera_gas,
             attestation_storage_fee_millinear: value.attestation_storage_fee_millinear,
             launcher_hash_unused_ttl_seconds: value.launcher_hash_unused_ttl_seconds,
+            migration_genesis_hash: value.migration_genesis_hash,
         }
     }
 }
@@ -608,6 +604,7 @@ impl From<near_mpc_contract_interface::types::Config> for Config {
             resolve_verification_tera_gas: value.resolve_verification_tera_gas,
             attestation_storage_fee_millinear: value.attestation_storage_fee_millinear,
             launcher_hash_unused_ttl_seconds: value.launcher_hash_unused_ttl_seconds,
+            migration_genesis_hash: value.migration_genesis_hash,
         }
     }
 }
@@ -624,8 +621,9 @@ impl From<near_mpc_contract_interface::types::Config> for Config {
 mod test_conversions {
     use super::{
         GovernanceThresholdParameters, IntoContractType, IntoInterfaceType, Keyset,
-        ParticipantInfo, ProposedGovernanceThresholdParameters, ProtocolContractState, dtos,
+        ParticipantInfo, ProposedGovernanceThresholdParameters, dtos,
     };
+    use crate::state::ProtocolContractState;
 
     impl From<ProtocolContractState> for dtos::ProtocolContractState {
         fn from(state: ProtocolContractState) -> Self {
@@ -816,13 +814,14 @@ impl IntoInterfaceType<dtos::ProposedGovernanceThresholdParameters>
 
 impl IntoInterfaceType<dtos::AddDomainsVotes> for &AddDomainsVotes {
     fn into_dto_type(self) -> dtos::AddDomainsVotes {
-        dtos::AddDomainsVotes {
-            proposal_by_account: self
-                .proposal_by_account
-                .iter()
-                .map(|(participant, domains)| (participant.into_dto_type(), domains.clone()))
+        dtos::AddDomainsVotes(
+            self.all()
+                .into_iter()
+                .map(|(proposal, voters)| {
+                    (proposal, voters.iter().map(|v| v.into_dto_type()).collect())
+                })
                 .collect(),
-        }
+        )
     }
 }
 
@@ -955,79 +954,13 @@ impl IntoInterfaceType<dtos::KeyEvent> for &KeyEvent {
             epoch_id: self.epoch_id(),
             domain: self.domain().clone(),
             parameters: self.proposed_parameters().into_dto_type(),
-            instance: self.instance().as_ref().map(|i| i.into_dto_type()),
+            // A timed out instance stays in storage until the next call on this key event.
+            instance: self
+                .instance()
+                .as_ref()
+                .filter(|instance| instance.active())
+                .map(|instance| instance.into_dto_type()),
             next_attempt_id: self.next_attempt_id(),
-        }
-    }
-}
-
-// --- Contract state types ---
-
-impl IntoInterfaceType<dtos::InitializingContractState> for &InitializingContractState {
-    fn into_dto_type(self) -> dtos::InitializingContractState {
-        dtos::InitializingContractState {
-            domains: (&self.domains).into_dto_type(),
-            epoch_id: self.epoch_id,
-            generated_keys: self
-                .generated_keys
-                .iter()
-                .map(|k| k.into_dto_type())
-                .collect(),
-            generating_key: (&self.generating_key).into_dto_type(),
-            cancel_votes: self
-                .cancel_votes
-                .iter()
-                .map(|p| p.into_dto_type())
-                .collect(),
-        }
-    }
-}
-
-impl IntoInterfaceType<dtos::RunningContractState> for &RunningContractState {
-    fn into_dto_type(self) -> dtos::RunningContractState {
-        dtos::RunningContractState {
-            domains: (&self.domains).into_dto_type(),
-            keyset: (&self.keyset).into_dto_type(),
-            parameters: (&self.parameters).into_dto_type(),
-            add_domains_votes: (&self.add_domains_votes).into_dto_type(),
-            previously_cancelled_resharing_epoch_id: self.previously_cancelled_resharing_epoch_id,
-        }
-    }
-}
-
-impl IntoInterfaceType<dtos::ResharingContractState> for &ResharingContractState {
-    fn into_dto_type(self) -> dtos::ResharingContractState {
-        dtos::ResharingContractState {
-            previous_running_state: (&self.previous_running_state).into_dto_type(),
-            reshared_keys: self
-                .reshared_keys
-                .iter()
-                .map(|k| k.into_dto_type())
-                .collect(),
-            resharing_key: (&self.resharing_key).into_dto_type(),
-            cancellation_requests: self
-                .cancellation_requests
-                .iter()
-                .map(|a| a.into_dto_type())
-                .collect(),
-            per_domain_thresholds: self.per_domain_thresholds.clone(),
-        }
-    }
-}
-
-impl IntoInterfaceType<dtos::ProtocolContractState> for &ProtocolContractState {
-    fn into_dto_type(self) -> dtos::ProtocolContractState {
-        match self {
-            ProtocolContractState::NotInitialized => dtos::ProtocolContractState::NotInitialized,
-            ProtocolContractState::Initializing(state) => {
-                dtos::ProtocolContractState::Initializing(state.into_dto_type())
-            }
-            ProtocolContractState::Running(state) => {
-                dtos::ProtocolContractState::Running(state.into_dto_type())
-            }
-            ProtocolContractState::Resharing(state) => {
-                dtos::ProtocolContractState::Resharing(state.into_dto_type())
-            }
         }
     }
 }
@@ -1049,14 +982,12 @@ pub fn args_into_verify_foreign_tx_request(
 #[expect(non_snake_case)]
 mod tests {
     use super::*;
-    use crate::api::test_utils::make_public_key_for_curve;
+    use crate::api;
     use crate::errors::InvalidThreshold;
     use crate::primitives::key_state::{AttemptId, EpochId};
-    use crate::primitives::test_utils::{
-        bogus_ed25519_public_key, bogus_ed25519_public_key_extended, gen_participants,
-    };
+    use crate::primitives::test_utils;
     use crate::primitives::thresholds::GovernanceThreshold;
-    use rand::rngs::OsRng;
+    use rand::{SeedableRng, rngs::StdRng};
     use rstest::rstest;
     use std::assert_matches;
 
@@ -1066,7 +997,8 @@ mod tests {
     #[case(dtos::Curve::Bls12381)]
     fn keyset__should_round_trip_through_the_dto(#[case] curve: dtos::Curve) {
         // Given
-        let (public_key, _) = make_public_key_for_curve(curve, &mut OsRng);
+        let mut rng = StdRng::seed_from_u64(42);
+        let (public_key, _) = api::test_utils::make_public_key_for_curve(curve, &mut rng);
         let internal = Keyset::new(
             EpochId::new(7),
             vec![KeyForDomain {
@@ -1087,16 +1019,17 @@ mod tests {
     #[test]
     fn public_key_extended__should_reject_an_edwards_point_that_is_not_the_compressed_key() {
         // Given
+        let mut rng = StdRng::seed_from_u64(42);
         let dtos::PublicKeyExtended::Ed25519 {
             near_public_key_compressed,
             ..
-        } = (&bogus_ed25519_public_key_extended()).into_dto_type()
+        } = (&test_utils::bogus_ed25519_public_key_extended(&mut rng)).into_dto_type()
         else {
             panic!("expected an ed25519 key");
         };
         let dto = dtos::PublicKeyExtended::Ed25519 {
             near_public_key_compressed,
-            edwards_point: bogus_ed25519_public_key().0,
+            edwards_point: test_utils::bogus_ed25519_public_key(&mut rng).0,
         };
 
         // When
@@ -1117,7 +1050,7 @@ mod tests {
         edwards_point: [0u8; 32],
     })]
     #[case::bls12381_tag_holding_an_ed25519_key(dtos::PublicKeyExtended::Bls12381 {
-        public_key: dtos::PublicKey::Ed25519(bogus_ed25519_public_key()),
+        public_key: dtos::PublicKey::Ed25519(test_utils::bogus_ed25519_public_key(&mut StdRng::seed_from_u64(42))),
     })]
     fn public_key_extended__should_reject_a_variant_tag_that_disagrees_with_the_key(
         #[case] dto: dtos::PublicKeyExtended,
@@ -1139,8 +1072,9 @@ mod tests {
     #[test]
     fn try_into_contract_type__should_reject_threshold_below_relative_requirement() {
         // Given a DTO with 5 participants and a threshold of 2 (below the 60% bound of 3).
+        let mut rng = StdRng::seed_from_u64(42);
         let dto = dtos::GovernanceThresholdParameters {
-            participants: (&gen_participants(5)).into_dto_type(),
+            participants: (&test_utils::gen_participants(5, &mut rng)).into_dto_type(),
             threshold: GovernanceThreshold::new(2),
         };
 

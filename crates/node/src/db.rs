@@ -1,3 +1,4 @@
+use crate::config::AesKey128;
 use aes_gcm::aead::{Aead, Generate, Nonce};
 use aes_gcm::{Aes128Gcm, AesGcm, KeyInit};
 use rocksdb::IteratorMode;
@@ -28,8 +29,6 @@ pub enum DBCol {
     /// triple is stored under the threshold it was generated with so that
     /// signing can draw from a store of matching `t`.
     TripleV2,
-    /// Retired: kept only so that startup deletes the presignatures older versions stored.
-    Presignature,
     SignRequest,
     CKDRequest,
     VerifyForeignTxRequest,
@@ -40,7 +39,6 @@ impl DBCol {
     fn as_str(&self) -> &'static str {
         match self {
             DBCol::TripleV2 => "triple_v2",
-            DBCol::Presignature => "presignature",
             DBCol::SignRequest => "sign_request",
             DBCol::CKDRequest => "ckd_request",
             DBCol::VerifyForeignTxRequest => "verify_foreign_tx_request",
@@ -48,10 +46,9 @@ impl DBCol {
         }
     }
 
-    fn all() -> [DBCol; 6] {
+    fn all() -> [DBCol; 5] {
         [
             DBCol::TripleV2,
-            DBCol::Presignature,
             DBCol::SignRequest,
             DBCol::CKDRequest,
             DBCol::VerifyForeignTxRequest,
@@ -88,9 +85,18 @@ pub fn decrypt(cipher: &Aes128Gcm, ciphertext: &[u8]) -> anyhow::Result<Vec<u8>>
     Ok(data)
 }
 
+#[cfg(test)]
 impl SecretDB {
-    pub fn new(path: &Path, encryption_key: [u8; 16]) -> anyhow::Result<Arc<Self>> {
-        let cipher = AesGcm::new(&encryption_key.into());
+    /// Opens the database at `path` with the shared test key.
+    pub fn new_for_test(path: &Path) -> Arc<Self> {
+        let key = crate::keyshare::test_utils::test_local_encryption_key();
+        Self::new(path, &key).unwrap()
+    }
+}
+
+impl SecretDB {
+    pub fn new(path: &Path, encryption_key: &AesKey128) -> anyhow::Result<Arc<Self>> {
+        let cipher = AesGcm::new(encryption_key.as_bytes().into());
         let mut options = rocksdb::Options::default();
         options.create_if_missing(true);
         options.create_missing_column_families(true);
@@ -218,6 +224,7 @@ impl SecretDBUpdate {
 #[expect(non_snake_case)]
 mod tests {
     use super::*;
+    use crate::keyshare::test_utils;
     use std::assert_matches;
 
     #[test]
@@ -243,9 +250,9 @@ mod tests {
     #[test]
     fn test_db() -> anyhow::Result<()> {
         let dir = tempfile::tempdir()?;
-        let db = SecretDB::new(dir.path(), [1; 16])?;
+        let db = SecretDB::new_for_test(dir.path());
         let mut update = db.update();
-        update.put(DBCol::Presignature, b"key", b"value");
+        update.put(DBCol::SignRequest, b"key", b"value");
         update.put(DBCol::TripleV2, b"triple1", b"tripledata");
         update.put(
             DBCol::TripleV2,
@@ -254,7 +261,7 @@ mod tests {
         );
         update.put(DBCol::TripleV2, b"triple3", b"");
         update.commit()?;
-        assert_eq!(db.get(DBCol::Presignature, b"key")?.unwrap(), b"value");
+        assert_eq!(db.get(DBCol::SignRequest, b"key")?.unwrap(), b"value");
         assert_eq!(db.get(DBCol::TripleV2, b"triple1")?.unwrap(), b"tripledata");
         assert_eq!(
             db.get(DBCol::TripleV2, b"triple2")?.unwrap(),
@@ -297,7 +304,6 @@ mod tests {
     fn secret_db__should_be_able_to_open_db_with_unknown_column_families() {
         // Given
         let dir = tempfile::tempdir().expect("tempdir should be created");
-        let key = [1; 16];
         {
             let mut options = rocksdb::Options::default();
             options.create_if_missing(true);
@@ -307,7 +313,7 @@ mod tests {
         }
 
         // When
-        let result = SecretDB::new(dir.path(), key);
+        let result = SecretDB::new(dir.path(), &test_utils::test_local_encryption_key());
 
         // Then
         assert_matches!(result, Ok(_));

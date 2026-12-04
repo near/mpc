@@ -22,6 +22,10 @@ done
 : "${NODE_IMAGE_NAME:=mpc-node}"
 : "${RUST_LAUNCHER_IMAGE_NAME:=mpc-rust-launcher-nontee}"
 
+print_launcher_logs() {
+  docker logs --tail 10 "$RUST_LAUNCHER_IMAGE_NAME" 2>&1
+}
+
 if $USE_RUST_LAUNCHER; then
   cd "$REPO_ROOT/deployment/cvm-deployment"
   # Use the locally built image instead of pulling from Docker Hub.
@@ -32,11 +36,10 @@ if $USE_RUST_LAUNCHER; then
     launcher_docker_compose_nontee.yaml > launcher_docker_compose_nontee_local.yaml
   export RUST_LAUNCHER_IMAGE_NAME
   docker compose -f launcher_docker_compose_nontee_local.yaml up -d
-  sleep 10
-  launcher_logs=$(docker logs --tail 10 "$RUST_LAUNCHER_IMAGE_NAME" 2>&1)
-  if ! echo "$launcher_logs" | grep "MPC launched successfully."; then
+  if ! timeout 300 grep -m1 "MPC launched successfully." \
+    <(docker logs -f "$RUST_LAUNCHER_IMAGE_NAME" 2>&1); then
     echo "Rust MPC launcher image did not start properly"
-    echo "$launcher_logs"
+    print_launcher_logs
     exit 1
   fi
   CONTAINER_ID=$(docker ps -aqf "name=^mpc-node$")
@@ -69,16 +72,35 @@ fi
 
 echo "Container started: $CONTAINER_ID"
 
-# Check if container is actually running
+# Check that the container is still running, and was not restarted in the meantime
 WAIT_SECS=60
+STARTED_AT=$(docker inspect --format '{{.State.StartedAt}}' "$CONTAINER_ID")
 sleep $WAIT_SECS
-if [ -z "$(docker ps --filter "id=$CONTAINER_ID" --format "{{.ID}}")" ]; then
+if [ "$(docker inspect --format '{{.State.Running}} {{.State.StartedAt}}' "$CONTAINER_ID")" != "true $STARTED_AT" ]; then
   docker logs --tail 100 "$CONTAINER_ID" 2>&1
   echo "❌ Container cannot initialize/start properly"
   exit 1
 fi
 
 echo "✅ Container started successfully"
+
+if $USE_RUST_LAUNCHER; then
+  # The launcher, not Docker, restarts a node that fails
+  docker kill "$CONTAINER_ID"
+  sleep 20
+  if [ "$(docker inspect --format '{{.State.Running}}' "$CONTAINER_ID")" != true ]; then
+    print_launcher_logs
+    echo "❌ Rust MPC launcher did not restart the failed MPC node"
+    exit 1
+  fi
+
+  docker compose -f launcher_docker_compose_nontee_local.yaml stop
+  if ! timeout 90 docker wait "$CONTAINER_ID" >/dev/null; then
+    print_launcher_logs
+    echo "❌ Stopping the Rust MPC launcher did not stop the MPC node"
+    exit 1
+  fi
+fi
 
 docker rm -f -v "$CONTAINER_ID"
 

@@ -5,28 +5,15 @@ use rand::RngCore;
 use rand_core::SeedableRng;
 
 mod bench_utils;
-use bench_utils::split_even_odd;
+use bench_utils::TriplePair;
 
 use threshold_signatures::{
     MaxMalicious, ReconstructionThreshold,
-    ecdsa::{
-        self,
-        ot_based_ecdsa::{self, triples::generate_triple_many},
-        robust_ecdsa,
-    },
+    ecdsa::{self, ot_based_ecdsa, robust_ecdsa},
     participants::Participant,
     protocol::Protocol,
-    test_utils::{
-        BenchConfig, LatencyModel, MockCryptoRng, SimulationMetrics, bench_simulation,
-        generate_participants_with_random_ids, run_keygen, run_simulation,
-    },
+    test_utils::{self, BenchConfig, LatencyModel, MockCryptoRng, SimulationMetrics},
 };
-
-type TriplePair = (
-    ot_based_ecdsa::triples::TripleShare,
-    ot_based_ecdsa::triples::TriplePub,
-);
-type TriplesResult = Vec<(Participant, Vec<TriplePair>)>;
 
 fn main() {
     let config = BenchConfig::from_env();
@@ -45,12 +32,12 @@ fn main() {
 
     let mut setup_rng = MockCryptoRng::seed_from_u64(42);
     let participants =
-        generate_participants_with_random_ids(config.num_participants, &mut setup_rng);
+        test_utils::generate_participants_with_random_ids(config.num_participants, &mut setup_rng);
     let coordinator = participants[0];
 
     eprint!("Setting up (keygen)...");
     let key_packages: Vec<(Participant, ecdsa::KeygenOutput)> =
-        run_keygen(&participants, config.threshold, &mut setup_rng);
+        test_utils::run_keygen(&participants, config.threshold, &mut setup_rng);
     let pk = key_packages[0].1.public_key;
     eprintln!(" done");
 
@@ -94,17 +81,18 @@ fn bench_cait_sith(
     config: &BenchConfig,
 ) {
     let mut triple_rng = MockCryptoRng::seed_from_u64(55);
-    let (triples, _) = ot_run_triples(participants, threshold, &config.latency, &mut triple_rng);
+    let (triples, _) =
+        bench_utils::ot_run_triples(participants, threshold, 2, &config.latency, &mut triple_rng);
 
-    bench_simulation(
+    test_utils::bench_simulation(
         "Cait-Sith: triples",
         &|| {
             let mut rng = MockCryptoRng::seed_from_u64(55);
-            ot_run_triples(participants, threshold, &config.latency, &mut rng).1
+            bench_utils::ot_run_triples(participants, threshold, 2, &config.latency, &mut rng).1
         },
         config.samples,
     );
-    bench_simulation(
+    test_utils::bench_simulation(
         "Cait-Sith: sign",
         &|| {
             let mut rng = MockCryptoRng::seed_from_u64(77);
@@ -131,7 +119,7 @@ fn bench_robust_ecdsa(
     pk: frost_secp256k1::VerifyingKey,
     config: &BenchConfig,
 ) {
-    bench_simulation(
+    test_utils::bench_simulation(
         "RobustEcdsa: sign",
         &|| {
             let mut rng = MockCryptoRng::seed_from_u64(77);
@@ -147,23 +135,6 @@ fn bench_robust_ecdsa(
         },
         config.samples,
     );
-}
-
-fn ot_run_triples(
-    participants: &[Participant],
-    threshold: ReconstructionThreshold,
-    latency: &LatencyModel,
-    rng: &mut MockCryptoRng,
-) -> (TriplesResult, SimulationMetrics) {
-    let mut protocols: Vec<(Participant, Box<dyn Protocol<Output = _>>)> =
-        Vec::with_capacity(participants.len());
-    for &p in participants {
-        let rng_p = MockCryptoRng::seed_from_u64(rng.next_u64());
-        let protocol = generate_triple_many(participants, p, threshold, 2, rng_p)
-            .expect("Triple generation should succeed");
-        protocols.push((p, Box::new(protocol)));
-    }
-    run_simulation(protocols, latency)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -182,8 +153,8 @@ fn ot_run_sign(
 
     let (shares, pubs): (Vec<_>, Vec<_>) =
         sorted_triples.into_iter().flat_map(|(_, vec)| vec).unzip();
-    let (shares0, shares1) = split_even_odd(shares);
-    let (pub0, pub1) = split_even_odd(pubs);
+    let (shares0, shares1) = bench_utils::split_even_odd(shares);
+    let (pub0, pub1) = bench_utils::split_even_odd(pubs);
 
     let tweak = ecdsa::Tweak::new(frost_core::random_nonzero::<ecdsa::Secp256K1Sha256, _>(rng));
     let msg_hash = frost_secp256k1::Secp256K1ScalarField::random(rng);
@@ -211,7 +182,7 @@ fn ot_run_sign(
         protocols.push((*p, Box::new(protocol)));
     }
 
-    let (results, metrics) = run_simulation(protocols, latency);
+    let (results, metrics) = test_utils::run_simulation(protocols, latency);
     assert_eq!(results.len(), participants.len());
     let signature = results
         .iter()
@@ -256,7 +227,7 @@ fn robust_run_sign(
         protocols.push((*p, Box::new(protocol)));
     }
 
-    let (results, metrics) = run_simulation(protocols, latency);
+    let (results, metrics) = test_utils::run_simulation(protocols, latency);
     assert_eq!(results.len(), participants.len());
     let signature = results
         .iter()
