@@ -24,12 +24,11 @@ pub enum Packet {
 }
 
 impl Packet {
-    /// Lowest handshake version that can parse this packet.
+    /// Lowest handshake version a peer must negotiate to receive this packet.
     pub fn min_protocol_version(&self) -> NetworkProtocolVersion {
         match self {
-            Packet::Ping | Packet::MpcMessage(_) | Packet::IndexerHeight(_) => {
-                NetworkProtocolVersion::Dec2025
-            }
+            Packet::MpcMessage(message) => message.kind.min_protocol_version(),
+            Packet::Ping | Packet::IndexerHeight(_) => NetworkProtocolVersion::Dec2025,
             Packet::ConnectedPeersInfo(_) => NetworkProtocolVersion::Oct2026,
         }
     }
@@ -52,6 +51,16 @@ impl MpcMessageKind {
             MpcMessageKind::Computation(_) => "Computation",
             MpcMessageKind::Abort(_) => "Abort",
             MpcMessageKind::Success => "Success",
+        }
+    }
+
+    /// Only [`Self::Start`] carries a task id. Every version parses the other kinds.
+    pub fn min_protocol_version(&self) -> NetworkProtocolVersion {
+        match self {
+            MpcMessageKind::Start(start) => start.task_id.min_protocol_version(),
+            MpcMessageKind::Computation(_) | MpcMessageKind::Abort(_) | MpcMessageKind::Success => {
+                NetworkProtocolVersion::Dec2025
+            }
         }
     }
 }
@@ -90,6 +99,41 @@ pub enum MpcTaskId {
     CKDTaskId(CKDTaskId) = 2,
     RobustEcdsaTaskId(RobustEcdsaTaskId) = 3,
     VerifyForeignTxTaskId(VerifyForeignTxTaskId) = 4,
+}
+
+impl MpcTaskId {
+    /// Lowest handshake version a peer must negotiate to receive [`MpcMessageKind::Start`] for
+    /// this task.
+    pub fn min_protocol_version(&self) -> NetworkProtocolVersion {
+        match self {
+            MpcTaskId::EcdsaTaskId(
+                EcdsaTaskId::KeyGeneration { .. }
+                | EcdsaTaskId::KeyResharing { .. }
+                | EcdsaTaskId::ManyTriples { .. },
+            )
+            | MpcTaskId::EddsaTaskId(
+                EddsaTaskId::KeyGeneration { .. }
+                | EddsaTaskId::KeyResharing { .. }
+                | EddsaTaskId::Signature { .. },
+            )
+            | MpcTaskId::CKDTaskId(
+                CKDTaskId::KeyGeneration { .. }
+                | CKDTaskId::KeyResharing { .. }
+                | CKDTaskId::Ckd { .. },
+            )
+            | MpcTaskId::RobustEcdsaTaskId(
+                RobustEcdsaTaskId::KeyGeneration { .. }
+                | RobustEcdsaTaskId::KeyResharing { .. }
+                | RobustEcdsaTaskId::Signature { .. },
+            ) => NetworkProtocolVersion::Dec2025,
+            MpcTaskId::EcdsaTaskId(EcdsaTaskId::OnlinePresignSignature { .. }) => {
+                NetworkProtocolVersion::Sep2026
+            }
+            MpcTaskId::VerifyForeignTxTaskId(VerifyForeignTxTaskId::VerifyForeignTx { .. }) => {
+                NetworkProtocolVersion::Oct2026
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, BorshSerialize, BorshDeserialize)]
