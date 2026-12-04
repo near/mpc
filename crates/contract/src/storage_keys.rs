@@ -50,4 +50,5 @@ pub enum StorageKey {
     ParametersVotesByProposal,
     AddDomainsVotesByVoter,
     AddDomainsVotesByProposal,
+    PendingReadRpcRequestsByYieldId,
 }

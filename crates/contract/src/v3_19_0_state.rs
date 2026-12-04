@@ -23,6 +23,7 @@ use crate::{
     config::Config,
     foreign_chains_metadata::ForeignChainsMetadata,
     node_migrations::NodeMigrations,
+    pending_read_rpc_requests::PendingReadRpcRequests,
     primitives::{
         domain::{AddDomainsVotes, DomainRegistry},
         key_state::{
@@ -131,6 +132,9 @@ impl From<MpcContract> for crate::MpcContract {
             parameters_votes: old.parameters_votes,
             genesis_hash: genesis_hash_of(&env::chain_id()),
             add_domains_votes: AddDomainsVotes::default(),
+            // 3.19.0 has no read_rpc requests. A later migration must carry the store over
+            // with its counter.
+            pending_read_rpc_requests: PendingReadRpcRequests::default(),
         }
     }
 }
@@ -239,6 +243,22 @@ mod tests {
         }
     }
 
+    fn old_running_state(
+        running: &RunningContractState,
+        proposal_by_account: BTreeMap<AuthenticatedParticipantId, Vec<dtos::DomainConfig>>,
+    ) -> OldRunningContractState {
+        OldRunningContractState {
+            domains: running.domains.clone(),
+            keyset: running.keyset.clone(),
+            parameters: running.parameters.clone(),
+            add_domains_votes: OldAddDomainsVotes {
+                proposal_by_account,
+            },
+            previously_cancelled_resharing_epoch_id: running
+                .previously_cancelled_resharing_epoch_id,
+        }
+    }
+
     #[test]
     fn from__should_drop_pending_add_domains_votes() {
         // Given: a 3.19.0 running state holding one pending add-domains vote
@@ -248,16 +268,10 @@ mod tests {
         let signer = participants.participants()[0].0.clone();
         testing_env!(VMContextBuilder::new().signer_account_id(signer).build());
         let voter = AuthenticatedParticipantId::new(participants).unwrap();
-        let old = old_contract(OldProtocolContractState::Running(OldRunningContractState {
-            domains: running.domains.clone(),
-            keyset: running.keyset.clone(),
-            parameters: running.parameters.clone(),
-            add_domains_votes: OldAddDomainsVotes {
-                proposal_by_account: BTreeMap::from([(voter, Vec::new())]),
-            },
-            previously_cancelled_resharing_epoch_id: running
-                .previously_cancelled_resharing_epoch_id,
-        }));
+        let old = old_contract(OldProtocolContractState::Running(old_running_state(
+            &running,
+            BTreeMap::from([(voter, Vec::new())]),
+        )));
 
         // When
         let migrated: crate::MpcContract = old.into();
@@ -267,6 +281,26 @@ mod tests {
         assert_eq!(
             migrated.protocol_state,
             ProtocolContractState::Running(running)
+        );
+    }
+
+    #[test]
+    fn migrate__should_start_with_no_read_rpc_requests() {
+        // Given
+        let running = state::test_utils::gen_running_state(1, &mut StdRng::seed_from_u64(42));
+        env::state_write(&old_contract(OldProtocolContractState::Running(
+            old_running_state(&running, BTreeMap::new()),
+        )));
+
+        // When
+        let migrated = crate::MpcContract::migrate().unwrap();
+
+        // Then
+        let next_yield_counter = [0; 8];
+        let storage_key_prefix = [1, 0, 0, 0, 41];
+        assert_eq!(
+            borsh::to_vec(&migrated.pending_read_rpc_requests).unwrap(),
+            [next_yield_counter.as_slice(), &storage_key_prefix].concat()
         );
     }
 
