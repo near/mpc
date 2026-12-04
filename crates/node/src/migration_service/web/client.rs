@@ -12,7 +12,7 @@ use tokio::net::TcpStream;
 
 use crate::{
     config::AesKey256,
-    keyshare::Keyshare,
+    keyshare::{Keyshare, KeyshareStorage},
     migration_service::web::{authentication, serialization},
 };
 
@@ -111,6 +111,12 @@ pub async fn make_keyshare_get_request(
 
     let keyshares: Vec<Keyshare> =
         serialization::decrypt_and_deserialize_keyshares(&body_bytes, backup_encryption_key)?;
+    KeyshareStorage::verify_existing_keyshares_are_subset_of_expected_keys(
+        &keyshares,
+        keyset.epoch_id,
+        &keyset.domains,
+    )
+    .context("the node returned keyshares that do not match the requested keyset")?;
 
     tracing::debug!("Received keyshares: {:?}", keyshares);
 

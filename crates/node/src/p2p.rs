@@ -1134,6 +1134,8 @@ pub mod testing {
         pub const TRIPLE_BATCH_SIZE_TEST: TestPorts = TestPorts::mpc_node_tests(33);
         pub const FOREIGN_CHAIN_REREGISTRATION_TEST: TestPorts = TestPorts::mpc_node_tests(34);
         pub const SLOW_PEER_LINK_TEST: TestPorts = TestPorts::mpc_node_tests(35);
+        pub const MIGRATION_WEBSERVER_KEYSET_MISMATCH_TEST: TestPorts =
+            TestPorts::mpc_node_tests(36);
     }
 
     pub fn generate_test_p2p_configs(

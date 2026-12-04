@@ -312,7 +312,7 @@ impl KeyshareStorage {
 
     /// Helper function to verify that each existing keyshare matches a corresponding entry
     /// in the expected keyset by `domain_id` (order-independent).
-    fn verify_existing_keyshares_are_subset_of_expected_keys<'a>(
+    pub(crate) fn verify_existing_keyshares_are_subset_of_expected_keys<'a>(
         existing_keyshares: impl IntoIterator<Item = &'a Keyshare>,
         epoch_id: EpochId,
         expected_keys: &[KeyForDomain],

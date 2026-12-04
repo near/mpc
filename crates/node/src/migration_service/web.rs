@@ -17,7 +17,10 @@ mod tests {
     use serial_test::serial;
 
     use super::test_utils;
-    use crate::keyshare::{Keyshare, test_utils::KeysetBuilder};
+    use crate::keyshare::{
+        Keyshare,
+        test_utils::{self as keyshare_test_utils, KeysetBuilder},
+    };
     use crate::metrics;
     use crate::migration_service::web::client;
     use crate::{migration_service::types::MigrationInfo, p2p::testing::port_seed};
@@ -245,6 +248,54 @@ mod tests {
             metrics::MPC_LAST_BACKUP_SERVED_TIMESTAMP_SECONDS.get(),
             timestamp_before
         );
+    }
+
+    #[tokio::test]
+    #[expect(non_snake_case)]
+    async fn make_keyshare_get_request__should_reject_keyshares_that_do_not_match_the_keyset() {
+        // Given
+        let mut rng = StdRng::seed_from_u64(42);
+        let test_setup = test_utils::setup(
+            port_seed::MIGRATION_WEBSERVER_KEYSET_MISMATCH_TEST,
+            &mut rng,
+        )
+        .await;
+        let mut send_request = client::connect_to_web_server(
+            &test_setup.client_key,
+            &test_setup.target_address,
+            &test_setup.server_key.verifying_key(),
+        )
+        .await
+        .unwrap();
+        let (epoch_id, domain_id, attempt_id) = (5, 0, 1);
+        let held =
+            keyshare_test_utils::generate_dummy_keyshare(epoch_id, domain_id, attempt_id, &mut rng);
+        let same_id_other_key =
+            keyshare_test_utils::generate_dummy_keyshare(epoch_id, domain_id, attempt_id, &mut rng);
+        test_setup
+            .keyshare_storage
+            .write()
+            .await
+            .start_generating_key(&[], held.key_id)
+            .await
+            .unwrap()
+            .commit_keyshare(held)
+            .await
+            .unwrap();
+        // The node looks up a keyshare outside its permanent keyset by key id alone, so it serves
+        // this one for a keyset that names another public key
+        let requested = KeysetBuilder::from_keyshares(epoch_id, &[same_id_other_key]).keyset();
+
+        // When
+        let result = client::make_keyshare_get_request(
+            &mut send_request,
+            &requested,
+            &test_setup.backup_encryption_key,
+        )
+        .await;
+
+        // Then
+        result.unwrap_err();
     }
 
     #[tokio::test]
