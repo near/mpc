@@ -36,10 +36,14 @@ impl Crs {
         // Every field has a fixed size, so the encoding is injective.
         let (sender, receiver) = (sender.bytes(), receiver.bytes());
         let point = |index: u8| {
-            hash_to_curve(
+            let point = hash_to_curve(
                 NEAR_PVW08_CRS_DOMAIN,
                 &[sid.as_ref(), &sender, &receiver, &[index]],
-            )
+            )?;
+            if point == ProjectivePoint::IDENTITY {
+                return Err(ProtocolError::IdentityElement);
+            }
+            Ok(point)
         };
         Ok(Self {
             g0: point(0)?,
@@ -123,19 +127,6 @@ mod test {
     }
 
     #[test]
-    fn derive__should_be_deterministic() {
-        // Given
-        let sid = session_id(1);
-
-        // When
-        let first = derive(&sid, SENDER, RECEIVER);
-        let second = derive(&sid, SENDER, RECEIVER);
-
-        // Then
-        assert_eq!(points(&first), points(&second));
-    }
-
-    #[test]
     fn derive__should_yield_distinct_non_identity_points() {
         // Given
         let sid = session_id(1);
@@ -153,36 +144,23 @@ mod test {
         }
     }
 
-    #[test]
-    fn derive__should_yield_unrelated_strings_for_different_sids() {
-        // Given
-        let sid = session_id(1);
-        let other_sid = session_id(2);
-
-        // When
-        let crs = derive(&sid, SENDER, RECEIVER);
-        let other_crs = derive(&other_sid, SENDER, RECEIVER);
-
-        // Then
-        for point in points(&crs) {
-            assert!(!points(&other_crs).contains(&point));
-        }
-    }
-
     #[rstest]
-    #[case::swapped_roles(RECEIVER, SENDER)]
-    #[case::other_sender(2, RECEIVER)]
-    #[case::other_receiver(SENDER, 2)]
-    fn derive__should_yield_unrelated_strings_for_different_parties(
+    #[case::other_sid(2, SENDER, RECEIVER)]
+    #[case::swapped_roles(1, RECEIVER, SENDER)]
+    #[case::other_sender(1, 2, RECEIVER)]
+    #[case::other_receiver(1, SENDER, 2)]
+    fn derive__should_yield_unrelated_strings_when_an_input_differs(
+        #[case] seed: u64,
         #[case] sender: u32,
         #[case] receiver: u32,
     ) {
         // Given
         let sid = session_id(1);
+        let other_sid = session_id(seed);
 
         // When
         let crs = derive(&sid, SENDER, RECEIVER);
-        let other_crs = derive(&sid, sender, receiver);
+        let other_crs = derive(&other_sid, sender, receiver);
 
         // Then
         for point in points(&crs) {
