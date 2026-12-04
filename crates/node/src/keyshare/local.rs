@@ -53,10 +53,12 @@ impl PermanentKeyStorageBackend for LocalPermanentKeyStorageBackend {
         let keyfile = home_paths::permanent_key_link(&self.home_dir);
         let keyfile_tmp = keyfile.with_added_extension("tmp");
         tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
-            // Atomic: pruning trusts that a file named as a keyset holds a complete one
-            durable_fs::write_file_durably(&keyfile_for_epoch, &encrypted)
+            // Written next to `key` and renamed in, so that the keys directory only ever holds
+            // complete keysets and the next store overwrites what an interrupted one leaves
+            durable_fs::write_file_durably(&keyfile_tmp, &encrypted)
                 .context("Failed to write PermanentKeyshareData file")?;
-            std::fs::remove_file(&keyfile_tmp).ok(); // left behind by an interrupted store
+            durable_fs::rename_durably(&keyfile_tmp, &keyfile_for_epoch)
+                .context("Failed to rename PermanentKeyshareData file")?;
             std::fs::hard_link(&keyfile_for_epoch, &keyfile_tmp)
                 .context("Failed to link PermanentKeyshareData file")?;
             durable_fs::rename_durably(&keyfile_tmp, &keyfile)
@@ -126,7 +128,6 @@ mod tests {
     #[rstest]
     #[case::key_link_temp_file("key.tmp".to_owned())]
     #[case::keyset_file(format!("permanent_keys/{LATEST}"))]
-    #[case::keyset_temp_file(format!("permanent_keys/{LATEST}.tmp"))]
     #[tokio::test]
     async fn store__should_replace_a_file_left_by_an_interrupted_store(#[case] leftover: String) {
         // Given
@@ -145,6 +146,23 @@ mod tests {
             [OLDER, LATEST]
         );
         assert!(!std::fs::exists(dir.path().join("key.tmp")).unwrap());
+    }
+
+    #[tokio::test]
+    async fn store__should_not_write_through_a_key_link_left_by_an_interrupted_store() {
+        // Given
+        let dir = tempfile::tempdir().unwrap();
+        let storage = test_utils::open_test_permanent_backend(dir.path()).await;
+        storage.store(b"123", OLDER).await.unwrap();
+        let older_file = dir.path().join(format!("permanent_keys/{OLDER}"));
+        let older_keyset = std::fs::read(&older_file).unwrap();
+        std::fs::hard_link(&older_file, dir.path().join("key.tmp")).unwrap();
+
+        // When
+        storage.store(b"456", LATEST).await.unwrap();
+
+        // Then
+        assert_eq!(std::fs::read(&older_file).unwrap(), older_keyset);
     }
 
     #[tokio::test]
