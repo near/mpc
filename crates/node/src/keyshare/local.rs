@@ -6,7 +6,6 @@ use crate::home_paths;
 use aes_gcm::{Aes128Gcm, KeyInit};
 use anyhow::Context;
 use std::{collections::BTreeSet, path::PathBuf};
-use tokio::io::AsyncWriteExt;
 
 /// Stores the permanent keyshare in a local encrypted file.
 pub struct LocalPermanentKeyStorageBackend {
@@ -48,24 +47,15 @@ impl PermanentKeyStorageBackend for LocalPermanentKeyStorageBackend {
         // Write the new permanent keyshare to a separate file, and then point `key` at it, so
         // that `key` always holds either the old or the new keyshare.
         let keyfile_for_epoch = self.permanent_key_dir.join(identifier.to_string());
-        let mut file = tokio::fs::File::create_new(&keyfile_for_epoch)
-            .await
-            .context("Failed to create PermanentKeyshareData file")?;
-        file.write_all(&encrypted)
-            .await
-            .context("Failed to write PermanentKeyshareData file")?;
-        file.sync_all()
-            .await
-            .context("Failed to sync PermanentKeyshareData file")?;
-        drop(file);
 
         // Replace `key` with a rename, never deleting it first: `load` treats a missing `key`
         // as no keyshare.
         let keyfile = home_paths::permanent_key_link(&self.home_dir);
         let keyfile_tmp = keyfile.with_added_extension("tmp");
         tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
-            durable_fs::sync_parent_dir(&keyfile_for_epoch)
-                .context("Failed to sync the permanent keys directory")?;
+            // Atomic: pruning trusts that a file named as a keyset holds a complete one
+            durable_fs::write_file_durably(&keyfile_for_epoch, &encrypted)
+                .context("Failed to write PermanentKeyshareData file")?;
             std::fs::remove_file(&keyfile_tmp).ok(); // left behind by an interrupted store
             std::fs::hard_link(&keyfile_for_epoch, &keyfile_tmp)
                 .context("Failed to link PermanentKeyshareData file")?;
@@ -74,7 +64,7 @@ impl PermanentKeyStorageBackend for LocalPermanentKeyStorageBackend {
             Ok(())
         })
         .await
-        .context("key link task failed")??;
+        .context("keyshare store task failed")??;
         Ok(())
     }
 
@@ -132,19 +122,27 @@ mod tests {
         assert!(std::fs::exists(dir.path().join(format!("permanent_keys/{OLDER}"))).unwrap());
     }
 
+    #[rstest]
+    #[case::key_link_temp_file("key.tmp".to_owned())]
+    #[case::keyset_file(format!("permanent_keys/{LATEST}"))]
+    #[case::keyset_temp_file(format!("permanent_keys/{LATEST}.tmp"))]
     #[tokio::test]
-    async fn store__should_replace_key_link_even_with_stale_temp_link() {
+    async fn store__should_replace_a_file_left_by_an_interrupted_store(#[case] leftover: String) {
         // Given
         let dir = tempfile::tempdir().unwrap();
         let storage = test_utils::open_test_permanent_backend(dir.path()).await;
         storage.store(b"123", OLDER).await.unwrap();
-        std::fs::write(dir.path().join("key.tmp"), b"stale").unwrap();
+        std::fs::write(dir.path().join(leftover), b"stale").unwrap();
 
         // When
         storage.store(b"456", LATEST).await.unwrap();
 
         // Then
         assert_eq!(storage.load().await.unwrap().unwrap(), b"456");
+        assert_eq!(
+            test_utils::list_permanent_keysets(dir.path()),
+            [OLDER, LATEST]
+        );
         assert!(!std::fs::exists(dir.path().join("key.tmp")).unwrap());
     }
 
