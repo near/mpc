@@ -10,7 +10,7 @@ use crate::primitives::{
 use crate::protocol_version::NetworkProtocolVersion;
 use crate::types::{CKDId, SignatureId, VerifyForeignTxId};
 use borsh::{BorshDeserialize, BorshSerialize};
-use near_mpc_contract_interface::types::KeyEventId;
+use near_mpc_contract_interface::types::{KeyEventId, ReadRpcOutcome};
 use std::fmt::Debug;
 
 #[derive(Debug, Clone, BorshSerialize, BorshDeserialize)]
@@ -103,9 +103,12 @@ pub enum MpcTaskId {
 
 impl MpcTaskId {
     /// Lowest handshake version a peer must negotiate to receive [`MpcMessageKind::Start`] for
-    /// this task.
+    /// this task. Tasks added before [`NetworkProtocolVersion::Dec2026`] allow any peer version.
     pub fn min_protocol_version(&self) -> NetworkProtocolVersion {
         match self {
+            MpcTaskId::VerifyForeignTxTaskId(VerifyForeignTxTaskId::ReadRpc { .. }) => {
+                NetworkProtocolVersion::Dec2026
+            }
             MpcTaskId::EcdsaTaskId(
                 EcdsaTaskId::KeyGeneration { .. }
                 | EcdsaTaskId::KeyResharing { .. }
@@ -215,6 +218,11 @@ pub enum VerifyForeignTxTaskId {
         id: VerifyForeignTxId,
         paired_triple_id: UniqueId,
     } = 1,
+    ReadRpc {
+        id: VerifyForeignTxId,
+        paired_triple_id: UniqueId,
+        outcome: ReadRpcOutcome,
+    } = 2,
 }
 
 impl From<VerifyForeignTxTaskId> for MpcTaskId {

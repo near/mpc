@@ -11,9 +11,9 @@ use borsh::BorshSerialize;
 use mpc_primitives::domain::DomainId;
 use mpc_primitives::{AttemptId, EpochId};
 use near_indexer_primitives::CryptoHash;
-use near_mpc_contract_interface::types::KeyEventId;
+use near_mpc_contract_interface::types::{KeyEventId, ReadRpcOutcome};
 use rstest::rstest;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt::Debug;
 
 fn uid(counter: u32) -> UniqueId {
@@ -26,6 +26,29 @@ fn hash(byte: u8) -> CryptoHash {
 
 fn key_event() -> KeyEventId {
     KeyEventId::new(EpochId::new(1), DomainId(2), AttemptId(3))
+}
+
+/// A new outcome breaks this match and must also go into the array.
+fn every_read_rpc_outcome() -> [ReadRpcOutcome; 3] {
+    [
+        ReadRpcOutcome::Verified {},
+        ReadRpcOutcome::Negative {},
+        ReadRpcOutcome::Inconclusive {},
+    ]
+    .map(|outcome| match outcome {
+        ReadRpcOutcome::Verified {}
+        | ReadRpcOutcome::Negative {}
+        | ReadRpcOutcome::Inconclusive {} => outcome,
+    })
+}
+
+fn read_rpc_task_id(outcome: ReadRpcOutcome) -> MpcTaskId {
+    VerifyForeignTxTaskId::ReadRpc {
+        id: hash(1),
+        paired_triple_id: uid(2),
+        outcome,
+    }
+    .into()
 }
 
 fn start(task_id: MpcTaskId) -> MpcMessageKind {
@@ -135,6 +158,7 @@ fn wire_format__should_stay_stable() {
                 paired_triple_id: uid(2),
             }),
         ]),
+        rows(&every_read_rpc_outcome().map(read_rpc_task_id)),
     ]
     .join("\n\n");
 
@@ -157,6 +181,10 @@ fn mpc_task_id__should_not_decode_retired_discriminant(#[case] retired_prefix: [
 }
 
 #[rstest]
+#[case::read_rpc_start(
+    start(read_rpc_task_id(ReadRpcOutcome::Negative {})),
+    NetworkProtocolVersion::Dec2026
+)]
 #[case::verify_foreign_tx_start(
     start(
         VerifyForeignTxTaskId::VerifyForeignTx {
@@ -185,6 +213,35 @@ fn min_protocol_version__should_follow_the_mpc_message_kind(
 
     // Then
     assert_eq!(version, expected);
+}
+
+#[test]
+fn mpc_task_id__should_not_decode_an_unknown_read_rpc_outcome() {
+    // Given
+    let mut bytes = borsh::to_vec(&read_rpc_task_id(ReadRpcOutcome::Verified {})).unwrap();
+    // The outcome is the last field and encodes as its tag alone.
+    *bytes.last_mut().unwrap() = 3;
+
+    // When
+    let error = borsh::from_slice::<MpcTaskId>(&bytes).unwrap_err();
+
+    // Then
+    assert_eq!(error.to_string(), "Unexpected variant tag: 3");
+}
+
+#[test]
+fn read_rpc_task_id__should_differ_per_outcome() {
+    // Given
+    let outcomes = every_read_rpc_outcome();
+
+    // When
+    let encodings: HashSet<Vec<u8>> = outcomes
+        .into_iter()
+        .map(|outcome| borsh::to_vec(&read_rpc_task_id(outcome)).unwrap())
+        .collect();
+
+    // Then
+    assert_eq!(encodings.len(), outcomes.len());
 }
 
 #[test]
