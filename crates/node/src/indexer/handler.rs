@@ -1,9 +1,11 @@
 mod chain_block_update;
+mod read_rpc;
 
 pub use chain_block_update::{
     CKDArgs, CKDRequestFromChain, ChainBlockUpdate, SignArgs, SignatureRequestFromChain,
     VerifyForeignTxRequestFromChain,
 };
+pub use read_rpc::ReadRpcRequestFromChain;
 
 use crate::indexer::stats::IndexerStats;
 use crate::metrics;
@@ -21,7 +23,7 @@ use near_indexer_primitives::views::{
     ActionView, ExecutionOutcomeWithIdView, ExecutionStatusView, ReceiptEnumView, ReceiptView,
 };
 use near_mpc_contract_interface::method_names::{
-    FAIL_ON_TIMEOUT, REQUEST_APP_PRIVATE_KEY, RETURN_CK_AND_CLEAN_STATE_ON_SUCCESS,
+    FAIL_ON_TIMEOUT, READ_RPC, REQUEST_APP_PRIVATE_KEY, RETURN_CK_AND_CLEAN_STATE_ON_SUCCESS,
     RETURN_SIGNATURE_AND_CLEAN_STATE_ON_SUCCESS,
     RETURN_VERIFY_FOREIGN_TX_AND_CLEAN_STATE_ON_SUCCESS, SIGN, VERIFY_FOREIGN_TRANSACTION,
 };
@@ -53,6 +55,7 @@ enum IndexedRequest {
     Signature(SignatureRequestFromChain),
     Ckd(CKDRequestFromChain),
     VerifyForeignTx(VerifyForeignTxRequestFromChain),
+    ReadRpc(ReadRpcRequestFromChain),
 }
 
 #[cfg(feature = "network-hardship-simulation")]
@@ -113,6 +116,8 @@ async fn handle_message(
     let mut completed_ckds = vec![];
     let mut verify_foreign_tx_requests = vec![];
     let mut completed_verify_foreign_txs = vec![];
+    let mut read_rpc_requests = vec![];
+    let mut completed_read_rpcs = vec![];
 
     for shard in streamer_message.shards {
         for outcome in shard.receipt_execution_outcomes {
@@ -134,8 +139,21 @@ async fn handle_message(
                     verify_foreign_tx_requests.push(request);
                     metrics::MPC_NUM_VERIFY_FOREIGN_TX_REQUESTS_INDEXED.inc();
                 }
+                Some(IndexedRequest::ReadRpc(request)) => {
+                    read_rpc_requests.push(request);
+                    metrics::MPC_NUM_READ_RPC_REQUESTS_INDEXED.inc();
+                }
                 None => {}
             }
+
+            let yield_ids = read_rpc::try_index_read_rpc_responses(
+                &receipt,
+                &execution_outcome,
+                mpc_contract_id,
+            );
+            metrics::MPC_NUM_READ_RPC_RESPONSES_INDEXED
+                .inc_by(u64::try_from(yield_ids.len()).unwrap_or(u64::MAX));
+            completed_read_rpcs.extend(yield_ids);
 
             if let Some(request_id) = try_get_request_completion(&receipt, mpc_contract_id)
                 && let Some((_, method_name)) = try_extract_function_call_args(&receipt)
@@ -184,6 +202,8 @@ async fn handle_message(
             completed_ckds,
             verify_foreign_tx_requests,
             completed_verify_foreign_txs,
+            read_rpc_requests,
+            completed_read_rpcs,
         })
         .inspect_err(|err| {
             tracing::error!(target: "mpc", %err, "error sending block update to mpc node");
@@ -235,6 +255,8 @@ fn try_index_request(
                 },
             ))
         }
+        READ_RPC => read_rpc::try_get_read_rpc_request(receipt, execution_outcome, args)
+            .map(IndexedRequest::ReadRpc),
         _ => None,
     }
 }

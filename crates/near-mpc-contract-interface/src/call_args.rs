@@ -46,7 +46,7 @@ pub struct VerifyForeignTransactionArgs {
     pub request: VerifyForeignTransactionRequestArgs,
 }
 
-#[derive(Serialize, Debug, derive_more::Constructor)]
+#[derive(Serialize, Deserialize, Debug, derive_more::Constructor)]
 pub struct ReadRpcArgs {
     pub request: ReadRpcRequestArgs,
 }

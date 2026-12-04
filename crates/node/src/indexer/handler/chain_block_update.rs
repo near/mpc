@@ -1,3 +1,4 @@
+use super::ReadRpcRequestFromChain;
 use crate::types::CKDId;
 use crate::types::SignatureId;
 use crate::types::VerifyForeignTxId;
@@ -18,6 +19,8 @@ pub struct ChainBlockUpdate {
     pub completed_ckds: Vec<CKDId>,
     pub verify_foreign_tx_requests: Vec<VerifyForeignTxRequestFromChain>,
     pub completed_verify_foreign_txs: Vec<VerifyForeignTxId>,
+    pub read_rpc_requests: Vec<ReadRpcRequestFromChain>,
+    pub completed_read_rpcs: Vec<dtos::YieldId>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
