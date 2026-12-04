@@ -4,7 +4,7 @@ use crate::{
     NetworkFingerprint, NetworkFingerprintInspector, Verdict,
 };
 use foreign_chain_rpc_interfaces::aptos::{
-    self, AptosRpcClient, AptosRpcError, TransactionResponse,
+    self, AptosErrorCode, AptosErrorResponse, AptosRpcClient, AptosRpcError, TransactionResponse,
 };
 use near_mpc_contract_interface::types::{AptosAddress, AptosEvent};
 use std::borrow::Cow;
@@ -62,9 +62,13 @@ where
     ) -> Result<Verdict<AptosExtractedValue>, ForeignChainInspectionError> {
         let tx_hash_hex = format!("0x{}", hex::encode(*tx_id));
 
-        // A 404 on the Aptos transaction lookup call means the transaction does not exist
+        // A provider with a wrong base URL also returns 404.
         let tx = match self.client.get_transaction_by_hash(&tx_hash_hex).await {
-            Err(AptosRpcError::ApiError { status: 404, .. }) => {
+            Err(AptosRpcError::ApiError { status: 404, body })
+                if AptosErrorResponse::parse(&body).is_ok_and(|response| {
+                    response.error_code == AptosErrorCode::TransactionNotFound
+                }) =>
+            {
                 return Ok(Verdict::TransactionNotFound);
             }
             other => other.classified()?,
@@ -290,6 +294,21 @@ mod tests {
             Self {
                 response: Err(Self::error(status)),
                 ledger_info: Err(Self::error(status)),
+            }
+        }
+
+        fn transaction_not_found() -> Self {
+            Self {
+                response: Err(AptosRpcError::ApiError {
+                    status: 404,
+                    body: serde_json::json!({
+                        "message": "Transaction not found by Transaction hash(0xabcdef)",
+                        "error_code": "transaction_not_found",
+                        "vm_error_code": null
+                    })
+                    .to_string(),
+                }),
+                ..Self::api_error(404)
             }
         }
 
@@ -682,7 +701,7 @@ mod tests {
     #[tokio::test]
     async fn extract__should_return_transaction_not_found_on_404() {
         // Given
-        let inspector = AptosInspector::new(MockAptosClient::api_error(404));
+        let inspector = AptosInspector::new(MockAptosClient::transaction_not_found());
         let tx_id = tx_id_from_hex(HASH);
 
         // When
