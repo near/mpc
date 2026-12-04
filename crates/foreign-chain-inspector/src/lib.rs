@@ -140,13 +140,13 @@ pub trait NetworkFingerprintInspector {
 /// any disagreement returns [`ForeignChainInspectionError::InspectorResponseMismatch`]. Errors
 /// are tolerated as long as the [`RpcQuorum`] is met, so a single unavailable RPC does not take
 /// the whole node out of signing. On the other hand, a provider that answers a different verdict
-/// or different values will cause a mismatch and fail the whole extraction. A hanging one still
-/// stalls the extraction: it waits for every inspector, and at its deadline it fails with
-/// [`ForeignChainInspectionError::Timeout`]. When no inspector reached a verdict, the first error
-/// is propagated.
+/// or different values will cause a mismatch and fail the whole extraction. A hanging one only
+/// delays it: at the deadline its call is dropped and the answers that arrived are judged. When no
+/// inspector reached a verdict, the first error is propagated, or
+/// [`ForeignChainInspectionError::Timeout`] when no inspector returned.
 ///
 /// With a recorder set through [`FanOut::measuring`], every provider call is observed once the
-/// provider returns. Aborting a started call destroys its timer, and the destructor records that
+/// provider returns. Dropping a started call destroys its timer, and the destructor records that
 /// call as dropped.
 #[derive(Clone)]
 pub struct FanOut<Inspector, Recorder = ()> {
@@ -239,20 +239,25 @@ where
                 // Started inside the task so the clock excludes scheduling delay. A task aborted
                 // before its first poll makes no call and reports nothing.
                 let timer = recorder.start_timer(&provider);
-                let result = inspector.extract(tx_id, finality, extractors).await;
+                let call = inspector.extract(tx_id, finality, extractors);
+                let Ok(result) = tokio::time::timeout(timeout, call).await else {
+                    tracing::warn!(
+                        %provider,
+                        ?timeout,
+                        "fan-out inspector did not answer before the deadline, its check is dropped",
+                    );
+                    return None;
+                };
                 let failure = result.as_ref().err().and_then(|err| err.provider_failure());
                 recorder.observe(timer, &provider, failure);
-                (provider, result)
+                Some((provider, result))
             });
         }
 
         let mut verdicts: Vec<(ProviderId, Verdict<Inspector::ExtractedValue>)> = Vec::new();
         let mut first_error: Option<ForeignChainInspectionError> = None;
 
-        let Ok(answers) = tokio::time::timeout(timeout, join_set.join_all()).await else {
-            return Err(ForeignChainInspectionError::Timeout);
-        };
-        for (provider, result) in answers {
+        for (provider, result) in join_set.join_all().await.into_iter().flatten() {
             match result {
                 Ok(verdict) => verdicts.push((provider, verdict)),
                 Err(err) => {
@@ -275,10 +280,7 @@ where
         }
 
         let Ok(verdicts) = NonEmptyVec::try_from(verdicts) else {
-            return Err(first_error.expect(
-                "inspectors is a `NonEmptyVec`, so with no verdicts at least one error must \
-                 have been recorded",
-            ));
+            return Err(first_error.unwrap_or(ForeignChainInspectionError::Timeout));
         };
 
         judge(verdicts, quorum)

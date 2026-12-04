@@ -1637,7 +1637,8 @@ and serves a chain only while enough of them conform to reach the quorum:
 
 The presets use the voted URLs. With a full `foreign_chains` block, keep every `rpc_url` as given
 in the examples and add providers only when the vote lists them: an extra provider can only fail a
-verdict, never help reach the quorum.
+verdict, never help reach the quorum. One that hangs also makes every verify request on its chain
+wait the node's full 5 second inspection limit, whatever its `timeout_sec`.
 
 The gauges `mpc_foreign_chain_rpc_quorum_required` and `mpc_foreign_chain_rpc_providers_whitelisted`
 show, per chain, the quorum and how many of your providers count, see
