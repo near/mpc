@@ -12,12 +12,9 @@ transfers.
 
 The inputs to this protocol are:
 
-1) The session identifier $\mathsf{sid}$, shared by both parties.
+1) The session identifier $\mathsf{sid}$, public and shared by both parties, provided by the calling protocol.
 2) The choice bits $b_ 1, \ldots, b_ \ell$, held by $\mathcal{R}$ only.
 3) The messages $M_ {i, 0}, M_ {i, 1} \in \mathbb{G}$ for $i \in [\ell]$, held by $\mathcal{S}$ only.
-
-The signing algorithm provides $\mathsf{sid}$ as an input to this protocol.
-It extracts $\mathsf{sid}$ from the master public key of the signing session.
 
 # Protocol
 
@@ -101,8 +98,8 @@ The four inputs must be distinct: equal inputs give $x_ 0 = x_ 1$.
 
 **Hash inputs.** The ordered pair $(\mathcal{S}, \mathcal{R})$ gives each pair
 of parties and each direction its own string.
-$\mathsf{sid}$ binds the string to the master public key.
-The pair reuses the string across runs under that key, which PVW08 allows.
+$\mathsf{sid}$ binds the string to the calling context.
+The pair reuses the string across runs with the same $\mathsf{sid}$, which PVW08 allows.
 
 **Identity check.** The pair $(0, 0)$ gives $V_ {i, 0} = V_ {i, 1} = 0$, which
 sends both messages in the clear, so the sender rejects it in round 1.
