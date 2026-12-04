@@ -6,7 +6,7 @@ use sha2::Sha256;
 use subtle::{Choice, ConditionallySelectable};
 
 use crate::{
-    crypto::{constants::NEAR_PVW08_CRS_DOMAIN, hash::HashOutput},
+    crypto::{constants::NEAR_PVW08_CRS_DOMAIN, session_id::SessionId},
     ecdsa::ProjectivePoint,
     errors::ProtocolError,
     participants::Participant,
@@ -29,7 +29,7 @@ impl Crs {
     ///
     /// Both parties must use the same `sid`, `sender` and `receiver`.
     pub fn derive(
-        sid: &HashOutput,
+        sid: &SessionId,
         sender: Participant,
         receiver: Participant,
     ) -> Result<Self, ProtocolError> {
@@ -78,11 +78,11 @@ mod test {
     const SENDER: u32 = 0;
     const RECEIVER: u32 = 1;
 
-    fn session_id(seed: u64) -> HashOutput {
-        hash::hash(&seed).unwrap()
+    fn session_id(seed: u64) -> SessionId {
+        hash::hash(&seed).unwrap().into()
     }
 
-    fn derive(sid: &HashOutput, sender: u32, receiver: u32) -> Crs {
+    fn derive(sid: &SessionId, sender: u32, receiver: u32) -> Crs {
         Crs::derive(sid, Participant::from(sender), Participant::from(receiver)).unwrap()
     }
 
