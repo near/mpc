@@ -114,7 +114,7 @@ against a static malicious adversary.
 The adversary may corrupt the sender or the receiver.
 The two parties talk over an authenticated channel.
 The unchosen message is hidden from the receiver statistically.
-The chosen message is hidden from an eavesdropper under DDH in $\mathbb{G}$.
+The chosen message is hidden under DDH in $\mathbb{G}$.
 The choice bits are hidden from the sender under DDH in $\mathbb{G}$.
 
 **Programmable random oracle.** PVW08 works in the common reference string model.
