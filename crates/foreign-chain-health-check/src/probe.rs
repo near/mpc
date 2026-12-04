@@ -273,33 +273,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn probe_all_providers__should_normalize_the_reported_fingerprint_before_comparing() {
-        // Given
-        let server = httpmock::MockServer::start_async().await;
-        mock_jsonrpc(
-            &server,
-            JsonRpcAnswer::Fingerprint(PADDED_UPPERCASE_MAINNET),
-        )
-        .await;
-        let config = single_chain(
-            ForeignChain::Starknet,
-            chain_config(
-                Some(MAINNET),
-                one_provider("publicnode", &server.base_url()),
-            ),
-        );
-
-        // When
-        let report = probe_all_providers(&config, &InspectorFactory).await;
-
-        // Then
-        assert_eq!(
-            status_of(&report, ForeignChain::Starknet, "publicnode"),
-            ProviderStatus::Healthy
-        );
-    }
-
-    #[tokio::test]
     async fn probe_all_providers__should_report_a_chain_without_an_expected_fingerprint_without_probing()
      {
         // Given
@@ -319,75 +292,6 @@ mod tests {
             ProviderStatus::MissingExpectedFingerprint
         );
         mock.assert_calls_async(0).await;
-    }
-
-    #[tokio::test]
-    async fn probe_all_providers__should_report_a_provider_answering_with_a_jsonrpc_error() {
-        // Given
-        let server = httpmock::MockServer::start_async().await;
-        mock_jsonrpc(&server, JsonRpcAnswer::UnsupportedMethod).await;
-        let config = single_chain(
-            ForeignChain::Starknet,
-            chain_config(
-                Some(MAINNET),
-                one_provider("publicnode", &server.base_url()),
-            ),
-        );
-
-        // When
-        let report = probe_all_providers(&config, &InspectorFactory).await;
-
-        // Then
-        assert_eq!(
-            status_of(&report, ForeignChain::Starknet, "publicnode"),
-            ProviderStatus::RequestRejected
-        );
-    }
-
-    #[tokio::test]
-    async fn probe_all_providers__should_report_a_provider_answering_with_an_unusable_body() {
-        // Given
-        let server = httpmock::MockServer::start_async().await;
-        mock_jsonrpc(&server, JsonRpcAnswer::NotJsonRpc).await;
-        let config = single_chain(
-            ForeignChain::Starknet,
-            chain_config(
-                Some(MAINNET),
-                one_provider("publicnode", &server.base_url()),
-            ),
-        );
-
-        // When
-        let report = probe_all_providers(&config, &InspectorFactory).await;
-
-        // Then
-        assert_eq!(
-            status_of(&report, ForeignChain::Starknet, "publicnode"),
-            ProviderStatus::MalformedResponse
-        );
-    }
-
-    #[tokio::test]
-    async fn probe_all_providers__should_normalize_the_configured_fingerprint_before_comparing() {
-        // Given
-        let server = httpmock::MockServer::start_async().await;
-        mock_jsonrpc(&server, JsonRpcAnswer::Fingerprint(MAINNET)).await;
-        let config = single_chain(
-            ForeignChain::Starknet,
-            chain_config(
-                Some(PADDED_UPPERCASE_MAINNET),
-                one_provider("publicnode", &server.base_url()),
-            ),
-        );
-
-        // When
-        let report = probe_all_providers(&config, &InspectorFactory).await;
-
-        // Then
-        assert_eq!(
-            status_of(&report, ForeignChain::Starknet, "publicnode"),
-            ProviderStatus::Healthy
-        );
     }
 
     #[tokio::test]
@@ -445,121 +349,158 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn probe_all_providers__should_report_every_configured_chain_under_its_own_chain() {
+    async fn probe_all_providers__should_report_every_jsonrpc_chain_on_its_expected_network_as_healthy()
+     {
+        // Given
+        // Provider names are chain names, so a row filed under another chain fails the lookup.
+        let mainnets: Vec<(ForeignChain, String, String)> = EVM_MAINNETS
+            .iter()
+            .map(|mainnet| (mainnet.chain, mainnet.expected(), mainnet.answered()))
+            .chain(
+                [
+                    (ForeignChain::Solana, SOLANA_MAINNET),
+                    (ForeignChain::Fogo, FOGO_MAINNET),
+                    (ForeignChain::Starknet, MAINNET),
+                    (ForeignChain::Bitcoin, BITCOIN_MAINNET),
+                ]
+                .map(|(chain, fingerprint)| {
+                    (chain, fingerprint.to_string(), fingerprint.to_string())
+                }),
+            )
+            .collect();
+        let mut servers = Vec::new();
+        let mut config = ForeignChainsConfig::default();
+        for (chain, expected_network_fingerprint, answered_fingerprint) in &mainnets {
+            let server = httpmock::MockServer::start_async().await;
+            mock_jsonrpc(&server, JsonRpcAnswer::Fingerprint(answered_fingerprint)).await;
+            put_chain(
+                &mut config,
+                *chain,
+                chain_config(
+                    Some(expected_network_fingerprint),
+                    one_provider(&format!("{chain:?}"), &server.base_url()),
+                ),
+            );
+            servers.push(server);
+        }
+
+        // When
+        let report = probe_all_providers(&config, &InspectorFactory).await;
+
+        // Then
+        for (chain, _, _) in &mainnets {
+            assert_eq!(
+                status_of(&report, *chain, &format!("{chain:?}")),
+                ProviderStatus::Healthy,
+                "{chain:?}"
+            );
+        }
+        assert_eq!(report.counts_per_chain().len(), mainnets.len());
+    }
+
+    #[tokio::test]
+    async fn probe_all_providers__should_report_each_chain_under_its_own_chain() {
         // Given
         let server = httpmock::MockServer::start_async().await;
         mock_jsonrpc(&server, JsonRpcAnswer::Fingerprint(MAINNET)).await;
-        let config = ForeignChainsConfig {
-            starknet: Some(chain_config(
+        let mut config = single_chain(
+            ForeignChain::Starknet,
+            chain_config(
                 Some(MAINNET),
-                one_provider("publicnode", &server.base_url()),
-            )),
-            bitcoin: Some(chain_config(
-                Some(ANY_FINGERPRINT),
-                one_provider("publicnode", CLOSED_PORT_URL),
-            )),
-            ..Default::default()
-        };
+                one_provider(PROVIDER_NAME, &server.base_url()),
+            ),
+        );
+        put_chain(
+            &mut config,
+            ForeignChain::Bitcoin,
+            chain_config(
+                Some(BITCOIN_MAINNET),
+                one_provider(PROVIDER_NAME, CLOSED_PORT_URL),
+            ),
+        );
 
         // When
         let report = probe_all_providers(&config, &InspectorFactory).await;
 
         // Then
         assert_eq!(
-            status_of(&report, ForeignChain::Starknet, "publicnode"),
+            status_of(&report, ForeignChain::Starknet, PROVIDER_NAME),
             ProviderStatus::Healthy
         );
         assert_eq!(
-            status_of(&report, ForeignChain::Bitcoin, "publicnode"),
+            status_of(&report, ForeignChain::Bitcoin, PROVIDER_NAME),
             ProviderStatus::Unreachable
         );
         assert_eq!(report.counts_per_chain().len(), 2);
     }
 
+    #[rstest]
+    #[case::starknet_normalizes_the_reported_fingerprint(
+        ForeignChain::Starknet,
+        MAINNET,
+        JsonRpcAnswer::Fingerprint(PADDED_UPPERCASE_MAINNET),
+        ProviderStatus::Healthy
+    )]
+    #[case::starknet_normalizes_the_configured_fingerprint(
+        ForeignChain::Starknet,
+        PADDED_UPPERCASE_MAINNET,
+        JsonRpcAnswer::Fingerprint(MAINNET),
+        ProviderStatus::Healthy
+    )]
+    #[case::bitcoin_on_another_network(
+        ForeignChain::Bitcoin,
+        BITCOIN_MAINNET,
+        JsonRpcAnswer::Fingerprint(BITCOIN_TESTNET3),
+        ProviderStatus::WrongNetwork {
+            expected: NetworkFingerprint::new(BITCOIN_MAINNET),
+            observed: NetworkFingerprint::new(BITCOIN_TESTNET3),
+        }
+    )]
+    #[case::solana_on_another_network(
+        ForeignChain::Solana,
+        SOLANA_MAINNET,
+        JsonRpcAnswer::Fingerprint(SOLANA_DEVNET),
+        ProviderStatus::WrongNetwork {
+            expected: NetworkFingerprint::new(SOLANA_MAINNET),
+            observed: NetworkFingerprint::new(SOLANA_DEVNET),
+        }
+    )]
+    #[case::evm_on_another_network(
+        ForeignChain::Base,
+        "8453",
+        JsonRpcAnswer::Fingerprint("0x14a34"),
+        ProviderStatus::WrongNetwork {
+            expected: NetworkFingerprint::new("8453"),
+            observed: NetworkFingerprint::new("84532"),
+        }
+    )]
+    #[case::jsonrpc_error(
+        ForeignChain::Starknet,
+        MAINNET,
+        JsonRpcAnswer::UnsupportedMethod,
+        ProviderStatus::RequestRejected
+    )]
+    #[case::not_jsonrpc(
+        ForeignChain::Starknet,
+        MAINNET,
+        JsonRpcAnswer::NotJsonRpc,
+        ProviderStatus::MalformedResponse
+    )]
     #[tokio::test]
-    async fn probe_all_providers__should_report_every_evm_chain_on_its_expected_network_as_healthy()
-    {
+    async fn probe_all_providers__should_classify_the_jsonrpc_answer(
+        #[case] chain: ForeignChain,
+        #[case] expected_network_fingerprint: &str,
+        #[case] answer: JsonRpcAnswer<'static>,
+        #[case] expected_status: ProviderStatus,
+    ) {
         // Given
-        let mut servers = Vec::new();
-        let mut config = ForeignChainsConfig::default();
-        for mainnet in EVM_MAINNETS {
-            let server = httpmock::MockServer::start_async().await;
-            mock_jsonrpc(&server, JsonRpcAnswer::Fingerprint(&mainnet.answered())).await;
-            put_chain(
-                &mut config,
-                mainnet.chain,
-                chain_config(
-                    Some(&mainnet.expected()),
-                    one_provider("publicnode", &server.base_url()),
-                ),
-            );
-            servers.push(server);
-        }
-
-        // When
-        let report = probe_all_providers(&config, &InspectorFactory).await;
-
-        // Then
-        for EvmMainnet { chain, .. } in EVM_MAINNETS {
-            assert_eq!(
-                status_of(&report, chain, "publicnode"),
-                ProviderStatus::Healthy,
-                "{chain:?}"
-            );
-        }
-    }
-
-    #[tokio::test]
-    async fn probe_all_providers__should_report_every_svm_chain_on_its_expected_network_as_healthy()
-    {
-        // Given — each chain answers its own genesis hash, so a cross-wired arm would
-        // compare Solana's against Fogo's.
-        let expected = [
-            (ForeignChain::Solana, SOLANA_MAINNET),
-            (ForeignChain::Fogo, FOGO_MAINNET),
-        ];
-        let mut servers = Vec::new();
-        let mut config = ForeignChainsConfig::default();
-        for (chain, genesis_hash) in expected {
-            let server = httpmock::MockServer::start_async().await;
-            mock_jsonrpc(&server, JsonRpcAnswer::Fingerprint(genesis_hash)).await;
-            put_chain(
-                &mut config,
-                chain,
-                chain_config(
-                    Some(genesis_hash),
-                    one_provider("publicnode", &server.base_url()),
-                ),
-            );
-            servers.push(server);
-        }
-
-        // When
-        let report = probe_all_providers(&config, &InspectorFactory).await;
-
-        // Then
-        for (chain, _) in expected {
-            assert_eq!(
-                status_of(&report, chain, "publicnode"),
-                ProviderStatus::Healthy,
-                "{chain:?}"
-            );
-        }
-    }
-
-    #[tokio::test]
-    async fn probe_all_providers__should_report_an_svm_provider_on_another_network_as_wrong_network()
-     {
-        // Given — a provider on Solana devnet against a mainnet expectation.
-        let mainnet = SOLANA_MAINNET;
-        let devnet = SOLANA_DEVNET;
         let server = httpmock::MockServer::start_async().await;
-        mock_jsonrpc(&server, JsonRpcAnswer::Fingerprint(devnet)).await;
+        mock_jsonrpc(&server, answer).await;
         let config = single_chain(
-            ForeignChain::Solana,
+            chain,
             chain_config(
-                Some(mainnet),
-                one_provider("publicnode", &server.base_url()),
+                Some(expected_network_fingerprint),
+                one_provider(PROVIDER_NAME, &server.base_url()),
             ),
         );
 
@@ -567,93 +508,26 @@ mod tests {
         let report = probe_all_providers(&config, &InspectorFactory).await;
 
         // Then
-        assert_eq!(
-            status_of(&report, ForeignChain::Solana, "publicnode"),
-            ProviderStatus::WrongNetwork {
-                expected: NetworkFingerprint::new(mainnet),
-                observed: NetworkFingerprint::new(devnet),
-            }
-        );
+        assert_eq!(status_of(&report, chain, PROVIDER_NAME), expected_status);
     }
 
+    #[rstest]
+    #[case::on_its_expected_chain_id(APTOS_MAINNET, ProviderStatus::Healthy)]
+    #[case::on_another_network(
+        APTOS_TESTNET,
+        ProviderStatus::WrongNetwork {
+            expected: NetworkFingerprint::new(APTOS_MAINNET.to_string()),
+            observed: NetworkFingerprint::new(APTOS_TESTNET.to_string()),
+        }
+    )]
     #[tokio::test]
-    async fn probe_all_providers__should_report_an_evm_provider_on_another_network_as_wrong_network()
-     {
+    async fn probe_all_providers__should_classify_the_aptos_answer(
+        #[case] answered_chain_id: u64,
+        #[case] expected_status: ProviderStatus,
+    ) {
         // Given
         let server = httpmock::MockServer::start_async().await;
-        mock_jsonrpc(&server, JsonRpcAnswer::Fingerprint("0x14a34")).await;
-        let config = single_chain(
-            ForeignChain::Base,
-            chain_config(Some("8453"), one_provider("publicnode", &server.base_url())),
-        );
-
-        // When
-        let report = probe_all_providers(&config, &InspectorFactory).await;
-
-        // Then
-        assert_eq!(
-            status_of(&report, ForeignChain::Base, "publicnode"),
-            ProviderStatus::WrongNetwork {
-                expected: NetworkFingerprint::new("8453"),
-                observed: NetworkFingerprint::new("84532"),
-            }
-        );
-    }
-
-    #[tokio::test]
-    async fn probe_all_providers__should_report_bitcoin_on_its_genesis_block_as_healthy() {
-        // Given
-        let server = httpmock::MockServer::start_async().await;
-        mock_jsonrpc(&server, JsonRpcAnswer::Fingerprint(BITCOIN_MAINNET)).await;
-        let config = single_chain(
-            ForeignChain::Bitcoin,
-            chain_config(
-                Some(BITCOIN_MAINNET),
-                one_provider("publicnode", &server.base_url()),
-            ),
-        );
-
-        // When
-        let report = probe_all_providers(&config, &InspectorFactory).await;
-
-        // Then
-        assert_eq!(
-            status_of(&report, ForeignChain::Bitcoin, "publicnode"),
-            ProviderStatus::Healthy
-        );
-    }
-
-    #[tokio::test]
-    async fn probe_all_providers__should_report_bitcoin_on_another_network_as_wrong_network() {
-        // Given
-        let server = httpmock::MockServer::start_async().await;
-        mock_jsonrpc(&server, JsonRpcAnswer::Fingerprint(BITCOIN_TESTNET3)).await;
-        let config = single_chain(
-            ForeignChain::Bitcoin,
-            chain_config(
-                Some(BITCOIN_MAINNET),
-                one_provider("publicnode", &server.base_url()),
-            ),
-        );
-
-        // When
-        let report = probe_all_providers(&config, &InspectorFactory).await;
-
-        // Then
-        assert_eq!(
-            status_of(&report, ForeignChain::Bitcoin, "publicnode"),
-            ProviderStatus::WrongNetwork {
-                expected: NetworkFingerprint::new(BITCOIN_MAINNET),
-                observed: NetworkFingerprint::new(BITCOIN_TESTNET3),
-            }
-        );
-    }
-
-    #[tokio::test]
-    async fn probe_all_providers__should_report_aptos_on_its_expected_chain_id_as_healthy() {
-        // Given
-        let server = httpmock::MockServer::start_async().await;
-        mock_ledger_info(&server, APTOS_MAINNET).await;
+        mock_ledger_info(&server, answered_chain_id).await;
         let config = single_chain(
             ForeignChain::Aptos,
             chain_config(
@@ -668,33 +542,7 @@ mod tests {
         // Then
         assert_eq!(
             status_of(&report, ForeignChain::Aptos, PROVIDER_NAME),
-            ProviderStatus::Healthy
-        );
-    }
-
-    #[tokio::test]
-    async fn probe_all_providers__should_report_aptos_on_another_network_as_wrong_network() {
-        // Given
-        let server = httpmock::MockServer::start_async().await;
-        mock_ledger_info(&server, APTOS_TESTNET).await;
-        let config = single_chain(
-            ForeignChain::Aptos,
-            chain_config(
-                Some(&APTOS_MAINNET.to_string()),
-                one_provider(PROVIDER_NAME, &server.base_url()),
-            ),
-        );
-
-        // When
-        let report = probe_all_providers(&config, &InspectorFactory).await;
-
-        // Then
-        assert_eq!(
-            status_of(&report, ForeignChain::Aptos, PROVIDER_NAME),
-            ProviderStatus::WrongNetwork {
-                expected: NetworkFingerprint::new(APTOS_MAINNET.to_string()),
-                observed: NetworkFingerprint::new(APTOS_TESTNET.to_string()),
-            }
+            expected_status
         );
     }
 
