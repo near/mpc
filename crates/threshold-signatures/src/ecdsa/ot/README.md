@@ -5,7 +5,7 @@ This module holds the Oblivious Transfer protocols over Secp256k1. They are shar
 ## Module Structure
 
 ```
-base/        base OTs, one file per scheme
+base/        base OTs, one module per scheme
 extension/   OT extensions built on a base OT, one folder per scheme
 bits.rs      bit vectors and matrices
 ```
@@ -13,6 +13,10 @@ bits.rs      bit vectors and matrices
 ### `base/co15.rs`
 
 Implements the "Simplest" OT Protocol \[[CO15](https://eprint.iacr.org/2015/267)\]. The sender obtains two random keys; the receiver selects one based on a choice bit. This is the base OT layer that bootstraps all subsequent extensions.
+
+### `base/pvw08.rs`
+
+Implements the batched OT from the DDH dual-mode cryptosystem of \[[PVW08](https://eprint.iacr.org/2007/348)\] in messy mode, specified in [`docs/ecdsa/pvw08.md`](../../../docs/ecdsa/pvw08.md). It is under construction: today it holds the common reference string and the session identifier, and CO15 remains the base OT in use.
 
 ### `extension/kos15_roy22/random.rs`
 
