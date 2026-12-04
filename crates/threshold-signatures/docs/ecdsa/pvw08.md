@@ -35,7 +35,7 @@ Every field of the tuple $(\mathsf{sid}, \mathcal{S}, \mathcal{R}, j)$ has a fix
 
 **Round 1 (Receiver):**
 
-1.1 For $i \in [\ell]$, sample $r_ i \xleftarrow{\\$} \mathbb{F}_ q$.
+1.1 For $i \in [\ell]$, sample $r_ i \xleftarrow{\\$} \mathbb{F}_ q^*$.
 
 1.2 For $i \in [\ell]$, compute:
 
@@ -74,8 +74,8 @@ $$
 **Output:** $\mathcal{R}$ outputs the messages $(M_ {i, b_ i})_ {i \in [\ell]}$.
 
 *The protocol is correct because* $V_ {i, b_ i} = r_ i \cdot U_ {i, b_ i}$, so an
-honest run outputs $M_ {i, b_ i}$, except with negligible probability at most $\ell / q$.
-The sender aborts when some $r_ i = 0$.
+honest run outputs $M_ {i, b_ i}$, except with negligible probability at most $4 / q$.
+The sender aborts when a point of the string is the identity.
 
 >  [click to see the Notation reference](../network-layer.md#documentation-notation).
 
