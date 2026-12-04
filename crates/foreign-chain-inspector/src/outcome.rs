@@ -77,7 +77,11 @@ fn judge_outcomes<Value: PartialEq + Debug>(
         .filter_map(|ProviderAnswer { provider, answer }| {
             provider_outcome(answer, expected_values)
                 .inspect(|outcome| {
-                    tracing::debug!(%provider, ?outcome, ?answer, "fan-out: provider outcome")
+                    // Omit extracted values because they have no size cap.
+                    let reason = answer
+                        .as_ref()
+                        .map_or_else(ToString::to_string, ToString::to_string);
+                    tracing::info!(%provider, ?outcome, %reason, "fan-out: provider outcome")
                 })
                 .inspect_err(|error| crate::log_provider_error(provider, error))
                 .ok()
@@ -166,6 +170,7 @@ mod tests {
     use super::*;
     use crate::{BlockConfirmations, HexBytes};
     use rstest::rstest;
+    use tracing_test::traced_test;
 
     const EXPECTED_VALUES: [u8; 2] = [1, 2];
 
@@ -330,6 +335,25 @@ mod tests {
 
         // Then
         assert_eq!(outcome, Ok(ConclusiveOutcome::Negative));
+    }
+
+    #[test]
+    #[traced_test]
+    fn judge_outcomes__should_log_provider_outcome_reasons_without_values() {
+        // Given
+        let answers = vec![
+            answer(0, Ok(Verdict::TransactionNotFound)),
+            answer(1, Ok(Verdict::Extracted(vec![7, 9]))),
+        ];
+
+        // When
+        let outcome = judge_outcomes(&answers, &EXPECTED_VALUES, &quorum(2, &[0, 1]));
+
+        // Then
+        assert_eq!(outcome, Ok(ConclusiveOutcome::Negative));
+        assert!(logs_contain("reason=the transaction was not found"));
+        assert!(logs_contain("reason=extracted 2 values"));
+        assert!(!logs_contain("[7, 9]"));
     }
 
     #[rstest]
