@@ -24,6 +24,40 @@ expression: additions
       }
     },
     {
+      "name": "respond_read_rpc",
+      "doc": " Answers the [`read_rpc`](Self::read_rpc) request stored under `yield_id` with `outcome`.\n Only attested participants may call it.\n\n `signature` must sign the [`dtos::ForeignTxSignPayload::V2`] built from the stored\n request, `yield_id` and `outcome`, under the root public key of the request's domain.\n Resumes the yield with a [`dtos::ReadRpcResponse`] and removes the request. A second\n response for the same yield fails.",
+      "kind": "call",
+      "params": {
+        "serialization_type": "json",
+        "args": [
+          {
+            "name": "yield_id",
+            "type_schema": {
+              "$ref": "#/definitions/YieldId"
+            }
+          },
+          {
+            "name": "outcome",
+            "type_schema": {
+              "$ref": "#/definitions/ReadRpcOutcome"
+            }
+          },
+          {
+            "name": "signature",
+            "type_schema": {
+              "$ref": "#/definitions/SignatureResponse"
+            }
+          }
+        ]
+      },
+      "result": {
+        "serialization_type": "json",
+        "type_schema": {
+          "type": "null"
+        }
+      }
+    },
+    {
       "name": "return_read_rpc_and_clean_state_on_timeout",
       "doc": " Yield callback of a [`read_rpc`](Self::read_rpc) request. Returns the response to the\n caller. On timeout, removes only the request stored under `yield_id` and fails the\n caller's transaction.",
       "kind": "call",

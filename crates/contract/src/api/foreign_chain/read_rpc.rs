@@ -132,10 +132,9 @@ mod tests {
     use crate::api::foreign_chain;
     use crate::api::test_utils;
     use dtos::{
-        DomainId, DomainPurpose, Ed25519PublicKey, EvmExtractedValue, EvmExtractor, EvmFinality,
-        EvmRpcRequest, EvmTxId, ExtractedValue, ForeignChain, ForeignChainRpcRequest, Hash256,
-        Protocol, StarknetExtractedValue, StarknetExtractor, StarknetFelt, StarknetFinality,
-        StarknetRpcRequest, StarknetTxId,
+        DomainId, DomainPurpose, Ed25519PublicKey, ExtractedValue, ForeignChain,
+        ForeignChainRpcRequest, Protocol, StarknetExtractedValue, StarknetExtractor, StarknetFelt,
+        StarknetFinality, StarknetRpcRequest, StarknetTxId,
     };
     use near_mpc_contract_interface::events::EVENT_JSON_PREFIX;
     use near_sdk::testing_env;
@@ -166,20 +165,6 @@ mod tests {
         }
     }
 
-    fn ethereum_request(domain_public_key: dtos::PublicKey) -> dtos::ReadRpcRequestArgs {
-        dtos::ReadRpcRequestArgs {
-            request: ForeignChainRpcRequest::Ethereum(EvmRpcRequest {
-                tx_id: EvmTxId([7u8; 32]),
-                extractors: [EvmExtractor::BlockHash].into(),
-                finality: EvmFinality::Finalized,
-            }),
-            domain_public_key,
-            expected_values: vec![ExtractedValue::EvmExtractedValue(
-                EvmExtractedValue::BlockHash(Hash256([42u8; 32])),
-            )],
-        }
-    }
-
     fn expected_pending_request(request: dtos::ReadRpcRequestArgs) -> PendingReadRpcRequest {
         PendingReadRpcRequest {
             expected_values_hash: dtos::hash_expected_values(&request.expected_values).unwrap(),
@@ -189,14 +174,6 @@ mod tests {
         }
     }
 
-    fn announced_yield_ids() -> Vec<YieldId> {
-        near_sdk::test_utils::get_logs()
-            .iter()
-            .filter_map(|line| ReadRpcYieldCreated::from_log_line(line))
-            .map(|event| event.yield_id)
-            .collect()
-    }
-
     #[test]
     fn read_rpc__should_store_the_request_and_announce_one_event() {
         // Given
@@ -204,7 +181,7 @@ mod tests {
             mut contract,
             domain_public_key,
         } = running_contract(DomainPurpose::ForeignTx, [ForeignChain::Ethereum]);
-        let request = ethereum_request(domain_public_key);
+        let request = foreign_chain::test_utils::ethereum_request(domain_public_key);
 
         // When
         contract.read_rpc(request.clone());
@@ -240,7 +217,7 @@ mod tests {
         let unknown_key = dtos::PublicKey::Ed25519(Ed25519PublicKey::from([7u8; 32]));
 
         // When
-        contract.read_rpc(ethereum_request(unknown_key));
+        contract.read_rpc(foreign_chain::test_utils::ethereum_request(unknown_key));
     }
 
     #[test]
@@ -253,7 +230,9 @@ mod tests {
         } = running_contract(DomainPurpose::Sign, [ForeignChain::Ethereum]);
 
         // When
-        contract.read_rpc(ethereum_request(domain_public_key));
+        contract.read_rpc(foreign_chain::test_utils::ethereum_request(
+            domain_public_key,
+        ));
     }
 
     #[test]
@@ -266,7 +245,9 @@ mod tests {
         } = running_contract(DomainPurpose::ForeignTx, [ForeignChain::Solana]);
 
         // When
-        contract.read_rpc(ethereum_request(domain_public_key));
+        contract.read_rpc(foreign_chain::test_utils::ethereum_request(
+            domain_public_key,
+        ));
     }
 
     #[rstest]
@@ -305,10 +286,11 @@ mod tests {
             mut contract,
             domain_public_key,
         } = running_contract(DomainPurpose::ForeignTx, [ForeignChain::Ethereum]);
-        let request = ethereum_request(domain_public_key);
+        let request = foreign_chain::test_utils::ethereum_request(domain_public_key);
         contract.read_rpc(request.clone());
         contract.read_rpc(request.clone());
-        let [timed_out, still_pending] = announced_yield_ids()[..] else {
+        let [timed_out, still_pending] = foreign_chain::test_utils::announced_yield_ids()[..]
+        else {
             panic!("expected one event per request");
         };
 
@@ -333,7 +315,7 @@ mod tests {
             running_contract(DomainPurpose::ForeignTx, [ForeignChain::Ethereum]);
         let yield_id = YieldId([3u8; 32]);
         let response = dtos::ReadRpcResponse {
-            payload_hash: Hash256([1u8; 32]),
+            payload_hash: dtos::Hash256([1u8; 32]),
             signature: dtos::SignatureResponse::Ed25519 {
                 signature: dtos::Ed25519Signature::from([2u8; 64]),
             },
