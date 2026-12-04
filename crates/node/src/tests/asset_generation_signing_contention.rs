@@ -53,8 +53,7 @@
 use crate::indexer::participants::ContractState;
 use crate::p2p::testing::{NodeTestPorts, port_seed};
 use crate::tests::{
-    DEFAULT_BLOCK_TIME, DEFAULT_MAX_PROTOCOL_WAIT_TIME, IntegrationTestSetup,
-    request_signature_and_await_response,
+    self, DEFAULT_BLOCK_TIME, DEFAULT_MAX_PROTOCOL_WAIT_TIME, IntegrationTestSetup,
 };
 use crate::tracking::AutoAbortTask;
 use mpc_node_config::{TripleBatchSize, TripleConfig};
@@ -63,6 +62,7 @@ use near_mpc_contract_interface::types::{
     DomainConfig, DomainPurpose, Protocol, ReconstructionThreshold,
 };
 use near_time::Clock;
+use rand::{SeedableRng, rngs::StdRng};
 use statrs::statistics::{Data, Max, OrderStatistics, Statistics};
 use std::time::Duration;
 
@@ -166,6 +166,7 @@ async fn measure_signing_latency(
     buffers_empty: bool,
     case: u16,
     separate_asset_runtime: bool,
+    rng: &mut (impl rand::CryptoRng + rand::RngCore),
 ) -> LatencyReport {
     let label = if buffers_empty {
         "post-resharing"
@@ -183,6 +184,7 @@ async fn measure_signing_latency(
         TXN_DELAY_BLOCKS,
         port_seed::ASSET_GENERATION_SIGNING_CONTENTION_TEST.with_case(case),
         DEFAULT_BLOCK_TIME,
+        rng,
     );
 
     let ecdsa_domain = DomainConfig {
@@ -239,22 +241,24 @@ async fn measure_signing_latency(
     // Warm up so triples are flowing before we start measuring. (User names
     // must be valid NEAR account IDs: lowercase alphanumeric.)
     for i in 0..WARMUP_SIGNATURES {
-        let _ = request_signature_and_await_response(
+        let _ = tests::request_signature_and_await_response(
             &mut setup.indexer,
             &format!("warmup{i}"),
             &ecdsa_domain,
             PER_SIGNATURE_TIMEOUT,
+            rng,
         )
         .await;
     }
 
     let mut attempts = Vec::with_capacity(MEASURED_SIGNATURES);
     for i in 0..MEASURED_SIGNATURES {
-        let latency = request_signature_and_await_response(
+        let latency = tests::request_signature_and_await_response(
             &mut setup.indexer,
             &format!("user{i}"),
             &ecdsa_domain,
             PER_SIGNATURE_TIMEOUT,
+            rng,
         )
         .await;
         attempts.push(latency);
@@ -270,11 +274,12 @@ async fn signing_latency__should_degrade_under_concurrent_asset_generation() {
     // Given a 4-node cluster with the separate gen runtime DISABLED (the
     // pre-fix behavior — generation shares the signing runtime), signing in
     // steady state (asset buffers already full),
-    let steady = measure_signing_latency(false, 0, false).await;
+    let mut rng = StdRng::seed_from_u64(42);
+    let steady = measure_signing_latency(false, 0, false, &mut rng).await;
 
     // When the same cluster signs just after a resharing (buffers empty, so every
     // node refills toward the mainnet target while signing),
-    let post_resharing = measure_signing_latency(true, 1, false).await;
+    let post_resharing = measure_signing_latency(true, 1, false, &mut rng).await;
 
     steady.print();
     post_resharing.print();
@@ -305,11 +310,12 @@ async fn signing_latency__should_degrade_under_concurrent_asset_generation() {
 async fn signing_latency__should_remain_stable_with_separate_asset_runtime() {
     // Given a 4-node cluster with the separate, lower-priority gen runtime
     // ENABLED (the fix), signing in steady state,
-    let steady = measure_signing_latency(false, 2, true).await;
+    let mut rng = StdRng::seed_from_u64(42);
+    let steady = measure_signing_latency(false, 2, true, &mut rng).await;
 
     // When the same cluster signs just after a resharing (buffers empty, so every
     // node refills toward the mainnet target while signing),
-    let post_resharing = measure_signing_latency(true, 3, true).await;
+    let post_resharing = measure_signing_latency(true, 3, true, &mut rng).await;
 
     steady.print();
     post_resharing.print();

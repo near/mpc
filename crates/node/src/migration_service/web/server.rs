@@ -7,7 +7,7 @@ use std::{
 
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
-use hyper::{Response, StatusCode, body::Incoming, service::service_fn};
+use hyper::{Response, StatusCode, body::Incoming, service};
 use hyper_util::rt::TokioIo;
 use near_mpc_crypto_types::Keyset;
 use tokio::{
@@ -20,11 +20,11 @@ use tokio_util::sync::CancellationToken;
 use crate::metrics;
 use crate::migration_service::{
     types::MigrationInfo,
-    web::{authentication::authenticate_peer, serialization::serialize_and_encrypt_keyshares},
+    web::{self, authentication},
 };
 
 use super::{
-    serialization::decrypt_and_deserialize_keyshares,
+    serialization,
     types::{ExpectedPeerInfo, WebServerState},
 };
 
@@ -74,7 +74,7 @@ async fn handle_stream(
     let Some(expected_pk) = expected_peer.expected_pk else {
         anyhow::bail!("not accepting connections without a Backup service info");
     };
-    authenticate_peer(stream.get_ref().1, &expected_pk)
+    authentication::authenticate_peer(stream.get_ref().1, &expected_pk)
         .inspect_err(|err| tracing::error!(?err, "error authenticating client"))?;
     tracing::info!(
         "TLS handshake complete, backup service authenticated and encrypted channel established"
@@ -84,7 +84,7 @@ async fn handle_stream(
     tokio::select! {
         res = http_protocol.serve_connection(
             TokioIo::new(stream),
-            service_fn(move |req| handle_request(req, state.clone())),
+            service::service_fn(move |req| handle_request(req, state.clone())),
         ) => {
             match res {
                 Ok(_) => tracing::info!("connection closed gracefully"),
@@ -211,17 +211,19 @@ where
             return error_response(StatusCode::INTERNAL_SERVER_ERROR, "Failed to get keyshares");
         }
     };
-    let encrypted_keyshares =
-        match serialize_and_encrypt_keyshares(&keyshares, &state.backup_encryption_key) {
-            Ok(encrypted_keyshares) => encrypted_keyshares,
-            Err(err) => {
-                tracing::error!(?err, "serialization or encryption error");
-                return error_response(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "Failed to serialize or encrypt keyshares",
-                );
-            }
-        };
+    let encrypted_keyshares = match web::serialization::serialize_and_encrypt_keyshares(
+        &keyshares,
+        &state.backup_encryption_key,
+    ) {
+        Ok(encrypted_keyshares) => encrypted_keyshares,
+        Err(err) => {
+            tracing::error!(?err, "serialization or encryption error");
+            return error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to serialize or encrypt keyshares",
+            );
+        }
+    };
     // A domain-less keyset yields no keyshares: nothing was backed up.
     if !keyshares.is_empty()
         && let Err(err) = record_backup_served(&keyset)
@@ -249,7 +251,10 @@ where
         }
     };
 
-    let keyshares = match decrypt_and_deserialize_keyshares(&bytes, &state.backup_encryption_key) {
+    let keyshares = match serialization::decrypt_and_deserialize_keyshares(
+        &bytes,
+        &state.backup_encryption_key,
+    ) {
         Ok(keyshares) => keyshares,
         Err(err) => {
             tracing::error!(?err, "set_keyshares rejected: invalid json or encryption");
@@ -285,16 +290,13 @@ fn error_response(status: StatusCode, msg: impl Into<Bytes>) -> Response<Full<By
 #[cfg(test)]
 #[expect(non_snake_case)]
 mod tests {
-    use crate::keyshare::{Keyshare, generate_key_storage_config, test_utils::KeysetBuilder};
+    use crate::keyshare::{self, Keyshare, test_utils::KeysetBuilder};
     use crate::metrics;
     use crate::migration_service::{
         types::MigrationInfo,
         web::{
-            serialization::serialize_and_encrypt_keyshares,
-            server::{
-                RecordBackupServedError, WebServerState, handle_get_keyshares,
-                handle_set_keyshares, record_backup_served, spawn_expected_peer_info_monitoring,
-            },
+            serialization,
+            server::{self, RecordBackupServedError, WebServerState},
         },
     };
 
@@ -321,11 +323,7 @@ mod tests {
         tempfile::TempDir,
     ) {
         let (import_keyshares_sender, import_keyshares_receiver) = watch::channel(vec![]);
-        let (config, tempdir) = generate_key_storage_config();
-        let keyshare_storage = config
-            .create()
-            .await
-            .expect("keyshare storage should be creatable in a temp dir");
+        let (keyshare_storage, tempdir) = keyshare::generate_key_storage().await;
         (
             WebServerState {
                 import_keyshares_sender,
@@ -339,7 +337,7 @@ mod tests {
     }
 
     fn encrypted_body(keyshares: &[Keyshare]) -> String {
-        serialize_and_encrypt_keyshares(keyshares, &BACKUP_ENCRYPTION_KEY.into())
+        serialization::serialize_and_encrypt_keyshares(keyshares, &BACKUP_ENCRYPTION_KEY.into())
             .expect("keyshares should be serializable")
     }
 
@@ -357,18 +355,20 @@ mod tests {
     }
     #[tokio::test]
     async fn test_spawn_expected_peer_info_monitoring_updates() {
-        let key1 = SigningKey::generate(&mut rand::thread_rng());
+        let mut rng = StdRng::seed_from_u64(42);
+        let key1 = SigningKey::generate(&mut rng);
         let migration_info1 = make_migration_info_with_key(&key1);
 
         let (migration_info_sender, migration_info_receiver) = watch::channel(migration_info1);
-        let expected_peer_rx = spawn_expected_peer_info_monitoring(migration_info_receiver).await;
+        let expected_peer_rx =
+            server::spawn_expected_peer_info_monitoring(migration_info_receiver).await;
 
         let initial = expected_peer_rx.borrow().clone();
         let expected = Some(key1.verifying_key());
         assert_eq!(initial.expected_pk, expected);
         assert!(!initial.cancelled.is_cancelled());
 
-        let key2 = SigningKey::generate(&mut rand::thread_rng());
+        let key2 = SigningKey::generate(&mut rng);
         let migration_info2 = make_migration_info_with_key(&key2);
 
         // Send an updated migration info
@@ -395,7 +395,7 @@ mod tests {
         let timestamp_before = metrics::MPC_LAST_BACKUP_SERVED_TIMESTAMP_SECONDS.get();
 
         // When
-        let res = record_backup_served(&keyset);
+        let res = server::record_backup_served(&keyset);
 
         // Then
         assert_matches!(
@@ -423,7 +423,7 @@ mod tests {
         let body = serde_json::to_string(&KeysetBuilder::new(1).keyset()).unwrap();
 
         // When
-        let response = handle_get_keyshares(full_body(body), &state).await;
+        let response = server::handle_get_keyshares(full_body(body), &state).await;
 
         // Then
         assert_eq!(response.status(), expected_status);
@@ -438,7 +438,7 @@ mod tests {
         let body = encrypted_body(keyset.keyshares());
 
         // When
-        let response = handle_set_keyshares(full_body(body), &state).await;
+        let response = server::handle_set_keyshares(full_body(body), &state).await;
 
         // Then
         assert_eq!(response.status(), StatusCode::OK);
@@ -452,7 +452,7 @@ mod tests {
         let body = encrypted_body(&[]);
 
         // When
-        let response = handle_set_keyshares(full_body(body), &state).await;
+        let response = server::handle_set_keyshares(full_body(body), &state).await;
 
         // Then
         assert_eq!(response.status(), StatusCode::OK);
@@ -466,7 +466,8 @@ mod tests {
 
         // When
         let response =
-            handle_set_keyshares(Full::new(Bytes::from_static(b"not encrypted")), &state).await;
+            server::handle_set_keyshares(Full::new(Bytes::from_static(b"not encrypted")), &state)
+                .await;
 
         // Then
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
@@ -483,7 +484,7 @@ mod tests {
         drop(receiver);
 
         // When
-        let response = handle_set_keyshares(full_body(body), &state).await;
+        let response = server::handle_set_keyshares(full_body(body), &state).await;
 
         // Then
         assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);

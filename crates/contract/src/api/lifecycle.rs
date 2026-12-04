@@ -10,9 +10,7 @@ use crate::dto_mapping::{IntoInterfaceType, TryIntoContractType};
 use crate::errors::{DomainError, Error, InvalidState};
 use crate::foreign_chains_metadata::ForeignChainsMetadata;
 use crate::node_migrations::NodeMigrations;
-use crate::primitives::domain::{
-    AddDomainsVotes, DomainRegistry, validate_domains_against_governance,
-};
+use crate::primitives::domain::{self, AddDomainsVotes, DomainRegistry};
 use crate::primitives::key_state::{EpochId, Keyset};
 use crate::primitives::threshold_votes::GovernanceThresholdParametersVotes;
 use crate::primitives::thresholds::GovernanceThresholdParameters;
@@ -116,7 +114,7 @@ impl MpcContract {
         parameters.validate()?;
         let domains = DomainRegistry::from_raw_validated(domains, next_domain_id)?;
         // Keep the GovernanceThreshold at least as large as the largest ReconstructionThreshold.
-        validate_domains_against_governance(
+        domain::validate_domains_against_governance(
             domains.domains(),
             parameters.participants().count(),
             parameters.threshold(),
@@ -219,28 +217,31 @@ fn try_state_read<T: borsh::BorshDeserialize>() -> Result<Option<T>, std::io::Er
 #[expect(non_snake_case)]
 mod tests {
     use super::*;
-    use crate::api::test_utils::init_running_with_domain;
-    use crate::primitives::test_utils::{
-        bogus_genesis_hash, bogus_tee_verifier_account_id, gen_participants,
-    };
+    use crate::api;
+    use crate::primitives::test_utils;
     use crate::primitives::thresholds::GovernanceThreshold;
     use dtos::{DomainConfig, DomainId, DomainPurpose, Protocol, ReconstructionThreshold};
+    use rand::{SeedableRng, rngs::StdRng};
 
-    fn parameters() -> GovernanceThresholdParameters {
-        GovernanceThresholdParameters::new(gen_participants(3), GovernanceThreshold::new(2))
-            .unwrap()
+    fn parameters(rng: &mut impl rand::Rng) -> GovernanceThresholdParameters {
+        GovernanceThresholdParameters::new(
+            test_utils::gen_participants(3, rng),
+            GovernanceThreshold::new(2),
+        )
+        .unwrap()
     }
 
     #[test]
     fn init__should_store_no_attestations_and_not_accept_requests() {
         // Given
-        let parameters = parameters();
+        let mut rng = StdRng::seed_from_u64(42);
+        let parameters = parameters(&mut rng);
 
         // When
         let contract = MpcContract::init(
             (&parameters).into_dto_type(),
-            bogus_tee_verifier_account_id(),
-            bogus_genesis_hash(),
+            test_utils::bogus_tee_verifier_account_id(),
+            test_utils::bogus_genesis_hash(),
             None,
         )
         .unwrap();
@@ -253,7 +254,8 @@ mod tests {
     #[test]
     fn init_running__should_store_no_attestations_and_not_accept_requests() {
         // Given
-        let parameters = parameters();
+        let mut rng = StdRng::seed_from_u64(42);
+        let parameters = parameters(&mut rng);
         let domain = DomainConfig {
             id: DomainId::default(),
             protocol: Protocol::CaitSith,
@@ -262,7 +264,7 @@ mod tests {
         };
 
         // When
-        let contract = init_running_with_domain(&parameters, domain);
+        let contract = api::test_utils::init_running_with_domain(&parameters, domain);
 
         // Then
         assert!(contract.tee_state.nodes.is_empty());

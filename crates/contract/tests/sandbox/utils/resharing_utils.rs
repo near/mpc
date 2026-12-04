@@ -1,7 +1,7 @@
 use crate::sandbox::utils::{
-    mpc_contract::get_state,
+    self,
     sandbox_mpc_contract::SandboxMpcContract,
-    transactions::{CallMpcContract, all_receipts_successful, execute_async_handle_calls},
+    transactions::{self, CallMpcContract},
 };
 use dtos::{AttemptId, EpochId, KeyEventId};
 use mpc_contract::primitives::thresholds::{
@@ -16,7 +16,9 @@ pub async fn conclude_resharing(
     all_participants: &[Account],
     prospective_epoch_id: EpochId,
 ) -> anyhow::Result<()> {
-    let ProtocolContractState::Resharing(resharing_state) = get_state(contract).await else {
+    let ProtocolContractState::Resharing(resharing_state) =
+        utils::mpc_contract::get_state(contract).await
+    else {
         anyhow::bail!("expected resharing state");
     };
     if resharing_state.resharing_key.epoch_id != prospective_epoch_id {
@@ -33,7 +35,7 @@ pub async fn conclude_resharing(
             domain_id: domain_config.id,
             attempt_id: AttemptId(0),
         };
-        let state = get_state(contract).await;
+        let state = utils::mpc_contract::get_state(contract).await;
         if !matches!(state, ProtocolContractState::Resharing(_)) {
             anyhow::bail!("expected resharing state");
         }
@@ -48,7 +50,7 @@ pub async fn vote_cancel_reshaing(
     contract: &SandboxMpcContract,
     accounts: &[Account],
 ) -> anyhow::Result<()> {
-    execute_async_handle_calls(accounts, contract, |handle| async move {
+    transactions::execute_async_handle_calls(accounts, contract, |handle| async move {
         handle.vote_cancel_resharing().await
     })
     .await
@@ -63,7 +65,7 @@ pub async fn vote_new_parameters(
     proposal: &GovernanceThresholdParameters,
     current_participants: &[Account],
 ) -> anyhow::Result<()> {
-    let threshold = match get_state(contract).await {
+    let threshold = match utils::mpc_contract::get_state(contract).await {
         ProtocolContractState::Running(state) => state.parameters.threshold,
         ProtocolContractState::Resharing(state) => {
             state.previous_running_state.parameters.threshold
@@ -73,7 +75,7 @@ pub async fn vote_new_parameters(
     let voters = &current_participants[..usize::try_from(threshold.0)?];
     let proposal: dtos::ProposedGovernanceThresholdParameters =
         ProposedGovernanceThresholdParameters::new(proposal.clone(), BTreeMap::new()).into();
-    execute_async_handle_calls(voters, contract, |handle| {
+    transactions::execute_async_handle_calls(voters, contract, |handle| {
         let proposal = proposal.clone();
         async move {
             handle
@@ -89,7 +91,7 @@ pub async fn start_reshare_instance(
     accounts: &[Account],
     key_event_id: KeyEventId,
 ) -> anyhow::Result<()> {
-    let state = get_state(contract).await;
+    let state = utils::mpc_contract::get_state(contract).await;
     let active = match &state {
         ProtocolContractState::Initializing(s) => {
             &s.generating_key.parameters.participants.participants
@@ -116,7 +118,7 @@ pub async fn start_reshare_instance(
         .call_mpc(contract.id())
         .start_reshare_instance(key_event_id)
         .await?;
-    all_receipts_successful(result)?;
+    transactions::all_receipts_successful(result)?;
     Ok(())
 }
 
@@ -125,7 +127,7 @@ pub async fn vote_reshared(
     accounts: &[Account],
     key_event_id: KeyEventId,
 ) -> anyhow::Result<()> {
-    execute_async_handle_calls(accounts, contract, |handle| async move {
+    transactions::execute_async_handle_calls(accounts, contract, |handle| async move {
         handle.vote_reshared(key_event_id).await
     })
     .await

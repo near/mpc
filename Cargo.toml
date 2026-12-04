@@ -5,6 +5,8 @@ members = [
     "crates/attestation-cli",
     "crates/attestation-types",
     "crates/backup-cli",
+    "crates/blaire",
+    "crates/blaire-interface",
     "crates/chain-gateway",
     "crates/chain-gateway-test-contract",
     "crates/ckd-example-cli",
@@ -47,7 +49,7 @@ members = [
 ]
 
 [workspace.package]
-version = "3.19.0"
+version = "3.20.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/near/mpc"
@@ -56,6 +58,7 @@ repository = "https://github.com/near/mpc"
 #workspace members
 attestation = { path = "crates/attestation" }
 attestation-types = { path = "crates/attestation-types" }
+blaire-interface = { path = "crates/blaire-interface" }
 chain-gateway = { path = "crates/chain-gateway" }
 chain-gateway-test-contract = { path = "crates/chain-gateway-test-contract" }
 contract-history = { path = "crates/contract-history" }
@@ -125,8 +128,8 @@ derive_more = { version = "2.1.1", features = [
     "into",
 ] }
 digest = "0.10.7"
-dstack-sdk = { version = "0.1.2" }
-dstack-sdk-types = { version = "0.1.3", default-features = false, features = [
+dstack-sdk = { version = "0.6.0" }
+dstack-sdk-types = { version = "0.6.0", default-features = false, features = [
     "borsh",
 ] }
 ecdsa = { version = "0.16.9", features = ["digest", "hazmat"] }
@@ -181,12 +184,12 @@ near-crypto-public = { version = "0.38.1", package = "near-crypto" }
 near-gas = "0.3.6"
 near-jsonrpc-client = "0.23.0"
 near-jsonrpc-primitives = "0.38.1"
-near-kit = { version = "0.31.1", default-features = false, features = ["rpc"] }
+near-kit = { version = "0.33.1", default-features = false, features = ["rpc"] }
 near-primitives = "0.38.1"
 near-sandbox = "0.4.0"
 near-sdk = { version = "5.30.1", features = ["unstable"] }
 near-token = "0.3.4"
-near-workspaces = { version = "0.24.0" }
+near-workspaces = { version = "0.24.0", default-features = false, features = ["rustls"] }
 num_enum = { version = "0.7.6", features = ["complex-expressions"] }
 pairing = { version = "0.23.0" }
 pprof = { version = "0.15.0", features = ["cpp"], default-features = false }
@@ -204,7 +207,7 @@ rmp-serde = "1.3.1"
 # Must resolve to the same `librocksdb-sys` as nearcore's `near-store`
 # (`links = "rocksdb"` permits one per graph); bump alongside the nearcore pin.
 rocksdb = "0.24.0"
-rstest = { version = "0.28.0" }
+rstest = { version = "0.29.0" }
 rustls = { version = "0.23.39", default-features = false, features = [
     "ring",
     "std",
@@ -235,7 +238,6 @@ time = "0.3.45"
 tokio = { version = "1.52.2", features = ["full"] }
 tokio-metrics = { version = "0.5.0" }
 tokio-rustls = { version = "0.26.4", default-features = false }
-tokio-stream = { version = "0.1" }
 tokio-util = { version = "0.7.12", features = ["time"] }
 toml = "1.1.2"
 tonic = { version = "0.14.9", default-features = false }
@@ -267,7 +269,7 @@ near-indexer-primitives = { git = "https://github.com/near/nearcore", tag = "2.1
 near-o11y = { git = "https://github.com/near/nearcore", tag = "2.15.0-rc.1" }
 near-store = { git = "https://github.com/near/nearcore", tag = "2.15.0-rc.1" }
 near-time = { git = "https://github.com/near/nearcore", tag = "2.15.0-rc.1" }
-nearcore = { git = "https://github.com/near/nearcore", tag = "2.15.0-rc.1" }
+nearcore = { git = "https://github.com/near/nearcore", tag = "2.15.0-rc.1", default-features = false }
 
 ## Outdated dependencies we cannot upgrade ##
 # This version needs to be exactly the same as in `near_sdk::schemars`

@@ -2,7 +2,6 @@ use k256::elliptic_curve::{Field as _, Group as _, PrimeField as _};
 use mpc_contract::crypto_shared::types::PublicKeyExtended;
 use near_mpc_contract_interface::types::{self as dtos, Bls12381G1PublicKey};
 use near_mpc_contract_interface::types::{Curve, DomainConfig, DomainId, Tweak};
-use rand::rngs::OsRng;
 use rand_core::CryptoRngCore;
 use threshold_signatures::{
     blstrs,
@@ -43,8 +42,8 @@ pub enum SharedSecretKey {
     Bls12381(ckd::KeygenOutput),
 }
 
-pub fn new_secp256k1() -> (dtos::PublicKey, ts_ecdsa::KeygenOutput) {
-    let scalar = k256::Scalar::random(&mut rand::thread_rng());
+pub fn new_secp256k1(rng: &mut impl CryptoRngCore) -> (dtos::PublicKey, ts_ecdsa::KeygenOutput) {
+    let scalar = k256::Scalar::random(rng);
     let private_share = frost_secp256k1::keys::SigningShare::new(scalar);
     let public_key_element = Secp256K1Group::generator() * scalar;
     let public_key = frost_secp256k1::VerifyingKey::new(public_key_element);
@@ -62,25 +61,28 @@ pub fn new_secp256k1() -> (dtos::PublicKey, ts_ecdsa::KeygenOutput) {
     (pk, keygen_output)
 }
 
-pub fn make_key_for_domain(domain_curve: Curve) -> (dtos::PublicKey, SharedSecretKey) {
+pub fn make_key_for_domain(
+    domain_curve: Curve,
+    rng: &mut impl CryptoRngCore,
+) -> (dtos::PublicKey, SharedSecretKey) {
     match domain_curve {
         Curve::Secp256k1 => {
-            let (pk, sk) = new_secp256k1();
+            let (pk, sk) = new_secp256k1(rng);
             (pk, SharedSecretKey::Secp256k1(sk))
         }
         Curve::Edwards25519 => {
-            let (pk, sk) = new_ed25519();
+            let (pk, sk) = new_ed25519(rng);
             (pk, SharedSecretKey::Ed25519(sk))
         }
         Curve::Bls12381 => {
-            let (pk, sk) = new_bls12381();
+            let (pk, sk) = new_bls12381(rng);
             (pk, SharedSecretKey::Bls12381(sk))
         }
     }
 }
 
-pub fn new_ed25519() -> (dtos::PublicKey, eddsa::KeygenOutput) {
-    let scalar = curve25519_dalek::Scalar::random(&mut OsRng);
+pub fn new_ed25519(rng: &mut impl CryptoRngCore) -> (dtos::PublicKey, eddsa::KeygenOutput) {
+    let scalar = curve25519_dalek::Scalar::random(rng);
     let private_share = SigningShare::new(scalar);
     let public_key_element = Ed25519Group::generator() * scalar;
     let public_key = VerifyingKey::new(public_key_element);
@@ -97,8 +99,8 @@ pub fn new_ed25519() -> (dtos::PublicKey, eddsa::KeygenOutput) {
     (pk, keygen_output)
 }
 
-pub fn new_bls12381() -> (dtos::PublicKey, ckd::KeygenOutput) {
-    let scalar = ckd::Scalar::random(&mut OsRng);
+pub fn new_bls12381(rng: &mut impl CryptoRngCore) -> (dtos::PublicKey, ckd::KeygenOutput) {
+    let scalar = ckd::Scalar::random(rng);
     let private_share = ckd::SigningShare::new(scalar);
     let public_key_element = ckd::ElementG2::generator() * scalar;
     let public_key = ckd::VerifyingKey::new(public_key_element);

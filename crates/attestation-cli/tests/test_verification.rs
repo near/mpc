@@ -7,9 +7,7 @@ use mpc_attestation::attestation::{Attestation, VerificationError};
 use near_mpc_crypto_types::Ed25519PublicKey;
 use node_types::http_server::StaticWebData;
 use rstest::rstest;
-use test_utils::attestation::{
-    AttestationFixture, DSTACK_0_5_8, DSTACK_0_6_5, account_key, p2p_tls_key,
-};
+use test_utils::attestation::{self, AttestationFixture, DSTACK_0_5_8, DSTACK_0_6_5};
 
 fn make_static_web_data(fixture: &AttestationFixture) -> StaticWebData {
     StaticWebData {
@@ -127,8 +125,8 @@ fn verification_fails_with_wrong_compose_file(
 #[test]
 fn run_verification_rejects_none_attestation() {
     let static_data = StaticWebData {
-        near_signer_public_key: Ed25519PublicKey(account_key()),
-        near_p2p_public_key: Ed25519PublicKey(p2p_tls_key()),
+        near_signer_public_key: Ed25519PublicKey(attestation::account_key()),
+        near_p2p_public_key: Ed25519PublicKey(attestation::p2p_tls_key()),
         near_core_network_public_key: "ed25519:9qyu1RaJ5shX6UEb7UooPQYVXCC1tNHCiDPPxJ8Pv1UJ"
             .to_string()
             .parse::<Ed25519PublicKey>()
@@ -158,8 +156,8 @@ fn run_verification_rejects_none_attestation() {
 #[test]
 fn run_verification_rejects_mock_attestation() {
     let static_data = StaticWebData {
-        near_signer_public_key: Ed25519PublicKey(account_key()),
-        near_p2p_public_key: Ed25519PublicKey(p2p_tls_key()),
+        near_signer_public_key: Ed25519PublicKey(attestation::account_key()),
+        near_p2p_public_key: Ed25519PublicKey(attestation::p2p_tls_key()),
         near_core_network_public_key: "ed25519:9qyu1RaJ5shX6UEb7UooPQYVXCC1tNHCiDPPxJ8Pv1UJ"
             .to_string()
             .parse::<Ed25519PublicKey>()

@@ -181,7 +181,6 @@ pub(super) fn compute_thresholds(
 #[cfg(test)]
 #[expect(non_snake_case)]
 mod tests {
-    use super::compute_thresholds;
     use mpc_primitives::ReconstructionThreshold;
     use threshold_signatures::MaxMalicious;
 
@@ -191,7 +190,7 @@ mod tests {
         let t = ReconstructionThreshold::new(3);
 
         // When
-        let (num_signers, max_malicious) = compute_thresholds(t).unwrap();
+        let (num_signers, max_malicious) = super::compute_thresholds(t).unwrap();
 
         // Then num_signers = 2t - 1 = 5 and max_malicious = t - 1 = 2
         assert_eq!(num_signers, 5);
@@ -204,7 +203,7 @@ mod tests {
     fn compute_thresholds__should_hold_invariant_across_valid_thresholds() {
         for t in 2..30u64 {
             let (num_signers, max_malicious) =
-                compute_thresholds(ReconstructionThreshold::new(t)).unwrap();
+                super::compute_thresholds(ReconstructionThreshold::new(t)).unwrap();
             assert_eq!(num_signers, 2 * (t as usize) - 1);
             assert_eq!(max_malicious, MaxMalicious::from((t as usize) - 1));
             assert!(2 * max_malicious.value() < num_signers);
@@ -216,7 +215,7 @@ mod tests {
         // Given: robust-ECDSA requires a reconstruction threshold of at least 2
         for t in 0..2u64 {
             // When / Then
-            compute_thresholds(ReconstructionThreshold::new(t)).unwrap_err();
+            super::compute_thresholds(ReconstructionThreshold::new(t)).unwrap_err();
         }
     }
 }
