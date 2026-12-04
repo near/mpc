@@ -5,8 +5,6 @@
 
 mod crs;
 mod receiver;
-mod sid;
 
-pub use crs::{Crs, HashToElement};
+pub use crs::Crs;
 pub use receiver::{ReceiverPublicKey, ReceiverSecrets};
-pub use sid::{PublicInfo, SessionId};
