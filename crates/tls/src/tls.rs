@@ -1,7 +1,7 @@
 use crate::constants;
 use crate::keygen;
 use anyhow::Context;
-use rustls::crypto::CryptoProvider;
+use rustls::crypto::{CryptoProvider, aws_lc_rs};
 use rustls::pki_types::PrivateKeyDer;
 use rustls::{pki_types::PrivatePkcs8KeyDer, server::WebPkiClientVerifier};
 use std::sync::Arc;
@@ -137,12 +137,11 @@ pub fn configure_tls(
     configure_tls_with_provider(p2p_private_key, Arc::new(post_quantum_provider()))
 }
 
-/// We need aws-lc-rs because ring has no ML-KEM. Listing X25519MLKEM768 first keeps recorded
-/// traffic confidential against a future quantum adversary, while peers still on ring negotiate
-/// X25519. The groups are explicit because the aws-lc-rs default order depends on rustls' Cargo
-/// features and ranks X25519MLKEM768 last without `prefer-post-quantum`.
+/// Crypto provider that prefers the hybrid post-quantum `X25519MLKEM768` key exchange and falls
+/// back to `X25519` for peers that do not support it.
+///
+/// The groups are listed explicitly because rustls' default order depends on its Cargo features.
 fn post_quantum_provider() -> CryptoProvider {
-    use rustls::crypto::aws_lc_rs;
     CryptoProvider {
         kx_groups: vec![
             aws_lc_rs::kx_group::X25519MLKEM768,

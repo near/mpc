@@ -5,7 +5,7 @@ use crate::{
     config::MpcConfig,
     metrics::networking_metrics::{
         self, INCOMING_CONNECTION, INCOMING_CONNECTIONS_REJECTED, MPC_P2P_TCP_WRITE_SIZE_BYTES,
-        OUTGOING_CONNECTION,
+        OUTGOING_CONNECTION, TLS_HANDSHAKES,
     },
     network::conn::{
         AllNodeConnectivities, ConnectionVersion, HasPeerNetworkProtocolVersion, NodeConnectivity,
@@ -221,6 +221,7 @@ impl OutgoingConnection {
         let mut tls_stream = Self::connect_tls(client_config, target_address).await?;
         let peer_id =
             Self::verify_expected_peer(&tls_stream, participant_identities, target_participant_id)?;
+        record_tls_handshake(tls_stream.get_ref().1, peer_id, OUTGOING_CONNECTION);
 
         tracing::info!("performing P2P handshake with: {:?}", target_address);
         let peer_network_protocol_version =
@@ -737,6 +738,7 @@ async fn incoming_connection_handler(
         .context("timed out accepting TLS connection")??;
 
     let peer_id = verify_peer_identity(tls_stream.get_ref().1, &participant_identities)?;
+    record_tls_handshake(tls_stream.get_ref().1, peer_id, INCOMING_CONNECTION);
     tracking::set_progress(&format!("Authenticated as {}", peer_id));
 
     let Some(_connection_slot) = incoming_connection_limits.try_reserve(peer_id) else {
@@ -1026,6 +1028,26 @@ fn verify_peer_identity(
     Ok(*peer_id)
 }
 
+fn record_tls_handshake(conn: &CommonState, peer_id: ParticipantId, connection_direction: &str) {
+    let key_exchange_group = conn.negotiated_key_exchange_group().map_or_else(
+        || "unknown".to_string(),
+        |group| format!("{:?}", group.name()),
+    );
+    tracing::debug!(
+        %peer_id,
+        connection_direction,
+        key_exchange_group,
+        "TLS handshake completed"
+    );
+    TLS_HANDSHAKES
+        .with_label_values(&[
+            peer_id.to_string().as_str(),
+            connection_direction,
+            key_exchange_group.as_str(),
+        ])
+        .inc();
+}
+
 #[async_trait::async_trait]
 impl MeshNetworkTransportSender for TlsMeshSender {
     fn my_participant_id(&self) -> ParticipantId {
@@ -1192,6 +1214,7 @@ mod tests {
     use crate::p2p;
     use crate::{
         config::MpcConfig,
+        metrics::networking_metrics::{INCOMING_CONNECTION, TLS_HANDSHAKES},
         network::{
             conn::{AllNodeConnectivities, ConnectionVersion, NodeConnectivity},
             wire_format::{EcdsaTaskId, MpcTaskId, Packet},
@@ -1715,6 +1738,28 @@ mod tests {
     fn make_tls_acceptor() -> TlsAcceptor {
         let (server_config, _client_config) = tls::configure_tls(&make_signing_key()).unwrap();
         TlsAcceptor::from(Arc::new(server_config))
+    }
+
+    #[tokio::test]
+    async fn record_tls_handshake__should_count_handshake_under_negotiated_key_exchange_group() {
+        // Given
+        let peer_id = ParticipantId::from_raw(1);
+        let (server_tcp, client_tcp) = must_accept_silent_connection().await;
+        let (server_stream, _client_stream) = tokio::try_join!(
+            make_tls_acceptor().accept(server_tcp),
+            tokio_rustls::TlsConnector::from(make_client_config())
+                .connect("dummy".try_into().unwrap(), client_tcp),
+        )
+        .unwrap();
+
+        // When
+        super::record_tls_handshake(server_stream.get_ref().1, peer_id, INCOMING_CONNECTION);
+
+        // Then
+        let recorded_handshakes = TLS_HANDSHAKES
+            .with_label_values(&["1", INCOMING_CONNECTION, "X25519MLKEM768"])
+            .get();
+        assert_eq!(recorded_handshakes, 1);
     }
 
     // Paused tokio time makes CONNECT_TIMEOUT elapse instantly once the dial
