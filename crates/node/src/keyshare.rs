@@ -245,12 +245,9 @@ impl KeyshareStorage {
                 continue;
             }
 
-            let key_id = KeyEventId::new(keyset.epoch_id, domain.domain_id, domain.attempt);
             let keyshare = self
-                .temporary
-                .load_keyshare(key_id)
-                .await?
-                .ok_or_else(|| anyhow::anyhow!("Missing temporary keyshare {:?}", key_id))?;
+                .load_keyshare_from_temporary(keyset.epoch_id, domain)
+                .await?;
 
             keyshares.push(keyshare);
             has_temporary = true;
@@ -1311,5 +1308,31 @@ pub mod tests {
             test_utils::list_permanent_keysets(&storage_config.home_dir),
             identifiers[1..]
         );
+    }
+
+    #[tokio::test]
+    async fn update_permanent_keyshares__should_not_store_a_keyshare_of_another_public_key() {
+        // Given
+        let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
+        let (epoch_id, domain_id, attempt_id) = (1, 0, 1);
+        let held = test_utils::generate_dummy_keyshare(epoch_id, domain_id, attempt_id, &mut rng);
+        let same_id_other_key =
+            test_utils::generate_dummy_keyshare(epoch_id, domain_id, attempt_id, &mut rng);
+        let (mut storage, _tempdir) = super::generate_key_storage().await;
+        storage
+            .start_generating_key(&[], held.key_id)
+            .await
+            .unwrap()
+            .commit_keyshare(held)
+            .await
+            .unwrap();
+        let keyset = KeysetBuilder::from_keyshares(epoch_id, &[same_id_other_key]).keyset();
+
+        // When
+        let result = storage.update_permanent_keyshares(&keyset).await;
+
+        // Then
+        result.unwrap_err();
+        assert_eq!(storage.permanent.load().await.unwrap(), None);
     }
 }
