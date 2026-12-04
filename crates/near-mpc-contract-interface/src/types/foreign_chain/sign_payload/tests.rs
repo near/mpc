@@ -7,8 +7,11 @@ use crate::types::{
     StarknetTxId, SuiAddress, SuiEvent, SuiExtractedValue, SuiExtractor, SuiFinality,
     SuiRpcRequest, SuiTxId, SvmAccount, SvmAddress, SvmExtractedValue, SvmExtractor, SvmFinality,
     SvmInnerInstruction, SvmRpcRequest, SvmTxId, TonAddress, TonCellBody, TonExtractedValue,
-    TonExtractor, TonFinality, TonLog, TonRpcRequest, TonTxId,
+    TonExtractor, TonFinality, TonLog, TonRpcRequest, TonTxId, hash_expected_values,
 };
+use rstest::rstest;
+use serde_json::json;
+use std::collections::BTreeMap;
 
 fn ethereum_v1_payload() -> ForeignTxSignPayload {
     ForeignTxSignPayload::V1(ForeignTxSignPayloadV1 {
@@ -177,6 +180,72 @@ fn foreign_tx_sign_payload_v1__should_produce_different_hashes_for_different_req
 
     // Then
     assert_ne!(hash_a, hash_b);
+}
+
+#[test]
+fn foreign_tx_sign_payload_v2__should_have_consistent_hashes() {
+    // Given
+    let request = ForeignChainRpcRequest::Ethereum(EvmRpcRequest {
+        tx_id: EvmTxId([0xab; 32]),
+        extractors: [EvmExtractor::BlockHash].into(),
+        finality: EvmFinality::Finalized,
+    });
+    let expected_values_hash = hash_expected_values(&[ExtractedValue::EvmExtractedValue(
+        EvmExtractedValue::BlockHash(Hash256([0xef; 32])),
+    )])
+    .unwrap();
+    let outcomes = [
+        ("verified", ReadRpcOutcome::Verified {}),
+        ("negative", ReadRpcOutcome::Negative {}),
+        ("inconclusive", ReadRpcOutcome::Inconclusive {}),
+    ];
+
+    // When
+    let hashes: BTreeMap<_, _> = outcomes
+        .into_iter()
+        .map(|(name, outcome)| {
+            let payload = ForeignTxSignPayload::V2(ForeignTxSignPayloadV2 {
+                request: request.clone(),
+                expected_values_hash: expected_values_hash.clone(),
+                request_block_height: BlockHeight::new(0x0102_0304_0506_0708),
+                yield_id: YieldId([0xcd; 32]),
+                outcome,
+            });
+            (name, hex::encode(payload.compute_msg_hash().unwrap().0))
+        })
+        .collect();
+
+    // Then
+    insta::assert_json_snapshot!(hashes);
+}
+
+#[test]
+fn yield_id__should_round_trip_through_json_as_hex() {
+    // Given
+    let yield_id = YieldId([0xcd; 32]);
+
+    // When
+    let json = serde_json::to_value(yield_id).unwrap();
+    let parsed: YieldId = serde_json::from_value(json.clone()).unwrap();
+
+    // Then
+    assert_eq!(json, json!("cd".repeat(32)));
+    assert_eq!(parsed, yield_id);
+}
+
+#[rstest]
+#[case::verified(ReadRpcOutcome::Verified {}, json!({"Verified": {}}))]
+#[case::negative(ReadRpcOutcome::Negative {}, json!({"Negative": {}}))]
+#[case::inconclusive(ReadRpcOutcome::Inconclusive {}, json!({"Inconclusive": {}}))]
+fn read_rpc_outcome__should_serialize_every_arm_as_an_object(
+    #[case] outcome: ReadRpcOutcome,
+    #[case] expected: serde_json::Value,
+) {
+    // When
+    let json = serde_json::to_value(outcome).unwrap();
+
+    // Then
+    assert_eq!(json, expected);
 }
 
 #[test]
