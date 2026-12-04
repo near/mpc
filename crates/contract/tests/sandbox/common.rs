@@ -727,22 +727,24 @@ pub fn sign_foreign_tx_response(
         request: request.clone(),
         values: extracted_values,
     });
-    let payload_hash = payload.compute_msg_hash().unwrap();
+    let response = sign_foreign_tx_payload(&payload, sk);
+    (payload, response)
+}
 
+pub fn sign_foreign_tx_payload(
+    payload: &ForeignTxSignPayload,
+    sk: &threshold_signatures::ecdsa::KeygenOutput,
+) -> VerifyForeignTransactionResponse {
+    let payload_hash = payload.compute_msg_hash().unwrap();
     let signing_key = SigningKey::from_bytes(&sk.private_share.to_scalar().into()).unwrap();
     let (signature, recovery_id) = signing_key.sign_prehash(&payload_hash.0).unwrap();
-    let signature_response = near_mpc_contract_interface::types::SignatureResponse::Secp256k1(
-        near_mpc_contract_interface::types::K256Signature::from_ecdsa_recoverable(
-            &signature,
-            recovery_id,
-        ),
+    let signature = dtos::SignatureResponse::Secp256k1(
+        dtos::K256Signature::from_ecdsa_recoverable(&signature, recovery_id),
     );
-
-    let response = VerifyForeignTransactionResponse {
+    VerifyForeignTransactionResponse {
         payload_hash,
-        signature: signature_response,
-    };
-    (payload, response)
+        signature,
+    }
 }
 
 pub async fn generate_participant_and_submit_attestation(
