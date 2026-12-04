@@ -35,6 +35,10 @@ pub mod starknet;
 pub mod sui;
 pub mod svm;
 
+mod outcome;
+
+pub use outcome::{ConclusiveOutcome, Inconclusive};
+
 pub trait ForeignChainInspector {
     type TransactionId;
     type Finality;
@@ -136,17 +140,20 @@ pub trait NetworkFingerprintInspector {
 
 /// Combines multiple inspectors that target the same chain into a single inspector.
 ///
+/// [`FanOut::extract_with_quorum`] returns the unanimous [`Verdict`] of an [`RpcQuorum`].
+/// [`FanOut::inspect_outcome`] returns the unanimous [`ConclusiveOutcome`] of an [`RpcQuorum`].
+///
 /// All inner inspectors are queried concurrently. Every [`Verdict`] reached must be identical;
 /// any disagreement returns [`ForeignChainInspectionError::InspectorResponseMismatch`]. Errors
 /// are tolerated as long as the [`RpcQuorum`] is met, so a single unavailable RPC does not take
 /// the whole node out of signing. On the other hand, a provider that answers a different verdict
-/// or different values will cause a mismatch and fail the whole extraction. A hanging one still
-/// stalls the extraction: it waits for every inspector, and at its deadline it fails with
-/// [`ForeignChainInspectionError::Timeout`]. When no inspector reached a verdict, the first error
-/// is propagated.
+/// or different values will cause a mismatch and fail the whole extraction. A hanging one only
+/// delays it: at the deadline its call is dropped and the answers that arrived are judged. When no
+/// inspector reached a verdict, the first error is propagated, or
+/// [`ForeignChainInspectionError::Timeout`] when no inspector returned.
 ///
 /// With a recorder set through [`FanOut::measuring`], every provider call is observed once the
-/// provider returns. Aborting a started call destroys its timer, and the destructor records that
+/// provider returns. Dropping a started call destroys its timer, and the destructor records that
 /// call as dropped.
 #[derive(Clone)]
 pub struct FanOut<Inspector, Recorder = ()> {
@@ -154,9 +161,10 @@ pub struct FanOut<Inspector, Recorder = ()> {
     recorder: Recorder,
 }
 
-/// How many whitelisted providers must reach a verdict before [`FanOut::extract_with_quorum`]
-/// accepts it. Providers outside [`Self::whitelisted`] still take part in the unanimity check
-/// but never count towards [`Self::required`].
+/// How many whitelisted providers must agree before [`FanOut::extract_with_quorum`] accepts a
+/// [`Verdict`] or [`FanOut::inspect_outcome`] accepts a [`ConclusiveOutcome`]. Providers outside
+/// [`Self::whitelisted`] still take part in the unanimity check but never count towards
+/// [`Self::required`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RpcQuorum {
     pub required: NonZeroUsize,
@@ -227,6 +235,36 @@ where
         finality: Inspector::Finality,
         extractors: Vec<Inspector::Extractor>,
     ) -> Result<Verdict<Inspector::ExtractedValue>, ForeignChainInspectionError> {
+        let mut verdicts: Vec<(ProviderId, Verdict<Inspector::ExtractedValue>)> = Vec::new();
+        let mut first_error: Option<ForeignChainInspectionError> = None;
+
+        for ProviderAnswer { provider, answer } in self
+            .query_every_provider(timeout, tx_id, finality, extractors)
+            .await
+        {
+            match answer {
+                Ok(verdict) => verdicts.push((provider, verdict)),
+                Err(err) => {
+                    log_provider_error(&provider, &err);
+                    first_error.get_or_insert(err);
+                }
+            }
+        }
+
+        let Ok(verdicts) = NonEmptyVec::try_from(verdicts) else {
+            return Err(first_error.unwrap_or(ForeignChainInspectionError::Timeout));
+        };
+
+        judge(verdicts, quorum)
+    }
+
+    async fn query_every_provider(
+        &self,
+        timeout: Duration,
+        tx_id: Inspector::TransactionId,
+        finality: Inspector::Finality,
+        extractors: Vec<Inspector::Extractor>,
+    ) -> Vec<ProviderAnswer<Inspector::ExtractedValue>> {
         let mut join_set = tokio::task::JoinSet::new();
         for (provider, inspector) in self.inspectors.iter() {
             let tx_id = tx_id.clone();
@@ -239,49 +277,47 @@ where
                 // Started inside the task so the clock excludes scheduling delay. A task aborted
                 // before its first poll makes no call and reports nothing.
                 let timer = recorder.start_timer(&provider);
-                let result = inspector.extract(tx_id, finality, extractors).await;
+                let call = inspector.extract(tx_id, finality, extractors);
+                let Ok(result) = tokio::time::timeout(timeout, call).await else {
+                    tracing::warn!(
+                        %provider,
+                        ?timeout,
+                        "fan-out inspector did not answer before the deadline, its check is dropped",
+                    );
+                    return None;
+                };
                 let failure = result.as_ref().err().and_then(|err| err.provider_failure());
                 recorder.observe(timer, &provider, failure);
-                (provider, result)
+                Some(ProviderAnswer {
+                    provider,
+                    answer: result,
+                })
             });
         }
 
-        let mut verdicts: Vec<(ProviderId, Verdict<Inspector::ExtractedValue>)> = Vec::new();
-        let mut first_error: Option<ForeignChainInspectionError> = None;
+        join_set.join_all().await.into_iter().flatten().collect()
+    }
+}
 
-        let Ok(answers) = tokio::time::timeout(timeout, join_set.join_all()).await else {
-            return Err(ForeignChainInspectionError::Timeout);
-        };
-        for (provider, result) in answers {
-            match result {
-                Ok(verdict) => verdicts.push((provider, verdict)),
-                Err(err) => {
-                    if err.provider_failure() == Some(ProviderFailure::Malformed) {
-                        tracing::error!(
-                            %provider,
-                            error = %err,
-                            "fan-out inspector answered with unusable data",
-                        );
-                    } else {
-                        tracing::warn!(
-                            %provider,
-                            error = %err,
-                            "fan-out inspector failed to reach a verdict",
-                        );
-                    }
-                    first_error.get_or_insert(err);
-                }
-            }
-        }
+/// The reply of one provider that answered a [`FanOut`] query before the deadline.
+struct ProviderAnswer<Value> {
+    provider: ProviderId,
+    answer: Result<Verdict<Value>, ForeignChainInspectionError>,
+}
 
-        let Ok(verdicts) = NonEmptyVec::try_from(verdicts) else {
-            return Err(first_error.expect(
-                "inspectors is a `NonEmptyVec`, so with no verdicts at least one error must \
-                 have been recorded",
-            ));
-        };
-
-        judge(verdicts, quorum)
+fn log_provider_error(provider: &ProviderId, error: &ForeignChainInspectionError) {
+    if error.provider_failure() == Some(ProviderFailure::Malformed) {
+        tracing::error!(
+            %provider,
+            %error,
+            "fan-out inspector answered with unusable data",
+        );
+    } else {
+        tracing::warn!(
+            %provider,
+            %error,
+            "fan-out inspector failed to reach a verdict",
+        );
     }
 }
 
