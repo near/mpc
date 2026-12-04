@@ -4,7 +4,7 @@
 //! - [`TestPorts`]: deterministic ports derived from a `test_id`, one scheme
 //!   per test crate — [`TestPorts::mpc_node_tests`] (10000+) and
 //!   [`TestPorts::e2e_tests`] (20000+).
-//! - [`reserve_port`]: a random port from `40000..=65535` behind an OS-level
+//! - [`reserve_port`]: a random port from `61000..=65535` behind an OS-level
 //!   file lock, so it's race-free across processes (`chain-gateway` tests).
 
 use std::fs::File;
@@ -102,7 +102,7 @@ impl TestPorts {
     /// network, then per-node ports.
     const E2E_TESTS_SCHEME: PortAllocationScheme = PortAllocationScheme {
         base: 20000,
-        space_end: RESERVE_RANGE_START,
+        space_end: E2E_TESTS_SPACE_END,
         cluster_ports: 2,
         ports_per_node: 8,
         max_nodes: Self::MAX_NODES,
@@ -211,9 +211,16 @@ impl E2eTestPorts for TestPorts {
 /// processes from grabbing the same ports.
 static RESERVED_PORT_LOCKS: Mutex<Vec<File>> = Mutex::new(Vec::new());
 
-/// `reserve_port` owns everything from here upward; the deterministic
-/// [`TestPorts`] schemes partition the range below it.
-const RESERVE_RANGE_START: u16 = 40000;
+/// Starts above the default Linux ephemeral range (32768-60999). A reserved
+/// port is only bound by its user some time after [`reserve_port`] returns, and
+/// the kernel must not hand it to an outbound connection or a bind to port 0 in
+/// that window.
+const RESERVE_RANGE_START: u16 = 61000;
+
+/// Upper bound of the deterministic e2e scheme. Kept at its historical value so
+/// existing e2e `test_id`s keep their ports; it no longer touches
+/// [`RESERVE_RANGE_START`].
+const E2E_TESTS_SPACE_END: u16 = 40000;
 const RESERVE_RANGE_END: u16 = 65535;
 const MAX_ATTEMPTS: u32 = 1000;
 
@@ -343,7 +350,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "space end")]
     fn new__should_panic_when_test_ids_block_crosses_the_space_end() {
-        // 20000 + 244*82 = 40008 crosses the reserve range at 40000.
+        // 20000 + 244*82 = 40008 crosses the e2e space end at 40000.
         let _ = TestPorts::e2e_tests(243);
     }
 
@@ -358,5 +365,21 @@ mod tests {
     fn cluster_port__should_panic_on_a_scheme_without_cluster_ports() {
         // The mpc-node scheme has no cluster ports, so e2e-only accessors panic.
         let _ = TestPorts::mpc_node_tests(0).near_node_rpc_port();
+    }
+
+    #[test]
+    fn reserve_port__should_pick_ports_outside_the_linux_ephemeral_range() {
+        // Given the default Linux `net.ipv4.ip_local_port_range`
+        let linux_ephemeral_range = 32768..=60999;
+
+        // When
+        let ports: Vec<u16> = (0..32).map(|_| super::reserve_port()).collect();
+
+        // Then
+        let ephemeral_ports: Vec<u16> = ports
+            .into_iter()
+            .filter(|port| linux_ephemeral_range.contains(port))
+            .collect();
+        assert_eq!(ephemeral_ports, Vec::<u16>::new());
     }
 }
