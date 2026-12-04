@@ -1,0 +1,10 @@
+---
+source: crates/threshold-signatures/src/ecdsa/ot/base/pvw08/crs.rs
+expression: serialized
+---
+[
+  "03227f60acee4a28756e303edebeaf742603a7d38de4259fad296f954b14612bcd",
+  "02ec35d3f42f2e5d39ff237c25cfff802142b4b4d6123c19d953d2e3f8deaff098",
+  "03dbde497562af53068677b0d47342a156a5f62628ef93b24dbf2e0df4c0158392",
+  "03e98972ef955cc8391f7c5a3c179bf91dcd6ebbd869be833d1abfde579f2e275f"
+]
