@@ -110,7 +110,7 @@ impl FromChain<CKDRequestFromChain> for CKDRequest {
 
 pub type SignatureId = CryptoHash;
 
-#[derive(Serialize, Deserialize, Debug, Clone)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct SignatureRequest {
     /// The unique ID that identifies the signature, and can also uniquely identify the response.
     pub id: SignatureId,

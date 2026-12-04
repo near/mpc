@@ -238,13 +238,24 @@ impl VerifyForeignTxProvider {
         )
     }
 
-    pub async fn process_channel(&self, channel: NetworkTaskChannel) -> anyhow::Result<()> {
+    pub async fn process_channel(
+        self: Arc<Self>,
+        channel: NetworkTaskChannel,
+    ) -> anyhow::Result<()> {
         match channel.task_id() {
             MpcTaskId::VerifyForeignTxTaskId(VerifyForeignTxTaskId::VerifyForeignTx {
                 id,
                 paired_triple_id,
             }) => {
                 self.make_verify_foreign_tx_follower(channel, id, paired_triple_id)
+                    .await?;
+            }
+            MpcTaskId::VerifyForeignTxTaskId(VerifyForeignTxTaskId::ReadRpc {
+                id,
+                paired_triple_id,
+                outcome,
+            }) => {
+                self.make_read_rpc_follower(channel, id, paired_triple_id, outcome)
                     .await?;
             }
             _ => anyhow::bail!(
