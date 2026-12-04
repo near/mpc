@@ -104,8 +104,9 @@ of parties and each direction its own string.
 $\mathsf{sid}$ binds the string to the calling context.
 The pair reuses the string across runs with the same $\mathsf{sid}$, which PVW08 allows.
 
-**Identity check.** The pair $(0, 0)$ gives $V_ {i, 0} = V_ {i, 1} = 0$, which
-sends both messages in the clear, so the sender rejects it in round 1.
+**Identity check.** The pair $(Identity, Identity)$ gives
+$V_ {i, 0} = V_ {i, 1} = Identity$, which sends both messages in the clear, so
+the sender rejects it in round 1.
 
 # Security model
 
