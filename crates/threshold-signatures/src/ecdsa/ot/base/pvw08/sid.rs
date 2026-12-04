@@ -9,18 +9,6 @@ use crate::{
     errors::ProtocolError,
 };
 
-/// Public information bound into the session identifier.
-///
-/// Both parties must use the same value.
-#[derive(Clone, Copy)]
-pub struct PublicInfo<'a>(&'a [u8]);
-
-impl<'a> PublicInfo<'a> {
-    pub fn new(bytes: &'a [u8]) -> Self {
-        Self(bytes)
-    }
-}
-
 /// Session identifier of the protocol.
 ///
 /// The only constructor is [`SessionId::derive`].
@@ -41,6 +29,18 @@ impl SessionId {
 
     pub(crate) fn as_bytes(&self) -> &[u8] {
         self.0.as_ref()
+    }
+}
+
+/// Public information bound into the session identifier.
+///
+/// Both parties must use the same value.
+#[derive(Clone, Copy)]
+pub struct PublicInfo<'a>(&'a [u8]);
+
+impl<'a> PublicInfo<'a> {
+    pub fn new(bytes: &'a [u8]) -> Self {
+        Self(bytes)
     }
 }
 
