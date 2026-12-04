@@ -1,7 +1,5 @@
 //! Because expected values in [`dtos::ExtractedValue`] have no maximum size,
 //! [`ConversionError::ValueOfAnotherChain`] does not include the rejected value.
-//! [`ConversionError::UnsupportedVariant`] includes the rejected value when the inspector has
-//! no matching variant.
 
 use near_mpc_contract_interface::types as dtos;
 
