@@ -5,6 +5,7 @@ services:
     image: "{{IMAGE_NAME}}@{{MANIFEST_DIGEST}}"
     container_name: "{{CONTAINER_NAME}}"
     restart: "no"
+    stop_grace_period: 60s
     security_opt:
       - no-new-privileges:true
     ports: {{PORTS}}
