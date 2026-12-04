@@ -14,13 +14,14 @@ use crate::call_args::{
     AvailableAttestationGrantsArgs, CKDRespondArgs, CleanInvalidAttestationsArgs,
     DerivedPublicKeyArgs, GetAttestationArgs, GetPendingCKDRequestArgs,
     GetPendingSignatureRequestArgs, GetPendingVerifyForeignTxRequestArgs, InitArgs,
-    InitRunningArgs, PrepayAttestationStorageArgs, PublicKeyArgs, RegisterBackupServiceArgs,
-    RegisterForeignChainsConfigArgs, RequestAppPrivateKeyArgs, SignArgs, SignatureRespondArgs,
-    StartKeygenArgs, StartNodeMigrationArgs, StartReshareArgs, SubmitParticipantInfoArgs,
-    UpdateParticipantUrlArgs, VerifyForeignTransactionArgs, VerifyForeignTransactionRespondArgs,
-    VoteAddDomainsArgs, VoteAddLauncherHashArgs, VoteAddOsMeasurementArgs, VoteCancelKeygenArgs,
-    VoteContractUpdateArgs, VoteMpcNodeManifestDigestArgs, VoteNewParametersArgs, VotePkArgs,
-    VoteResharedArgs, VoteTeeVerifierChangeArgs, VoteUpdateForeignChainProvidersArgs,
+    InitRunningArgs, PrepayAttestationStorageArgs, PublicKeyArgs, ReadRpcArgs,
+    RegisterBackupServiceArgs, RegisterForeignChainsConfigArgs, RequestAppPrivateKeyArgs, SignArgs,
+    SignatureRespondArgs, StartKeygenArgs, StartNodeMigrationArgs, StartReshareArgs,
+    SubmitParticipantInfoArgs, UpdateParticipantUrlArgs, VerifyForeignTransactionArgs,
+    VerifyForeignTransactionRespondArgs, VoteAddDomainsArgs, VoteAddLauncherHashArgs,
+    VoteAddOsMeasurementArgs, VoteCancelKeygenArgs, VoteContractUpdateArgs,
+    VoteMpcNodeManifestDigestArgs, VoteNewParametersArgs, VotePkArgs, VoteResharedArgs,
+    VoteTeeVerifierChangeArgs, VoteUpdateForeignChainProvidersArgs,
 };
 use crate::deposits::{
     MINIMUM_NODE_MANAGEMENT_DEPOSIT_YOCTONEAR, SIGN_DEPOSIT_YOCTONEAR,
@@ -35,7 +36,7 @@ use crate::method_names::{
     GET_PENDING_CKD_REQUEST, GET_PENDING_REQUEST, GET_PENDING_VERIFY_FOREIGN_TX_REQUEST,
     GET_TEE_ACCOUNTS, INIT, INIT_RUNNING, LAUNCHER_HASH_VOTES, MIGRATE, MIGRATION_INFO,
     MPC_NODE_MANIFEST_DIGEST_VOTES, OS_MEASUREMENT_VOTES, PARAMETERS_VOTES,
-    PREPAY_ATTESTATION_STORAGE, PUBLIC_KEY, REGISTER_BACKUP_SERVICE,
+    PREPAY_ATTESTATION_STORAGE, PUBLIC_KEY, READ_RPC, REGISTER_BACKUP_SERVICE,
     REGISTER_FOREIGN_CHAINS_CONFIG, REMOVE_CONTRACT_UPDATE_VOTE,
     REMOVE_NON_PARTICIPANT_CONTRACT_UPDATE_VOTES, REQUEST_APP_PRIVATE_KEY, RESPOND, RESPOND_CKD,
     RESPOND_VERIFY_FOREIGN_TX, SIGN, START_KEYGEN_INSTANCE, START_NODE_MIGRATION,
@@ -55,8 +56,8 @@ use crate::types::{
     GovernanceThresholdParametersVotes, InitConfig, KeyEventId, Keyset, LauncherDockerComposeHash,
     LauncherHashVotes, LauncherImageHash, MeasurementVotes, MigrationInfo, NodeImageHash, NodeInfo,
     ParticipantUrl, ProposalHash, ProposedGovernanceThresholdParameters, ProtocolContractState,
-    PublicKey, SignRequestArgs, SignatureRequest, SignatureResponse, StoredAttestation,
-    TeeVerifierCodeHash, Update, UpdateHash, VerifyForeignTransactionRequest,
+    PublicKey, ReadRpcRequestArgs, SignRequestArgs, SignatureRequest, SignatureResponse,
+    StoredAttestation, TeeVerifierCodeHash, Update, UpdateHash, VerifyForeignTransactionRequest,
     VerifyForeignTransactionRequestArgs, VerifyForeignTransactionResponse, YieldIndex,
 };
 use near_mpc_bounded_collections::NonEmptyBTreeMap;
@@ -248,6 +249,20 @@ impl<C: CallContract> MpcContractHandle<C> {
             RESPOND_VERIFY_FOREIGN_TX,
             args,
             MAX_GAS,
+        ))
+        .await
+    }
+
+    pub async fn read_rpc(
+        &self,
+        request: ReadRpcRequestArgs,
+    ) -> Result<C::Output, MpcContractHandleError<C::Error>> {
+        let args = serde_json::to_vec(&ReadRpcArgs::new(request))?;
+        self.call(FunctionCallArgs::new(
+            READ_RPC,
+            args,
+            SIGN_GAS,
+            NearToken::from_yoctonear(SIGN_DEPOSIT_YOCTONEAR),
         ))
         .await
     }
@@ -795,15 +810,16 @@ mod tests {
         AccountId, AttemptId, Attestation, AuthScheme, BackupServiceInfo, BitcoinExtractor,
         BitcoinRpcRequest, BitcoinTxId, BlockConfirmations, CKDAppPublicKey, CKDAppPublicKeyPV,
         CKDRequest, CKDRequestArgs, CKDResponse, ChainEntry, ChainRouting, DestinationNodeInfo,
-        DomainConfig, DomainId, DomainPurpose, Ed25519PublicKey, EpochId, ExpectedMeasurements,
+        DomainConfig, DomainId, DomainPurpose, Ed25519PublicKey, EpochId, EvmExtractedValue,
+        EvmExtractor, EvmFinality, EvmRpcRequest, EvmTxId, ExpectedMeasurements, ExtractedValue,
         ForeignChain, ForeignChainRpcRequest, ForeignTxPayloadVersion, GenesisHash,
         GovernanceThreshold, GovernanceThresholdParameters, Hash256, InitConfig, K256AffinePoint,
         K256Scalar, K256Signature, KeyEventId, KeyProviderEventDigest, Keyset, LauncherImageHash,
         MockAttestation, MrtdHash, ParticipantId, ParticipantInfo, Participants, Payload,
         ProposedGovernanceThresholdParameters, Protocol, ProviderConfig, ProviderId, PublicKey,
-        ReconstructionThreshold, Rtmr0Hash, Rtmr1Hash, Rtmr2Hash, SignRequestArgs,
-        SignatureRequest, SignatureResponse, TeeVerifierCodeHash, Update, UpdateHash,
-        VerifyForeignTransactionRequest, VerifyForeignTransactionRequestArgs,
+        ReadRpcRequestArgs, ReconstructionThreshold, Rtmr0Hash, Rtmr1Hash, Rtmr2Hash,
+        SignRequestArgs, SignatureRequest, SignatureResponse, TeeVerifierCodeHash, Update,
+        UpdateHash, VerifyForeignTransactionRequest, VerifyForeignTransactionRequestArgs,
         VerifyForeignTransactionResponse,
     };
     use near_contract_transport::{
@@ -1002,6 +1018,20 @@ mod tests {
                 domain_id: DomainId(0),
                 payload_version: ForeignTxPayloadVersion::V1,
                 expected_payload_hash: None,
+            })
+            .await
+            .unwrap();
+        handle
+            .read_rpc(ReadRpcRequestArgs {
+                request: ForeignChainRpcRequest::Ethereum(EvmRpcRequest {
+                    tx_id: EvmTxId([7u8; 32]),
+                    extractors: [EvmExtractor::BlockHash].into(),
+                    finality: EvmFinality::Finalized,
+                }),
+                domain_public_key: PublicKey::Ed25519(Ed25519PublicKey::from([7u8; 32])),
+                expected_values: vec![ExtractedValue::EvmExtractedValue(
+                    EvmExtractedValue::BlockHash(Hash256([7u8; 32])),
+                )],
             })
             .await
             .unwrap();
