@@ -13,8 +13,8 @@ pub struct SessionId(HashOutput);
 
 impl SessionId {
     /// Derives the identifier of a domain under the `prefix` of a protocol.
-    ///
-    /// All participants of the domain derive the same value.
+    /// All participants of the domain derive the same value in every run.
+    /// It must not be used where a protocol needs a run-unique identifier.
     pub fn derive<C: Ciphersuite>(
         prefix: &[u8],
         master_public_key: &VerifyingKey<C>,
@@ -94,19 +94,6 @@ mod test {
     }
 
     #[test]
-    fn derive__should_be_deterministic() {
-        // Given
-        let inputs = Inputs::default();
-
-        // When
-        let first = derive(&inputs);
-        let second = derive(&inputs);
-
-        // Then
-        assert_eq!(first, second);
-    }
-
-    #[test]
     fn derive__should_not_depend_on_the_order_of_the_participants() {
         // Given
         let shuffled = Inputs {
@@ -148,5 +135,17 @@ mod test {
 
         // Then
         insta::assert_snapshot!(hex::encode(sid.as_ref()));
+    }
+
+    #[test]
+    fn serialize__should_match_snapshot() {
+        // Given
+        let sid = derive(&Inputs::default());
+
+        // When
+        let serialized = rmp_serde::to_vec(&sid).unwrap();
+
+        // Then
+        insta::assert_snapshot!(hex::encode(serialized));
     }
 }
