@@ -13,6 +13,10 @@ fn make_static_web_data(fixture: &AttestationFixture) -> StaticWebData {
     StaticWebData {
         near_signer_public_key: Ed25519PublicKey(fixture.account_key()),
         near_p2p_public_key: Ed25519PublicKey(fixture.p2p_tls_key()),
+        near_core_network_public_key: "ed25519:9qyu1RaJ5shX6UEb7UooPQYVXCC1tNHCiDPPxJ8Pv1UJ"
+            .to_string()
+            .parse::<Ed25519PublicKey>()
+            .ok(),
         tee_participant_info: Some(fixture.dstack_attestation()),
     }
 }
@@ -123,6 +127,10 @@ fn run_verification_rejects_none_attestation() {
     let static_data = StaticWebData {
         near_signer_public_key: Ed25519PublicKey(attestation::account_key()),
         near_p2p_public_key: Ed25519PublicKey(attestation::p2p_tls_key()),
+        near_core_network_public_key: "ed25519:9qyu1RaJ5shX6UEb7UooPQYVXCC1tNHCiDPPxJ8Pv1UJ"
+            .to_string()
+            .parse::<Ed25519PublicKey>()
+            .ok(),
         tee_participant_info: None,
     };
 
@@ -150,6 +158,10 @@ fn run_verification_rejects_mock_attestation() {
     let static_data = StaticWebData {
         near_signer_public_key: Ed25519PublicKey(attestation::account_key()),
         near_p2p_public_key: Ed25519PublicKey(attestation::p2p_tls_key()),
+        near_core_network_public_key: "ed25519:9qyu1RaJ5shX6UEb7UooPQYVXCC1tNHCiDPPxJ8Pv1UJ"
+            .to_string()
+            .parse::<Ed25519PublicKey>()
+            .ok(),
         tee_participant_info: Some(Attestation::Mock(
             mpc_attestation::attestation::MockAttestation::Valid,
         )),
