@@ -26,6 +26,20 @@ fn ethereum_v1_payload() -> ForeignTxSignPayload {
     })
 }
 
+fn ethereum_v2_payload() -> ForeignTxSignPayload {
+    ForeignTxSignPayload::V2(ForeignTxSignPayloadV2 {
+        request: ForeignChainRpcRequest::Ethereum(EvmRpcRequest {
+            tx_id: EvmTxId([0xab; 32]),
+            extractors: [EvmExtractor::BlockHash].into(),
+            finality: EvmFinality::Finalized,
+        }),
+        expected_values_hash: Hash256([0xef; 32]),
+        request_block_height: BlockHeight::new(7),
+        yield_id: YieldId([0x07; 32]),
+        outcome: ReadRpcOutcome::Negative {},
+    })
+}
+
 #[test]
 fn foreign_tx_sign_payload_v1_ethereum__should_have_consistent_hash() {
     // Given
@@ -336,10 +350,11 @@ fn foreign_tx_sign_payload_v1_sui__should_have_consistent_hash() {
     insta::assert_json_snapshot!(hex::encode(hash.0));
 }
 
-#[test]
-fn compute_msg_hash_with__should_hash_the_borsh_encoding() {
+#[rstest]
+#[case::v1(ethereum_v1_payload())]
+#[case::v2(ethereum_v2_payload())]
+fn compute_msg_hash_with__should_hash_the_borsh_encoding(#[case] payload: ForeignTxSignPayload) {
     // Given
-    let payload = ethereum_v1_payload();
     let encoding = borsh::to_vec(&payload).unwrap();
     let mut hashed_bytes = Vec::new();
 
