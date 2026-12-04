@@ -276,10 +276,14 @@ pub(crate) fn ensure_chain_is_available(
 #[expect(non_snake_case)]
 mod tests {
     use super::*;
+    use crate::foreign_chain_probe::test_utils;
     use crate::primitives::ParticipantId;
+    use crate::providers::verify_foreign_tx::tests as provider_tests;
+    use rstest::rstest;
     use std::{
         assert_matches,
         collections::{BTreeMap, HashSet},
+        num::NonZeroUsize,
     };
 
     fn bitcoin_supporters() -> SupportersByForeignChain {
@@ -347,6 +351,50 @@ mod tests {
                 requested: dtos::ForeignChain::Ethereum
             })
         );
+    }
+
+    #[rstest]
+    #[case::not_configured(
+        ForeignChainsConfig::default(),
+        test_utils::whitelist_of(dtos::ForeignChain::Ethereum, &["alchemy"], 1),
+        NoRpcQuorumError::NotConfigured {
+            chain: dtos::ForeignChain::Ethereum
+        }
+    )]
+    #[case::not_whitelisted(
+        ForeignChainsConfig {
+            ethereum: provider_tests::chain_config(dtos::ForeignChain::Ethereum),
+            ..Default::default()
+        },
+        ForeignChainWhitelist::new(),
+        NoRpcQuorumError::NotWhitelisted {
+            chain: dtos::ForeignChain::Ethereum
+        }
+    )]
+    #[case::unreachable(
+        ForeignChainsConfig {
+            ethereum: provider_tests::chain_config(dtos::ForeignChain::Ethereum),
+            ..Default::default()
+        },
+        test_utils::whitelist_of(dtos::ForeignChain::Ethereum, &["alchemy"], 1),
+        NoRpcQuorumError::Unreachable {
+            chain: dtos::ForeignChain::Ethereum,
+            source: RpcQuorumError::BelowQuorum {
+                required: NonZeroUsize::MIN,
+                conforming: 0,
+            },
+        }
+    )]
+    fn rpc_quorum__should_report_why_the_node_cannot_meet_the_quorum_of_the_chain(
+        #[case] foreign_chains: ForeignChainsConfig,
+        #[case] whitelist: ForeignChainWhitelist,
+        #[case] expected: NoRpcQuorumError,
+    ) {
+        // When
+        let quorum = rpc_quorum(&foreign_chains, &whitelist, dtos::ForeignChain::Ethereum);
+
+        // Then
+        assert_eq!(quorum, Err(expected));
     }
 
     fn bitcoin_request() -> dtos::ForeignChainRpcRequest {
