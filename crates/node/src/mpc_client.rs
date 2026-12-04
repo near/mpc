@@ -1,3 +1,5 @@
+mod read_rpc;
+
 use crate::assets::metrics::{ASSET_METRICS_REPORTING_INTERVAL, ClearOwnedAssetGaugesOnDrop};
 use crate::indexer::handler::ChainBlockUpdate;
 use crate::indexer::tx_sender::TransactionSender;
@@ -11,6 +13,7 @@ use crate::providers::ckd::CKDProvider;
 use crate::providers::eddsa::EddsaSignatureProvider;
 use crate::providers::robust_ecdsa::RobustEcdsaSignatureProvider;
 use crate::providers::verify_foreign_tx::VerifyForeignTxProvider;
+use crate::providers::verify_foreign_tx::read_rpc::MAX_CONCURRENT_INSPECTIONS_AT_FINALITY;
 use crate::providers::{EcdsaSignatureProvider, SignatureProvider};
 use crate::requests::queue::{
     CHECK_EACH_REQUEST_INTERVAL, PendingRequests, REQUEST_EXPIRATION_BLOCKS,
@@ -34,7 +37,7 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::mpsc;
+use tokio::sync::{Semaphore, mpsc};
 use tokio::time;
 
 /// A one-time delay before processing requests on startup. This is to prevent the case
@@ -284,6 +287,9 @@ impl MpcClient {
                 .new_eligible_leaders_refiner(),
         );
 
+        let read_rpc_inspection_permits =
+            Arc::new(Semaphore::new(MAX_CONCURRENT_INSPECTIONS_AT_FINALITY));
+
         let mut recent_blocks = RecentBlocksTracker::new(REQUEST_EXPIRATION_BLOCKS);
         let start_time = Clock::real().now();
         loop {
@@ -330,7 +336,7 @@ impl MpcClient {
 
                     let verify_foreign_tx_requests : RequestsUpdate<VerifyForeignTxRequest> = RequestsUpdate::from_chain(
                         &block_update.block,
-                        block_status,
+                        block_status.clone(),
                         block_update.verify_foreign_tx_requests,
                         block_update.completed_verify_foreign_txs
                     );
@@ -340,17 +346,16 @@ impl MpcClient {
                     }
                     pending_verify_foreign_txs.notify_new_block(verify_foreign_tx_requests);
 
-                    // TODO(#5424): track open read_rpc requests until a response lands.
-                    if !block_update.read_rpc_requests.is_empty()
-                        || !block_update.completed_read_rpcs.is_empty()
-                    {
-                        tracing::debug!(
-                            target: "mpc",
-                            requests = block_update.read_rpc_requests.len(),
-                            responses = block_update.completed_read_rpcs.len(),
-                            "ignoring indexed read_rpc requests and responses",
-                        );
-                    }
+                    self.notify_read_rpc_block(
+                        &block_update.block,
+                        block_status,
+                        block_update.read_rpc_requests,
+                        block_update.completed_read_rpcs,
+                    );
+                    self.spawn_read_rpc_inspections_at_finality(
+                        &read_rpc_inspection_permits,
+                        &mut tasks,
+                    );
                 }
                 debug_request = debug_receiver.recv() => {
                     if let Ok(debug_request) = debug_request {
