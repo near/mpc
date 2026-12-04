@@ -177,7 +177,10 @@ mod tests {
         storage.store_keyshares(&keyshares1).await.unwrap();
 
         // When
-        let keyshares2 = vec![test_utils::generate_dummy_keyshare(1, 0, 1, &mut rng)];
+        let keyshares2 = vec![Keyshare {
+            key_id: test_utils::make_key_id(1, 0, 1),
+            data: keyshares1[0].data.clone(),
+        }];
         let result = storage.store_keyshares(&keyshares2).await;
 
         // Then
