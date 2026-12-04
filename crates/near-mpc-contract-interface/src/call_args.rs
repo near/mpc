@@ -5,9 +5,9 @@ use crate::types::{
     DestinationNodeInfo, DomainConfig, DomainId, Ed25519PublicKey, EpochId, ExpectedMeasurements,
     ForeignChain, GenesisHash, GovernanceThresholdParameters, InitConfig, KeyEventId, Keyset,
     LauncherImageHash, NodeImageHash, ParticipantUrl, ProposedGovernanceThresholdParameters,
-    PublicKey, SignRequestArgs, SignatureRequest, SignatureResponse, TeeVerifierCodeHash,
-    UpdateHash, VerifyForeignTransactionRequest, VerifyForeignTransactionRequestArgs,
-    VerifyForeignTransactionResponse,
+    PublicKey, ReadRpcOutcome, ReadRpcRequestArgs, SignRequestArgs, SignatureRequest,
+    SignatureResponse, TeeVerifierCodeHash, UpdateHash, VerifyForeignTransactionRequest,
+    VerifyForeignTransactionRequestArgs, VerifyForeignTransactionResponse, YieldId,
 };
 use near_mpc_bounded_collections::NonEmptyBTreeMap;
 use serde::{Deserialize, Serialize};
@@ -44,6 +44,11 @@ pub struct RequestAppPrivateKeyArgs {
 #[derive(Serialize, Debug, derive_more::Constructor)]
 pub struct VerifyForeignTransactionArgs {
     pub request: VerifyForeignTransactionRequestArgs,
+}
+
+#[derive(Serialize, Debug, derive_more::Constructor)]
+pub struct ReadRpcArgs {
+    pub request: ReadRpcRequestArgs,
 }
 
 #[derive(Serialize, Debug, derive_more::Constructor)]
@@ -114,6 +119,13 @@ pub struct CKDRespondArgs {
 pub struct VerifyForeignTransactionRespondArgs {
     pub request: VerifyForeignTransactionRequest,
     pub response: VerifyForeignTransactionResponse,
+}
+
+#[derive(Serialize, Debug, Deserialize, Clone, derive_more::Constructor)]
+pub struct ReadRpcRespondArgs {
+    pub yield_id: YieldId,
+    pub outcome: ReadRpcOutcome,
+    pub signature: SignatureResponse,
 }
 
 #[derive(Serialize, Debug, derive_more::Constructor)]

@@ -1,0 +1,5 @@
+---
+source: crates/near-mpc-contract-interface/src/events.rs
+expression: line
+---
+EVENT_JSON:{"standard":"mpc","version":"1.0.0","event":"read_rpc_yield_created","data":{"yield_id":"abababababababababababababababababababababababababababababababab","domain_id":3}}
