@@ -1,6 +1,7 @@
 use crate::constants;
 use crate::keygen;
 use anyhow::Context;
+use rustls::crypto::CryptoProvider;
 use rustls::pki_types::PrivateKeyDer;
 use rustls::{pki_types::PrivatePkcs8KeyDer, server::WebPkiClientVerifier};
 use std::sync::Arc;
@@ -63,11 +64,11 @@ fn issue_peer_certificate(
 /// - Building the client verifier fails (e.g., invalid `root_cert_store`),
 /// - Or if the server certificate + private key cannot be combined into a valid identity.
 fn server_tls_config(
+    provider: Arc<CryptoProvider>,
     root_cert_store: Arc<rustls::RootCertStore>,
     p2p_cert: &rcgen::Certificate,
     p2p_private_key: &PrivateKeyDer,
 ) -> anyhow::Result<rustls::server::ServerConfig> {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
     let client_verifier =
         WebPkiClientVerifier::builder_with_provider(root_cert_store, provider.clone()).build()?;
     Ok(rustls::ServerConfig::builder_with_provider(provider)
@@ -97,16 +98,15 @@ fn server_tls_config(
 /// # Errors
 /// Returns an error if the provided client certificate and private key do not form a valid identity.
 fn client_tls_config(
+    provider: Arc<CryptoProvider>,
     root_cert_store: Arc<rustls::RootCertStore>,
     p2p_cert: &rcgen::Certificate,
     p2p_private_key: &PrivateKeyDer,
 ) -> anyhow::Result<rustls::client::ClientConfig> {
-    Ok(rustls::ClientConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_protocol_versions(&[constants::TLS_PROTOCOL_VERSION])?
-    .with_root_certificates(root_cert_store)
-    .with_client_auth_cert(vec![p2p_cert.der().clone()], p2p_private_key.clone_key())?)
+    Ok(rustls::ClientConfig::builder_with_provider(provider)
+        .with_protocol_versions(&[constants::TLS_PROTOCOL_VERSION])?
+        .with_root_certificates(root_cert_store)
+        .with_client_auth_cert(vec![p2p_cert.der().clone()], p2p_private_key.clone_key())?)
 }
 
 /// Builds both server and client TLS configurations for a P2P node.
@@ -116,6 +116,8 @@ fn client_tls_config(
 /// - Derives a keypair from the provided `p2p_private_key`.
 /// - Issues a peer certificate for that keypair, signed by the dummy authority.
 /// - Converts the private key into DER format for use with rustls.
+/// - Prefers the hybrid post-quantum `X25519MLKEM768` key exchange, falling back to `X25519`
+///   for peers that do not support it.
 /// - Constructs:
 ///   - a [`rustls::server::ServerConfig`] that requires client certificates chaining to the dummy root (mTLS),
 ///   - a [`rustls::client::ClientConfig`] that presents the issued peer certificate and trusts the same root.
@@ -131,6 +133,28 @@ fn client_tls_config(
 /// Returns an error if certificate creation, key conversion, or TLS configuration fails.
 pub fn configure_tls(
     p2p_private_key: &ed25519_dalek::SigningKey,
+) -> anyhow::Result<(rustls::server::ServerConfig, rustls::client::ClientConfig)> {
+    configure_tls_with_provider(p2p_private_key, Arc::new(post_quantum_provider()))
+}
+
+/// We need aws-lc-rs because ring has no ML-KEM. Listing X25519MLKEM768 first keeps recorded
+/// traffic confidential against a future quantum adversary, while peers still on ring negotiate
+/// X25519. The groups are explicit because the aws-lc-rs default order depends on rustls' Cargo
+/// features and ranks X25519MLKEM768 last without `prefer-post-quantum`.
+fn post_quantum_provider() -> CryptoProvider {
+    use rustls::crypto::aws_lc_rs;
+    CryptoProvider {
+        kx_groups: vec![
+            aws_lc_rs::kx_group::X25519MLKEM768,
+            aws_lc_rs::kx_group::X25519,
+        ],
+        ..aws_lc_rs::default_provider()
+    }
+}
+
+fn configure_tls_with_provider(
+    p2p_private_key: &ed25519_dalek::SigningKey,
+    provider: Arc<CryptoProvider>,
 ) -> anyhow::Result<(rustls::server::ServerConfig, rustls::client::ClientConfig)> {
     // Generate a self-signed certificate from the dummy key.
     let dummy_issuer_cert: SelfSignedCert = self_signed_dummy_certificate()?;
@@ -149,9 +173,18 @@ pub fn configure_tls(
         PrivatePkcs8KeyDer::from(p2p_keypair.serialize_der()),
     );
 
-    let server_config =
-        server_tls_config(root_cert_store.clone(), &peer_certificate, &p2p_private_key)?;
-    let client_config = client_tls_config(root_cert_store, &peer_certificate, &p2p_private_key)?;
+    let server_config = server_tls_config(
+        provider.clone(),
+        root_cert_store.clone(),
+        &peer_certificate,
+        &p2p_private_key,
+    )?;
+    let client_config = client_tls_config(
+        provider,
+        root_cert_store,
+        &peer_certificate,
+        &p2p_private_key,
+    )?;
 
     Ok((server_config, client_config))
 }
@@ -213,4 +246,76 @@ pub fn extract_public_key(
         .context("Connection with invalid public key.")?;
 
     Ok(public_key)
+}
+
+#[cfg(test)]
+#[expect(non_snake_case)]
+mod tests {
+    use super::*;
+    use rand::{SeedableRng, rngs::StdRng};
+    use rstest::rstest;
+    use rustls::{
+        ClientConnection, Connection, NamedGroup, ServerConnection, pki_types::ServerName,
+    };
+
+    #[rstest]
+    #[case::both_upgraded(
+        post_quantum_provider(),
+        post_quantum_provider(),
+        NamedGroup::X25519MLKEM768
+    )]
+    #[case::legacy_client(
+        rustls::crypto::ring::default_provider(),
+        post_quantum_provider(),
+        NamedGroup::X25519
+    )]
+    #[case::legacy_server(
+        post_quantum_provider(),
+        rustls::crypto::ring::default_provider(),
+        NamedGroup::X25519
+    )]
+    fn configure_tls_with_provider__should_negotiate_strongest_common_key_exchange_group(
+        #[case] client_provider: CryptoProvider,
+        #[case] server_provider: CryptoProvider,
+        #[case] expected_group: NamedGroup,
+    ) {
+        // Given
+        let client_key = ed25519_dalek::SigningKey::generate(&mut StdRng::seed_from_u64(1));
+        let server_key = ed25519_dalek::SigningKey::generate(&mut StdRng::seed_from_u64(2));
+        let (_, client_config) =
+            configure_tls_with_provider(&client_key, Arc::new(client_provider)).unwrap();
+        let (server_config, _) =
+            configure_tls_with_provider(&server_key, Arc::new(server_provider)).unwrap();
+
+        // When
+        let negotiated_group = complete_handshake(client_config, server_config);
+
+        // Then
+        assert_eq!(negotiated_group, expected_group);
+    }
+
+    fn complete_handshake(
+        client_config: rustls::ClientConfig,
+        server_config: rustls::ServerConfig,
+    ) -> NamedGroup {
+        let server_name = ServerName::try_from(constants::SERVER_NAME).unwrap();
+        let mut client =
+            Connection::from(ClientConnection::new(Arc::new(client_config), server_name).unwrap());
+        let mut server = Connection::from(ServerConnection::new(Arc::new(server_config)).unwrap());
+        while client.is_handshaking() || server.is_handshaking() {
+            transfer(&mut client, &mut server);
+            transfer(&mut server, &mut client);
+        }
+        client.negotiated_key_exchange_group().unwrap().name()
+    }
+
+    fn transfer(from: &mut Connection, to: &mut Connection) {
+        let mut bytes = Vec::new();
+        from.write_tls(&mut bytes).unwrap();
+        let mut remaining = bytes.as_slice();
+        while !remaining.is_empty() {
+            to.read_tls(&mut remaining).unwrap();
+            to.process_new_packets().unwrap();
+        }
+    }
 }
