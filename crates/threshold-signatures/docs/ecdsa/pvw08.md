@@ -31,7 +31,7 @@ $$
 $$
 
 The hash takes the identities of the two parties as the ordered pair $(\mathcal{S}, \mathcal{R})$.
-The tuple $(\mathsf{sid}, \mathcal{S}, \mathcal{R}, j)$ is encoded injectively.
+Every field of the tuple $(\mathsf{sid}, \mathcal{S}, \mathcal{R}, j)$ has a fixed size, so its encoding is injective.
 
 **Round 1 (Receiver):**
 
