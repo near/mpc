@@ -98,6 +98,7 @@ impl PermanentKeyshareData {
 }
 
 /// Backend for storing the permanent keyshare data.
+#[cfg_attr(test, mockall::automock)]
 #[async_trait::async_trait]
 pub trait PermanentKeyStorageBackend: Send + Sync {
     /// Loads the latest stored data; or None if no data was ever stored.
@@ -158,8 +159,9 @@ impl PermanentKeyStorage {
     /// Attempts to store the given [`PermanentKeyshareData`] in persistent storage,
     /// replacing existing data only if the new keyset is considered valid.
     ///
-    /// The keysets stored before it are deleted, except the newest one of an earlier epoch, so
-    /// only call this with the keyset the contract is Running in, or Resharing from.
+    /// Once it reads back from storage, the keysets stored before it are deleted, except the
+    /// newest one of an earlier epoch, so only call this with the keyset the contract is Running
+    /// in, or Resharing from.
     ///
     /// Validation is performed against the latest stored keyset to prevent
     /// accidental downgrades or mismatches.
@@ -220,6 +222,11 @@ impl PermanentKeyStorage {
         self.backend
             .store(&super::to_json_zeroizing(keyshare_data)?, identifier)
             .await?;
+        let stored = self.load().await.context("Reading back the keyshare")?;
+        anyhow::ensure!(
+            stored.as_ref() == Some(keyshare_data),
+            "Refusing to delete older permanent keyshares: {identifier} does not read back as stored"
+        );
         // The new keyset is stored either way, so a failed deletion does not fail the store.
         if let Err(err) = self.delete_outdated(identifier).await {
             tracing::error!(?err, "failed to delete outdated permanent keyshares");
@@ -276,7 +283,7 @@ impl StorageIdentifier {
 #[cfg(test)]
 #[expect(non_snake_case)]
 mod tests {
-    use super::{PermanentKeyshareData, StorageIdentifier};
+    use super::{MockPermanentKeyStorageBackend, PermanentKeyshareData, StorageIdentifier};
     use crate::home_paths;
     use crate::keyshare::Keyshare;
     use crate::keyshare::permanent::{PermanentKeyStorage, PermanentKeyStorageBackend};
@@ -413,6 +420,33 @@ mod tests {
         // Then
         assert_eq!(test_utils::list_permanent_keysets(temp.path()), expected);
         assert_eq!(&storage.load().await.unwrap().unwrap(), latest);
+    }
+
+    #[rstest]
+    #[case::of_the_next_epoch(&[(0, 1), (1, 1)])]
+    #[case::with_an_added_domain(&[(0, 1), (0, 2)])]
+    #[tokio::test]
+    async fn store__should_fail_and_delete_nothing_when_the_keyset_does_not_read_back(
+        #[case] epochs_and_domains: &[(u64, u64)],
+    ) {
+        // Given
+        let mut rng = StdRng::seed_from_u64(42);
+        let keysets = keysets_of_one_key_per_domain(epochs_and_domains, &mut rng);
+        let (latest, earlier) = keysets.split_last().unwrap();
+        let stored = serde_json::to_vec(earlier.last().unwrap()).unwrap();
+        let mut backend = MockPermanentKeyStorageBackend::new();
+        backend
+            .expect_load()
+            .returning(move || Ok(Some(stored.clone())));
+        backend.expect_store().once().returning(|_, _| Ok(()));
+        backend.expect_delete().never();
+        let storage = PermanentKeyStorage::new(Box::new(backend)).await.unwrap();
+
+        // When
+        let result = storage.store(latest).await;
+
+        // Then
+        assert!(result.is_err());
     }
 
     /// Keysets of the given epochs and domain counts, all holding shares of the same keys.
