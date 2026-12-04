@@ -384,9 +384,9 @@ mod tests {
     use super::{
         AllowedLauncherImageInsertion, AllowedLauncherImages, Duration, GenesisHash,
         LAUNCHER_DOCKER_COMPOSE_YAML_TEMPLATE, LauncherImageHash, LauncherVoteAction,
-        NodeImageHash, StoredDockerImageHashes, ToProposalHash, get_docker_compose_hash,
+        NodeImageHash, StoredDockerImageHashes, ToProposalHash,
     };
-    use crate::{primitives::test_utils::bogus_genesis_hash, tee::test_utils::set_block_secs};
+    use crate::{primitives, tee::test_utils};
     const TEST_TEE_UPGRADE_DEADLINE_DURATION: Duration = Duration::from_hours(10 * 24);
     const SECOND: Duration = Duration::from_secs(1);
     const NANOS_IN_SECOND: u64 = SECOND.as_nanos() as u64;
@@ -599,7 +599,7 @@ mod tests {
 
     #[test]
     fn test_allowed_launcher_images_add_and_remove() {
-        set_block_secs(1);
+        test_utils::set_block_secs(1);
         let mut allowed = AllowedLauncherImages::default();
         let launcher_1 = dummy_launcher_hash(1);
         let launcher_2 = dummy_launcher_hash(2);
@@ -608,7 +608,7 @@ mod tests {
         let compose = |l| {
             mpc_hashes
                 .iter()
-                .map(move |m| get_docker_compose_hash(&l, m, None))
+                .map(move |m| super::get_docker_compose_hash(&l, m, None))
                 .collect::<Vec<_>>()
         };
 
@@ -651,7 +651,7 @@ mod tests {
 
     #[test]
     fn test_allowed_launcher_images_add_mpc_image() {
-        set_block_secs(1);
+        test_utils::set_block_secs(1);
         let mut allowed = AllowedLauncherImages::default();
         let launcher = dummy_launcher_hash(1);
         let mpc_hash_1 = dummy_code_hash(10);
@@ -675,20 +675,20 @@ mod tests {
         let ttl = Duration::from_secs(100);
         let added_at_secs = 1;
         let retention_end_secs = added_at_secs + ttl.as_secs();
-        set_block_secs(added_at_secs);
+        test_utils::set_block_secs(added_at_secs);
         let mut allowed = AllowedLauncherImages::default();
         let mpc_hash = dummy_code_hash(10);
         let in_use = dummy_launcher_hash(1);
         let unused = dummy_launcher_hash(2);
-        let in_use_compose_hashes = [get_docker_compose_hash(&in_use, &mpc_hash, None)];
+        let in_use_compose_hashes = [super::get_docker_compose_hash(&in_use, &mpc_hash, None)];
         allowed.add_or_refresh(in_use, &[mpc_hash], None, ttl);
         allowed.add_or_refresh(unused, &[mpc_hash], None, ttl);
 
         // When
-        set_block_secs(retention_end_secs);
+        test_utils::set_block_secs(retention_end_secs);
         allowed.remove_unused(&in_use_compose_hashes, ttl);
         let kept_at_retention_end = allowed.launcher_hashes();
-        set_block_secs(retention_end_secs + 1);
+        test_utils::set_block_secs(retention_end_secs + 1);
         allowed.remove_unused(&in_use_compose_hashes, ttl);
         let kept_after_retention_end = allowed.launcher_hashes();
 
@@ -706,12 +706,12 @@ mod tests {
         let mpc_hash = dummy_code_hash(10);
         let launchers = vec![dummy_launcher_hash(1), dummy_launcher_hash(2)];
         for (offset_secs, launcher) in (0..).zip(&launchers) {
-            set_block_secs(first_added_at_secs + offset_secs);
+            test_utils::set_block_secs(first_added_at_secs + offset_secs);
             allowed.add_or_refresh(*launcher, &[mpc_hash], None, ttl);
         }
 
         // When
-        set_block_secs(first_added_at_secs + ttl.as_secs());
+        test_utils::set_block_secs(first_added_at_secs + ttl.as_secs());
         allowed.remove_unused(&[], ttl);
 
         // Then
@@ -727,16 +727,16 @@ mod tests {
         let mut allowed = AllowedLauncherImages::default();
         let mpc_hashes = vec![dummy_code_hash(10)];
         let latest = dummy_launcher_hash(2);
-        set_block_secs(1);
+        test_utils::set_block_secs(1);
         allowed.add_or_refresh(dummy_launcher_hash(1), &mpc_hashes, None, ttl);
-        set_block_secs(latest_added_at_secs);
+        test_utils::set_block_secs(latest_added_at_secs);
         allowed.add_or_refresh(latest, &mpc_hashes, None, ttl);
 
         // When
-        set_block_secs(latest_retention_end_secs);
+        test_utils::set_block_secs(latest_retention_end_secs);
         allowed.remove_unused(&[], ttl);
         let kept_at_retention_end = allowed.launcher_hashes();
-        set_block_secs(latest_retention_end_secs + 1);
+        test_utils::set_block_secs(latest_retention_end_secs + 1);
         allowed.remove_unused(&[], ttl);
         let kept_after_retention_end = allowed.launcher_hashes();
 
@@ -755,17 +755,17 @@ mod tests {
         let mpc_hashes = vec![dummy_code_hash(10)];
         let re_voted = dummy_launcher_hash(1);
         let newest = dummy_launcher_hash(2);
-        set_block_secs(added_at_secs);
+        test_utils::set_block_secs(added_at_secs);
         allowed.add_or_refresh(re_voted, &mpc_hashes, None, ttl);
         allowed.add_or_refresh(newest, &mpc_hashes, None, ttl);
 
         // When
-        set_block_secs(retention_end_secs);
+        test_utils::set_block_secs(retention_end_secs);
         let insertion = allowed.add_or_refresh(re_voted, &mpc_hashes, None, ttl);
-        set_block_secs(retention_end_secs);
+        test_utils::set_block_secs(retention_end_secs);
         allowed.remove_unused(&[], ttl);
         let kept_at_retention_end = allowed.launcher_hashes();
-        set_block_secs(retention_end_secs + 1);
+        test_utils::set_block_secs(retention_end_secs + 1);
         allowed.remove_unused(&[], ttl);
         let kept_after_retention_end = allowed.launcher_hashes();
 
@@ -804,8 +804,8 @@ mod tests {
         let launcher_2 = dummy_launcher_hash(2);
         let mpc_hash = dummy_code_hash(10);
 
-        let compose_1 = get_docker_compose_hash(&launcher_1, &mpc_hash, None);
-        let compose_2 = get_docker_compose_hash(&launcher_2, &mpc_hash, None);
+        let compose_1 = super::get_docker_compose_hash(&launcher_1, &mpc_hash, None);
+        let compose_2 = super::get_docker_compose_hash(&launcher_2, &mpc_hash, None);
 
         // Different launcher hashes should produce different compose hashes
         assert_ne!(compose_1, compose_2);
@@ -817,14 +817,14 @@ mod tests {
         let launcher = dummy_launcher_hash(1);
         let mpc_hash = dummy_code_hash(10);
         let contract_id = "v1.signer";
-        let genesis_hash = bogus_genesis_hash();
+        let genesis_hash = primitives::test_utils::bogus_genesis_hash();
         let compose_hash_for = |account: &str, genesis_hash: Option<&GenesisHash>| {
             testing_env!(
                 VMContextBuilder::new()
                     .current_account_id(account.parse().unwrap())
                     .build()
             );
-            get_docker_compose_hash(&launcher, &mpc_hash, genesis_hash)
+            super::get_docker_compose_hash(&launcher, &mpc_hash, genesis_hash)
         };
 
         // When

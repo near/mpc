@@ -197,11 +197,9 @@ impl Participants {
         }
     }
 
-    pub fn add_random_participants_till_n(&mut self, n: usize) {
-        let mut rng = rand::thread_rng();
+    pub fn add_random_participants_till_n(&mut self, n: usize, rng: &mut impl rand::Rng) {
         while self.len() < n {
-            let (account, pinfo) =
-                crate::primitives::test_utils::gen_participant(rand::Rng::r#gen(&mut rng));
+            let (account, pinfo) = crate::primitives::test_utils::gen_participant(rng.r#gen(), rng);
             self.insert(account, pinfo).unwrap();
         }
     }
@@ -246,15 +244,16 @@ pub mod tests {
         errors::{Error, InvalidCandidateSet},
         primitives::{
             participants::{ParticipantId, Participants},
-            test_utils::{gen_accounts_and_info, gen_participant, gen_participants},
+            test_utils,
         },
     };
-    use rand::Rng;
+    use rand::{Rng, SeedableRng, rngs::StdRng};
 
     #[test]
     fn validate__should_reject_participants_sharing_a_tls_public_key() {
         // Given
-        let mut participants = gen_participants(3);
+        let mut rng = StdRng::seed_from_u64(42);
+        let mut participants = test_utils::gen_participants(3, &mut rng);
         let shared_tls_key = participants.participants()[0].2.tls_public_key.clone();
         participants.participants[2].2.tls_public_key = shared_tls_key;
 
@@ -271,7 +270,8 @@ pub mod tests {
     #[test]
     fn account_with_tls_key__should_find_the_holder_of_a_key() {
         // Given
-        let participants = gen_participants(3);
+        let mut rng = StdRng::seed_from_u64(42);
+        let participants = test_utils::gen_participants(3, &mut rng);
         let (expected_account, _, info) = participants.participants()[1].clone();
 
         // When
@@ -283,8 +283,9 @@ pub mod tests {
 
     #[test]
     fn test_participants() {
-        let n = rand::thread_rng().gen_range(1..800);
-        let expected = gen_accounts_and_info(n);
+        let mut rng = StdRng::seed_from_u64(42);
+        let n = rng.gen_range(1..800);
+        let expected = test_utils::gen_accounts_and_info(n, &mut rng);
         let mut participants = Participants::new();
         for (idx, (account_id, info)) in expected.iter().enumerate() {
             participants
@@ -312,8 +313,9 @@ pub mod tests {
 
     #[test]
     fn test_validate_duplicate_participant_ids() {
-        let (account1, info1) = gen_participant(0);
-        let (account2, info2) = gen_participant(1);
+        let mut rng = StdRng::seed_from_u64(42);
+        let (account1, info1) = test_utils::gen_participant(0, &mut rng);
+        let (account2, info2) = test_utils::gen_participant(1, &mut rng);
         let participants = Participants::init(
             ParticipantId(2),
             vec![
@@ -329,8 +331,9 @@ pub mod tests {
 
     #[test]
     fn test_validate_duplicate_account_ids() {
-        let (account, info1) = gen_participant(0);
-        let (_, info2) = gen_participant(1);
+        let mut rng = StdRng::seed_from_u64(42);
+        let (account, info1) = test_utils::gen_participant(0, &mut rng);
+        let (_, info2) = test_utils::gen_participant(1, &mut rng);
         let participants = Participants::init(
             ParticipantId(2),
             vec![
@@ -346,7 +349,8 @@ pub mod tests {
 
     #[test]
     fn test_validate_participant_id_not_less_than_next_id() {
-        let (account, info) = gen_participant(0);
+        let mut rng = StdRng::seed_from_u64(42);
+        let (account, info) = test_utils::gen_participant(0, &mut rng);
         let participants = Participants::init(
             ParticipantId(0), // next_id = 0, but participant has id = 0
             vec![(account, ParticipantId(0), info)],
@@ -357,7 +361,7 @@ pub mod tests {
         );
 
         // Also test with id > next_id
-        let (account2, info2) = gen_participant(1);
+        let (account2, info2) = test_utils::gen_participant(1, &mut rng);
         let participants =
             Participants::init(ParticipantId(3), vec![(account2, ParticipantId(5), info2)]);
         assert_eq!(

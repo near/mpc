@@ -87,7 +87,6 @@ time = { workspace = true }
 tokio = { workspace = true }
 tokio-metrics = { workspace = true }
 tokio-rustls = { workspace = true }
-tokio-stream = { workspace = true }
 tokio-util = { workspace = true, features = ["io"] }
 tower = { workspace = true, features = ["limit"] }
 tracing = { workspace = true }

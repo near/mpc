@@ -173,14 +173,14 @@ mod tests {
 
     use rand::SeedableRng as _;
     use threshold_signatures::frost_ed25519::{Ed25519Sha512, VerifyingKey};
-    use threshold_signatures::test_utils::{generate_participants_with_random_ids, run_keygen};
+    use threshold_signatures::test_utils;
 
     use crate::providers::PublicKeyConversion;
     #[test]
     fn check_pubkey_conversion_to_sdk() -> anyhow::Result<()> {
         let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
-        let x = run_keygen::<Ed25519Sha512, _>(
-            &generate_participants_with_random_ids(4, &mut rng),
+        let x = test_utils::run_keygen::<Ed25519Sha512, _>(
+            &test_utils::generate_participants_with_random_ids(4, &mut rng),
             3,
             &mut rng,
         )

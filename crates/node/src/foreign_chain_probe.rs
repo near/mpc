@@ -4,7 +4,7 @@
 
 use std::future::Future;
 
-use foreign_chain_health_check::probe::{ProbeReport, probe_all_providers};
+use foreign_chain_health_check::probe::{self, ProbeReport};
 use foreign_chain_rpc_factory::inspectors::InspectorFactory;
 use mpc_node_config::ForeignChainsConfig;
 use tokio::sync::watch;
@@ -40,7 +40,7 @@ pub async fn run_periodic_probe(
     }
 
     probe_periodically(
-        || probe_all_providers(&foreign_chains, &InspectorFactory),
+        || probe::probe_all_providers(&foreign_chains, &InspectorFactory),
         |report, whitelist| finish_round(report, &foreign_chains, whitelist),
         whitelist_rx,
         ticker,
@@ -143,12 +143,8 @@ mod tests {
     use tracing_test::traced_test;
 
     use super::*;
-    use crate::async_testing::{MaybeReady, run_future_once};
-    use crate::foreign_chain_probe::test_utils::{
-        ALCHEMY_URL, ProbedConfig, ProbedProvider, chain_config, empty_report, foreign_chains,
-        gauges, mock_finish_round, mock_probe, no_whitelist, polygon_with_report, row,
-        whitelist_of,
-    };
+    use crate::async_testing::{self, MaybeReady};
+    use crate::foreign_chain_probe::test_utils::{self, ALCHEMY_URL, ProbedConfig, ProbedProvider};
     use crate::tick::MockTicker;
 
     #[test]
@@ -157,10 +153,10 @@ mod tests {
         let probe_count = Cell::new(0);
 
         // When
-        run_future_once(probe_periodically(
-            mock_probe(&probe_count, 3, empty_report()),
+        async_testing::run_future_once(probe_periodically(
+            test_utils::mock_probe(&probe_count, 3, test_utils::empty_report()),
             |_, _| {},
-            no_whitelist(),
+            test_utils::no_whitelist(),
             MockTicker::new(3),
         ));
 
@@ -172,12 +168,12 @@ mod tests {
     fn probe_periodically__should_replace_the_gauges_of_the_previous_round() {
         // Given
         let rounds = RefCell::new(VecDeque::from([
-            ProbeReport::from(vec![row(
+            ProbeReport::from(vec![test_utils::row(
                 dtos::ForeignChain::Starknet,
                 "only",
                 ProviderStatus::Healthy,
             )]),
-            ProbeReport::from(vec![row(
+            ProbeReport::from(vec![test_utils::row(
                 dtos::ForeignChain::Starknet,
                 "only",
                 ProviderStatus::Unreachable,
@@ -188,17 +184,21 @@ mod tests {
         let ticker = MockTicker::new(1);
 
         // When
-        let MaybeReady::Future(parked_probe_loop) = run_future_once(probe_periodically(
-            probe_dispatch,
-            |report, whitelist| finish_round(report, &ForeignChainsConfig::default(), whitelist),
-            no_whitelist(),
-            ticker.clone(),
-        )) else {
+        let MaybeReady::Future(parked_probe_loop) =
+            async_testing::run_future_once(probe_periodically(
+                probe_dispatch,
+                |report, whitelist| {
+                    finish_round(report, &ForeignChainsConfig::default(), whitelist)
+                },
+                test_utils::no_whitelist(),
+                ticker.clone(),
+            ))
+        else {
             panic!("the loop should park once its ticker runs out");
         };
-        let metrics_after_the_first_round = gauges("starknet");
+        let metrics_after_the_first_round = test_utils::gauges("starknet");
         ticker.schedule(1);
-        run_future_once(parked_probe_loop);
+        async_testing::run_future_once(parked_probe_loop);
 
         // Then
         assert_eq!(
@@ -209,7 +209,7 @@ mod tests {
             }
         );
         assert_eq!(
-            gauges("starknet"),
+            test_utils::gauges("starknet"),
             ProviderCounts {
                 configured: 1,
                 healthy: 0
@@ -224,9 +224,9 @@ mod tests {
         let ticker = MockTicker::new(1);
 
         // When
-        let outcome = run_future_once(run_periodic_probe(
+        let outcome = async_testing::run_future_once(run_periodic_probe(
             foreign_chains,
-            no_whitelist(),
+            test_utils::no_whitelist(),
             ticker.clone(),
         ));
 
@@ -244,20 +244,22 @@ mod tests {
         // Given
         let probe_count = Cell::new(0);
         let whitelists_seen = RefCell::new(Vec::new());
-        let whitelist = whitelist_of(dtos::ForeignChain::Polygon, &["alchemy"], 1);
+        let whitelist = test_utils::whitelist_of(dtos::ForeignChain::Polygon, &["alchemy"], 1);
         let (whitelist_tx, whitelist_rx) = watch::channel(None);
-        let MaybeReady::Future(parked_probe_loop) = run_future_once(probe_periodically(
-            mock_probe(&probe_count, 2, empty_report()),
-            mock_finish_round(&whitelists_seen),
-            whitelist_rx,
-            MockTicker::new(1),
-        )) else {
+        let MaybeReady::Future(parked_probe_loop) =
+            async_testing::run_future_once(probe_periodically(
+                test_utils::mock_probe(&probe_count, 2, test_utils::empty_report()),
+                test_utils::mock_finish_round(&whitelists_seen),
+                whitelist_rx,
+                MockTicker::new(1),
+            ))
+        else {
             panic!("the loop should park once its ticker runs out");
         };
 
         // When
         whitelist_tx.send_replace(Some(whitelist.clone()));
-        run_future_once(parked_probe_loop);
+        async_testing::run_future_once(parked_probe_loop);
 
         // Then
         assert_eq!(*whitelists_seen.borrow(), vec![None, Some(whitelist)]);
@@ -271,15 +273,15 @@ mod tests {
             // Given
             let probe_count = Cell::new(0);
             let (whitelist_tx, whitelist_rx) = watch::channel(None);
-            whitelist_tx.send_replace(Some(whitelist_of(
+            whitelist_tx.send_replace(Some(test_utils::whitelist_of(
                 dtos::ForeignChain::Polygon,
                 &["alchemy"],
                 1,
             )));
 
             // When
-            run_future_once(probe_periodically(
-                mock_probe(&probe_count, 1, empty_report()),
+            async_testing::run_future_once(probe_periodically(
+                test_utils::mock_probe(&probe_count, 1, test_utils::empty_report()),
                 |_, _| {},
                 whitelist_rx,
                 MockTicker::new(1),
@@ -293,10 +295,10 @@ mod tests {
     #[test]
     fn probe_periodically__should_use_a_whitelist_that_arrives_during_the_probe() {
         // Given
-        let whitelist = whitelist_of(dtos::ForeignChain::Polygon, &["alchemy"], 1);
+        let whitelist = test_utils::whitelist_of(dtos::ForeignChain::Polygon, &["alchemy"], 1);
         let (whitelist_tx, whitelist_rx) = watch::channel(None);
         let probe_count = Cell::new(0);
-        let counted_probe = mock_probe(&probe_count, 1, empty_report());
+        let counted_probe = test_utils::mock_probe(&probe_count, 1, test_utils::empty_report());
         let probe = || {
             whitelist_tx.send_replace(Some(whitelist.clone()));
             counted_probe()
@@ -304,9 +306,9 @@ mod tests {
         let whitelists_seen = RefCell::new(Vec::new());
 
         // When
-        run_future_once(probe_periodically(
+        async_testing::run_future_once(probe_periodically(
             probe,
-            mock_finish_round(&whitelists_seen),
+            test_utils::mock_finish_round(&whitelists_seen),
             whitelist_rx,
             MockTicker::new(1),
         ));
@@ -320,9 +322,9 @@ mod tests {
             rpc_url: "https://polygon-mainnet.g.alchemy.com/v2".to_string(),
             auth: AuthConfig::None,
         };
-        foreign_chains([(
+        test_utils::foreign_chains([(
             dtos::ForeignChain::Polygon,
-            chain_config(&[("alchemy", alchemy)]),
+            test_utils::chain_config(&[("alchemy", alchemy)]),
         )])
     }
 
@@ -345,7 +347,7 @@ mod tests {
         #[case] whitelist_state: &str,
     ) {
         // When
-        finish_round(&empty_report(), &local, whitelist.as_ref());
+        finish_round(&test_utils::empty_report(), &local, whitelist.as_ref());
 
         // Then
         logs_assert(|lines: &[&str]| {
@@ -367,17 +369,17 @@ mod tests {
     fn finish_round__should_log_each_problem_then_one_summary_line() {
         // Given
         let report = ProbeReport::from(vec![
-            row(
+            test_utils::row(
                 dtos::ForeignChain::Polygon,
                 "alchemy",
                 ProviderStatus::Healthy,
             ),
-            row(
+            test_utils::row(
                 dtos::ForeignChain::Polygon,
                 "quicknode",
                 ProviderStatus::Unreachable,
             ),
-            row(
+            test_utils::row(
                 dtos::ForeignChain::Ton,
                 "toncenter",
                 ProviderStatus::ProbeNotImplemented,
@@ -423,7 +425,7 @@ mod tests {
     #[traced_test]
     #[rstest]
     #[case::once_the_whitelist_is_read(
-        Some(whitelist_of(dtos::ForeignChain::Polygon, &["alchemy"], 1)),
+        Some(test_utils::whitelist_of(dtos::ForeignChain::Polygon, &["alchemy"], 1)),
         "healthy_chains=1 judged_chains=1"
     )]
     #[case::not_before(None, "healthy_chains=0 judged_chains=0")]
@@ -432,7 +434,7 @@ mod tests {
         #[case] chain_counts: &str,
     ) {
         // Given
-        let ProbedConfig { local, report } = polygon_with_report(&[ProbedProvider {
+        let ProbedConfig { local, report } = test_utils::polygon_with_report(&[ProbedProvider {
             name: "alchemy",
             rpc_url: ALCHEMY_URL,
             status: ProviderStatus::Healthy,
@@ -452,18 +454,20 @@ mod tests {
         let (whitelist_tx, whitelist_rx) = watch::channel(None);
         drop(whitelist_tx);
         let ticker = MockTicker::new(1);
-        let MaybeReady::Future(parked_probe_loop) = run_future_once(probe_periodically(
-            mock_probe(&probe_count, 2, empty_report()),
-            |_, _| {},
-            whitelist_rx,
-            ticker.clone(),
-        )) else {
+        let MaybeReady::Future(parked_probe_loop) =
+            async_testing::run_future_once(probe_periodically(
+                test_utils::mock_probe(&probe_count, 2, test_utils::empty_report()),
+                |_, _| {},
+                whitelist_rx,
+                ticker.clone(),
+            ))
+        else {
             panic!("the loop should park once its ticker runs out");
         };
 
         // When
         ticker.schedule(1);
-        run_future_once(parked_probe_loop);
+        async_testing::run_future_once(parked_probe_loop);
 
         // Then
         assert_eq!(probe_count.get(), 2);

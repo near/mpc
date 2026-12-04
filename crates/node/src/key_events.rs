@@ -29,7 +29,7 @@ use threshold_signatures::{
     frost_ed25519, frost_secp256k1,
 };
 use tokio::sync::{RwLock, mpsc, watch};
-use tokio::time::timeout;
+use tokio::time;
 use tracing::{error, info};
 use zeroize::Zeroizing;
 
@@ -511,7 +511,7 @@ pub async fn keygen_leader(
             ))
             .await?;
 
-        match timeout(
+        match time::timeout(
             MAX_LATENCY_BEFORE_EXPECTING_TRANSACTION_TO_FINALIZE,
             key_event_receiver.wait_for(|contract_event| contract_event.started),
         )
@@ -648,7 +648,7 @@ pub async fn resharing_leader(
                 )
             })?;
 
-        match timeout(
+        match time::timeout(
             MAX_LATENCY_BEFORE_EXPECTING_TRANSACTION_TO_FINALIZE,
             key_event_receiver.wait_for(|contract_event| contract_event.started),
         )
@@ -796,8 +796,8 @@ mod tests {
     use super::*;
     use crate::indexer::participants::{ContractKeyEventInstance, KeyEventIdComparisonResult};
     use crate::indexer::tx_sender::TransactionProcessorError;
-    use crate::keyshare::KeyStorageConfig;
-    use crate::network::testing::new_task_channel_for_test;
+    use crate::keyshare;
+    use crate::network::testing;
     use mpc_primitives::domain::DomainId;
     use mpc_primitives::{AttemptId, EpochId, KeyEventId};
     use near_mpc_contract_interface::types::{
@@ -823,12 +823,12 @@ mod tests {
         let txn_sender = CountingTransactionSender::new();
         let txn_sender_handle = txn_sender.clone();
 
-        let keyshare_storage = must_create_test_keyshare_storage().await;
+        let (keyshare_storage, _tempdir) = keyshare::generate_key_storage().await;
 
         // When
         let leader_handle = tokio::spawn(resharing_leader(
             MockKeyEventLeaderClient,
-            keyshare_storage,
+            Arc::new(RwLock::new(keyshare_storage)),
             rx,
             txn_sender,
             make_test_resharing_args(),
@@ -934,7 +934,8 @@ mod tests {
         let (_tx, rx) = watch::channel(make_key_event_instance(key_event_id, true));
         let txn_sender = CountingTransactionSender::new();
         let txn_sender_handle = txn_sender.clone();
-        let (channel, _raw_sender) = new_task_channel_for_test(
+        let (keyshare_storage, _tempdir) = keyshare::generate_key_storage().await;
+        let (channel, _raw_sender) = testing::new_task_channel_for_test(
             MpcTaskId::EcdsaTaskId(EcdsaTaskId::KeyGeneration {
                 key_event: key_event_id,
             }),
@@ -947,7 +948,7 @@ mod tests {
         let result = keygen_computation(
             rx,
             channel,
-            must_create_test_keyshare_storage().await,
+            Arc::new(RwLock::new(keyshare_storage)),
             txn_sender,
             key_event_id,
             make_participant_id_set(&[1, 2, 3, 4]),
@@ -974,7 +975,8 @@ mod tests {
         let (_tx, rx) = watch::channel(make_key_event_instance(key_event_id, true));
         let txn_sender = CountingTransactionSender::new();
         let txn_sender_handle = txn_sender.clone();
-        let (channel, _raw_sender) = new_task_channel_for_test(
+        let (keyshare_storage, _tempdir) = keyshare::generate_key_storage().await;
+        let (channel, _raw_sender) = testing::new_task_channel_for_test(
             MpcTaskId::EcdsaTaskId(EcdsaTaskId::KeyResharing {
                 key_event: key_event_id,
             }),
@@ -987,7 +989,7 @@ mod tests {
         let result = resharing_computation(
             rx,
             channel,
-            must_create_test_keyshare_storage().await,
+            Arc::new(RwLock::new(keyshare_storage)),
             txn_sender,
             key_event_id,
             args,
@@ -1095,17 +1097,6 @@ mod tests {
             },
             new_participant_ids: make_participant_id_set(&[1, 2, 3, 4]),
         })
-    }
-
-    async fn must_create_test_keyshare_storage() -> Arc<RwLock<KeyshareStorage>> {
-        let keyshare_storage = KeyStorageConfig {
-            home_dir: tempfile::tempdir().unwrap().keep(),
-            local_encryption_key: [0u8; 16],
-        }
-        .create()
-        .await
-        .unwrap();
-        Arc::new(RwLock::new(keyshare_storage))
     }
 
     fn make_participant_ids(ids: &[u32]) -> Vec<ParticipantId> {
