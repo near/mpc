@@ -1,4 +1,3 @@
-use crate::errors::CkdError;
 use blstrs::G1Projective;
 use near_mpc_contract_interface::types as dtos;
 use near_mpc_contract_interface::types::CKDResponse;
@@ -7,68 +6,51 @@ use near_sdk::bls12381::{self, G1, G1Compressed, G2, G2Compressed};
 /// Check that `e(app_pk1, g2) = e(g1, app_pk2)`.
 ///
 /// Point validation is fully delegated to the host: decompression returns
-/// an error on malformed or off-curve encodings, which this function reports
-/// as [`CkdError::MalformedBls12381Point`], and a pairing check that fails or
-/// errors, as it does for a point outside its prime-order subgroup, is
-/// reported as [`CkdError::AppPublicKeyCheckFailed`].
-pub(crate) fn app_public_key_check(
-    app_public_key: &dtos::CKDAppPublicKeyPV,
-) -> Result<(), CkdError> {
-    let pk1 = decompress_g1(&app_public_key.pk1, "app_public_key.pk1")?;
-    let pk2 = decompress_g2(&app_public_key.pk2, "app_public_key.pk2")?;
+/// an error on malformed or off-curve encodings, which this
+/// function turns into an abort, and a pairing check that fails or errors,
+/// as it does for a point outside its prime-order subgroup, counts as `false`.
+pub(crate) fn app_public_key_check(app_public_key: &dtos::CKDAppPublicKeyPV) -> bool {
+    let pk1 = G1Compressed::new(app_public_key.pk1.0)
+        .decompress()
+        .expect("malformed BLS12-381 G1 point");
+    let pk2 = G2Compressed::new(app_public_key.pk2.0)
+        .decompress()
+        .expect("malformed BLS12-381 G2 point");
 
-    if bls12381::pairing_check(&[(pk1, G2::NEG_GENERATOR), (G1::GENERATOR, pk2)]).unwrap_or(false) {
-        Ok(())
-    } else {
-        Err(CkdError::AppPublicKeyCheckFailed)
-    }
+    bls12381::pairing_check(&[(pk1, G2::NEG_GENERATOR), (G1::GENERATOR, pk2)]).unwrap_or(false)
 }
 
 /// Check that `e(big_c, g2) = e(big_y, app_pk2) . e(hash_point, public_key)`.
 ///
 /// Point validation is fully delegated to the host, as in
-/// [`app_public_key_check`]; a failing pairing check is reported as
-/// [`CkdError::OutputCheckFailed`].
+/// [`app_public_key_check`].
 pub(crate) fn ckd_output_check(
     app_id: &dtos::CkdAppId,
     output: &CKDResponse,
     app_public_key: &dtos::CKDAppPublicKeyPV,
     public_key: &dtos::Bls12381G2PublicKey,
-) -> Result<(), CkdError> {
-    let big_c = decompress_g1(&output.big_c, "response.big_c")?;
-    let big_y = decompress_g1(&output.big_y, "response.big_y")?;
-    let pk2 = decompress_g2(&app_public_key.pk2, "app_public_key.pk2")?;
+) -> bool {
+    let big_c = G1Compressed::new(output.big_c.0)
+        .decompress()
+        .expect("malformed BLS12-381 G1 point");
+    let big_y = G1Compressed::new(output.big_y.0)
+        .decompress()
+        .expect("malformed BLS12-381 G1 point");
+    let pk2 = G2Compressed::new(app_public_key.pk2.0)
+        .decompress()
+        .expect("malformed BLS12-381 G2 point");
     let pk = G2Compressed::new(public_key.0)
         .decompress()
-        .expect("the network public key is a valid BLS12-381 G2 point");
-    let hash_point =
-        G1::try_from(hash_app_id_with_pk(public_key.as_slice(), app_id.as_ref()).as_slice())
-            .expect("hash-to-curve output is a 96-byte G1 point");
+        .expect("malformed BLS12-381 G2 point");
+    let hash_point = hash_app_id_with_pk(public_key.as_slice(), app_id.as_ref());
 
-    if bls12381::pairing_check(&[(big_c, G2::NEG_GENERATOR), (big_y, pk2), (hash_point, pk)])
+    bls12381::pairing_check(&[(big_c, G2::NEG_GENERATOR), (big_y, pk2), (hash_point, pk)])
         .unwrap_or(false)
-    {
-        Ok(())
-    } else {
-        Err(CkdError::OutputCheckFailed)
-    }
-}
-
-fn decompress_g1(point: &dtos::Bls12381G1PublicKey, field: &'static str) -> Result<G1, CkdError> {
-    G1Compressed::new(point.0)
-        .decompress()
-        .map_err(|_| CkdError::MalformedBls12381Point { field })
-}
-
-fn decompress_g2(point: &dtos::Bls12381G2PublicKey, field: &'static str) -> Result<G2, CkdError> {
-    G2Compressed::new(point.0)
-        .decompress()
-        .map_err(|_| CkdError::MalformedBls12381Point { field })
 }
 
 /// Hashes the app id and the public key as `H(pk || app_id)` where `H` is a
-/// random oracle, returning the resulting G1 point in uncompressed encoding.
-fn hash_app_id_with_pk(pk: &[u8], app_id: &[u8]) -> Vec<u8> {
+/// random oracle, returning the resulting G1 point.
+fn hash_app_id_with_pk(pk: &[u8], app_id: &[u8]) -> G1 {
     let input = [pk, app_id].concat();
     hash_to_curve(&input)
 }
@@ -80,12 +62,10 @@ const NEAR_CKD_DOMAIN: &[u8] = b"NEAR BLS12381G1_XMD:SHA-256_SSWU_RO_";
 ///
 /// There is no host function for the full hash-to-curve — the host only
 /// exposes the `map_fp_to_g1` step, not `expand_message_xmd` — so this
-/// delegates to `blstrs`, returning the resulting G1 point in uncompressed
-/// encoding.
-fn hash_to_curve(bytes: &[u8]) -> Vec<u8> {
-    G1Projective::hash_to_curve(bytes, NEAR_CKD_DOMAIN, &[])
-        .to_uncompressed()
-        .to_vec()
+/// delegates to `blstrs` and wraps the uncompressed encoding, which is the
+/// host's G1 format, in the typed [`G1`].
+fn hash_to_curve(bytes: &[u8]) -> G1 {
+    G1::new(G1Projective::hash_to_curve(bytes, NEAR_CKD_DOMAIN, &[]).to_uncompressed())
 }
 
 #[cfg(test)]
@@ -199,7 +179,7 @@ mod tests {
     #[test]
     fn hash_to_curve_produces_valid_point() {
         let p = hash_to_curve(b"some data");
-        let point = G1Affine::from_uncompressed(p.as_slice().try_into().unwrap()).into_option();
+        let point = G1Affine::from_uncompressed(p.as_bytes()).into_option();
         assert!(point.is_some());
     }
 
@@ -224,7 +204,7 @@ mod tests {
         let pk = G2Projective::generator().to_compressed();
         let app_id = [1u8; 32];
         let p = hash_app_id_with_pk(&pk, &app_id);
-        let point = G1Affine::from_uncompressed(p.as_slice().try_into().unwrap()).into_option();
+        let point = G1Affine::from_uncompressed(p.as_bytes()).into_option();
         assert!(point.is_some());
     }
 
@@ -248,7 +228,7 @@ mod tests {
         let ts_result = ckd::hash_app_id_with_pk(&vk, &app_id);
         assert_eq!(
             contract_result,
-            ts_result.to_affine().to_uncompressed().as_slice(),
+            G1::new(ts_result.to_affine().to_uncompressed()),
             "contract and threshold-signatures hash_app_id_with_pk must agree"
         );
     }
@@ -264,14 +244,9 @@ mod tests {
         let result = hash_app_id_with_pk(&pk, &app_id);
 
         // Then
-        let point = G1Affine::from_uncompressed(
-            result
-                .as_slice()
-                .try_into()
-                .expect("hash point is 96 bytes"),
-        )
-        .into_option()
-        .expect("hash point is a valid G1 point");
+        let point = G1Affine::from_uncompressed(result.as_bytes())
+            .into_option()
+            .expect("hash point is a valid G1 point");
         let compressed = hex::encode(point.to_compressed());
         insta::assert_snapshot!(compressed);
     }
@@ -402,10 +377,10 @@ mod tests {
         let app_pk = make_app_public_key_pv(Scalar::random(&mut rng));
 
         // When
-        let result = app_public_key_check(&app_pk);
+        let accepted = app_public_key_check(&app_pk);
 
         // Then
-        assert_eq!(result, Ok(()));
+        assert!(accepted);
     }
 
     #[test]
@@ -425,10 +400,10 @@ mod tests {
         };
 
         // When
-        let result = app_public_key_check(&app_pk);
+        let accepted = app_public_key_check(&app_pk);
 
         // Then
-        assert_eq!(result, Err(CkdError::AppPublicKeyCheckFailed));
+        assert!(!accepted);
     }
 
     #[test]
@@ -443,52 +418,38 @@ mod tests {
         };
 
         // When
-        let result = app_public_key_check(&app_pk);
+        let accepted = app_public_key_check(&app_pk);
 
         // Then
-        assert_eq!(result, Err(CkdError::AppPublicKeyCheckFailed));
+        assert!(!accepted);
     }
 
     #[test]
+    #[should_panic(expected = "malformed BLS12-381 G1 point")]
     #[expect(non_snake_case)]
-    fn app_public_key_check__should_return_error_on_malformed_pk1() {
+    fn app_public_key_check__should_abort_on_malformed_pk1() {
         // Given
         let app_pk = dtos::CKDAppPublicKeyPV {
             pk1: dtos::Bls12381G1PublicKey(g1_x_not_on_curve()),
             pk2: dtos::Bls12381G2PublicKey(G2Projective::generator().to_compressed()),
         };
 
-        // When
-        let result = app_public_key_check(&app_pk);
-
-        // Then
-        assert_eq!(
-            result,
-            Err(CkdError::MalformedBls12381Point {
-                field: "app_public_key.pk1"
-            })
-        );
+        // When / Then
+        app_public_key_check(&app_pk);
     }
 
     #[test]
+    #[should_panic(expected = "malformed BLS12-381 G2 point")]
     #[expect(non_snake_case)]
-    fn app_public_key_check__should_return_error_on_malformed_pk2() {
+    fn app_public_key_check__should_abort_on_malformed_pk2() {
         // Given
         let app_pk = dtos::CKDAppPublicKeyPV {
             pk1: dtos::Bls12381G1PublicKey(G1Projective::generator().to_compressed()),
             pk2: dtos::Bls12381G2PublicKey(g2_x_not_on_curve()),
         };
 
-        // When
-        let result = app_public_key_check(&app_pk);
-
-        // Then
-        assert_eq!(
-            result,
-            Err(CkdError::MalformedBls12381Point {
-                field: "app_public_key.pk2"
-            })
-        );
+        // When / Then
+        app_public_key_check(&app_pk);
     }
 
     /// Documents the pre-existing behavior that identity key pairs satisfy
@@ -503,10 +464,10 @@ mod tests {
         };
 
         // When
-        let result = app_public_key_check(&app_pk);
+        let accepted = app_public_key_check(&app_pk);
 
         // Then
-        assert_eq!(result, Ok(()));
+        assert!(accepted);
     }
 
     /// Builds a CKD output that satisfies
@@ -552,30 +513,23 @@ mod tests {
         let (app_id, response, app_pk, network_pk) = make_valid_ckd_output(&mut rng);
 
         // When
-        let result = ckd_output_check(&app_id, &response, &app_pk, &network_pk);
+        let accepted = ckd_output_check(&app_id, &response, &app_pk, &network_pk);
 
         // Then
-        assert_eq!(result, Ok(()));
+        assert!(accepted);
     }
 
     #[test]
+    #[should_panic(expected = "malformed BLS12-381 G1 point")]
     #[expect(non_snake_case)]
-    fn ckd_output_check__should_return_error_on_malformed_big_c() {
+    fn ckd_output_check__should_abort_on_malformed_big_c() {
         // Given
         let mut rng = StdRng::seed_from_u64(42);
         let (app_id, mut response, app_pk, network_pk) = make_valid_ckd_output(&mut rng);
         response.big_c = dtos::Bls12381G1PublicKey(g1_x_not_on_curve());
 
-        // When
-        let result = ckd_output_check(&app_id, &response, &app_pk, &network_pk);
-
-        // Then
-        assert_eq!(
-            result,
-            Err(CkdError::MalformedBls12381Point {
-                field: "response.big_c"
-            })
-        );
+        // When / Then
+        ckd_output_check(&app_id, &response, &app_pk, &network_pk);
     }
 
     #[test]
@@ -589,9 +543,9 @@ mod tests {
         );
 
         // When
-        let result = ckd_output_check(&app_id, &response, &app_pk, &network_pk);
+        let accepted = ckd_output_check(&app_id, &response, &app_pk, &network_pk);
 
         // Then
-        assert_eq!(result, Err(CkdError::OutputCheckFailed));
+        assert!(!accepted);
     }
 }
