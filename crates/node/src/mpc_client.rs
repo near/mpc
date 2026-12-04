@@ -339,6 +339,18 @@ impl MpcClient {
                         self.verify_foreign_tx_request_store.add(request);
                     }
                     pending_verify_foreign_txs.notify_new_block(verify_foreign_tx_requests);
+
+                    // TODO(#5424): track open read_rpc requests until a response lands.
+                    if !block_update.read_rpc_requests.is_empty()
+                        || !block_update.completed_read_rpcs.is_empty()
+                    {
+                        tracing::debug!(
+                            target: "mpc",
+                            requests = block_update.read_rpc_requests.len(),
+                            responses = block_update.completed_read_rpcs.len(),
+                            "ignoring indexed read_rpc requests and responses",
+                        );
+                    }
                 }
                 debug_request = debug_receiver.recv() => {
                     if let Ok(debug_request) = debug_request {

@@ -184,6 +184,24 @@ pub static MPC_NUM_VERIFY_FOREIGN_TX_RESPONSES_INDEXED: LazyLock<prometheus::Int
         .unwrap()
     });
 
+pub static MPC_NUM_READ_RPC_REQUESTS_INDEXED: LazyLock<prometheus::IntCounter> =
+    LazyLock::new(|| {
+        prometheus::register_int_counter!(
+            "mpc_num_read_rpc_requests_indexed",
+            "Number of read_rpc requests indexed"
+        )
+        .unwrap()
+    });
+
+pub static MPC_NUM_READ_RPC_RESPONSES_INDEXED: LazyLock<prometheus::IntCounter> =
+    LazyLock::new(|| {
+        prometheus::register_int_counter!(
+            "mpc_num_read_rpc_responses_indexed",
+            "Number of read_rpc responses indexed"
+        )
+        .unwrap()
+    });
+
 pub static MPC_NUM_TIMEOUTS_INDEXED: LazyLock<prometheus::IntCounter> = LazyLock::new(|| {
     prometheus::register_int_counter!(
         "mpc_num_fail_on_timeout_indexed",
