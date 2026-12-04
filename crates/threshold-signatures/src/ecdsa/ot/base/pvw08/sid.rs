@@ -11,8 +11,7 @@ use crate::{
 
 /// Session identifier of the protocol.
 ///
-/// The only constructor is [`SessionId::derive`].
-/// It gives the fixed size that the specification requires.
+/// The only constructor is [`SessionId::derive`], as the specification requires.
 pub struct SessionId(HashOutput);
 
 impl SessionId {
