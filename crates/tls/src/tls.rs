@@ -51,6 +51,8 @@ fn issue_peer_certificate(
 ///   that chain back to one of the roots in `root_cert_store`.
 ///
 /// # Parameters
+/// - `provider`: Crypto provider supplying the key exchange groups, cipher suites and signature
+///   verification algorithms.
 /// - `root_cert_store`: Root certificate store used to verify client certificates.
 /// - `p2p_cert`: Leaf certificate representing this server in the P2P network.
 /// - `p2p_private_key`: DER-encoded private key matching the public key contained in `p2p_cert`.
@@ -87,6 +89,8 @@ fn server_tls_config(
 ///   so that both peers verify each other’s identity (mutual TLS).
 ///
 /// # Parameters
+/// - `provider`: Crypto provider supplying the key exchange groups, cipher suites and signature
+///   verification algorithms.
 /// - `root_cert_store`: Store of trusted root certificates used to verify server certificates.
 /// - `p2p_cert`: Client certificate representing this node in the P2P network.
 /// - `p2p_private_key`: DER-encoded private key matching the public key contained in `p2p_cert`.
@@ -257,40 +261,39 @@ mod tests {
         ClientConnection, Connection, NamedGroup, ServerConnection, pki_types::ServerName,
     };
 
+    type BuildTlsConfigs = fn(
+        &ed25519_dalek::SigningKey,
+    ) -> anyhow::Result<(rustls::ServerConfig, rustls::ClientConfig)>;
+
     #[rstest]
-    #[case::both_upgraded(
-        post_quantum_provider(),
-        post_quantum_provider(),
-        NamedGroup::X25519MLKEM768
-    )]
-    #[case::legacy_client(
-        rustls::crypto::ring::default_provider(),
-        post_quantum_provider(),
-        NamedGroup::X25519
-    )]
-    #[case::legacy_server(
-        post_quantum_provider(),
-        rustls::crypto::ring::default_provider(),
-        NamedGroup::X25519
-    )]
-    fn configure_tls_with_provider__should_negotiate_strongest_common_key_exchange_group(
-        #[case] client_provider: CryptoProvider,
-        #[case] server_provider: CryptoProvider,
+    #[case::both_upgraded(configure_tls, configure_tls, NamedGroup::X25519MLKEM768)]
+    #[case::legacy_client(configure_legacy_ring_tls, configure_tls, NamedGroup::X25519)]
+    #[case::legacy_server(configure_tls, configure_legacy_ring_tls, NamedGroup::X25519)]
+    fn configure_tls__should_negotiate_strongest_common_key_exchange_group(
+        #[case] configure_client: BuildTlsConfigs,
+        #[case] configure_server: BuildTlsConfigs,
         #[case] expected_group: NamedGroup,
     ) {
         // Given
         let client_key = ed25519_dalek::SigningKey::generate(&mut StdRng::seed_from_u64(1));
         let server_key = ed25519_dalek::SigningKey::generate(&mut StdRng::seed_from_u64(2));
-        let (_, client_config) =
-            configure_tls_with_provider(&client_key, Arc::new(client_provider)).unwrap();
-        let (server_config, _) =
-            configure_tls_with_provider(&server_key, Arc::new(server_provider)).unwrap();
+        let (_, client_config) = configure_client(&client_key).unwrap();
+        let (server_config, _) = configure_server(&server_key).unwrap();
 
         // When
         let negotiated_group = complete_handshake(client_config, server_config);
 
         // Then
         assert_eq!(negotiated_group, expected_group);
+    }
+
+    fn configure_legacy_ring_tls(
+        p2p_private_key: &ed25519_dalek::SigningKey,
+    ) -> anyhow::Result<(rustls::ServerConfig, rustls::ClientConfig)> {
+        configure_tls_with_provider(
+            p2p_private_key,
+            Arc::new(rustls::crypto::ring::default_provider()),
+        )
     }
 
     fn complete_handshake(
