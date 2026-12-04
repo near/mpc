@@ -6,6 +6,9 @@ venv
 # Lock file generated in contract integration tests
 *.itest.build.lock
 
+# Failing cases that proptest saves next to the tests
+*.proptest-regressions
+
 **/res/
 **/target/
 **/__pycache__/

@@ -2,20 +2,22 @@
 
 pub mod common;
 
-use crate::common::FixedResponseRpcClient;
+use crate::common::{FixedResponseRpcClient, provider_answers};
 
 use base64::Engine as _;
 use foreign_chain_inspector::{
     ForeignChainInspectionError, ForeignChainInspector, NetworkFingerprintInspector,
     ProviderFailure, Verdict,
     svm::{
-        SvmExtractedValue, SvmTransactionSignature,
+        SOLANA_MAINNET_GENESIS_HASH, SvmExtractedValue, SvmTransactionSignature,
         inspector::{SolanaInspector, SvmExtractor, SvmFinality},
     },
 };
 use jsonrpsee::core::client::{BatchResponse, ClientT, error::Error as RpcClientError};
 use jsonrpsee::core::params::BatchRequestBuilder;
 use near_mpc_contract_interface::types::{SvmAccount, SvmAddress, SvmInnerInstruction};
+use proptest::arbitrary;
+use proptest::prelude::*;
 use rstest::rstest;
 use serde_json::json;
 use std::sync::{Arc, Mutex};
@@ -631,4 +633,224 @@ async fn network_fingerprint__should_report_the_genesis_hash() {
 
     // Then
     assert_eq!(fingerprint.to_string(), genesis_hash);
+}
+
+/// Returns RPC answers in call order for an inspection that runs `both_extractors`.
+fn answers_to_a_successful_inspection() -> Vec<serde_json::Value> {
+    vec![confirmed_tx(), account_info(b"bridge message")]
+}
+
+fn both_extractors() -> Vec<SvmExtractor> {
+    vec![inner_instruction_extractor(), account_state_extractor()]
+}
+
+fn extract_from_bodies(
+    bodies: Vec<Vec<u8>>,
+    finality: SvmFinality,
+    extractors: Vec<SvmExtractor>,
+) -> Result<Verdict<SvmExtractedValue>, ForeignChainInspectionError> {
+    let inspector = SolanaInspector::new(provider_answers::mock_client_from_raw_bodies(bodies));
+    provider_answers::block_on(inspector.extract(tx_id(), finality, extractors))
+}
+
+fn any_slot() -> impl Strategy<Value = u64> {
+    prop_oneof![
+        Just(0),
+        Just(TX_SLOT),
+        Just(u64::MAX),
+        arbitrary::any::<u64>()
+    ]
+}
+
+fn any_account_key() -> impl Strategy<Value = String> {
+    prop_oneof![
+        4 => arbitrary::any::<[u8; 32]>().prop_map(|bytes| bs58::encode(bytes).into_string()),
+        1 => "[1-9A-HJ-NP-Za-km-z]{0,50}",
+        1 => arbitrary::any::<String>(),
+    ]
+}
+
+/// Keeps most indices within a short account list so resolution continues past the first index.
+fn any_account_index() -> impl Strategy<Value = u8> {
+    prop_oneof![3 => 0u8..8, 1 => arbitrary::any::<u8>()]
+}
+
+fn any_compiled_instruction() -> impl Strategy<Value = serde_json::Value> {
+    (
+        any_account_index(),
+        prop_oneof![
+            prop::collection::vec(any_account_index(), 0..8),
+            prop::collection::vec(any_account_index(), 250..300),
+        ],
+        prop_oneof!["[1-9A-HJ-NP-Za-km-z]{0,64}", arbitrary::any::<String>()],
+    )
+        .prop_map(|(program_id_index, accounts, data)| {
+            json!({ "programIdIndex": program_id_index, "accounts": accounts, "data": data })
+        })
+}
+
+/// Replaces the slot, account lists and inner instructions in `confirmed_tx` with values that have
+/// hostile ranges, lengths and encodings. Keeps each field's type.
+fn any_well_formed_transaction() -> impl Strategy<Value = serde_json::Value> {
+    let entry = (
+        prop_oneof![3 => 0u8..3, 1 => arbitrary::any::<u8>()],
+        prop::collection::vec(any_compiled_instruction(), 0..4),
+    )
+        .prop_map(|(index, instructions)| json!({ "index": index, "instructions": instructions }));
+    let loaded_addresses = prop::option::of(
+        (
+            prop::collection::vec(any_account_key(), 0..4),
+            prop::collection::vec(any_account_key(), 0..4),
+        )
+            .prop_map(|(writable, readonly)| json!({ "writable": writable, "readonly": readonly })),
+    );
+    (
+        any_slot(),
+        prop::collection::vec(any_account_key(), 0..6),
+        prop::collection::vec(entry, 0..4),
+        loaded_addresses,
+    )
+        .prop_map(|(slot, account_keys, entries, loaded_addresses)| {
+            let tx = patched(confirmed_tx(), "/slot", json!(slot));
+            let tx = patched(tx, "/transaction/message/accountKeys", json!(account_keys));
+            let tx = patched(tx, "/meta/innerInstructions", json!(entries));
+            patched(tx, "/meta/loadedAddresses", json!(loaded_addresses))
+        })
+}
+
+fn any_well_formed_account_info() -> impl Strategy<Value = serde_json::Value> {
+    (
+        any_slot(),
+        any_account_key(),
+        arbitrary::any::<Vec<u8>>(),
+        prop::option::weighted(0.25, arbitrary::any::<String>()),
+        prop::option::weighted(0.25, arbitrary::any::<String>()),
+    )
+        .prop_map(|(slot, owner, data, payload, encoding)| {
+            let info = account_info_at_slot(&data, slot);
+            let info = patched(info, "/value/owner", json!(owner));
+            let info = match payload {
+                Some(payload) => patched(info, "/value/data/0", json!(payload)),
+                None => info,
+            };
+            match encoding {
+                Some(encoding) => patched(info, "/value/data/1", json!(encoding)),
+                None => info,
+            }
+        })
+}
+
+fn any_extractors() -> impl Strategy<Value = Vec<SvmExtractor>> {
+    let index = || prop_oneof![3 => 0usize..3, 1 => Just(usize::MAX)];
+    prop::collection::vec(
+        prop_oneof![
+            (index(), index()).prop_map(|(instruction_index, inner_instruction_index)| {
+                SvmExtractor::InnerInstruction {
+                    instruction_index,
+                    inner_instruction_index,
+                }
+            }),
+            (0u8..3).prop_map(|byte| SvmExtractor::AccountState {
+                pubkey: SvmAddress([byte; 32]),
+            }),
+        ],
+        1..4,
+    )
+}
+
+fn any_finality() -> impl Strategy<Value = SvmFinality> {
+    prop_oneof![Just(SvmFinality::Confirmed), Just(SvmFinality::Finalized)]
+}
+
+#[test]
+fn answers_to_a_successful_inspection__should_extract_every_value() {
+    // Given
+    let bodies = answers_to_a_successful_inspection()
+        .iter()
+        .map(|answer| serde_json::to_vec(answer).unwrap())
+        .collect();
+
+    // When
+    let result = extract_from_bodies(bodies, SvmFinality::Confirmed, both_extractors());
+
+    // Then
+    assert_eq!(
+        result.unwrap(),
+        Verdict::Extracted(vec![
+            resolved_inner_instruction(),
+            account_state(b"bridge message"),
+        ])
+    );
+}
+
+proptest! {
+    #[test]
+    fn extract__should_reject_a_malformed_answer(
+        bodies in provider_answers::with_one_malformed(answers_to_a_successful_inspection()),
+    ) {
+        // When
+        let result = extract_from_bodies(bodies, SvmFinality::Confirmed, both_extractors());
+
+        // Then
+        assert_matches!(result, Err(ForeignChainInspectionError::MalformedRpcResponse(_)));
+    }
+
+    #[test]
+    fn extract__should_not_panic_on_any_answer(
+        bodies in prop_oneof![
+            provider_answers::with_one_mutated(answers_to_a_successful_inspection()),
+            prop::collection::vec(provider_answers::any_body(), 1..=3),
+        ],
+        finality in any_finality(),
+    ) {
+        // When
+        let _ = extract_from_bodies(bodies, finality, both_extractors());
+    }
+
+    #[test]
+    fn extract__should_not_panic_on_hostile_values_in_a_well_formed_answer(
+        transaction in any_well_formed_transaction(),
+        account_infos in prop::collection::vec(any_well_formed_account_info(), 3),
+        finality in any_finality(),
+        extractors in any_extractors(),
+    ) {
+        // Given
+        let bodies = [vec![transaction], account_infos]
+            .concat()
+            .iter()
+            .map(|answer| serde_json::to_vec(answer).unwrap())
+            .collect();
+
+        // When
+        let _ = extract_from_bodies(bodies, finality, extractors);
+    }
+
+    #[test]
+    fn network_fingerprint__should_accept_any_text(text in arbitrary::any::<String>()) {
+        // Given
+        let body = serde_json::to_vec(&text).unwrap();
+        let inspector =
+            SolanaInspector::new(provider_answers::mock_client_from_raw_bodies(vec![body]));
+
+        // When
+        let fingerprint = provider_answers::block_on(inspector.network_fingerprint());
+
+        // Then
+        assert_eq!(fingerprint.unwrap(), inspector.canonical_fingerprint(&text));
+    }
+
+    #[test]
+    fn network_fingerprint__should_reject_a_malformed_answer(
+        bodies in provider_answers::with_one_malformed(vec![json!(SOLANA_MAINNET_GENESIS_HASH)]),
+    ) {
+        // Given
+        let inspector =
+            SolanaInspector::new(provider_answers::mock_client_from_raw_bodies(bodies));
+
+        // When
+        let fingerprint = provider_answers::block_on(inspector.network_fingerprint());
+
+        // Then
+        assert_matches!(fingerprint, Err(ForeignChainInspectionError::MalformedRpcResponse(_)));
+    }
 }
