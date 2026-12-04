@@ -1,5 +1,6 @@
 use crate::types::{
-    AccountId, BlockHeight, MpcNode, ReportedData, Timestamp, TlsKey, UserId, WhitelistedAccount,
+    AccountId, BlockHeight, MpcNode, ReportedData, StoredNodeReport, Timestamp, TlsKey, UserId,
+    WhitelistedAccount,
 };
 
 pub trait WhitelistAccounts {
@@ -37,7 +38,7 @@ pub trait StoreReports {
         &self,
         account_id: AccountId,
         tls_key: TlsKey,
-        node_report: blaire_interface::NodeReport,
+        node_report: StoredNodeReport,
         received_at: Timestamp,
     ) -> Result<(), Self::Error>;
     fn latest_report(&self, tls_key: &TlsKey) -> Result<Option<ReportedData>, Self::Error>;
