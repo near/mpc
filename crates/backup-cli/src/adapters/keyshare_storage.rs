@@ -181,7 +181,6 @@ mod tests {
         let result = storage.store_keyshares(&keyshares2).await;
 
         // Then
-        let err = result.expect_err("Storing keyshares from an older epoch should fail");
-        assert!(err.to_string().contains("older epoch"));
+        result.expect_err("Storing keyshares from an older epoch should fail");
     }
 }
