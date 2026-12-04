@@ -50,7 +50,7 @@ $$
 
 1.4 $\bullet$ wait to receive $(P_ i, Q_ i)_ {i \in [\ell]}$.
 
-1.5 $\blacktriangle$ *assert* that $\forall i \in [\ell],\quad P_ i \neq Identity$ and $Q_ i \neq Identity$.
+1.5 $\blacktriangle$ *assert* that $\forall i \in [\ell],\quad P_ i, Q_ i \in \mathbb{G}$, $P_ i \neq Identity$ and $Q_ i \neq Identity$.
 
 1.6 For $i \in [\ell]$ and $b \in \\\{0, 1\\\}$, sample fresh $s_ {i, b}, t_ {i, b} \xleftarrow{\$} \mathbb{F}_ q$ and compute:
 
@@ -67,7 +67,9 @@ $$
 
 2.1 $\bullet$ wait to receive $(U_ {i, 0}, W_ {i, 0}, U_ {i, 1}, W_ {i, 1})_ {i \in [\ell]}$.
 
-2.2 For $i \in [\ell]$, compute $M_ {i, b_ i} \gets W_ {i, b_ i} - r_ i \cdot U_ {i, b_ i}$.
+2.2 $\blacktriangle$ *assert* that $\forall i \in [\ell], b \in \\\{0, 1\\\},\quad U_ {i, b}, W_ {i, b} \in \mathbb{G}$.
+
+2.3 For $i \in [\ell]$, compute $M_ {i, b_ i} \gets W_ {i, b_ i} - r_ i \cdot U_ {i, b_ i}$.
 
 **Output:** $\mathcal{R}$ outputs the messages $(M_ {i, b_ i})_ {i \in [\ell]}$.
 
