@@ -5,10 +5,11 @@ use k256::{
 use sha2::Sha256;
 use subtle::{Choice, ConditionallySelectable};
 
-use super::SessionId;
 use crate::{
-    Ciphersuite, Element, crypto::constants::NEAR_PVW08_CRS_DOMAIN, ecdsa::Secp256K1Sha256,
-    errors::ProtocolError, participants::Participant,
+    crypto::{constants::NEAR_PVW08_CRS_DOMAIN, hash::HashOutput},
+    ecdsa::ProjectivePoint,
+    errors::ProtocolError,
+    participants::Participant,
 };
 
 /// Common reference string `(g0, h0, g1, h1)` of the dual-mode cryptosystem.
@@ -16,28 +17,28 @@ use crate::{
 /// The only constructor is [`Crs::derive`], so nobody knows the discrete
 /// logarithms relating the four points and the string is in messy mode except
 /// with negligible probability.
-pub struct Crs<C: Ciphersuite> {
-    g0: Element<C>,
-    h0: Element<C>,
-    g1: Element<C>,
-    h1: Element<C>,
+pub struct Crs {
+    g0: ProjectivePoint,
+    h0: ProjectivePoint,
+    g1: ProjectivePoint,
+    h1: ProjectivePoint,
 }
 
-impl<C: HashToElement> Crs<C> {
+impl Crs {
     /// Derives the string from the session identifier and the two parties.
     ///
     /// Both parties must use the same `sid`, `sender` and `receiver`.
     pub fn derive(
-        sid: &SessionId,
+        sid: &HashOutput,
         sender: Participant,
         receiver: Participant,
     ) -> Result<Self, ProtocolError> {
-        // The fixed-width suffix makes the encoding injective.
+        // Every field has a fixed size, so the encoding is injective.
         let (sender, receiver) = (sender.bytes(), receiver.bytes());
         let point = |index: u8| {
-            C::hash_to_element(
+            hash_to_curve(
                 NEAR_PVW08_CRS_DOMAIN,
-                &[sid.as_bytes(), &sender, &receiver, &[index]],
+                &[sid.as_ref(), &sender, &receiver, &[index]],
             )
         };
         Ok(Self {
@@ -47,71 +48,57 @@ impl<C: HashToElement> Crs<C> {
             h1: point(3)?,
         })
     }
-}
 
-impl<C: Ciphersuite> Crs<C>
-where
-    Element<C>: ConditionallySelectable,
-{
     /// Returns `(g0, h0)` if `choice` is 0 and `(g1, h1)` otherwise, in constant time.
-    pub fn branch(&self, choice: Choice) -> (Element<C>, Element<C>) {
+    pub fn branch(&self, choice: Choice) -> (ProjectivePoint, ProjectivePoint) {
         (
-            <Element<C>>::conditional_select(&self.g0, &self.g1, choice),
-            <Element<C>>::conditional_select(&self.h0, &self.h1, choice),
+            ProjectivePoint::conditional_select(&self.g0, &self.g1, choice),
+            ProjectivePoint::conditional_select(&self.h0, &self.h1, choice),
         )
     }
 }
 
-/// Hashing to a uniform group element of unknown discrete logarithm.
-pub trait HashToElement: Ciphersuite {
-    /// Hashes the concatenation of `msg` under the domain separation tag `domain`.
-    fn hash_to_element(domain: &[u8], msg: &[&[u8]]) -> Result<Element<Self>, ProtocolError>;
-}
-
-/// RFC 9380 suite `secp256k1_XMD:SHA-256_SSWU_RO_`.
-impl HashToElement for Secp256K1Sha256 {
-    fn hash_to_element(domain: &[u8], msg: &[&[u8]]) -> Result<Element<Self>, ProtocolError> {
-        Secp256k1::hash_from_bytes::<ExpandMsgXmd<Sha256>>(msg, &[domain])
-            .map_err(|_| ProtocolError::HashingError)
-    }
+/// Hashes the concatenation of `msg` with the RFC 9380 suite
+/// `secp256k1_XMD:SHA-256_SSWU_RO_`.
+fn hash_to_curve(domain: &[u8], msg: &[&[u8]]) -> Result<ProjectivePoint, ProtocolError> {
+    Secp256k1::hash_from_bytes::<ExpandMsgXmd<Sha256>>(msg, &[domain])
+        .map_err(|_| ProtocolError::HashingError)
 }
 
 #[cfg(test)]
 #[expect(non_snake_case)]
 mod test {
-    use frost_core::{Group, VerifyingKey};
-    use k256::{ProjectivePoint, Scalar, elliptic_curve::sec1::ToEncodedPoint};
+    use frost_core::Group;
+    use k256::elliptic_curve::sec1::ToEncodedPoint;
     use rstest::rstest;
 
     use super::*;
-    use crate::ecdsa::{Secp256K1Group, pvw08::PublicInfo};
-
-    type C = Secp256K1Sha256;
+    use crate::{crypto::hash, ecdsa::Secp256K1Group};
 
     const SENDER: u32 = 0;
     const RECEIVER: u32 = 1;
 
-    fn session_id(master_secret: u64) -> SessionId {
-        let point = Secp256K1Group::generator() * Scalar::from(master_secret);
-        let public_info = PublicInfo::new(b"info");
-        SessionId::derive(&VerifyingKey::<C>::new(point), public_info).unwrap()
+    fn session_id(seed: u64) -> HashOutput {
+        hash::hash(&seed).unwrap()
     }
 
-    fn derive(sid: &SessionId, sender: u32, receiver: u32) -> Crs<C> {
+    fn derive(sid: &HashOutput, sender: u32, receiver: u32) -> Crs {
         Crs::derive(sid, Participant::from(sender), Participant::from(receiver)).unwrap()
     }
 
-    fn points(crs: &Crs<C>) -> [ProjectivePoint; 4] {
+    fn points(crs: &Crs) -> [ProjectivePoint; 4] {
         [crs.g0, crs.h0, crs.g1, crs.h1]
     }
 
+    /// Vector of [RFC 9380, Appendix J.8.1](https://www.rfc-editor.org/rfc/rfc9380.html#appendix-J.8.1)
+    /// for the empty message.
     #[test]
-    fn hash_to_element__should_match_rfc9380_test_vector() {
+    fn hash_to_curve__should_match_rfc9380_test_vector() {
         // Given
         let domain = b"QUUX-V01-CS02-with-secp256k1_XMD:SHA-256_SSWU_RO_";
 
         // When
-        let point = C::hash_to_element(domain, &[b""]).unwrap();
+        let point = hash_to_curve(domain, &[b""]).unwrap();
 
         // Then
         let encoded = point.to_affine().to_encoded_point(false);
@@ -123,13 +110,13 @@ mod test {
     }
 
     #[test]
-    fn hash_to_element__should_concatenate_message_parts() {
+    fn hash_to_curve__should_concatenate_message_parts() {
         // Given
         let domain = b"domain";
 
         // When
-        let split = C::hash_to_element(domain, &[b"ab", b"c"]).unwrap();
-        let joined = C::hash_to_element(domain, &[b"abc"]).unwrap();
+        let split = hash_to_curve(domain, &[b"ab", b"c"]).unwrap();
+        let joined = hash_to_curve(domain, &[b"abc"]).unwrap();
 
         // Then
         assert_eq!(split, joined);
@@ -159,7 +146,7 @@ mod test {
         // Then
         let points = points(&crs);
         for (i, point) in points.iter().enumerate() {
-            assert_ne!(*point, Secp256K1Group::identity());
+            assert_ne!(*point, ProjectivePoint::IDENTITY);
             for other in points.iter().skip(i + 1) {
                 assert_ne!(point, other);
             }
