@@ -1,3 +1,4 @@
+use crate::types::RequestType;
 use std::sync::LazyLock;
 
 pub static MPC_PENDING_CKDS_QUEUE_SIZE: LazyLock<prometheus::IntGauge> = LazyLock::new(|| {
@@ -260,3 +261,55 @@ pub static MPC_NUM_REQUESTS_WITHOUT_REFINED_LEADER_TOTAL: LazyLock<prometheus::I
         )
         .unwrap()
     });
+
+pub(crate) struct QueueMetrics {
+    pub(crate) requests_indexed: &'static prometheus::IntCounter,
+    pub(crate) responses_indexed: &'static prometheus::IntCounter,
+    pub(crate) matching_responses_indexed: &'static prometheus::IntCounter,
+    pub(crate) finalized_responses_indexed: &'static prometheus::IntCounter,
+    pub(crate) response_latency_blocks: &'static prometheus::Histogram,
+    pub(crate) response_latency_seconds: &'static prometheus::Histogram,
+    pub(crate) queue_size: &'static prometheus::IntGauge,
+    pub(crate) attempts_generated: &'static prometheus::IntCounter,
+}
+
+impl QueueMetrics {
+    pub(crate) fn of(request_type: RequestType) -> Self {
+        match request_type {
+            RequestType::CKD => Self {
+                requests_indexed: &MPC_PENDING_CKDS_QUEUE_REQUESTS_INDEXED,
+                responses_indexed: &MPC_PENDING_CKDS_QUEUE_RESPONSES_INDEXED,
+                matching_responses_indexed: &MPC_PENDING_CKDS_QUEUE_MATCHING_RESPONSES_INDEXED,
+                finalized_responses_indexed: &MPC_PENDING_CKDS_QUEUE_FINALIZED_RESPONSES_INDEXED,
+                response_latency_blocks: &CKD_REQUEST_RESPONSE_LATENCY_BLOCKS,
+                response_latency_seconds: &CKD_REQUEST_RESPONSE_LATENCY_SECONDS,
+                queue_size: &MPC_PENDING_CKDS_QUEUE_SIZE,
+                attempts_generated: &MPC_PENDING_CKDS_QUEUE_ATTEMPTS_GENERATED,
+            },
+            RequestType::Signature => Self {
+                requests_indexed: &MPC_PENDING_SIGNATURES_QUEUE_REQUESTS_INDEXED,
+                responses_indexed: &MPC_PENDING_SIGNATURES_QUEUE_RESPONSES_INDEXED,
+                matching_responses_indexed:
+                    &MPC_PENDING_SIGNATURES_QUEUE_MATCHING_RESPONSES_INDEXED,
+                finalized_responses_indexed:
+                    &MPC_PENDING_SIGNATURES_QUEUE_FINALIZED_RESPONSES_INDEXED,
+                response_latency_blocks: &SIGNATURE_REQUEST_RESPONSE_LATENCY_BLOCKS,
+                response_latency_seconds: &SIGNATURE_REQUEST_RESPONSE_LATENCY_SECONDS,
+                queue_size: &MPC_PENDING_SIGNATURES_QUEUE_SIZE,
+                attempts_generated: &MPC_PENDING_SIGNATURES_QUEUE_ATTEMPTS_GENERATED,
+            },
+            RequestType::VerifyForeignTx => Self {
+                requests_indexed: &MPC_PENDING_VERIFY_FOREIGN_TXS_QUEUE_REQUESTS_INDEXED_TOTAL,
+                responses_indexed: &MPC_PENDING_VERIFY_FOREIGN_TXS_QUEUE_RESPONSES_INDEXED_TOTAL,
+                matching_responses_indexed:
+                    &MPC_PENDING_VERIFY_FOREIGN_TXS_QUEUE_MATCHING_RESPONSES_INDEXED_TOTAL,
+                finalized_responses_indexed:
+                    &MPC_PENDING_VERIFY_FOREIGN_TXS_QUEUE_FINALIZED_RESPONSES_INDEXED_TOTAL,
+                response_latency_blocks: &VERIFY_FOREIGN_TXS_REQUEST_RESPONSE_LATENCY_BLOCKS,
+                response_latency_seconds: &VERIFY_FOREIGN_TXS_REQUEST_RESPONSE_LATENCY_SECONDS,
+                queue_size: &MPC_PENDING_VERIFY_FOREIGN_TX_QUEUE_SIZE_TOTAL,
+                attempts_generated: &MPC_PENDING_VERIFY_FOREIGN_TX_QUEUE_ATTEMPTS_GENERATED_TOTAL,
+            },
+        }
+    }
+}
