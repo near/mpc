@@ -133,6 +133,7 @@ impl SequentialResponseMockClientBuilder {
 }
 
 pub const INSPECTION_TIMEOUT: Duration = Duration::from_secs(5);
+pub const PROVIDER_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub fn fan_out_of<Inspector>(inspectors: Vec<Inspector>) -> FanOut<Inspector> {
     let named: Vec<(ProviderId, Inspector)> = inspectors

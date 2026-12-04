@@ -10,6 +10,7 @@ use foreign_chain_inspector::{
 use jsonrpsee::{core::client::ClientT, http_client::HttpClient};
 use rstest::rstest;
 use serde::Deserialize;
+use std::time::Duration;
 
 const PUBLIC_NODE_URL: &str = "https://bitcoin-rpc.publicnode.com";
 
@@ -41,6 +42,7 @@ async fn inspector_extracts_block_hash_against_live_rpc_provider(
             rpc_url: PUBLIC_NODE_URL.to_string(),
             auth: mpc_node_config::AuthConfig::None,
         },
+        Duration::from_secs(10),
     )
     .unwrap();
     let (transaction_id, expected_block_hash) =
@@ -138,6 +140,7 @@ async fn network_fingerprint_matches_the_shipped_config_value_against_live_rpc_p
             rpc_url: PUBLIC_NODE_URL.to_string(),
             auth: mpc_node_config::AuthConfig::None,
         },
+        Duration::from_secs(10),
     )
     .unwrap();
     let inspector = BitcoinInspector::new(http_client);
