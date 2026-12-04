@@ -251,4 +251,51 @@ mod tests {
         // Then
         assert_eq!(result, expected);
     }
+
+    #[rstest]
+    fn verify_signature__should_reject_a_response_with_another_payload_hash(
+        #[values(Scheme::Ed25519, Scheme::Secp256k1)] scheme: Scheme,
+    ) {
+        // Given
+        let signed_response = signed_v1_response(scheme);
+        let expected_payload_hash = signed_response.payload_hash.clone();
+        let response = VerifyForeignTransactionResponse {
+            payload_hash: Hash256([0; 32]),
+            ..signed_response
+        };
+
+        // When
+        let result =
+            v1_verifier().verify_signature(&response, &test_fixtures::domain_public_key(scheme));
+
+        // Then
+        assert_eq!(
+            result,
+            Err(VerifyForeignChainError::IncorrectPayloadSigned {
+                got: Hash256([0; 32]),
+                expected: expected_payload_hash,
+            })
+        );
+    }
+
+    #[rstest]
+    #[case::ed25519_signature_for_secp256k1_key(Scheme::Ed25519, Scheme::Secp256k1)]
+    #[case::secp256k1_signature_for_ed25519_key(Scheme::Secp256k1, Scheme::Ed25519)]
+    fn verify_signature__should_reject_a_signature_of_another_scheme(
+        #[case] signature_scheme: Scheme,
+        #[case] key_scheme: Scheme,
+    ) {
+        // Given
+        let response = signed_v1_response(signature_scheme);
+
+        // When
+        let result = v1_verifier()
+            .verify_signature(&response, &test_fixtures::domain_public_key(key_scheme));
+
+        // Then
+        assert_eq!(
+            result,
+            Err(VerifyForeignChainError::UnexpectedSignatureScheme)
+        );
+    }
 }
