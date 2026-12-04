@@ -12,7 +12,7 @@ use tokio::net::TcpStream;
 
 use crate::{
     config::AesKey256,
-    keyshare::Keyshare,
+    keyshare::{Keyshare, KeyshareStorage},
     migration_service::web::{authentication, serialization},
 };
 
@@ -109,11 +109,32 @@ pub async fn make_keyshare_get_request(
         .inspect_err(|err| tracing::error!(?err, "failed to read body"))?
         .to_bytes();
 
-    let keyshares: Vec<Keyshare> =
-        serialization::decrypt_and_deserialize_keyshares(&body_bytes, backup_encryption_key)?;
+    let keyshares = decrypt_and_check_keyshares(&body_bytes, keyset, backup_encryption_key)?;
 
     tracing::debug!("Received keyshares: {:?}", keyshares);
 
+    Ok(keyshares)
+}
+
+fn decrypt_and_check_keyshares(
+    response_body: &[u8],
+    keyset: &Keyset,
+    backup_encryption_key: &AesKey256,
+) -> anyhow::Result<Vec<Keyshare>> {
+    let keyshares =
+        serialization::decrypt_and_deserialize_keyshares(response_body, backup_encryption_key)?;
+    KeyshareStorage::verify_existing_keyshares_are_subset_of_expected_keys(
+        &keyshares,
+        keyset.epoch_id,
+        &keyset.domains,
+    )
+    .context("the node returned keyshares that do not match the requested keyset")?;
+    anyhow::ensure!(
+        keyshares.len() == keyset.domains.len(),
+        "the node returned {} keyshares for a keyset of {} domains",
+        keyshares.len(),
+        keyset.domains.len()
+    );
     Ok(keyshares)
 }
 
@@ -159,4 +180,50 @@ pub async fn make_set_keyshares_request(
     tracing::info!("Server response: {}", body_str);
 
     Ok(())
+}
+
+#[cfg(test)]
+#[expect(non_snake_case)]
+mod tests {
+    use rand::{SeedableRng as _, rngs::StdRng};
+    use rstest::rstest;
+
+    use crate::{
+        config::AesKey256,
+        keyshare::{Keyshare, test_utils::KeysetBuilder},
+        migration_service::web::serialization,
+    };
+
+    #[rstest]
+    #[case::of_another_public_key(|mut keyshares: Vec<Keyshare>| {
+        keyshares[0].data = keyshares[1].data.clone();
+        keyshares
+    })]
+    #[case::of_only_some_domains(|mut keyshares: Vec<Keyshare>| {
+        keyshares.truncate(1);
+        keyshares
+    })]
+    fn decrypt_and_check_keyshares__should_reject_keyshares_that_do_not_match_the_keyset(
+        #[case] served: fn(Vec<Keyshare>) -> Vec<Keyshare>,
+    ) {
+        // Given
+        let mut rng = StdRng::seed_from_u64(42);
+        let backup_encryption_key = AesKey256::from([1; 32]);
+        let requested = KeysetBuilder::new_populated(5, 2, &mut rng);
+        let response_body = serialization::serialize_and_encrypt_keyshares(
+            &served(requested.keyshares().to_vec()),
+            &backup_encryption_key,
+        )
+        .unwrap();
+
+        // When
+        let result = super::decrypt_and_check_keyshares(
+            response_body.as_bytes(),
+            &requested.keyset(),
+            &backup_encryption_key,
+        );
+
+        // Then
+        result.unwrap_err();
+    }
 }
