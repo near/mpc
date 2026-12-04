@@ -12,12 +12,9 @@ transfers.
 
 The inputs to this protocol are:
 
-1) The session identifier $\mathsf{sid}$, shared by both parties.
+1) The session identifier $\mathsf{sid}$, public and shared by both parties, derived by the calling protocol as a hash of public information.
 2) The choice bits $b_ 1, \ldots, b_ \ell$, held by $\mathcal{R}$ only.
 3) The messages $M_ {i, 0}, M_ {i, 1} \in \mathbb{G}$ for $i \in [\ell]$, held by $\mathcal{S}$ only.
-
-The signing algorithm provides $\mathsf{sid}$ as an input to this protocol.
-It extracts $\mathsf{sid}$ from the master public key of the signing session.
 
 # Protocol
 
@@ -34,11 +31,11 @@ $$
 $$
 
 The hash takes the identities of the two parties as the ordered pair $(\mathcal{S}, \mathcal{R})$.
-The tuple $(\mathsf{sid}, \mathcal{S}, \mathcal{R}, j)$ is encoded injectively.
+Every field of the tuple $(\mathsf{sid}, \mathcal{S}, \mathcal{R}, j)$ has a fixed size, so its encoding is injective.
 
 **Round 1 (Receiver):**
 
-1.1 For $i \in [\ell]$, sample $r_ i \overset{R}{\longleftarrow} \mathbb{F}_ q$.
+1.1 For $i \in [\ell]$, sample $r_ i \xleftarrow{\\$} \mathbb{F}_ q^*$.
 
 1.2 For $i \in [\ell]$, compute:
 
@@ -53,9 +50,9 @@ $$
 
 1.4 $\bullet$ wait to receive $(P_ i, Q_ i)_ {i \in [\ell]}$.
 
-1.5 $\blacktriangle$ *assert* that $\forall i \in [\ell],\quad P_ i \neq Identity$ and $Q_ i \neq Identity$.
+1.5 $\blacktriangle$ *assert* that $\forall i \in [\ell],\quad P_ i, Q_ i \in \mathbb{G}$, $P_ i \neq Identity$ and $Q_ i \neq Identity$.
 
-1.6 For $i \in [\ell]$ and $b \in \\\{0, 1\\\}$, sample fresh $s_ {i, b}, t_ {i, b} \overset{R}{\longleftarrow} \mathbb{F}_ q$ and compute:
+1.6 For $i \in [\ell]$ and $b \in \\\{0, 1\\\}$, sample fresh $s_ {i, b}, t_ {i, b} \xleftarrow{\\$} \mathbb{F}_ q$ and compute:
 
 $$
 U_ {i, b} \gets s_ {i, b} \cdot G_ b + t_ {i, b} \cdot H_ b \qquad
@@ -70,12 +67,15 @@ $$
 
 2.1 $\bullet$ wait to receive $(U_ {i, 0}, W_ {i, 0}, U_ {i, 1}, W_ {i, 1})_ {i \in [\ell]}$.
 
-2.2 For $i \in [\ell]$, compute $M_ {i, b_ i} \gets W_ {i, b_ i} - r_ i \cdot U_ {i, b_ i}$.
+2.2 $\blacktriangle$ *assert* that $\forall i \in [\ell], b \in \\\{0, 1\\\},\quad U_ {i, b}, W_ {i, b} \in \mathbb{G}$.
+
+2.3 For $i \in [\ell]$, compute $M_ {i, b_ i} \gets W_ {i, b_ i} - r_ i \cdot U_ {i, b_ i}$.
 
 **Output:** $\mathcal{R}$ outputs the messages $(M_ {i, b_ i})_ {i \in [\ell]}$.
 
 *The protocol is correct because* $V_ {i, b_ i} = r_ i \cdot U_ {i, b_ i}$, so an
-honest run outputs $M_ {i, b_ i}$.
+honest run outputs $M_ {i, b_ i}$, except with negligible probability at most $4 / q$.
+The sender aborts when a point of the string is the identity.
 
 >  [click to see the Notation reference](../network-layer.md#documentation-notation).
 
@@ -101,11 +101,12 @@ The four inputs must be distinct: equal inputs give $x_ 0 = x_ 1$.
 
 **Hash inputs.** The ordered pair $(\mathcal{S}, \mathcal{R})$ gives each pair
 of parties and each direction its own string.
-$\mathsf{sid}$ binds the string to the master public key.
-The pair reuses the string across runs under that key, which PVW08 allows.
+$\mathsf{sid}$ binds the string to the calling context.
+The pair reuses the string across runs with the same $\mathsf{sid}$, which PVW08 allows.
 
-**Identity check.** The pair $(0, 0)$ gives $V_ {i, 0} = V_ {i, 1} = 0$, which
-sends both messages in the clear, so the sender rejects it in round 1.
+**Identity check.** The pair $(Identity, Identity)$ gives
+$V_ {i, 0} = V_ {i, 1} = Identity$, which sends both messages in the clear, so
+the sender rejects it in round 1.
 
 # Security model
 
@@ -113,8 +114,9 @@ The protocol follows PVW08, which proves universally composable security
 against a static malicious adversary.
 The adversary may corrupt the sender or the receiver.
 The two parties talk over an authenticated channel.
-The messages are hidden statistically.
-The choice bits are hidden under DDH in $\mathbb{G}$.
+The unchosen message is hidden from the receiver statistically.
+The chosen message is hidden under DDH in $\mathbb{G}$.
+The choice bits are hidden from the sender under DDH in $\mathbb{G}$.
 
 **Programmable random oracle.** PVW08 works in the common reference string model.
 Here $\mathsf{HashToCurve}$ replaces the trusted setup, so it is modeled as a
