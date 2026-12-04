@@ -4,7 +4,7 @@ use crate::{
     Ciphersuite,
     crypto::{
         constants::NEAR_PVW08_SID_DOMAIN,
-        hash::{HashOutput, hash},
+        hash::{self, HashOutput},
     },
     errors::ProtocolError,
 };
@@ -36,7 +36,7 @@ impl SessionId {
         let key = master_public_key
             .serialize()
             .map_err(|_| ProtocolError::PointSerialization)?;
-        hash(&(NEAR_PVW08_SID_DOMAIN, key, public_info.0)).map(Self)
+        hash::hash(&(NEAR_PVW08_SID_DOMAIN, key, public_info.0)).map(Self)
     }
 
     pub(crate) fn as_bytes(&self) -> &[u8] {
