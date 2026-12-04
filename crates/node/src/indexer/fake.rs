@@ -780,7 +780,8 @@ impl FakeIndexerCore {
                         let mut contract = contract.lock().await;
                         contract.vote_abort_key_event(account_id, Into::into(abort.key_event_id));
                     }
-                    ChainSendTransactionRequest::VerifyTee() => {}
+                    ChainSendTransactionRequest::VerifyTee()
+                    | ChainSendTransactionRequest::ReadRpcRespond(_) => {}
                     ChainSendTransactionRequest::SubmitParticipantInfo(_) => {
                         // TODO(#1203): Submitting participant info is not implemented for tests yet.
                     }
