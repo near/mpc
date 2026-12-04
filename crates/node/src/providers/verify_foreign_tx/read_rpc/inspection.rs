@@ -6,12 +6,12 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use tracing::Instrument;
 
 use super::node_outcome::{CannotInspect, NodeOutcome, find_node_outcome};
-use super::open_requests::OpenReadRpcRequests;
+use super::open_requests::{InspectionTicket, OpenReadRpcRequests};
 use crate::foreign_chain_policy::SupportersByForeignChain;
 use crate::indexer::foreign_chain::ForeignChainWhitelist;
 use crate::providers::verify_foreign_tx::sign::ensure_chain_is_available;
 use crate::providers::verify_foreign_tx::{ForeignChainInspectors, VerifyForeignTxProvider};
-use crate::types::{ReadRpcId, ReadRpcRequest};
+use crate::types::ReadRpcRequest;
 
 /// Bounds tasks and provider calls in flight under a flood of `read_rpc` calls.
 pub(crate) const MAX_CONCURRENT_INSPECTIONS_AT_FINALITY: usize = 32;
@@ -65,8 +65,9 @@ impl InspectReadRpc for ReadRpcInspector<'_> {
     }
 }
 
+/// Holds a finality inspection ticket and concurrency permit while the inspection runs.
 pub(crate) struct InspectionAtFinality {
-    id: ReadRpcId,
+    ticket: InspectionTicket,
     permit: OwnedSemaphorePermit,
 }
 
@@ -82,7 +83,7 @@ pub(crate) fn inspections_at_finality(
         .take_final_uninspected(free_permits.len())
         .into_iter()
         .zip(free_permits)
-        .map(|(id, permit)| InspectionAtFinality { id, permit })
+        .map(|(ticket, permit)| InspectionAtFinality { ticket, permit })
         .collect()
 }
 
@@ -92,11 +93,11 @@ pub(crate) async fn inspect_at_finality(
     inspection: InspectionAtFinality,
 ) {
     let InspectionAtFinality {
-        id,
+        ticket,
         permit: _permit,
     } = inspection;
-    if let Some(request) = open_requests.open_request(id) {
-        let _ = inspect_and_keep_outcome(inspector, open_requests, &request).await;
+    if let Some(request) = open_requests.open_request(ticket.id()) {
+        let _ = inspect_with_ticket(inspector, open_requests, &request, Some(ticket)).await;
     }
 }
 
@@ -105,6 +106,16 @@ pub(crate) async fn inspect_and_keep_outcome(
     open_requests: &OpenReadRpcRequests,
     request: &ReadRpcRequest,
 ) -> Result<NodeOutcome, CannotInspect> {
+    let ticket = open_requests.start_inspection(request.id);
+    inspect_with_ticket(inspector, open_requests, request, ticket).await
+}
+
+async fn inspect_with_ticket(
+    inspector: &impl InspectReadRpc,
+    open_requests: &OpenReadRpcRequests,
+    request: &ReadRpcRequest,
+    ticket: Option<InspectionTicket>,
+) -> Result<NodeOutcome, CannotInspect> {
     let span = tracing::info_span!(
         target: "mpc",
         "read_rpc inspection",
@@ -112,7 +123,6 @@ pub(crate) async fn inspect_and_keep_outcome(
         yield_id = ?request.yield_id,
         chain = request.request.chain().label(),
     );
-    let ticket = open_requests.start_inspection(request.id);
     let result = async {
         let result = inspector.inspect_read_rpc(request).await;
         match &result {

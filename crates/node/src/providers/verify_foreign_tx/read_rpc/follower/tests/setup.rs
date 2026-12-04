@@ -156,6 +156,13 @@ impl Setup {
         let store = &self.triple_stores.store;
         store.take_unowned(self.start.paired_triple_id).is_ok()
     }
+
+    pub(crate) fn make_final(&mut self) {
+        for _ in 0..2 {
+            let block = self.chain.extend(vec![], vec![]);
+            self.open_requests.notify_new_block(block);
+        }
+    }
 }
 
 pub(crate) fn forget_the_request(setup: &mut Setup) {

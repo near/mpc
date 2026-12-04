@@ -7,8 +7,9 @@ use rstest::rstest;
 use super::*;
 use crate::providers::verify_foreign_tx::read_rpc::open_requests::LatestInspection;
 use crate::providers::verify_foreign_tx::read_rpc::testing::{
-    FakeInspector, Inspection, TestChain, read_rpc_id, read_rpc_request,
+    self, FakeInspector, Inspection, TestChain, read_rpc_request,
 };
+use crate::types::ReadRpcId;
 
 fn open_requests_with(chain: &mut TestChain, request: &ReadRpcRequest) -> OpenReadRpcRequests {
     let open = OpenReadRpcRequests::new();
@@ -132,8 +133,11 @@ fn inspections_at_finality__should_return_one_inspection_per_free_permit() {
 
     // Then
     assert_eq!(while_busy, 0);
-    let ids: Vec<ReadRpcId> = second.iter().map(|inspection| inspection.id).collect();
-    assert_eq!(ids, vec![read_rpc_id(2)]);
+    let ids: Vec<ReadRpcId> = second
+        .iter()
+        .map(|inspection| inspection.ticket.id())
+        .collect();
+    assert_eq!(ids, vec![testing::read_rpc_id(2)]);
 }
 
 #[test]
@@ -150,8 +154,11 @@ fn inspections_at_finality__should_return_the_oldest_request_first() {
     let inspections = inspections_at_finality(&open, &Arc::new(Semaphore::new(1)));
 
     // Then
-    let ids: Vec<ReadRpcId> = inspections.iter().map(|inspection| inspection.id).collect();
-    assert_eq!(ids, vec![read_rpc_id(2)]);
+    let ids: Vec<ReadRpcId> = inspections
+        .iter()
+        .map(|inspection| inspection.ticket.id())
+        .collect();
+    assert_eq!(ids, vec![testing::read_rpc_id(2)]);
 }
 
 #[tokio::test]
