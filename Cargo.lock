@@ -1046,7 +1046,6 @@ dependencies = [
  "borsh",
  "dcap-qvl",
  "derive_more 2.1.1",
- "dstack-sdk-types",
  "hex",
  "serde",
  "serde_json",
@@ -1089,7 +1088,6 @@ version = "3.20.0"
 dependencies = [
  "borsh",
  "derive_more 2.1.1",
- "dstack-sdk-types",
  "hex",
  "rstest",
  "serde",
@@ -11210,6 +11208,7 @@ dependencies = [
  "mpc-attestation",
  "near-mpc-bounded-collections",
  "reqwest 0.13.5",
+ "rmp-serde",
  "rstest",
  "serde",
  "serde_json",

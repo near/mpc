@@ -129,9 +129,6 @@ derive_more = { version = "2.1.1", features = [
 ] }
 digest = "0.10.7"
 dstack-sdk = { version = "0.6.0" }
-dstack-sdk-types = { version = "0.6.0", default-features = false, features = [
-    "borsh",
-] }
 ecdsa = { version = "0.16.9", features = ["digest", "hazmat"] }
 ed25519-dalek = { version = "2.2.0", features = [
     "serde",
