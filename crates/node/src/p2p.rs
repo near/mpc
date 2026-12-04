@@ -1217,6 +1217,7 @@ mod tests {
         metrics::networking_metrics::{INCOMING_CONNECTION, TLS_HANDSHAKES},
         network::{
             conn::{AllNodeConnectivities, ConnectionVersion, NodeConnectivity},
+            handshake::{self, DialerData, MIN_EXPECTED_CONNECTION_ID},
             wire_format::{EcdsaTaskId, MpcTaskId, Packet},
             {MeshNetworkTransportReceiver, MeshNetworkTransportSender},
         },
@@ -1740,28 +1741,6 @@ mod tests {
         TlsAcceptor::from(Arc::new(server_config))
     }
 
-    #[tokio::test]
-    async fn record_tls_handshake__should_count_handshake_under_negotiated_key_exchange_group() {
-        // Given
-        let peer_id = ParticipantId::from_raw(1);
-        let (server_tcp, client_tcp) = must_accept_silent_connection().await;
-        let (server_stream, _client_stream) = tokio::try_join!(
-            make_tls_acceptor().accept(server_tcp),
-            tokio_rustls::TlsConnector::from(make_client_config())
-                .connect("dummy".try_into().unwrap(), client_tcp),
-        )
-        .unwrap();
-
-        // When
-        super::record_tls_handshake(server_stream.get_ref().1, peer_id, INCOMING_CONNECTION);
-
-        // Then
-        let recorded_handshakes = TLS_HANDSHAKES
-            .with_label_values(&["1", INCOMING_CONNECTION, "X25519MLKEM768"])
-            .get();
-        assert_eq!(recorded_handshakes, 1);
-    }
-
     // Paused tokio time makes CONNECT_TIMEOUT elapse instantly once the dial
     // hangs, so the test runs in milliseconds of real time.
     #[tokio::test(start_paused = true)]
@@ -1935,34 +1914,13 @@ mod tests {
      {
         testing::start_root_task_with_periodic_dump(async move {
             // Given
-            let my_id = ParticipantId::from_raw(0);
             let peer_id = ParticipantId::from_raw(1);
-            let mut participant_identities = ParticipantIdentities::default();
-            participant_identities
-                .key_to_participant_id
-                .insert(make_signing_key().verifying_key(), peer_id);
             let limits = Arc::new(IncomingConnectionLimits::new([peer_id]));
             let _held_slots: Vec<_> = (0..MAX_CONCURRENT_CONNECTIONS_PER_PARTICIPANT)
                 .map(|_| limits.try_reserve(peer_id).unwrap())
                 .collect();
-            let connectivities = Arc::new(AllNodeConnectivities::<
-                OutgoingConnection,
-                IncomingConnectionInfo,
-            >::new(my_id, &[my_id, peer_id]));
-            let (message_sender, _message_receiver) = mpsc::unbounded_channel();
             let (server_tcp, client_tcp) = must_accept_silent_connection().await;
-            let _handler = tracking::spawn(
-                "incoming connection handler",
-                super::incoming_connection_handler(
-                    message_sender,
-                    connectivities,
-                    server_tcp,
-                    make_tls_acceptor(),
-                    Arc::new(participant_identities),
-                    my_id,
-                    limits,
-                ),
-            );
+            let _handler = spawn_incoming_connection_handler(peer_id, limits, server_tcp);
 
             // When
             let mut client = tokio_rustls::TlsConnector::from(make_client_config())
@@ -1982,5 +1940,73 @@ mod tests {
             assert_eq!(bytes_read, 0);
         })
         .await;
+    }
+
+    #[tokio::test]
+    #[test_log::test]
+    async fn incoming_connection_handler__should_count_tls_handshake_under_negotiated_key_exchange_group()
+     {
+        testing::start_root_task_with_periodic_dump(async move {
+            // Given
+            let peer_id = ParticipantId::from_raw(u32::MAX);
+            let limits = Arc::new(IncomingConnectionLimits::new([peer_id]));
+            let (server_tcp, client_tcp) = must_accept_silent_connection().await;
+            let _handler = spawn_incoming_connection_handler(peer_id, limits, server_tcp);
+
+            // When
+            let mut client = tokio_rustls::TlsConnector::from(make_client_config())
+                .connect("dummy".try_into().unwrap(), client_tcp)
+                .await
+                .unwrap();
+            // The handler answers the p2p handshake only after it has recorded the TLS handshake.
+            handshake::p2p_handshake_dialer(
+                DialerData {
+                    sender_connection_id: MIN_EXPECTED_CONNECTION_ID,
+                },
+                &mut client,
+            )
+            .await
+            .unwrap();
+
+            // Then
+            let recorded_handshakes = TLS_HANDSHAKES
+                .with_label_values(&[
+                    peer_id.to_string().as_str(),
+                    INCOMING_CONNECTION,
+                    "X25519MLKEM768",
+                ])
+                .get();
+            assert_eq!(recorded_handshakes, 1);
+        })
+        .await;
+    }
+
+    fn spawn_incoming_connection_handler(
+        peer_id: ParticipantId,
+        limits: Arc<IncomingConnectionLimits>,
+        server_tcp: TcpStream,
+    ) -> tracking::AutoAbortTask<anyhow::Result<()>> {
+        let my_id = ParticipantId::from_raw(0);
+        let mut participant_identities = ParticipantIdentities::default();
+        participant_identities
+            .key_to_participant_id
+            .insert(make_signing_key().verifying_key(), peer_id);
+        let connectivities = Arc::new(AllNodeConnectivities::<
+            OutgoingConnection,
+            IncomingConnectionInfo,
+        >::new(my_id, &[my_id, peer_id]));
+        let (message_sender, _message_receiver) = mpsc::unbounded_channel();
+        tracking::spawn(
+            "incoming connection handler",
+            super::incoming_connection_handler(
+                message_sender,
+                connectivities,
+                server_tcp,
+                make_tls_acceptor(),
+                Arc::new(participant_identities),
+                my_id,
+                limits,
+            ),
+        )
     }
 }
