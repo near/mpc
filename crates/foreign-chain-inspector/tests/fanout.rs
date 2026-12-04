@@ -13,8 +13,8 @@ use std::{assert_matches, pin::Pin, sync::Arc, time::Duration};
 
 use crate::common::INSPECTION_TIMEOUT;
 use foreign_chain_inspector::{
-    FanOut, ForeignChainInspectionError, ForeignChainInspector, HexBytes, ProviderFailure,
-    RpcQuorum, TimeProviderCall, Verdict,
+    ConclusiveOutcome, FanOut, ForeignChainInspectionError, ForeignChainInspector, HexBytes,
+    Inconclusive, ProviderFailure, RpcQuorum, TimeProviderCall, Verdict,
 };
 use near_mpc_contract_interface::types::ProviderId;
 use rstest::rstest;
@@ -738,5 +738,71 @@ mod deadline {
                 (common::provider_id(1), CallEnd::Dropped),
             ]
         );
+    }
+}
+
+mod outcome {
+    use super::*;
+
+    #[rstest]
+    #[case::negative_reasons_differ(
+        vec![
+            mock_returning(err(|| ForeignChainInspectionError::NotFinalized)),
+            mock_returning(verdict(|| Verdict::TransactionNotFound)),
+        ],
+        quorum(2, &[0, 1]),
+        Ok(ConclusiveOutcome::Negative),
+    )]
+    #[case::whitelisted_providers_disagree(
+        vec![mock_returning(ok(vec![1])), mock_returning(ok(vec![9]))],
+        quorum(1, &[0, 1]),
+        Err(Inconclusive::ProvidersDisagree),
+    )]
+    #[case::failed_provider_does_not_veto(
+        vec![mock_returning(ok(vec![1])), mock_returning(transient())],
+        quorum(1, &[0, 1]),
+        Ok(ConclusiveOutcome::Verified),
+    )]
+    #[case::hanging_provider_does_not_block_quorum(
+        vec![mock_returning(ok(vec![1])), mock_hanging()],
+        quorum(1, &[0, 1]),
+        Ok(ConclusiveOutcome::Verified),
+    )]
+    #[case::hanging_provider_prevents_quorum(
+        vec![mock_returning(ok(vec![1])), mock_hanging()],
+        quorum(2, &[0, 1]),
+        Err(Inconclusive::SubQuorum {
+            agreeing: 1,
+            required: NonZeroUsize::new(2).unwrap(),
+        }),
+    )]
+    #[case::disagreeing_answer_before_the_deadline_vetoes(
+        vec![
+            mock_returning(ok(vec![1])),
+            mock_answering_after(
+                INSPECTION_TIMEOUT / 2,
+                verdict(|| Verdict::TransactionFailed),
+            ),
+            mock_hanging(),
+        ],
+        quorum(1, &[0]),
+        Err(Inconclusive::ProvidersDisagree),
+    )]
+    #[tokio::test(start_paused = true)]
+    async fn fan_out_inspect_outcome__should_judge_the_outcomes_that_arrive_before_the_deadline(
+        #[case] inspectors: Vec<MockInspector>,
+        #[case] required_quorum: RpcQuorum,
+        #[case] expected: Result<ConclusiveOutcome, Inconclusive>,
+    ) {
+        // Given
+        let fan_out = common::fan_out_of(inspectors);
+
+        // When
+        let outcome = fan_out
+            .inspect_outcome(&required_quorum, INSPECTION_TIMEOUT, (), (), vec![], &[1])
+            .await;
+
+        // Then
+        assert_eq!(outcome, expected);
     }
 }
