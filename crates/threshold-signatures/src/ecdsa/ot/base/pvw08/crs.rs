@@ -153,12 +153,9 @@ mod test {
         // Then
         let encoded = point.to_affine().to_encoded_point(false);
         assert_eq!(
-            hex::encode(encoded.x().unwrap()),
-            "c1cae290e291aee617ebaef1be6d73861479c48b841eaba9b7b5852ddfeb1346"
-        );
-        assert_eq!(
-            hex::encode(encoded.y().unwrap()),
-            "64fa678e07ae116126f08b022a94af6de15985c996c3a91b64c406a960e51067"
+            hex::encode(encoded.as_bytes()),
+            "04c1cae290e291aee617ebaef1be6d73861479c48b841eaba9b7b5852ddfeb1346\
+             64fa678e07ae116126f08b022a94af6de15985c996c3a91b64c406a960e51067"
         );
     }
 

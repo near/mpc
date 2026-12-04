@@ -4,22 +4,10 @@ use crate::{
     Ciphersuite,
     crypto::{
         constants::NEAR_PVW08_SID_DOMAIN,
-        hash::{HashOutput, hash},
+        hash::{self, HashOutput},
     },
     errors::ProtocolError,
 };
-
-/// Public information bound into the session identifier.
-///
-/// Both parties must use the same value.
-#[derive(Clone, Copy)]
-pub struct PublicInfo<'a>(&'a [u8]);
-
-impl<'a> PublicInfo<'a> {
-    pub fn new(bytes: &'a [u8]) -> Self {
-        Self(bytes)
-    }
-}
 
 /// Session identifier of the protocol.
 ///
@@ -36,11 +24,23 @@ impl SessionId {
         let key = master_public_key
             .serialize()
             .map_err(|_| ProtocolError::PointSerialization)?;
-        hash(&(NEAR_PVW08_SID_DOMAIN, key, public_info.0)).map(Self)
+        hash::hash(&(NEAR_PVW08_SID_DOMAIN, key, public_info.0)).map(Self)
     }
 
     pub(crate) fn as_bytes(&self) -> &[u8] {
         self.0.as_ref()
+    }
+}
+
+/// Public information bound into the session identifier.
+///
+/// Both parties must use the same value.
+#[derive(Clone, Copy)]
+pub struct PublicInfo<'a>(&'a [u8]);
+
+impl<'a> PublicInfo<'a> {
+    pub fn new(bytes: &'a [u8]) -> Self {
+        Self(bytes)
     }
 }
 
