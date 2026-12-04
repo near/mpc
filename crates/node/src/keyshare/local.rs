@@ -89,6 +89,7 @@ impl PermanentKeyStorageBackend for LocalPermanentKeyStorageBackend {
                 let path = permanent_key_dir.join(identifier.to_string());
                 std::fs::remove_file(&path)
                     .with_context(|| format!("Failed to remove {path:?}"))?;
+                tracing::info!(%identifier, "deleted permanent keyshares");
             }
             durable_fs::sync_dir(&permanent_key_dir)
                 .context("Failed to sync the permanent keys directory")
