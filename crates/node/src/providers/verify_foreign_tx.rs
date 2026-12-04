@@ -295,7 +295,7 @@ mod tests {
         )
     }
 
-    fn chain_config(chain: ForeignChain) -> Option<ForeignChainConfig> {
+    pub(crate) fn chain_config(chain: ForeignChain) -> Option<ForeignChainConfig> {
         let [a, b] = provider_names(chain);
         let (a_name, a_config) = provider(&a);
         let (b_name, b_config) = provider(&b);
@@ -307,6 +307,28 @@ mod tests {
             expected_network_fingerprint: None,
             providers,
         })
+    }
+
+    pub(crate) fn every_chain_config() -> ForeignChainsConfig {
+        ForeignChainsConfig {
+            bitcoin: chain_config(Bitcoin),
+            ethereum: chain_config(Ethereum),
+            abstract_chain: chain_config(Abstract),
+            starknet: chain_config(Starknet),
+            bnb: chain_config(Bnb),
+            base: chain_config(Base),
+            arbitrum: chain_config(Arbitrum),
+            hyper_evm: chain_config(HyperEvm),
+            polygon: chain_config(Polygon),
+            aptos: chain_config(Aptos),
+            sui: chain_config(Sui),
+            avalanche: chain_config(Avalanche),
+            adi: chain_config(Adi),
+            solana: chain_config(Solana),
+            fogo: chain_config(Fogo),
+            rpc_preset: None,
+            credentials: Default::default(),
+        }
     }
 
     fn published_inspection_series() -> BTreeSet<(String, String)> {
@@ -332,25 +354,7 @@ mod tests {
     async fn foreign_chain_inspectors_build__should_wire_provider_metrics_for_every_configured_chain()
      {
         // Given
-        let config = ForeignChainsConfig {
-            bitcoin: chain_config(Bitcoin),
-            ethereum: chain_config(Ethereum),
-            abstract_chain: chain_config(Abstract),
-            starknet: chain_config(Starknet),
-            bnb: chain_config(Bnb),
-            base: chain_config(Base),
-            arbitrum: chain_config(Arbitrum),
-            hyper_evm: chain_config(HyperEvm),
-            polygon: chain_config(Polygon),
-            aptos: chain_config(Aptos),
-            sui: chain_config(Sui),
-            avalanche: chain_config(Avalanche),
-            adi: chain_config(Adi),
-            solana: chain_config(Solana),
-            fogo: chain_config(Fogo),
-            rpc_preset: None,
-            credentials: Default::default(),
-        };
+        let config = every_chain_config();
 
         // When
         ForeignChainInspectors::build(&config).unwrap();

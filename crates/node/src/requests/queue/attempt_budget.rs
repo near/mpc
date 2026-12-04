@@ -28,9 +28,10 @@ pub(crate) enum ComputationProgressStatus {
 }
 
 impl<ChainRespondArgsType: ChainRespondArgs> ComputationProgress<ChainRespondArgsType> {
-    /// If [`Self::attempts`] is below the budget, increments it and returns
-    /// [`ComputationProgressStatus::NewAttempt`]. Otherwise returns
-    /// [`ComputationProgressStatus::MaxAttemptsExceeded`] or [`ComputationProgressStatus::Pending`].
+    /// Returns [`ComputationProgressStatus::MaxAttemptsExceeded`] once [`Self::attempts`] reaches
+    /// `budget`, [`ComputationProgressStatus::Pending`] while the last submitted response may still
+    /// finalize, and otherwise increments [`Self::attempts`] and returns
+    /// [`ComputationProgressStatus::NewAttempt`].
     pub(crate) fn update_computation_progress(
         &mut self,
         now: near_time::Instant,
