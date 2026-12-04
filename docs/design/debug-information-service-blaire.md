@@ -21,7 +21,7 @@ The webservice will be accessible to authenticated MPC team members.
 #### MPC nodes
 
 1. MPC nodes connect to Blaire via mutual TLS and submit their redacted foreign chain configuration.
-2. Blaire allows mTLS connection by MPC nodes listed as participants in the MPC smart contract and for nodes whitelisted by users[^1]. Blaire stores the received configuration to a database.
+2. Blaire allows mTLS connection by MPC nodes listed as participants in the MPC smart contract and for nodes whitelisted by users[^1]. Blaire stores the received configuration in its storage (see [Storage](#storage)).
 
 [^1]: MPC team members may whitelist a node that is about to join the network, but not yet a participant.
 
@@ -37,7 +37,7 @@ flowchart TD
     MPC["`**MPC node**
     _Redacts secrets, then publishes its foreign chain config_`"]
 
-    DB["`**Blaire database**
+    DB["`**Blaire storage**
     _Contains MPC nodes configuration information_`"]
 
     MPC -->|"1. Publish configuration over mTLS"| BL
@@ -71,13 +71,13 @@ flowchart TD
     LOG["`**Log**
       _Who requested which nodes, and when_`"]
 
-    DB["`**Blaire database**
+    DB["`**Blaire storage**
       _Contains MPC nodes configuration information_`"]
 
     DEV -->|"1. Request configurations for selected nodes"| AUTH
     AUTH -->|"2. Verified request"| BL
     BL -->|"3. Records requests"| LOG
-    BL -->|"4. Queries the database"| DB
+    BL -->|"4. Queries the storage"| DB
     DB -->|"5. Returns requested nodes' configuration information"|BL
     BL -->|"6. Returns requested nodes' configuration information"| DEV
 
@@ -136,7 +136,7 @@ Blaire will expose the following endpoints:
 |--------|----------|-------------|-------|
 | POST | `/api/v1/reports` | Publish config info | `config:write` |
 | GET | `/api/v1/nodes` | List currently participating nodes | `nodes:read` |
-| GET | `/api/v1/nodes/{tls_key}}/config` | Fetch latest reported config from a node | `config:read` |
+| GET | `/api/v1/nodes/{tls_key}/config` | Fetch latest reported config from a node | `config:read` |
 | GET | `/api/v1/nodes/{account_id}/history` | Fetch the config history of an account's nodes | `config:read` |
 | GET | `/api/v1/configs?account_id=X&account_id=Y` | Compare the latest configs of the given accounts' nodes | `config:read` |
 | GET | `/api/v1/activity` | List all users' actions/requests | `audit:read` |
@@ -161,11 +161,13 @@ async fn publish_node_config_report(
 ) -> Result<StatusCode,ApiError> {}
 ```
 
+The handler receives the wire type `NodeReport` and converts it with `StoredNodeReport::try_from(report)` before storing it, so the storage never depends on the wire format (see [Storage](#storage)).
+
 ### Blaire <--> Users
 
 #### Configuration information
 
-The endpoints will mainly depend on fetching the nodes' configurations from the database and then serve the information in different formats, depending on what the user has requested. First, having an endpoint that serves information on the current participating nodes enables the team to check if there are any nodes that are no longer active and remove their configs from the database tables. One endpoint will serve individual node configurations, so users can inspect for possible problems. There will also be a history endpoint, where users can view older versions of individual node configs.
+The endpoints will mainly depend on fetching the nodes' configurations from storage and then serve the information in different formats, depending on what the user has requested. First, having an endpoint that serves information on the current participating nodes enables the team to check if there are any nodes that are no longer active and remove their configs from storage. One endpoint will serve individual node configurations, so users can inspect for possible problems. There will also be a history endpoint, where users can view older versions of individual node configs.
 
 Among potential functions users will be able to compare different node configs side-by-side in another endpoint. This could be done client-side and is not a priority.
 
@@ -179,7 +181,7 @@ async fn get_node_config(
 
 #### Audit log
 
-There will be an endpoint that serves the audit log, so that users can track possible suspicious activity from someone's account. This will connect to a separate audit log table in the database.
+There will be an endpoint that serves the audit log, so that users can track possible suspicious activity from someone's account. This will connect to a separate audit log table in the storage.
 
 ```rust
 async fn list_audit_log(
@@ -203,7 +205,7 @@ pub struct NodeReport {
 
 ### User <--> Blaire Interface
 
-A node will be identified using its public TLS key ('TlsKey'), both in URLs and as the lookup key in the database. An account may be associated to multiple nodes, so the TLS key is part of the identity.
+A node will be identified using its public TLS key (`TlsKey`), both in URLs and as the lookup key in the storage. An account may be associated to multiple nodes, so the TLS key is part of the identity.
 
 ```rust
 pub struct AuthenticatedUser {
@@ -211,7 +213,7 @@ pub struct AuthenticatedUser {
 }
 ```
 
-### Database
+### Storage
 
 ```rust
 pub struct WhitelistedAccount {
@@ -230,9 +232,11 @@ pub struct MpcNode {
 pub struct ReportedData {
     pub account_id: AccountId,
     pub tls_key: TlsKey,
-    pub node_report: NodeReport,
+    pub node_report: StoredNodeReport,
     pub received_at: Timestamp,
 }
+
+pub struct StoredNodeReport(pub serde_json::Value);
 
 pub struct AuditEvent {
     pub user_id: UserId,
@@ -248,6 +252,10 @@ pub enum AuditAction {
 }
 ```
 
+`ReportedData` stores the received `NodeReport` as opaque JSON (`StoredNodeReport`, converted with `TryFrom<NodeReport>` when a report arrives). Wire types must stay compatible across node versions and storage types across Blaire versions, so keeping them separate means a change to `NodeReport` never changes what Blaire stores, and stored history stays readable.
+
+The first storage backend keeps these records as JSON files in one data directory on the Blaire server, one file per record type (`whitelist.json`, `nodes.json` and `reports.json`). Writes are atomic, and only one Blaire instance can use the directory at a time. Because the rest of Blaire only uses the storage traits (`WhitelistAccounts`, `TrackMpcNodes` and `StoreReports`), the backend can later be replaced, for example by SQLite, without changing the handlers.
+
 ## Authentication/security
 
 ### Dev/operator access
@@ -260,5 +268,5 @@ Node operators will not have access to the Blaire service when it launches, but 
 
 ### Node access
 
-Nodes authenticate to Blaire and report their configs using mTLS (from the start/development phase) and we can re-use code from the [backup-cli](https://github.com/near/mpc/tree/main/crates/backup-cli). Blaire accepts a connection when the TLS key the node presents belongs to a node whose operator account is a current participant or is on the whitelist. In both cases the key comes from the contract: participants' keys from the participant set, prospective nodes' keys from the participant info they submit on-chain before being voted in. Blaire stores no node keys of its own. This requires Blaire to have access to the MPC contract state, which can be fetched via the RPC nodes. The nodes will verify that they are communicating with the real Blaire by adding Blaire's public key to the node configuration. This key can be moved to the contract instead later on.
+Nodes authenticate to Blaire and report their configs using mTLS (from the start/development phase) and we can re-use code from the [backup-cli](https://github.com/near/mpc/tree/main/crates/backup-cli). Blaire accepts a connection when the TLS key the node presents belongs to a node whose operator account is a current participant or is on the whitelist. In both cases the key comes from the contract: participants' keys from the participant set, prospective nodes' keys from the participant info they submit on-chain before being voted in. Blaire keeps no list of keys of its own for authentication; the TLS keys it stores in `MpcNode` and `ReportedData` are only used to look up nodes and their report history. This requires Blaire to have access to the MPC contract state, which can be fetched via the RPC nodes. The nodes will verify that they are communicating with the real Blaire by adding Blaire's public key to the node configuration. This key can be moved to the contract instead later on.
 

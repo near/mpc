@@ -10,6 +10,13 @@ blaire-interface = { workspace = true }
 near-account-id = { workspace = true }
 near-block-primitives = { workspace = true }
 near-mpc-crypto-types = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+insta = { workspace = true }
+tempfile = { workspace = true }
 
 [lints]
 workspace = true
