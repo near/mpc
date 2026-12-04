@@ -12,7 +12,7 @@ transfers.
 
 The inputs to this protocol are:
 
-1) The session identifier $\mathsf{sid}$, public and shared by both parties, provided by the calling protocol.
+1) The session identifier $\mathsf{sid}$, public and shared by both parties, derived by the calling protocol as a hash of public information.
 2) The choice bits $b_ 1, \ldots, b_ \ell$, held by $\mathcal{R}$ only.
 3) The messages $M_ {i, 0}, M_ {i, 1} \in \mathbb{G}$ for $i \in [\ell]$, held by $\mathcal{S}$ only.
 
