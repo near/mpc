@@ -1,105 +1,57 @@
 use rand_core::CryptoRngCore;
 use serde::{Deserialize, Serialize};
 use subtle::Choice;
-use zeroize::ZeroizeOnDrop;
 
-use super::{
-    crs::Crs,
-    kdf::{derive_key, serialize},
-    receiver::ReceiverPublicKey,
-};
+use super::{crs::Crs, receiver::ReceiverPublicKey};
 use crate::{
-    crypto::session_id::SessionId,
-    ecdsa::{
-        CoefficientCommitment, Field, ProjectivePoint, Scalar, Secp256K1ScalarField,
-        ot::bits::{BitMatrix, BitVector},
-    },
+    ecdsa::{CoefficientCommitment, Field, ProjectivePoint, Secp256K1ScalarField},
     errors::ProtocolError,
     participants::Participant,
 };
 
-/// The sender's secret exponents for a batch of transfers.
-#[derive(ZeroizeOnDrop)]
-pub struct SenderRandomness {
-    /// For every transfer, the pair `(s, t)` of branch 0 and of branch 1.
-    exponents: Vec<[(Scalar, Scalar); 2]>,
-}
-
-impl SenderRandomness {
-    /// Samples independent exponents for both branches of `batch_size` transfers.
-    pub fn random(batch_size: usize, rng: &mut impl CryptoRngCore) -> Self {
-        let mut scalar = || Secp256K1ScalarField::random(rng);
-        let exponents = (0..batch_size)
-            .map(|_| [(scalar(), scalar()), (scalar(), scalar())])
-            .collect();
-        Self { exponents }
+/// Encrypts the two messages of every transfer under the receiver's keys.
+///
+/// `public_keys` is the message received from `receiver`. It is rejected
+/// if it does not hold one key per transfer, or holds the identity.
+pub fn encrypt(
+    crs: &Crs,
+    receiver: Participant,
+    public_keys: &[ReceiverPublicKey],
+    messages: &[[ProjectivePoint; 2]],
+    rng: &mut impl CryptoRngCore,
+) -> Result<Vec<SenderCiphertext>, ProtocolError> {
+    if public_keys.len() != messages.len() {
+        return Err(ProtocolError::UnexpectedLength {
+            expected: messages.len(),
+            actual: public_keys.len(),
+            participant: receiver,
+        });
     }
 
-    /// Computes the sender's message and its two keys for every transfer.
-    ///
-    /// `public_keys` is the message received from `receiver`. It is rejected
-    /// if it does not hold one key per transfer, or holds the identity.
-    pub fn encapsulate(
-        &self,
-        crs: &Crs,
-        sid: &SessionId,
-        receiver: Participant,
-        public_keys: &[ReceiverPublicKey],
-    ) -> Result<(Vec<SenderCiphertext>, SenderOutput), ProtocolError> {
-        if public_keys.len() != self.exponents.len() {
-            return Err(ProtocolError::UnexpectedLength {
-                expected: self.exponents.len(),
-                actual: public_keys.len(),
-                participant: receiver,
-            });
-        }
-
-        let identity = ProjectivePoint::IDENTITY;
-        let mut ciphertexts = Vec::with_capacity(public_keys.len());
-        let mut k0 = Vec::with_capacity(public_keys.len());
-        let mut k1 = Vec::with_capacity(public_keys.len());
-
-        for (index, (public_key, [branch0, branch1])) in
-            public_keys.iter().zip(&self.exponents).enumerate()
-        {
+    let identity = ProjectivePoint::IDENTITY;
+    public_keys
+        .iter()
+        .zip(messages)
+        .map(|(public_key, [m0, m1])| {
             let (p, q) = (public_key.p.value(), public_key.q.value());
-            // The identity pair is consistent with both branches of the
-            // string, so it would open both keys.
+            // The identity pair would send both messages in the clear.
             if p == identity || q == identity {
                 return Err(ProtocolError::IdentityElement);
             }
-            let p_bytes = serialize(&p)?;
-            let q_bytes = serialize(&q)?;
 
-            let encapsulate = |branch: u8, (s, t): (Scalar, Scalar)| {
+            let mut encrypt = |branch: u8, message: &ProjectivePoint| {
                 let (g, h) = crs.branch(Choice::from(branch));
+                let s = Secp256K1ScalarField::random(rng);
+                let t = Secp256K1ScalarField::random(rng);
                 let u = g * s + h * t;
-                let v = p * s + q * t;
-                let key: BitVector = derive_key(
-                    sid.as_ref(),
-                    index,
-                    branch,
-                    p_bytes.as_ref(),
-                    q_bytes.as_ref(),
-                    serialize(&u)?.as_ref(),
-                    serialize(&v)?.as_ref(),
-                )?;
-                Ok::<_, ProtocolError>((CoefficientCommitment::new(u), key))
+                let w = p * s + q * t + message;
+                (CoefficientCommitment::new(u), CoefficientCommitment::new(w))
             };
-            let (u0, key0) = encapsulate(0, *branch0)?;
-            let (u1, key1) = encapsulate(1, *branch1)?;
-
-            ciphertexts.push(SenderCiphertext { u0, u1 });
-            k0.push(key0);
-            k1.push(key1);
-        }
-
-        let output = SenderOutput {
-            k0: k0.into_iter().collect(),
-            k1: k1.into_iter().collect(),
-        };
-        Ok((ciphertexts, output))
-    }
+            let (u0, w0) = encrypt(0, m0);
+            let (u1, w1) = encrypt(1, m1);
+            Ok(SenderCiphertext { u0, w0, u1, w1 })
+        })
+        .collect()
 }
 
 /// The sender's message for one transfer. Deserialization rejects the
@@ -107,14 +59,9 @@ impl SenderRandomness {
 #[derive(Serialize, Deserialize)]
 pub struct SenderCiphertext {
     pub(super) u0: CoefficientCommitment,
+    pub(super) w0: CoefficientCommitment,
     pub(super) u1: CoefficientCommitment,
-}
-
-/// The sender's two keys for every transfer: row `i` of `k0` and of `k1`.
-#[derive(Debug)]
-pub struct SenderOutput {
-    pub k0: BitMatrix,
-    pub k1: BitMatrix,
+    pub(super) w1: CoefficientCommitment,
 }
 
 #[cfg(test)]
@@ -124,78 +71,107 @@ mod test {
 
     use super::*;
     use crate::{
-        crypto::hash, ecdsa::ot::base::pvw08::ReceiverSecrets, test_utils::MockCryptoRng,
+        crypto::hash,
+        ecdsa::{Scalar, Secp256K1Sha256},
+        test_utils::MockCryptoRng,
     };
-
-    fn session_id(label: &str) -> SessionId {
-        hash::hash(&label).unwrap().into()
-    }
-
-    fn sender() -> Participant {
-        Participant::from(0u32)
-    }
 
     fn receiver() -> Participant {
         Participant::from(1u32)
     }
 
-    fn setup(batch_size: usize) -> (Crs, Vec<ReceiverPublicKey>, SenderRandomness) {
-        let mut rng = MockCryptoRng::seed_from_u64(42);
-        let crs = Crs::derive(&session_id("session"), sender(), receiver()).unwrap();
-        let choices = (0..batch_size).map(|i| Choice::from(u8::from(i % 2 == 1)));
-        let public_keys = ReceiverSecrets::new(choices, &mut rng).public_keys(&crs);
-        let randomness = SenderRandomness::random(batch_size, &mut rng);
-        (crs, public_keys, randomness)
+    fn crs() -> Crs {
+        let sid = hash::hash(&"session").unwrap().into();
+        Crs::derive(&sid, Participant::from(0u32), receiver()).unwrap()
+    }
+
+    fn random_point(rng: &mut impl CryptoRngCore) -> ProjectivePoint {
+        ProjectivePoint::GENERATOR * Secp256K1ScalarField::random(rng)
+    }
+
+    /// The receiver's side of a batch: its choice bits, exponents and keys.
+    struct Receiver {
+        choices: Vec<u8>,
+        exponents: Vec<Scalar>,
+        public_keys: Vec<ReceiverPublicKey>,
+    }
+
+    fn receiver_keys(crs: &Crs, batch_size: usize, rng: &mut impl CryptoRngCore) -> Receiver {
+        let choices: Vec<u8> = (0..batch_size).map(|i| u8::from(i % 2 == 1)).collect();
+        let exponents: Vec<Scalar> = (0..batch_size)
+            .map(|_| frost_core::random_nonzero::<Secp256K1Sha256, _>(rng))
+            .collect();
+        let public_keys = choices
+            .iter()
+            .zip(&exponents)
+            .map(|(&choice, &exponent)| {
+                let (g, h) = crs.branch(Choice::from(choice));
+                ReceiverPublicKey {
+                    p: CoefficientCommitment::new(g * exponent),
+                    q: CoefficientCommitment::new(h * exponent),
+                }
+            })
+            .collect();
+        Receiver {
+            choices,
+            exponents,
+            public_keys,
+        }
+    }
+
+    fn random_messages(
+        batch_size: usize,
+        rng: &mut impl CryptoRngCore,
+    ) -> Vec<[ProjectivePoint; 2]> {
+        (0..batch_size)
+            .map(|_| [random_point(rng), random_point(rng)])
+            .collect()
     }
 
     #[test]
-    fn encapsulate__should_output_two_distinct_keys_per_transfer() {
+    fn encrypt__should_let_the_receiver_recover_the_chosen_message_only() {
         // Given
+        let mut rng = MockCryptoRng::seed_from_u64(42);
+        let crs = crs();
         let batch_size = 50;
-        let (crs, public_keys, randomness) = setup(batch_size);
+        let receiver_side = receiver_keys(&crs, batch_size, &mut rng);
+        let messages = random_messages(batch_size, &mut rng);
 
         // When
-        let (ciphertexts, output) = randomness
-            .encapsulate(&crs, &session_id("session"), receiver(), &public_keys)
-            .unwrap();
+        let ciphertexts = encrypt(
+            &crs,
+            receiver(),
+            &receiver_side.public_keys,
+            &messages,
+            &mut rng,
+        )
+        .unwrap();
 
         // Then
         assert_eq!(ciphertexts.len(), batch_size);
-        assert_eq!(output.k0.height(), batch_size);
-        assert_eq!(output.k1.height(), batch_size);
-        let keys: Vec<_> = output.k0.rows().chain(output.k1.rows()).collect();
-        for (i, key) in keys.iter().enumerate() {
-            assert!(!keys.iter().skip(i + 1).any(|other| other == key));
+        for (i, ciphertext) in ciphertexts.iter().enumerate() {
+            let r = receiver_side.exponents[i];
+            let decrypted = [
+                ciphertext.w0.value() - ciphertext.u0.value() * r,
+                ciphertext.w1.value() - ciphertext.u1.value() * r,
+            ];
+            let chosen = usize::from(receiver_side.choices[i]);
+            assert_eq!(decrypted[chosen], messages[i][chosen]);
+            assert_ne!(decrypted[1 - chosen], messages[i][1 - chosen]);
         }
     }
 
     #[test]
-    fn encapsulate__should_bind_the_keys_to_the_sid() {
+    fn encrypt__should_reject_a_batch_of_the_wrong_length() {
         // Given
-        let (crs, public_keys, randomness) = setup(4);
-
-        // When
-        let (_, output) = randomness
-            .encapsulate(&crs, &session_id("session"), receiver(), &public_keys)
-            .unwrap();
-        let (_, other_output) = randomness
-            .encapsulate(&crs, &session_id("other session"), receiver(), &public_keys)
-            .unwrap();
-
-        // Then
-        for (key, other_key) in output.k0.rows().zip(other_output.k0.rows()) {
-            assert_ne!(key, other_key);
-        }
-    }
-
-    #[test]
-    fn encapsulate__should_reject_a_batch_of_the_wrong_length() {
-        // Given
-        let (crs, mut public_keys, randomness) = setup(4);
+        let mut rng = MockCryptoRng::seed_from_u64(42);
+        let crs = crs();
+        let mut public_keys = receiver_keys(&crs, 4, &mut rng).public_keys;
+        let messages = random_messages(4, &mut rng);
         public_keys.pop();
 
         // When
-        let result = randomness.encapsulate(&crs, &session_id("session"), receiver(), &public_keys);
+        let result = encrypt(&crs, receiver(), &public_keys, &messages, &mut rng);
 
         // Then
         assert_eq!(
@@ -209,42 +185,49 @@ mod test {
     }
 
     #[test]
-    fn encapsulate__should_reject_the_identity_as_first_point() {
+    fn encrypt__should_reject_the_identity_as_first_point() {
         // Given
-        let (crs, mut public_keys, randomness) = setup(4);
+        let mut rng = MockCryptoRng::seed_from_u64(42);
+        let crs = crs();
+        let mut public_keys = receiver_keys(&crs, 4, &mut rng).public_keys;
+        let messages = random_messages(4, &mut rng);
         public_keys[2].p = CoefficientCommitment::new(ProjectivePoint::IDENTITY);
 
         // When
-        let result = randomness.encapsulate(&crs, &session_id("session"), receiver(), &public_keys);
+        let result = encrypt(&crs, receiver(), &public_keys, &messages, &mut rng);
 
         // Then
         assert_eq!(result.err(), Some(ProtocolError::IdentityElement));
     }
 
     #[test]
-    fn encapsulate__should_reject_the_identity_as_second_point() {
+    fn encrypt__should_reject_the_identity_as_second_point() {
         // Given
-        let (crs, mut public_keys, randomness) = setup(4);
+        let mut rng = MockCryptoRng::seed_from_u64(42);
+        let crs = crs();
+        let mut public_keys = receiver_keys(&crs, 4, &mut rng).public_keys;
+        let messages = random_messages(4, &mut rng);
         public_keys[2].q = CoefficientCommitment::new(ProjectivePoint::IDENTITY);
 
         // When
-        let result = randomness.encapsulate(&crs, &session_id("session"), receiver(), &public_keys);
+        let result = encrypt(&crs, receiver(), &public_keys, &messages, &mut rng);
 
         // Then
         assert_eq!(result.err(), Some(ProtocolError::IdentityElement));
     }
 
     #[test]
-    fn encapsulate__should_match_snapshot() {
+    fn encrypt__should_match_snapshot() {
         // Given
-        let (crs, public_keys, randomness) = setup(2);
+        let mut rng = MockCryptoRng::seed_from_u64(42);
+        let crs = crs();
+        let public_keys = receiver_keys(&crs, 2, &mut rng).public_keys;
+        let messages = random_messages(2, &mut rng);
 
         // When
-        let (ciphertexts, output) = randomness
-            .encapsulate(&crs, &session_id("session"), receiver(), &public_keys)
-            .unwrap();
+        let ciphertexts = encrypt(&crs, receiver(), &public_keys, &messages, &mut rng).unwrap();
 
         // Then
-        insta::assert_json_snapshot!((ciphertexts, output.k0, output.k1));
+        insta::assert_json_snapshot!(ciphertexts);
     }
 }
