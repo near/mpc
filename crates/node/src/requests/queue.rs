@@ -601,7 +601,9 @@ where
         } = update;
 
         if let Some(queue_metrics) = &queue_metrics {
-            queue_metrics.requests_indexed.inc_by(requests.len() as u64);
+            queue_metrics
+                .requests_indexed
+                .inc_by(u64::try_from(requests.len()).unwrap_or(u64::MAX));
         }
         let now = self.clock.now();
         for request in requests {
@@ -619,7 +621,7 @@ where
         if let Some(queue_metrics) = &queue_metrics {
             queue_metrics
                 .responses_indexed
-                .inc_by(completed_requests.len() as u64);
+                .inc_by(u64::try_from(completed_requests.len()).unwrap_or(u64::MAX));
         }
         let indexed_respond_tx = IndexedRespondTx {
             block_status: block_status.clone(),
@@ -773,9 +775,9 @@ where
 
                     if let Some(queue_metrics) = &queue_metrics {
                         queue_metrics.finalized_responses_indexed.inc();
-                        queue_metrics
-                            .response_latency_blocks
-                            .observe(u64::from(latency_blocks) as f64);
+                        queue_metrics.response_latency_blocks.observe(f64::from(
+                            u32::try_from(u64::from(latency_blocks)).unwrap_or(u32::MAX),
+                        ));
                         queue_metrics
                             .response_latency_seconds
                             .observe(latency_duration.as_seconds_f64());
@@ -810,8 +812,12 @@ where
             }
         }
         if let Some(queue_metrics) = &queue_metrics {
-            queue_metrics.queue_size.set(self.requests.len() as i64);
-            queue_metrics.attempts_generated.inc_by(result.len() as u64);
+            queue_metrics
+                .queue_size
+                .set(i64::try_from(self.requests.len()).unwrap_or(i64::MAX));
+            queue_metrics
+                .attempts_generated
+                .inc_by(u64::try_from(result.len()).unwrap_or(u64::MAX));
         }
         result
     }
