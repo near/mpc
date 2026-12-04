@@ -62,6 +62,28 @@ impl From<PublicKeyExtended> for dtos::PublicKey {
     }
 }
 
+#[cfg(feature = "read-rpc")]
+impl PartialEq<dtos::PublicKey> for PublicKeyExtended {
+    fn eq(&self, other: &dtos::PublicKey) -> bool {
+        match (self, other) {
+            (Self::Secp256k1 { near_public_key }, dtos::PublicKey::Secp256k1(other)) => {
+                near_public_key == other
+            }
+            (
+                Self::Ed25519 {
+                    near_public_key_compressed,
+                    ..
+                },
+                dtos::PublicKey::Ed25519(other),
+            ) => near_public_key_compressed == other,
+            (Self::Bls12381 { public_key }, dtos::PublicKey::Bls12381(other)) => {
+                public_key == other
+            }
+            _ => false,
+        }
+    }
+}
+
 impl TryFrom<dtos::PublicKey> for PublicKeyExtended {
     type Error = PublicKeyExtendedConversionError;
     fn try_from(public_key: dtos::PublicKey) -> Result<Self, Self::Error> {
@@ -117,6 +139,43 @@ mod tests {
             <PublicKeyExtended as BorshDeserialize>::deserialize(&mut slice_ref).unwrap();
 
         assert_eq!(deserialized, public_key_extended);
+    }
+
+    #[cfg(feature = "read-rpc")]
+    #[rstest]
+    #[case::secp256k1(
+        "secp256k1:4Ls3DBDeFDaf5zs2hxTBnJpKnfsnjNahpKU9HwQvij8fTXoCP9y5JQqQpe273WgrKhVVj1EH73t5mMJKDFMsxoEd"
+            .parse::<dtos::PublicKey>()
+            .unwrap(),
+        dtos::PublicKey::Secp256k1(dtos::Secp256k1PublicKey([7u8; 64])),
+        dtos::PublicKey::Ed25519(dtos::Ed25519PublicKey([7u8; 32])),
+    )]
+    #[case::ed25519(
+        "ed25519:6E8sCci9badyRkXb3JoRpBj5p8C6Tw41ELDZoiihKEtp"
+            .parse::<dtos::PublicKey>()
+            .unwrap(),
+        dtos::PublicKey::Ed25519(dtos::Ed25519PublicKey([7u8; 32])),
+        dtos::PublicKey::Bls12381(dtos::Bls12381G2PublicKey([7u8; 96])),
+    )]
+    #[case::bls12381(
+        dtos::PublicKey::Bls12381(dtos::Bls12381G2PublicKey([7u8; 96])),
+        dtos::PublicKey::Bls12381(dtos::Bls12381G2PublicKey([8u8; 96])),
+        dtos::PublicKey::Secp256k1(dtos::Secp256k1PublicKey([7u8; 64])),
+    )]
+    fn public_key_extended__should_equal_only_its_own_public_key(
+        #[case] own_key: dtos::PublicKey,
+        #[case] other_key_of_the_same_scheme: dtos::PublicKey,
+        #[case] key_of_another_scheme: dtos::PublicKey,
+    ) {
+        // Given
+        let public_key_extended = PublicKeyExtended::try_from(own_key.clone()).unwrap();
+
+        // When
+        let matches = [own_key, other_key_of_the_same_scheme, key_of_another_scheme]
+            .map(|key| public_key_extended == key);
+
+        // Then
+        assert_eq!(matches, [true, false, false]);
     }
 
     #[test]

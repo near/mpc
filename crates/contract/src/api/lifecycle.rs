@@ -273,4 +273,24 @@ mod tests {
         assert!(contract.tee_state.nodes.is_empty());
         assert!(!contract.accept_requests);
     }
+
+    #[cfg(feature = "read-rpc")]
+    #[test]
+    fn migrate__should_keep_the_read_rpc_yield_counter() {
+        // Given
+        let mut contract = MpcContract::new_from_protocol_state(ProtocolContractState::Running(
+            crate::state::test_utils::gen_running_state(1, &mut StdRng::seed_from_u64(42)),
+        ));
+        contract.pending_read_rpc_requests.take_next_yield_id();
+        env::state_write(&contract);
+
+        // When
+        let mut migrated = MpcContract::migrate().unwrap();
+
+        // Then
+        assert_eq!(
+            migrated.pending_read_rpc_requests.take_next_yield_id(),
+            contract.pending_read_rpc_requests.take_next_yield_id()
+        );
+    }
 }

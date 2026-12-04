@@ -66,6 +66,12 @@ pub enum RequestError {
         "Pending-request queue is full for this request key (limit: {limit}). Try again once an in-flight response or timeout has cleared room."
     )]
     PendingRequestQueueFull { limit: u8 },
+    #[cfg(feature = "read-rpc")]
+    #[error("The new yield id is already pending.")]
+    YieldIdAlreadyPending,
+    #[cfg(feature = "read-rpc")]
+    #[error("The read_rpc yield counter overflowed.")]
+    YieldCounterOverflow,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -164,6 +170,12 @@ pub enum InvalidParameters {
     CallerNotSigner,
     #[error("Requested foreign chain, {requested:?}, is not available.")]
     ForeignChainNotAvailable { requested: ForeignChain },
+    #[cfg(feature = "read-rpc")]
+    #[error("The provided public key is not the root public key of any domain.")]
+    UnknownDomainPublicKey,
+    #[cfg(feature = "read-rpc")]
+    #[error("Invalid read_rpc request: {0}")]
+    InvalidReadRpcRequest(near_mpc_sdk::foreign_chain::validation::ReadRpcRequestValidationError),
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, thiserror::Error)]

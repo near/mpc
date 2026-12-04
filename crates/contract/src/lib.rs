@@ -20,6 +20,8 @@ pub mod v3_19_0_state;
 #[cfg(feature = "bench-contract-methods")]
 mod bench;
 mod dto_mapping;
+#[cfg(feature = "read-rpc")]
+mod events;
 mod pending_read_rpc_requests;
 mod pending_requests;
 #[cfg(feature = "sandbox-test-methods")]
