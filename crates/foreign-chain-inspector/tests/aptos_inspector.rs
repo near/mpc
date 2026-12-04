@@ -162,7 +162,8 @@ async fn extract__should_return_transaction_not_found_on_404() {
             .header("content-type", "application/json")
             .json_body(serde_json::json!({
                 "message": "transaction not found",
-                "error_code": "transaction_not_found"
+                "error_code": "transaction_not_found",
+                "vm_error_code": null
             }));
     });
     let inspector = inspector_for(&server);
@@ -174,6 +175,38 @@ async fn extract__should_return_transaction_not_found_on_404() {
 
     // Then
     assert_matches!(response, Ok(Verdict::TransactionNotFound));
+}
+
+#[rstest]
+#[case::unrouted_path(
+    r#"{"message":"not found","error_code":"web_framework_error","vm_error_code":null}"#
+)]
+#[case::other_not_found_code(
+    r#"{"message":"not found","error_code":"block_not_found","vm_error_code":null}"#
+)]
+#[case::code_only_in_message(r#"{"message":"transaction_not_found"}"#)]
+#[case::not_json("404 page not found")]
+#[case::empty("")]
+#[tokio::test]
+async fn extract__should_reject_a_404_without_the_transaction_not_found_code(#[case] body: &str) {
+    // Given
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path(tx_path());
+        then.status(404).body(body);
+    });
+    let inspector = inspector_for(&server);
+
+    // When
+    let response = inspector
+        .extract(tx_id(), AptosFinality::Committed, vec![])
+        .await;
+
+    // Then
+    assert_matches!(
+        response,
+        Err(ForeignChainInspectionError::RpcRequestRejected(_))
+    );
 }
 
 #[rstest]

@@ -51,6 +51,32 @@ pub enum AptosRpcError {
     MalformedBody(#[from] serde_json::Error),
 }
 
+/// Partial body of an Aptos `AptosError` response.
+/// <https://api.mainnet.aptoslabs.com/v1/spec#/schemas/AptosError>
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct AptosErrorResponse {
+    pub error_code: AptosErrorCode,
+}
+
+impl AptosErrorResponse {
+    /// Parses the body of an [`AptosRpcError::ApiError`].
+    pub fn parse(body: &str) -> Result<Self, serde_json::Error> {
+        // `#[derive(Deserialize)]` also accepts a JSON array. An Aptos error body is always a
+        // JSON object.
+        let object: serde_json::Map<String, serde_json::Value> = serde_json::from_str(body)?;
+        serde_json::from_value(serde_json::Value::Object(object))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AptosErrorCode {
+    TransactionNotFound,
+    /// Any other code, such as `web_framework_error` for an unknown URL path.
+    #[serde(other)]
+    Other,
+}
+
 /// Partial response of the API root: the ledger info every Aptos node reports.
 /// <https://api.mainnet.aptoslabs.com/v1/spec#/operations/get_ledger_info>
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -356,5 +382,31 @@ mod tests {
 
         // Then
         assert_eq!(canonical, expected);
+    }
+
+    #[rstest]
+    #[case::transaction_not_found(
+        r#"{"message":"not found","error_code":"transaction_not_found","vm_error_code":null}"#,
+        Some(AptosErrorCode::TransactionNotFound)
+    )]
+    #[case::other_code(
+        r#"{"message":"not found","error_code":"web_framework_error","vm_error_code":null}"#,
+        Some(AptosErrorCode::Other)
+    )]
+    #[case::no_error_code(r#"{"message":"transaction_not_found"}"#, None)]
+    #[case::not_json("404 page not found", None)]
+    #[case::empty("", None)]
+    #[case::array(r#"["transaction_not_found"]"#, None)]
+    fn parse_error_response__should_read_the_code_only_from_an_error_object(
+        #[case] body: &str,
+        #[case] expected: Option<AptosErrorCode>,
+    ) {
+        // When
+        let code = AptosErrorResponse::parse(body)
+            .ok()
+            .map(|response| response.error_code);
+
+        // Then
+        assert_eq!(code, expected);
     }
 }
