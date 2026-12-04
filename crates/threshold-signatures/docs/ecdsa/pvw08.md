@@ -74,7 +74,8 @@ $$
 **Output:** $\mathcal{R}$ outputs the messages $(M_ {i, b_ i})_ {i \in [\ell]}$.
 
 *The protocol is correct because* $V_ {i, b_ i} = r_ i \cdot U_ {i, b_ i}$, so an
-honest run outputs $M_ {i, b_ i}$.
+honest run outputs $M_ {i, b_ i}$, except with negligible probability at most $\ell / q$.
+The sender aborts when some $r_ i = 0$.
 
 >  [click to see the Notation reference](../network-layer.md#documentation-notation).
 
