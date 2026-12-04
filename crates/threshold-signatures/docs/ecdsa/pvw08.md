@@ -35,7 +35,7 @@ The tuple $(\mathsf{sid}, \mathcal{S}, \mathcal{R}, j)$ is encoded injectively.
 
 **Round 1 (Receiver):**
 
-1.1 For $i \in [\ell]$, sample $r_ i \overset{R}{\longleftarrow} \mathbb{F}_ q$.
+1.1 For $i \in [\ell]$, sample $r_ i \xleftarrow{\$} \mathbb{F}_ q$.
 
 1.2 For $i \in [\ell]$, compute:
 
@@ -52,7 +52,7 @@ $$
 
 1.5 $\blacktriangle$ *assert* that $\forall i \in [\ell],\quad P_ i \neq Identity$ and $Q_ i \neq Identity$.
 
-1.6 For $i \in [\ell]$ and $b \in \\\{0, 1\\\}$, sample fresh $s_ {i, b}, t_ {i, b} \overset{R}{\longleftarrow} \mathbb{F}_ q$ and compute:
+1.6 For $i \in [\ell]$ and $b \in \\\{0, 1\\\}$, sample fresh $s_ {i, b}, t_ {i, b} \xleftarrow{\$} \mathbb{F}_ q$ and compute:
 
 $$
 U_ {i, b} \gets s_ {i, b} \cdot G_ b + t_ {i, b} \cdot H_ b \qquad
