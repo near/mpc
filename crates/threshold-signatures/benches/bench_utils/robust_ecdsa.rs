@@ -14,7 +14,7 @@ use threshold_signatures::{
     },
     participants::Participant,
     protocol::Protocol,
-    test_utils::{MockCryptoRng, generate_participants_with_random_ids, run_keygen},
+    test_utils::{self, MockCryptoRng},
 };
 
 use super::MAX_MALICIOUS;
@@ -24,8 +24,8 @@ pub fn robust_ecdsa_prepare_sign<R: CryptoRngCore + SeedableRng + Send + 'static
     num_participants: usize,
     rng: &mut R,
 ) -> RobustECDSAPreparedSig {
-    let participants = generate_participants_with_random_ids(num_participants, rng);
-    let key_packages = run_keygen(&participants, *MAX_MALICIOUS + 1, rng);
+    let participants = test_utils::generate_participants_with_random_ids(num_participants, rng);
+    let key_packages = test_utils::run_keygen(&participants, *MAX_MALICIOUS + 1, rng);
     let coordinator = participants[rng.gen_range(0..participants.len())];
     let tweak = ecdsa::Tweak::new(frost_core::random_nonzero::<ecdsa::Secp256K1Sha256, _>(rng));
     let msg_hash = frost_core::random_nonzero::<ecdsa::Secp256K1Sha256, _>(rng);

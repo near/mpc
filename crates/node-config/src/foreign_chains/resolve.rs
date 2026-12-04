@@ -6,7 +6,7 @@ use near_mpc_contract_interface::types as dtos;
 
 use super::{
     AuthConfig, ForeignChainConfig, ForeignChainProviderConfig, ForeignChainsConfig,
-    ProviderCredentials, RpcPreset, RpcProviderName, SLUG_PLACEHOLDER, embedded_foreign_chains,
+    ProviderCredentials, RpcPreset, RpcProviderName, SLUG_PLACEHOLDER, embedded,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -132,7 +132,8 @@ pub fn resolve_with_embedded(
     let embedded = node_config
         .rpc_preset
         .map(|preset| {
-            embedded_foreign_chains(preset).map_err(|e| ResolveError::EmbeddedPreset(preset, e))
+            embedded::embedded_foreign_chains(preset)
+                .map_err(|e| ResolveError::EmbeddedPreset(preset, e))
         })
         .transpose()?;
     resolve_foreign_chains(node_config, embedded.as_ref())

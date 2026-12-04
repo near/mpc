@@ -1,8 +1,8 @@
 use super::InitializingContractState;
 use super::resharing::ResharingContractState;
 use crate::primitives::domain::AddDomainsVotes;
-use crate::primitives::test_utils::{bogus_ed25519_public_key_extended, gen_domains_to_add};
-use crate::primitives::{key_state::AttemptId, test_utils::gen_domain_registry};
+use crate::primitives::key_state::AttemptId;
+use crate::primitives::test_utils;
 use crate::state::key_event::tests::Environment;
 use crate::state::running::RunningContractState;
 use std::collections::BTreeSet;
@@ -10,11 +10,10 @@ use std::collections::BTreeSet;
 use crate::primitives::{
     key_state::{EpochId, KeyForDomain, Keyset},
     participants::{ParticipantId, Participants},
-    test_utils::{gen_participant, gen_participants, gen_threshold_params},
     threshold_votes::GovernanceThresholdParametersVotes,
     thresholds::{
-        GovernanceThreshold, GovernanceThresholdParameters, ProposedGovernanceThresholdParameters,
-        governance_threshold_lower_relative_bound,
+        self, GovernanceThreshold, GovernanceThresholdParameters,
+        ProposedGovernanceThresholdParameters,
     },
 };
 use near_account_id::AccountId;
@@ -25,8 +24,8 @@ use std::collections::BTreeMap;
 /// per-domain threshold updates.
 pub fn gen_valid_params_proposal(
     params: &GovernanceThresholdParameters,
+    rng: &mut impl Rng,
 ) -> ProposedGovernanceThresholdParameters {
-    let mut rng = rand::thread_rng();
     let current_k = params.threshold().value() as usize;
     let current_n = params.participants().len();
     let n_old_participants: usize = rng.gen_range(current_k..current_n + 1);
@@ -37,7 +36,7 @@ pub fn gen_valid_params_proposal(
         .map(|(_, id, _)| *id)
         .collect();
     let mut new_ids = BTreeSet::new();
-    while new_ids.len() < (n_old_participants as usize) {
+    while new_ids.len() < n_old_participants {
         let x: usize = rng.r#gen::<usize>() % old_ids.len();
         let c = *old_ids.iter().nth(x).unwrap();
         new_ids.insert(c);
@@ -60,12 +59,13 @@ pub fn gen_valid_params_proposal(
     let max_added = new_n - n_old_participants;
     let mut next_id = current_participants.next_id();
     for i in 0..max_added {
-        let (account_id, info) = gen_participant(i);
+        let (account_id, info) = test_utils::gen_participant(i, rng);
         let _ = new_participants.insert_with_id(account_id, info, next_id);
         next_id = next_id.next();
     }
 
-    let threshold = governance_threshold_lower_relative_bound(new_participants.count().value());
+    let threshold =
+        thresholds::governance_threshold_lower_relative_bound(new_participants.count().value());
     let parameters =
         GovernanceThresholdParameters::new(new_participants, GovernanceThreshold::new(threshold))
             .unwrap();
@@ -92,10 +92,13 @@ pub fn account_ids(participants: &Participants) -> Vec<AccountId> {
 /// Generates a resharing state with the given number of domains.
 /// We do this by starting from the Running state and calling vote_new_parameters to have it
 /// transition into Resharing. (This also tests the transitioning code path.)
-pub fn gen_resharing_state(num_domains: usize) -> (Environment, ResharingContractState) {
-    let mut env = Environment::new(Some(100), None, None);
-    let mut running = gen_running_state(num_domains);
-    let proposal = gen_valid_params_proposal(&running.parameters);
+pub fn gen_resharing_state(
+    num_domains: usize,
+    rng: &mut impl Rng,
+) -> (Environment, ResharingContractState) {
+    let mut env = Environment::new(Some(100), None, None, rng);
+    let mut running = gen_running_state(num_domains, rng);
+    let proposal = gen_valid_params_proposal(&running.parameters, rng);
     let mut votes = GovernanceThresholdParametersVotes::default();
     let mut resharing_state = None;
     for account in threshold_voters(&running.parameters) {
@@ -112,14 +115,17 @@ pub fn gen_resharing_state(num_domains: usize) -> (Environment, ResharingContrac
 }
 /// Generates a Running state that contains this many domains, with randomly
 /// generated threshold parameters.
-pub fn gen_running_state(num_domains: usize) -> RunningContractState {
+pub fn gen_running_state(num_domains: usize, rng: &mut impl Rng) -> RunningContractState {
     let max_n = 30;
-    let parameters = gen_threshold_params(max_n);
-    gen_running_state_with_params(RunningStateParams {
-        num_domains,
-        num_participants: parameters.participants().len(),
-        governance_threshold: parameters.threshold(),
-    })
+    let parameters = test_utils::gen_threshold_params(max_n, rng);
+    gen_running_state_with_params(
+        RunningStateParams {
+            num_domains,
+            num_participants: parameters.participants().len(),
+            governance_threshold: parameters.threshold(),
+        },
+        rng,
+    )
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -136,20 +142,21 @@ pub fn gen_running_state_with_params(
         num_participants,
         governance_threshold,
     }: RunningStateParams,
+    rng: &mut impl Rng,
 ) -> RunningContractState {
     let threshold_parameters = GovernanceThresholdParameters::new(
-        gen_participants(num_participants),
+        test_utils::gen_participants(num_participants, rng),
         governance_threshold,
     )
     .expect("valid threshold parameters");
 
-    let epoch_id = EpochId::new(rand::thread_rng().r#gen());
-    let domains = gen_domain_registry(num_domains);
+    let epoch_id = EpochId::new(rng.r#gen());
+    let domains = test_utils::gen_domain_registry(num_domains);
 
     let mut keys = Vec::new();
     for domain in domains.domains() {
         let mut attempt = AttemptId::default();
-        let x: usize = rand::thread_rng().r#gen();
+        let x: usize = rng.r#gen();
         let x = x % 800;
         for _ in 0..x {
             attempt = attempt.next();
@@ -157,7 +164,7 @@ pub fn gen_running_state_with_params(
         keys.push(KeyForDomain {
             attempt,
             domain_id: domain.id,
-            key: bogus_ed25519_public_key_extended(),
+            key: test_utils::bogus_ed25519_public_key_extended(rng),
         });
     }
     RunningContractState::new(domains, Keyset::new(epoch_id, keys), threshold_parameters)
@@ -170,10 +177,12 @@ pub fn gen_running_state_with_params(
 pub fn gen_initializing_state(
     num_domains: usize,
     num_generated: usize,
+    rng: &mut impl Rng,
 ) -> (Environment, InitializingContractState) {
-    let mut env = Environment::new(None, None, None);
-    let running = gen_running_state(num_generated);
-    let domains_to_add = gen_domains_to_add(&running.domains, num_domains - num_generated);
+    let mut env = Environment::new(None, None, None, rng);
+    let running = gen_running_state(num_generated, rng);
+    let domains_to_add =
+        test_utils::gen_domains_to_add(&running.domains, num_domains - num_generated);
 
     let mut initializing_state = None;
     let mut votes = AddDomainsVotes::default();

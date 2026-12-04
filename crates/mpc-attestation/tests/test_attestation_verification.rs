@@ -11,17 +11,15 @@ use mpc_attestation::attestation::{
 use mpc_attestation::report_data::{ReportData, ReportDataV1};
 use rstest::rstest;
 use std::assert_matches;
-use test_utils::attestation::{
-    AttestationFixture, DSTACK_0_5_8, DSTACK_0_6_5, account_key, p2p_tls_key,
-};
+use test_utils::attestation::{AttestationFixture, DSTACK_0_5_8, DSTACK_0_6_5};
 
 #[test]
 fn valid_mock_attestation_succeeds_verification() {
     let valid_attestation = Attestation::Mock(MockAttestation::Valid);
 
     let timestamp_s = 0u64;
-    let tls_key = p2p_tls_key();
-    let account_key = account_key();
+    let tls_key = test_utils::attestation::p2p_tls_key();
+    let account_key = test_utils::attestation::account_key();
     let report_data = ReportData::V1(ReportDataV1::new(tls_key, account_key));
 
     // A `Valid` mock is accepted as an expiring `WithConstraints` mock so the
@@ -45,8 +43,8 @@ fn invalid_mock_attestation_fails_verification() {
     let valid_attestation = Attestation::Mock(MockAttestation::Invalid);
 
     let timestamp_s = 0u64;
-    let tls_key = p2p_tls_key();
-    let account_key = account_key();
+    let tls_key = test_utils::attestation::p2p_tls_key();
+    let account_key = test_utils::attestation::account_key();
     let report_data = ReportData::V1(ReportDataV1::new(tls_key, account_key));
 
     assert_matches!(
@@ -133,8 +131,8 @@ fn validated_dstack_attestation_fails_reverification_when_expired(
 #[test]
 fn validated_mock_attestation_passes_reverification() {
     let valid_attestation = Attestation::Mock(MockAttestation::Valid);
-    let tls_key = p2p_tls_key();
-    let account_key = account_key();
+    let tls_key = test_utils::attestation::p2p_tls_key();
+    let account_key = test_utils::attestation::account_key();
     let report_data: ReportData = ReportDataV1::new(tls_key, account_key).into();
 
     let validated = valid_attestation

@@ -1,14 +1,11 @@
 #![allow(non_snake_case)]
 
-use super::common::{
-    init_contract, participant_context, participant_context_with_deposit,
-    transition_to_initializing,
-};
+use super::common;
 use mpc_contract::{
     MpcContract,
     errors::{Error, InvalidState},
     primitives::{
-        test_utils::gen_participants,
+        test_utils,
         thresholds::{GovernanceThreshold, GovernanceThresholdParameters},
     },
 };
@@ -17,6 +14,7 @@ use near_mpc_contract_interface::types::{
     ParticipantInfo as DtoParticipantInfo, ParticipantUrl, ProtocolContractState,
 };
 use near_sdk::{NearToken, testing_env};
+use rand::{SeedableRng, rngs::StdRng};
 use std::{assert_matches, str::FromStr};
 
 fn relocated_url() -> ParticipantUrl {
@@ -40,18 +38,19 @@ fn participant_info(contract: &MpcContract, account_id: &AccountId) -> DtoPartic
 #[test]
 fn update_participant_url__should_change_url_keeping_tls_key_and_id() {
     // Given
-    let participants = gen_participants(3);
+    let mut rng = StdRng::seed_from_u64(42);
+    let participants = test_utils::gen_participants(3, &mut rng);
     let participant_list = participants.participants().clone();
     let parameters =
         GovernanceThresholdParameters::new(participants, GovernanceThreshold::new(2)).unwrap();
-    let mut contract = init_contract(&parameters, None);
+    let mut contract = common::init_contract(&parameters, None);
     let (account_id, _, original_info) = participant_list[0].clone();
     let (other_account, _, other_info) = participant_list[1].clone();
     let new_url = relocated_url();
     assert_ne!(original_info.url, new_url);
 
     // When
-    testing_env!(participant_context_with_deposit(
+    testing_env!(common::participant_context_with_deposit(
         &account_id,
         NearToken::from_yoctonear(1)
     ));
@@ -69,30 +68,32 @@ fn update_participant_url__should_change_url_keeping_tls_key_and_id() {
 #[should_panic(expected = "Attached deposit is lower than required")]
 fn update_participant_url__should_reject_when_no_deposit_attached() {
     // Given
-    let participants = gen_participants(3);
+    let mut rng = StdRng::seed_from_u64(42);
+    let participants = test_utils::gen_participants(3, &mut rng);
     let participant_list = participants.participants().clone();
     let parameters =
         GovernanceThresholdParameters::new(participants, GovernanceThreshold::new(2)).unwrap();
-    let mut contract = init_contract(&parameters, None);
+    let mut contract = common::init_contract(&parameters, None);
     let (account_id, _, _) = participant_list[0].clone();
 
     // panics via `require_deposit` before the URL is updated
     // When, Then
-    testing_env!(participant_context(&account_id));
+    testing_env!(common::participant_context(&account_id));
     let _ = contract.update_participant_url(relocated_url());
 }
 
 #[test]
 fn update_participant_url__should_reject_non_participant() {
     // Given
-    let participants = gen_participants(3);
+    let mut rng = StdRng::seed_from_u64(42);
+    let participants = test_utils::gen_participants(3, &mut rng);
     let parameters =
         GovernanceThresholdParameters::new(participants, GovernanceThreshold::new(2)).unwrap();
-    let mut contract = init_contract(&parameters, None);
+    let mut contract = common::init_contract(&parameters, None);
     let outsider = AccountId::from_str("outsider.near").unwrap();
 
     // When
-    testing_env!(participant_context(&outsider));
+    testing_env!(common::participant_context(&outsider));
     let result = contract.update_participant_url(relocated_url());
 
     // Then
@@ -105,16 +106,17 @@ fn update_participant_url__should_reject_non_participant() {
 #[test]
 fn update_participant_url__should_reject_when_not_running() {
     // Given
-    let participants = gen_participants(3);
+    let mut rng = StdRng::seed_from_u64(42);
+    let participants = test_utils::gen_participants(3, &mut rng);
     let participant_list = participants.participants().clone();
     let parameters =
         GovernanceThresholdParameters::new(participants, GovernanceThreshold::new(2)).unwrap();
-    let mut contract = init_contract(&parameters, None);
-    transition_to_initializing(&mut contract, &participant_list);
+    let mut contract = common::init_contract(&parameters, None);
+    common::transition_to_initializing(&mut contract, &participant_list);
     let (account_id, _, _) = participant_list[0].clone();
 
     // When
-    testing_env!(participant_context(&account_id));
+    testing_env!(common::participant_context(&account_id));
     let result = contract.update_participant_url(relocated_url());
 
     // Then

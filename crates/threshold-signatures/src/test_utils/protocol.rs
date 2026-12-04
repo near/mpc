@@ -5,7 +5,7 @@ use crate::test_utils::{ProtocolSnapshot, Simulator};
 use std::collections::HashMap;
 
 use crate::participants::ParticipantList;
-use crate::protocol::internal::{Comms, make_protocol};
+use crate::protocol::internal::{self, Comms};
 use crate::test_utils::{GenProtocol, MockCryptoRng};
 use rand::RngCore;
 use rand_core::SeedableRng;
@@ -268,7 +268,7 @@ where
         let rng_p = MockCryptoRng::seed_from_u64(rng.next_u64());
         let fut = make_future(&comms, participant_list, p, rng_p);
         comms_refs.push((p, comms.clone()));
-        let prot = make_protocol(comms, fut);
+        let prot = internal::make_protocol(comms, fut);
         protocols.push((p, Box::new(prot)));
     }
 

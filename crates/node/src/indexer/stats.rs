@@ -6,7 +6,6 @@ use near_contract_transport::{BlockCount, BlockHeight};
 
 #[derive(Debug, Clone)]
 pub(crate) struct IndexerStats {
-    pub block_heights_processing: std::collections::BTreeSet<BlockHeight>,
     pub blocks_processed_count: u64,
     pub last_processed_block_height: BlockHeight,
 }
@@ -14,7 +13,6 @@ pub(crate) struct IndexerStats {
 impl IndexerStats {
     pub fn new() -> Self {
         Self {
-            block_heights_processing: std::collections::BTreeSet::new(),
             blocks_processed_count: 0,
             last_processed_block_height: BlockHeight::new(0),
         }
@@ -53,9 +51,8 @@ pub(crate) async fn indexer_logger(indexer_state: Arc<IndexerState>) {
 
         tracing::info!(
             target: "indexer",
-            "# {} | Blocks processing: {}| Blocks done: {}. Bps {:.2} b/s {}",
+            "# {} | Blocks done: {}. Bps {:.2} b/s {}",
             stats_copy.last_processed_block_height,
-            stats_copy.block_heights_processing.len(),
             stats_copy.blocks_processed_count,
             block_processing_speed,
             if let Some(duration) = time_to_catch_the_tip_duration.filter(|d| d.as_secs() > 0) {

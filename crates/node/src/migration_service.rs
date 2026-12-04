@@ -2,7 +2,6 @@ use std::{net::SocketAddr, sync::Arc};
 
 use ed25519_dalek::SigningKey;
 use near_account_id::AccountId;
-use onboarding::onboard;
 use tokio::sync::{RwLock, watch};
 use types::MigrationInfo;
 
@@ -55,7 +54,7 @@ pub async fn spawn_recovery_server_and_run_onboarding(
         &migration_secrets.p2p_private_key,
     )
     .await?;
-    onboard(
+    onboarding::onboard(
         contract_state_receiver,
         my_migration_info_receiver.clone(),
         my_near_account_id.clone(),

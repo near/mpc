@@ -1,7 +1,5 @@
 use super::IndexerAPI;
-use super::foreign_chain::{
-    ForeignChainSupporters, ForeignChainWhitelist, supporters_by_available_chain,
-};
+use super::foreign_chain::{self, ForeignChainSupporters, ForeignChainWhitelist};
 use super::handler::{ChainBlockUpdate, SignatureRequestFromChain};
 use super::migrations::ContractMigrationInfo;
 use super::participants::ContractState;
@@ -61,13 +59,13 @@ pub struct FakeMpcContractState {
 }
 
 impl FakeMpcContractState {
-    pub fn new() -> Self {
+    pub fn new(rng: &mut impl rand::Rng) -> Self {
         let state = ProtocolContractState::NotInitialized;
         let config = dtos::InitConfig {
             key_event_timeout_blocks: Some(dtos::BlockCount::from(10)),
             ..Default::default()
         };
-        let env = Environment::new(None, None, None);
+        let env = Environment::new(None, None, None, rng);
         Self {
             state,
             config,
@@ -548,7 +546,7 @@ impl FakeIndexerCore {
                         state_change_sender.send(config).ok();
                         let migration_state = state.migration_service.get_all();
                         migration_state_sender.send(migration_state).ok();
-                        let supporters = supporters_by_available_chain(
+                        let supporters = foreign_chain::supporters_by_available_chain(
                             state.available_foreign_chains(),
                             state.foreign_chains_configs(),
                         );
@@ -1021,7 +1019,12 @@ impl FakeIndexerOneNode {
 
 impl FakeIndexerManager {
     /// Creates a new fake indexer whose contract state begins with WaitingForSync.
-    pub fn new(clock: Clock, txn_delay_blocks: u64, block_time: std::time::Duration) -> Self {
+    pub fn new(
+        clock: Clock,
+        txn_delay_blocks: u64,
+        block_time: std::time::Duration,
+        rng: &mut impl rand::Rng,
+    ) -> Self {
         let (txn_sender, txn_receiver) = mpsc::unbounded_channel();
         let (state_change_sender, _) = broadcast::channel(1000);
         let (block_update_sender, _) = broadcast::channel(1000);
@@ -1034,9 +1037,9 @@ impl FakeIndexerManager {
             mpsc::unbounded_channel();
         let (verify_foreign_tx_response_sender, verify_foreign_tx_response_receiver) =
             mpsc::unbounded_channel();
-        let contract_state = FakeMpcContractState::new();
+        let contract_state = FakeMpcContractState::new(rng);
         let (foreign_chain_supporters_sender, foreign_chain_supporters_receiver) =
-            watch::channel(supporters_by_available_chain(
+            watch::channel(foreign_chain::supporters_by_available_chain(
                 contract_state.available_foreign_chains(),
                 contract_state.foreign_chains_configs(),
             ));

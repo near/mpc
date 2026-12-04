@@ -1,7 +1,4 @@
-use crate::common::{
-    REQUEST_DURING_RESHARING_PORT_SEED, generate_ckd_app_public_key, must_get_domain,
-    must_setup_cluster, robust_ecdsa_domain, sign_all_domains,
-};
+use crate::common::{self, REQUEST_DURING_RESHARING_PORT_SEED};
 use near_mpc_contract_interface::types::{Protocol, ProtocolContractState};
 
 use rand::{SeedableRng, rngs::StdRng};
@@ -20,13 +17,13 @@ use rand::{SeedableRng, rngs::StdRng};
 async fn test_request_during_resharing() {
     // given
     let (mut cluster, contract_state) =
-        must_setup_cluster(REQUEST_DURING_RESHARING_PORT_SEED, |c| {
+        common::must_setup_cluster(REQUEST_DURING_RESHARING_PORT_SEED, |c| {
             c.num_nodes = 6;
             c.initial_participant_indices = (0..5).collect();
             c.threshold = 5;
             c.triples_to_buffer = 2;
             c.domains
-                .push(robust_ecdsa_domain(c.domains.len() as u64, 3));
+                .push(common::robust_ecdsa_domain(c.domains.len() as u64, 3));
         })
         .await;
 
@@ -41,18 +38,18 @@ async fn test_request_during_resharing() {
     cluster.kill_nodes(&[5]).expect("failed to kill node 5");
 
     // then
-    let ckd_domain = must_get_domain(&contract_state, Protocol::ConfidentialKeyDerivation);
+    let ckd_domain = common::must_get_domain(&contract_state, Protocol::ConfidentialKeyDerivation);
 
     let mut rng = StdRng::seed_from_u64(0);
     for i in 0..3 {
         tracing::info!(i, "sending sign requests during resharing");
-        sign_all_domains(&cluster, &contract_state, &mut rng).await;
+        common::sign_all_domains(&cluster, &contract_state, &mut rng).await;
 
         tracing::info!(i, "sending CKD request during resharing");
         let outcome = cluster
             .send_ckd_request(
                 ckd_domain.id,
-                generate_ckd_app_public_key(&mut rng),
+                common::generate_ckd_app_public_key(&mut rng),
                 cluster.default_user_account(),
             )
             .await
