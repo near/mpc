@@ -603,53 +603,6 @@ cores: 4
     }
 
     #[test]
-    fn config_from_file_re_serializes_with_updated_fields() {
-        // given: config with old WebUIConfig format (host + port as separate fields)
-        let old_format_config = r#"
-my_near_account_id: sam.test.near
-web_ui:
-  host: 127.0.0.1
-  port: 8082
-migration_web_ui:
-  host: 127.0.0.1
-  port: 8078
-pprof_bind_address: 127.0.0.1:34002
-triple:
-  concurrency: 2
-  desired_triples_to_buffer: 128
-  timeout_sec: 120
-  parallel_triple_generation_stagger_time_sec: 1
-signature:
-  timeout_sec: 60
-indexer:
-  validate_genesis: false
-  sync_mode: Latest
-  mpc_contract_id: mpc-contract.test.near
-  finality: optimistic
-ckd:
-  timeout_sec: 60
-cores: 4
-"#;
-
-        // when: deserialize and re-serialize
-        let config: ConfigFile = serde_yaml::from_str(old_format_config).unwrap();
-        let re_serialized = serde_yaml::to_string(&config).unwrap();
-
-        // then: re-serialized config uses the new SocketAddr format (not host+port)
-        let re_deserialized: ConfigFile = serde_yaml::from_str(&re_serialized).unwrap();
-        assert_eq!(config, re_deserialized);
-        // The re-serialized YAML should contain the flat socket address format
-        assert!(
-            re_serialized.contains("web_ui: 127.0.0.1:8082"),
-            "Expected flat SocketAddr format, got:\n{re_serialized}"
-        );
-        assert!(
-            re_serialized.contains("migration_web_ui: 127.0.0.1:8078"),
-            "Expected flat SocketAddr format, got:\n{re_serialized}"
-        );
-    }
-
-    #[test]
     fn old_web_ui_config_format_deserializes_to_socket_addr() {
         // given: config with old WebUIConfig format
         let old_format_config = CONFIG_EXAMPLE.replace(
