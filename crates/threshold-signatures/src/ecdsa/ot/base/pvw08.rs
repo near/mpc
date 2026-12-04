@@ -5,6 +5,8 @@
 
 mod crs;
 mod receiver;
+mod sender;
 
 pub use crs::Crs;
 pub use receiver::{ReceiverPublicKey, ReceiverSecrets};
+pub use sender::{SenderCiphertext, encrypt};

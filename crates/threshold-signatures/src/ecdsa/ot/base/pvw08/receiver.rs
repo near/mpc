@@ -50,8 +50,8 @@ impl ReceiverSecrets {
 /// identity.
 #[derive(Serialize, Deserialize)]
 pub struct ReceiverPublicKey {
-    p: CoefficientCommitment,
-    q: CoefficientCommitment,
+    pub(super) p: CoefficientCommitment,
+    pub(super) q: CoefficientCommitment,
 }
 
 #[cfg(test)]
