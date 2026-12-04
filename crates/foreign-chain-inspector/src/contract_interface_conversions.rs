@@ -15,6 +15,8 @@ use crate::sui::inspector::{SuiExtractor, SuiFinality};
 use crate::svm::SvmExtractedValue;
 use crate::svm::inspector::{SvmExtractor, SvmFinality};
 
+mod extracted_value;
+
 #[derive(Debug, thiserror::Error)]
 pub enum ConversionError {
     #[error("unsupported variant for conversion: {context} ({value})")]
@@ -24,6 +26,8 @@ pub enum ConversionError {
     },
     #[error("integer overflow during conversion: {context}")]
     IntegerOverflow { context: &'static str },
+    #[error("expected {context}, got a value from another chain")]
+    ValueOfAnotherChain { context: &'static str },
 }
 
 impl From<dtos::BlockConfirmations> for BlockConfirmations {
