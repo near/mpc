@@ -6,6 +6,9 @@ license.workspace = true
 repository.workspace = true
 description = "SDK for requesting, verifying threshold signatures from the NEAR MPC network and validation shared between the contract and its clients."
 
+[package.metadata.cargo-shear]
+ignored = ["near-sdk"]
+
 [features]
 non-contract-usage = ["dep:sha2"]
 abi = [
@@ -33,6 +36,7 @@ near-mpc-contract-interface = { workspace = true, features = [
     "ed25519-dalek",
     "k256",
 ] }
+near-sdk = { workspace = true, features = ["unit-testing"] }
 rstest = { workspace = true }
 test-utils = { workspace = true }
 
