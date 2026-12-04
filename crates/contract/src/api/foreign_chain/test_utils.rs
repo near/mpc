@@ -1,6 +1,7 @@
 use crate::MpcContract;
 use crate::api::test_utils;
 use crate::tee::test_utils::Environment;
+use k256::ecdsa::SigningKey;
 use near_account_id::AccountId;
 use near_mpc_bounded_collections::NonEmptyBTreeMap;
 use near_mpc_contract_interface::types as dtos;
@@ -53,4 +54,33 @@ pub(super) fn register_foreign_chains_config_for(
     contract
         .register_foreign_chains_config(foreign_chains_config)
         .expect("register should succeed");
+}
+
+/// Whitelists the chains and registers them for all participants, making them available.
+pub(crate) fn make_chains_available(
+    contract: &mut MpcContract,
+    chains: impl IntoIterator<Item = dtos::ForeignChain>,
+    rng: &mut impl rand::Rng,
+) {
+    let chains: Vec<_> = chains.into_iter().collect();
+    for chain in &chains {
+        whitelist_chain(contract, *chain);
+    }
+    for account_id in test_utils::participant_account_ids(contract) {
+        register_foreign_chains_config_for(contract, &account_id, chains.iter().copied(), rng);
+    }
+}
+
+pub(crate) fn sign_payload_hash(
+    secret_key: &k256::Scalar,
+    payload_hash: &dtos::Hash256,
+) -> dtos::SignatureResponse {
+    let signing_key = SigningKey::from_bytes(&secret_key.to_bytes()).unwrap();
+    let (signature, recovery_id) = signing_key
+        .sign_prehash_recoverable(&payload_hash.0)
+        .unwrap();
+    dtos::SignatureResponse::Secp256k1(dtos::K256Signature::from_ecdsa_recoverable(
+        &signature,
+        recovery_id,
+    ))
 }
