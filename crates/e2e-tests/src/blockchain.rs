@@ -139,6 +139,20 @@ impl NearBlockchain {
         Ok(CryptoHash(*self.status().await?.genesis_hash.as_bytes()))
     }
 
+    pub async fn block_height(
+        &self,
+        block_hash: near_kit::CryptoHash,
+    ) -> anyhow::Result<near_mpc_contract_interface::types::BlockHeight> {
+        let block = self
+            .root_client
+            .near()
+            .rpc()
+            .block(block_hash)
+            .await
+            .map_err(|e| anyhow::anyhow!("failed to query block {block_hash}: {e}"))?;
+        Ok(block.header.height.into())
+    }
+
     async fn status(&self) -> anyhow::Result<StatusResponse> {
         self.root_client
             .near()

@@ -1,6 +1,6 @@
 use crate::indexer::fake::FakeIndexerManager;
 use crate::indexer::participants::ContractState;
-use crate::p2p::testing::port_seed;
+use crate::p2p::testing::{TestPorts, port_seed};
 use crate::tests::{
     self, DEFAULT_BLOCK_TIME, DEFAULT_MAX_PROTOCOL_WAIT_TIME, DEFAULT_MAX_SIGNATURE_WAIT_TIME,
     IntegrationTestSetup,
@@ -23,7 +23,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU64;
 use std::time::Duration;
 
-const MOCK_BLOCK_HASH: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+pub(crate) const MOCK_BLOCK_HASH: &str =
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 /// Long enough for a served request to answer, so no answer means the request was not served.
 const NO_RESPONSE_WAIT: Duration = Duration::from_secs(15);
 
@@ -68,7 +69,7 @@ fn must_start_ethereum_rpc_mock() -> MockServer {
 
 const ETHEREUM_PROVIDER: &str = "public";
 
-fn ethereum_whitelist(rpc_url: &str) -> BTreeMap<ForeignChain, ChainEntry> {
+pub(crate) fn ethereum_whitelist(rpc_url: &str) -> BTreeMap<ForeignChain, ChainEntry> {
     BTreeMap::from([(
         ForeignChain::Ethereum,
         ChainEntry {
@@ -269,21 +270,22 @@ async fn verify_foreign_tx__should_only_be_served_while_chain_is_available() {
 
 /// A running 4-node cluster whose only domain is `domain`, a ForeignTx one, so every signature
 /// it leads serves a verify-foreign-tx request. Every node owns triples.
-struct ForeignTxCluster {
+pub(crate) struct ForeignTxCluster {
     // Declared first so the nodes stop before the indexer, mock and temp dir they use are dropped.
     _nodes: Vec<AutoAbortTask<anyhow::Result<()>>>,
-    indexer: FakeIndexerManager,
-    domain: DomainConfig,
+    pub(crate) indexer: FakeIndexerManager,
+    pub(crate) domain: DomainConfig,
     _rpc_mock: MockServer,
     _temp_dir: tempfile::TempDir,
 }
 
-const FOREIGN_TX_CLUSTER_SIZE: usize = 4;
+pub(crate) const FOREIGN_TX_CLUSTER_SIZE: usize = 4;
 
 /// Starts the cluster with `whitelist` voted for the mock's URL, and waits until every node owns
 /// triples.
-async fn must_start_foreign_tx_cluster(
+pub(crate) async fn must_start_foreign_tx_cluster(
     whitelist: fn(&str) -> BTreeMap<ForeignChain, ChainEntry>,
+    ports: TestPorts,
     rng: &mut (impl rand::CryptoRng + rand::RngCore),
 ) -> ForeignTxCluster {
     const NUM_PARTICIPANTS: usize = FOREIGN_TX_CLUSTER_SIZE;
@@ -300,7 +302,7 @@ async fn must_start_foreign_tx_cluster(
             .collect(),
         THRESHOLD,
         TXN_DELAY_BLOCKS,
-        port_seed::VERIFY_FOREIGN_TX_RPC_QUORUM_TEST,
+        ports,
         DEFAULT_BLOCK_TIME,
         rng,
     );
@@ -355,8 +357,12 @@ async fn must_start_foreign_tx_cluster(
 async fn verify_foreign_tx__should_not_be_served_when_local_providers_are_below_the_rpc_quorum() {
     // Given
     let mut rng = StdRng::seed_from_u64(42);
-    let mut cluster =
-        must_start_foreign_tx_cluster(ethereum_whitelist_out_of_reach, &mut rng).await;
+    let mut cluster = must_start_foreign_tx_cluster(
+        ethereum_whitelist_out_of_reach,
+        port_seed::VERIFY_FOREIGN_TX_RPC_QUORUM_TEST,
+        &mut rng,
+    )
+    .await;
     tests::wait_and_assert_registrations(
         &cluster.indexer,
         FOREIGN_TX_CLUSTER_SIZE,
