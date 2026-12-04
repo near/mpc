@@ -219,8 +219,8 @@ mod tests {
 
     use super::*;
     use crate::foreign_chain_probe::test_utils::{
-        ALCHEMY_URL, OWN_NODE_URL, ProbedChainProvider, ProbedConfig, ProbedProvider,
-        QUICKNODE_URL, config_with_report, logged_times, polygon_with_report, whitelist_of,
+        self, ALCHEMY_URL, OWN_NODE_URL, ProbedChainProvider, ProbedConfig, ProbedProvider,
+        QUICKNODE_URL,
     };
 
     fn quorum(required: usize, configured: usize) -> RpcQuorumStatus {
@@ -374,8 +374,8 @@ mod tests {
         #[case] expected: ChainHealth,
     ) {
         // Given
-        let ProbedConfig { local, report } = polygon_with_report(local_providers);
-        let whitelist = whitelist_of(
+        let ProbedConfig { local, report } = test_utils::polygon_with_report(local_providers);
+        let whitelist = test_utils::whitelist_of(
             dtos::ForeignChain::Polygon,
             whitelist_providers,
             whitelist_quorum,
@@ -400,7 +400,7 @@ mod tests {
             rpc_url: ALCHEMY_URL,
             status,
         };
-        let ProbedConfig { local, report } = config_with_report(&[
+        let ProbedConfig { local, report } = test_utils::config_with_report(&[
             ProbedChainProvider {
                 chain: dtos::ForeignChain::Polygon,
                 provider: alchemy(ProviderStatus::Healthy),
@@ -429,7 +429,7 @@ mod tests {
             dtos::ForeignChain::Arbitrum,
         ]
         .into_iter()
-        .flat_map(|chain| whitelist_of(chain, &["alchemy"], 1))
+        .flat_map(|chain| test_utils::whitelist_of(chain, &["alchemy"], 1))
         .collect();
 
         // When
@@ -530,10 +530,10 @@ mod tests {
             ),
         ];
         logs_assert(|lines: &[&str]| {
-            expected_levels
-                .iter()
-                .try_for_each(|(level, message)| logged_times(lines, level, message, 1))?;
-            logged_times(lines, "", "chain=polygon", 0)
+            expected_levels.iter().try_for_each(|(level, message)| {
+                test_utils::logged_times(lines, level, message, 1)
+            })?;
+            test_utils::logged_times(lines, "", "chain=polygon", 0)
         });
     }
 }

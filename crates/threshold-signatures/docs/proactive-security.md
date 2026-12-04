@@ -53,3 +53,10 @@ $x + b$, so shares of a triple that outlive its epoch add up across epochs just
 as keyshares do.
 
 Keyshare backups count as shares of their epoch, so they must be erased too.
+
+The MPC node and its backup service erase a keyshare late. Next to the current
+keyshare, they keep the one of the latest earlier epoch they stored a share of,
+as a fallback should the keys of the current epoch prove unusable. A participant
+corrupted in an epoch therefore also counts as corrupted in that earlier epoch.
+That is the previous epoch, unless the participant held no share in it or its
+backup service missed it.

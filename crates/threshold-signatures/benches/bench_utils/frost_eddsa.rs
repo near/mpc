@@ -8,7 +8,7 @@ use threshold_signatures::{
     frost::eddsa,
     participants::Participant,
     protocol::Protocol,
-    test_utils::{MockCryptoRng, generate_participants_with_random_ids, run_keygen},
+    test_utils::{self, MockCryptoRng},
 };
 
 use super::{MAX_MALICIOUS, PreparedPresig};
@@ -51,8 +51,8 @@ pub fn ed25519_prepare_presign<R: CryptoRngCore + SeedableRng + Send + 'static>(
     num_participants: usize,
     rng: &mut R,
 ) -> FrostEd25519PreparedPresig {
-    let participants = generate_participants_with_random_ids(num_participants, rng);
-    let key_packages = run_keygen(&participants, *MAX_MALICIOUS + 1, rng);
+    let participants = test_utils::generate_participants_with_random_ids(num_participants, rng);
+    let key_packages = test_utils::run_keygen(&participants, *MAX_MALICIOUS + 1, rng);
     let threshold = ReconstructionThreshold::from(*MAX_MALICIOUS + 1);
     let (protocols, seeds) =
         ed25519_build_presign_protocols(&participants, &key_packages, threshold, rng);
@@ -70,8 +70,8 @@ pub fn ed25519_prepare_sign_v1<R: CryptoRngCore + SeedableRng + Send + 'static>(
     rng: &mut R,
 ) -> FrostEd25519SigV1 {
     let num_participants = threshold.value();
-    let participants = generate_participants_with_random_ids(num_participants, rng);
-    let key_packages = run_keygen(&participants, *MAX_MALICIOUS + 1, rng);
+    let participants = test_utils::generate_participants_with_random_ids(num_participants, rng);
+    let key_packages = test_utils::run_keygen(&participants, *MAX_MALICIOUS + 1, rng);
 
     // choose a coordinator at random
     let coordinator_index = rng.gen_range(0..num_participants);

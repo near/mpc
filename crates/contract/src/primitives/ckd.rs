@@ -107,7 +107,7 @@ mod tests {
     use elliptic_curve::Group as _;
     use elliptic_curve::group::Curve as _;
     use near_mpc_contract_interface::types::CKDResponse;
-    use near_mpc_contract_interface::types::kdf::derive_app_id;
+    use near_mpc_contract_interface::types::kdf;
     use rand::SeedableRng as _;
     use rand::rngs::StdRng;
     use threshold_signatures::confidential_key_derivation::{self as ckd, ElementG2, VerifyingKey};
@@ -526,7 +526,7 @@ mod tests {
         let app_pk1 = G1Projective::generator() * app_scalar;
         let app_pk = make_app_public_key_pv(app_scalar);
 
-        let app_id = derive_app_id(&"alice.near".parse().unwrap(), "path");
+        let app_id = kdf::derive_app_id(&"alice.near".parse().unwrap(), "path");
         let hash_point = G1Projective::hash_to_curve(
             &[network_pk.0.as_slice(), app_id.as_ref()].concat(),
             NEAR_CKD_DOMAIN,

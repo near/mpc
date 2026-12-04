@@ -1,33 +1,39 @@
 use rand::SeedableRng;
 
-use super::base::co15::{BatchRandomOTOutputReceiver, BatchRandomOTOutputSender};
+use super::base::co15::BatchRandomOTOutputSender;
+use super::bits::{BitVector, SquareBitMatrix};
 
 use crate::test_utils::MockCryptoRng;
 
 use crate::errors::ProtocolError;
 use crate::participants::Participant;
-use crate::protocol::internal::{Comms, make_protocol};
-use crate::test_utils::run_two_party_protocol;
+use crate::protocol::internal::{self, Comms};
+use crate::test_utils;
 
 /// Run the batch random OT protocol between two parties.
 pub fn run_batch_random_ot()
--> Result<(BatchRandomOTOutputSender, BatchRandomOTOutputReceiver), ProtocolError> {
+-> Result<(BatchRandomOTOutputSender, (BitVector, SquareBitMatrix)), ProtocolError> {
     let mut rng = MockCryptoRng::seed_from_u64(42);
     let s = Participant::from(0u32);
     let r = Participant::from(1u32);
     let comms_s = Comms::with_buffer_capacity(usize::MAX);
     let comms_r = Comms::with_buffer_capacity(usize::MAX);
 
-    run_two_party_protocol(
+    test_utils::run_two_party_protocol(
         s,
         r,
-        &mut make_protocol(comms_s.clone(), {
+        &mut internal::make_protocol(comms_s.clone(), {
             let y = super::base::co15::batch_random_ot_sender_helper(&mut rng);
-            super::base::co15::batch_random_ot_sender(comms_s.private_channel(s, r), y)
+            let chan = comms_s.private_channel(s, r);
+            async move { super::base::co15::batch_random_ot_sender(chan, &y).await }
         }),
-        &mut make_protocol(comms_r.clone(), {
+        &mut internal::make_protocol(comms_r.clone(), {
             let (delta, x) = super::base::co15::batch_random_ot_receiver_random_helper(&mut rng);
-            super::base::co15::batch_random_ot_receiver(comms_r.private_channel(r, s), delta, x)
+            let chan = comms_r.private_channel(r, s);
+            async move {
+                let k = super::base::co15::batch_random_ot_receiver(chan, &delta, &x).await?;
+                Ok((delta, k))
+            }
         }),
     )
 }
