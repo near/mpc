@@ -600,7 +600,9 @@ where
             block_height,
         } = update;
 
-        queue_metrics.requests_indexed.inc_by(requests.len() as u64);
+        if let Some(queue_metrics) = &queue_metrics {
+            queue_metrics.requests_indexed.inc_by(requests.len() as u64);
+        }
         let now = self.clock.now();
         for request in requests {
             self.requests
@@ -614,9 +616,11 @@ where
                     now,
                 ));
         }
-        queue_metrics
-            .responses_indexed
-            .inc_by(completed_requests.len() as u64);
+        if let Some(queue_metrics) = &queue_metrics {
+            queue_metrics
+                .responses_indexed
+                .inc_by(completed_requests.len() as u64);
+        }
         let indexed_respond_tx = IndexedRespondTx {
             block_status: block_status.clone(),
             received_at: now,
@@ -627,7 +631,9 @@ where
                 .entry(request_id)
                 .and_modify(|queued_request| {
                     queued_request.add_indexed_respond_tx(indexed_respond_tx.clone());
-                    queue_metrics.matching_responses_indexed.inc();
+                    if let Some(queue_metrics) = &queue_metrics {
+                        queue_metrics.matching_responses_indexed.inc();
+                    }
                 });
         }
     }
@@ -765,13 +771,15 @@ where
                         });
                     let latency_duration = received_at.signed_duration_since(request.time_indexed);
 
-                    queue_metrics.finalized_responses_indexed.inc();
-                    queue_metrics
-                        .response_latency_blocks
-                        .observe(u64::from(latency_blocks) as f64);
-                    queue_metrics
-                        .response_latency_seconds
-                        .observe(latency_duration.as_seconds_f64());
+                    if let Some(queue_metrics) = &queue_metrics {
+                        queue_metrics.finalized_responses_indexed.inc();
+                        queue_metrics
+                            .response_latency_blocks
+                            .observe(u64::from(latency_blocks) as f64);
+                        queue_metrics
+                            .response_latency_seconds
+                            .observe(latency_duration.as_seconds_f64());
+                    }
 
                     requests_to_remove.push((
                         *id,
@@ -801,8 +809,10 @@ where
                     });
             }
         }
-        queue_metrics.queue_size.set(self.requests.len() as i64);
-        queue_metrics.attempts_generated.inc_by(result.len() as u64);
+        if let Some(queue_metrics) = &queue_metrics {
+            queue_metrics.queue_size.set(self.requests.len() as i64);
+            queue_metrics.attempts_generated.inc_by(result.len() as u64);
+        }
         result
     }
 }

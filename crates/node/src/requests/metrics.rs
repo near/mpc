@@ -274,9 +274,9 @@ pub(crate) struct QueueMetrics {
 }
 
 impl QueueMetrics {
-    pub(crate) fn of(request_type: RequestType) -> Self {
+    pub(crate) fn of(request_type: RequestType) -> Option<Self> {
         match request_type {
-            RequestType::CKD => Self {
+            RequestType::CKD => Some(Self {
                 requests_indexed: &MPC_PENDING_CKDS_QUEUE_REQUESTS_INDEXED,
                 responses_indexed: &MPC_PENDING_CKDS_QUEUE_RESPONSES_INDEXED,
                 matching_responses_indexed: &MPC_PENDING_CKDS_QUEUE_MATCHING_RESPONSES_INDEXED,
@@ -285,8 +285,8 @@ impl QueueMetrics {
                 response_latency_seconds: &CKD_REQUEST_RESPONSE_LATENCY_SECONDS,
                 queue_size: &MPC_PENDING_CKDS_QUEUE_SIZE,
                 attempts_generated: &MPC_PENDING_CKDS_QUEUE_ATTEMPTS_GENERATED,
-            },
-            RequestType::Signature => Self {
+            }),
+            RequestType::Signature => Some(Self {
                 requests_indexed: &MPC_PENDING_SIGNATURES_QUEUE_REQUESTS_INDEXED,
                 responses_indexed: &MPC_PENDING_SIGNATURES_QUEUE_RESPONSES_INDEXED,
                 matching_responses_indexed:
@@ -297,8 +297,8 @@ impl QueueMetrics {
                 response_latency_seconds: &SIGNATURE_REQUEST_RESPONSE_LATENCY_SECONDS,
                 queue_size: &MPC_PENDING_SIGNATURES_QUEUE_SIZE,
                 attempts_generated: &MPC_PENDING_SIGNATURES_QUEUE_ATTEMPTS_GENERATED,
-            },
-            RequestType::VerifyForeignTx => Self {
+            }),
+            RequestType::VerifyForeignTx => Some(Self {
                 requests_indexed: &MPC_PENDING_VERIFY_FOREIGN_TXS_QUEUE_REQUESTS_INDEXED_TOTAL,
                 responses_indexed: &MPC_PENDING_VERIFY_FOREIGN_TXS_QUEUE_RESPONSES_INDEXED_TOTAL,
                 matching_responses_indexed:
@@ -309,7 +309,9 @@ impl QueueMetrics {
                 response_latency_seconds: &VERIFY_FOREIGN_TXS_REQUEST_RESPONSE_LATENCY_SECONDS,
                 queue_size: &MPC_PENDING_VERIFY_FOREIGN_TX_QUEUE_SIZE_TOTAL,
                 attempts_generated: &MPC_PENDING_VERIFY_FOREIGN_TX_QUEUE_ATTEMPTS_GENERATED_TOTAL,
-            },
+            }),
+            // TODO(#5126): add queue metrics for `read_rpc` requests.
+            RequestType::ReadRpc => None,
         }
     }
 }
