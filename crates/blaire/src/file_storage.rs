@@ -23,6 +23,7 @@ const LOCK_FILE: &str = ".lock";
 ///
 /// Only one `FileStore` can use a directory at a time: `open` takes an exclusive
 /// lock on `<dir>/.lock`, which is held until the store is dropped.
+#[derive(Debug)]
 pub struct FileStore {
     dir: PathBuf,
     lock: Mutex<()>,
@@ -252,6 +253,7 @@ fn write_json_atomic<T: Serialize>(path: &Path, records: &[T]) -> Result<(), Sto
 mod tests {
     use super::*;
     use blaire_interface::{NodeReport, RedactedForeignChainsConfig, Version};
+    use std::assert_matches;
     use tempfile::TempDir;
 
     /// A store in a fresh temporary directory. The `TempDir` must be kept alive:
@@ -467,7 +469,7 @@ mod tests {
         let second = FileStore::open(dir.path());
 
         // Then
-        assert!(matches!(second, Err(StoreError::AlreadyInUse)));
+        assert_matches!(second, Err(StoreError::AlreadyInUse));
     }
 
     #[test]
@@ -525,6 +527,9 @@ mod tests {
 
         // Then
         let file = fs::read_to_string(dir.path().join(REPORTS_FILE)).expect("file exists");
-        insta::assert_snapshot!(file);
+        let content: serde_json::Value = serde_json::from_str(&file).expect("file is valid JSON");
+        insta::with_settings!({ sort_maps => true }, {
+            insta::assert_json_snapshot!(content);
+        });
     }
 }
