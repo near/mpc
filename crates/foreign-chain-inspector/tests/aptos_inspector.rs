@@ -32,7 +32,7 @@ fn tx_path() -> String {
 }
 
 fn inspector_for(server: &MockServer) -> AptosInspector<ReqwestAptosClient> {
-    let client = ReqwestAptosClient::new(server.url("/v1"), None, TIMEOUT);
+    let client = ReqwestAptosClient::new(server.url("/v1"), None, TIMEOUT).unwrap();
     AptosInspector::new(client)
 }
 
@@ -112,7 +112,7 @@ async fn extract__should_send_auth_header_when_configured() {
         http::HeaderName::from_static("api-key"),
         http::HeaderValue::from_static("secret-token"),
     ));
-    let client = ReqwestAptosClient::new(server.url("/v1"), auth_header, TIMEOUT);
+    let client = ReqwestAptosClient::new(server.url("/v1"), auth_header, TIMEOUT).unwrap();
     let inspector = AptosInspector::new(client);
 
     // When

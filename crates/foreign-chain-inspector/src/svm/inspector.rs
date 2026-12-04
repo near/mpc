@@ -547,7 +547,7 @@ mod tests {
     #[test]
     fn parse_svm_pubkey__should_roundtrip_a_full_range_pubkey() {
         // Given
-        let bytes: [u8; 32] = core::array::from_fn(|i| i as u8);
+        let bytes: [u8; 32] = core::array::from_fn(|i| u8::try_from(i).unwrap());
         let encoded = bs58::encode(bytes).into_string();
 
         // When

@@ -92,11 +92,14 @@ pub struct ReqwestAptosClient {
 impl ReqwestAptosClient {
     /// `auth_header` is installed as a default header (for `Header` auth); `Path`/`Query` auth is
     /// already baked into `base_url` by the caller.
+    ///
+    /// Fails when the HTTP client cannot start, or when `base_url` does not parse or cannot take
+    /// path segments.
     pub fn new(
         base_url: String,
         auth_header: Option<(HeaderName, HeaderValue)>,
         timeout: Duration,
-    ) -> Self {
+    ) -> Result<Self, AptosClientBuildError> {
         let mut headers = HeaderMap::new();
         if let Some((name, value)) = auth_header {
             headers.insert(name, value);
@@ -104,11 +107,12 @@ impl ReqwestAptosClient {
         let client = reqwest::Client::builder()
             .default_headers(headers)
             .timeout(timeout)
-            .build()
-            .expect("reqwest client construction with static config should not fail");
-        let base = Url::parse(&base_url)
-            .expect("Aptos rpc_url is validated as a URL by node-config before reaching here");
-        Self { base, client }
+            .build()?;
+        let base = Url::parse(&base_url)?;
+        if base.cannot_be_a_base() {
+            return Err(AptosClientBuildError::BaseUrlWithoutPath);
+        }
+        Ok(Self { base, client })
     }
 
     async fn get_json<T: DeserializeOwned>(&self, url: Url) -> Result<T, AptosRpcError> {
@@ -126,14 +130,26 @@ impl ReqwestAptosClient {
     }
 }
 
+/// Error from [`ReqwestAptosClient::new`].
+#[derive(Debug, thiserror::Error)]
+pub enum AptosClientBuildError {
+    #[error("failed to build the HTTP client: {0}")]
+    Client(#[from] reqwest::Error),
+    #[error("invalid Aptos base URL: {0}")]
+    BaseUrl(#[from] url::ParseError),
+    #[error("Aptos base URL cannot take path segments")]
+    BaseUrlWithoutPath,
+}
+
 /// Appends `transactions/by_hash/{hash}` to `base`, preserving its path and query string (so a
 /// `/v1` already in `base` isn't doubled, and a query-auth param survives).
 fn build_request_url(base: &Url, tx_hash_hex: &str) -> Url {
     let mut url = base.clone();
-    url.path_segments_mut()
-        .expect("an http(s) base URL always supports path segments")
-        .pop_if_empty()
-        .extend(["transactions", "by_hash", tx_hash_hex]);
+    if let Ok(mut segments) = url.path_segments_mut() {
+        segments
+            .pop_if_empty()
+            .extend(["transactions", "by_hash", tx_hash_hex]);
+    }
     url
 }
 
@@ -158,6 +174,10 @@ impl AptosRpcClient for ReqwestAptosClient {
 /// The explicit sort is load-bearing even though `serde_json` maps are BTreeMap-backed (sorted)
 /// by default: the `preserve_order` feature switches them to insertion order, and it is enabled
 /// in the mpc-node dependency graph (by near-sdk and dcap-qvl) through cargo feature unification.
+#[expect(
+    clippy::expect_used,
+    reason = "a JSON value always serializes to a string because its object keys are strings"
+)]
 pub fn normalize_event_data(value: &serde_json::Value) -> String {
     serde_json::to_string(&sort_keys(value.clone()))
         .expect("serde_json serialization of Value is infallible")
@@ -186,6 +206,7 @@ fn sort_keys(v: serde_json::Value) -> serde_json::Value {
 mod tests {
     use super::*;
     use rstest::rstest;
+    use std::assert_matches;
 
     #[test]
     fn build_request_url__appends_resource_path_to_versioned_base() {
@@ -230,6 +251,18 @@ mod tests {
             url.as_str(),
             "https://host/v1/transactions/by_hash/0xabc?api_key=secret"
         );
+    }
+
+    #[test]
+    fn reqwest_aptos_client_new__should_reject_a_base_url_that_cannot_take_a_path() {
+        // Given
+        let base_url = "mailto:x".to_string();
+
+        // When
+        let error = ReqwestAptosClient::new(base_url, None, Duration::from_secs(1)).err();
+
+        // Then
+        assert_matches!(error, Some(AptosClientBuildError::BaseUrlWithoutPath));
     }
 
     #[test]

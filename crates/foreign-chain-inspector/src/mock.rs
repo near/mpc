@@ -65,6 +65,7 @@ impl MockInspector {
 }
 
 impl NetworkFingerprintInspector for MockInspector {
+    #[expect(clippy::expect_used, reason = "only tests construct this test double")]
     async fn network_fingerprint(&self) -> Result<NetworkFingerprint, ForeignChainInspectionError> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         let reply = self

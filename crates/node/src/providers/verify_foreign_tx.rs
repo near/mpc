@@ -113,7 +113,7 @@ impl ForeignChainInspectors<HttpClient> {
                 url,
                 auth_header,
                 timeout,
-            )))
+            )?))
         }
 
         Ok(Self {

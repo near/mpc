@@ -24,7 +24,8 @@ const EXPECTED_EVENT_SEQUENCE_NUMBER: u64 = 822_198_006;
 async fn inspector_extracts_event_against_live_rpc_provider() {
     // given
     let client =
-        ReqwestAptosClient::new(PUBLIC_NODE_URL.to_string(), None, Duration::from_secs(10));
+        ReqwestAptosClient::new(PUBLIC_NODE_URL.to_string(), None, Duration::from_secs(10))
+            .unwrap();
     let inspector = AptosInspector::new(client);
     let tx_id = parse_tx_hash(COMMITTED_TX_HASH);
 
@@ -73,7 +74,8 @@ const EXPECTED_NETWORK_FINGERPRINT: u64 = MAINNET_CHAIN_ID;
 async fn network_fingerprint_matches_the_shipped_config_value_against_live_rpc_provider() {
     // given
     let client =
-        ReqwestAptosClient::new(PUBLIC_NODE_URL.to_string(), None, Duration::from_secs(10));
+        ReqwestAptosClient::new(PUBLIC_NODE_URL.to_string(), None, Duration::from_secs(10))
+            .unwrap();
     let inspector = AptosInspector::new(client);
 
     // when
