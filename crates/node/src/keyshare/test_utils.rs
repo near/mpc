@@ -1,5 +1,5 @@
 use super::local::LocalPermanentKeyStorageBackend;
-use super::permanent::PermanentKeyshareData;
+use super::permanent::{PermanentKeyStorageBackend, PermanentKeyshareData, StorageIdentifier};
 use super::{Keyshare, KeyshareData};
 use crate::config::AesKey128;
 use crate::home_paths;
@@ -26,14 +26,28 @@ pub async fn open_test_permanent_backend(home_dir: &Path) -> LocalPermanentKeySt
         .unwrap()
 }
 
-/// Sorted names of the files in the permanent keys directory of `home_dir`.
-pub fn list_permanent_key_files(home_dir: &Path) -> Vec<String> {
-    let mut names: Vec<String> = std::fs::read_dir(home_paths::permanent_keys_dir(home_dir))
+/// The keysets in the permanent keys directory, oldest first.
+pub fn list_permanent_keysets(home_dir: &Path) -> Vec<StorageIdentifier> {
+    let mut keysets: Vec<_> = std::fs::read_dir(home_paths::permanent_keys_dir(home_dir))
         .unwrap()
-        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .map(|entry| entry.unwrap().file_name())
+        .map(|name| StorageIdentifier::parse(name.to_str().unwrap()).unwrap())
         .collect();
-    names.sort();
-    names
+    keysets.sort();
+    keysets
+}
+
+pub async fn store_without_pruning(
+    backend: &impl PermanentKeyStorageBackend,
+    keysets: &[PermanentKeyshareData],
+) {
+    for keyset in keysets {
+        let data = serde_json::to_vec(keyset).unwrap();
+        backend
+            .store(&data, keyset.storage_identifier())
+            .await
+            .unwrap();
+    }
 }
 
 pub fn make_key_id(epoch_id: u64, domain_id: u64, attempt_id: u64) -> KeyEventId {

@@ -3,7 +3,7 @@ use anyhow::Context;
 use mpc_primitives::{EpochId, domain::DomainId};
 use near_mpc_bounded_collections::NonEmptyBTreeMap;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use zeroize::Zeroizing;
 
 /// The single object we persist to permanent key storage.
@@ -104,11 +104,11 @@ pub trait PermanentKeyStorageBackend: Send + Sync {
     async fn load(&self) -> anyhow::Result<Option<Vec<u8>>>;
     /// Stores the data, making it the latest. The local backend writes the data to a file named
     /// after `identifier` and then points the main file at it.
-    async fn store(&self, data: &[u8], identifier: &str) -> anyhow::Result<()>;
-    /// Lists the identifiers that data is stored under, in no particular order.
-    async fn list(&self) -> anyhow::Result<Vec<String>>;
+    async fn store(&self, data: &[u8], identifier: StorageIdentifier) -> anyhow::Result<()>;
+    /// Lists the identifiers that data is stored under.
+    async fn list(&self) -> anyhow::Result<BTreeSet<StorageIdentifier>>;
     /// Deletes the data stored under `identifiers`. Never changes what [`Self::load`] returns.
-    async fn delete(&self, identifiers: Vec<String>) -> anyhow::Result<()>;
+    async fn delete(&self, identifiers: BTreeSet<StorageIdentifier>) -> anyhow::Result<()>;
 }
 
 /// Manages permanent keyshares. These are the keyshares we see from the Running state.
@@ -239,10 +239,7 @@ impl PermanentKeyStorage {
         }
         let identifier = keyshare_data.storage_identifier();
         self.backend
-            .store(
-                &super::to_json_zeroizing(keyshare_data)?,
-                &identifier.to_string(),
-            )
+            .store(&super::to_json_zeroizing(keyshare_data)?, identifier)
             .await?;
         // The new keyset is stored either way, so a failed deletion does not fail the store.
         if let Err(err) = self.delete_outdated(identifier).await {
@@ -255,28 +252,19 @@ impl PermanentKeyStorage {
 /// Returns the identifiers in `stored` of the keysets older than `current`, except the newest one
 /// of an earlier epoch.
 ///
-/// Never returns a newer keyset, nor an identifier that [`StorageIdentifier`] does not write, so
-/// that no keyset is lost when `current` is not the latest one.
-fn identifiers_to_delete(current: StorageIdentifier, stored: &[String]) -> Vec<String> {
-    let older: Vec<StorageIdentifier> = stored
-        .iter()
-        .filter_map(|identifier| StorageIdentifier::parse(identifier))
-        .filter(|identifier| *identifier < current)
-        .collect();
-    let previous = older
-        .iter()
-        .filter(|identifier| identifier.epoch_id < current.epoch_id)
-        .max();
-    older
-        .iter()
-        .filter(|identifier| Some(*identifier) != previous)
-        .map(|identifier| identifier.to_string())
-        .collect()
+/// Never returns a newer keyset, so that no keyset is lost when `current` is not the latest one.
+fn identifiers_to_delete(
+    current: StorageIdentifier,
+    stored: &BTreeSet<StorageIdentifier>,
+) -> BTreeSet<StorageIdentifier> {
+    let older = stored.range(..current);
+    let previous = older.clone().rfind(|id| id.epoch_id < current.epoch_id);
+    older.filter(|id| Some(*id) != previous).copied().collect()
 }
 
 /// Identifier under which [`PermanentKeyStorage`] stores a keyset. Orders keysets by age, since
 /// a keyset only ever gains domains within an epoch.
-#[derive(PartialEq, Eq, PartialOrd, Ord, derive_more::Display)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, derive_more::Display)]
 #[display("epoch_{epoch_id}_with_{num_domains}_domains")]
 pub struct StorageIdentifier {
     epoch_id: EpochId,
@@ -284,7 +272,7 @@ pub struct StorageIdentifier {
 }
 
 impl StorageIdentifier {
-    pub(crate) fn new(epoch_id: EpochId, num_domains: usize) -> Self {
+    pub(crate) const fn new(epoch_id: EpochId, num_domains: usize) -> Self {
         Self {
             epoch_id,
             num_domains,
@@ -292,7 +280,7 @@ impl StorageIdentifier {
     }
 
     /// Parses exactly the identifiers that [`std::fmt::Display`] writes.
-    fn parse(identifier: &str) -> Option<Self> {
+    pub(crate) fn parse(identifier: &str) -> Option<Self> {
         let (epoch_id, num_domains) = identifier
             .strip_prefix("epoch_")?
             .strip_suffix("_domains")?
@@ -319,6 +307,11 @@ mod tests {
     use rand::SeedableRng as _;
     use rand::rngs::StdRng;
     use rstest::rstest;
+    use std::collections::BTreeSet;
+
+    fn id(epoch_id: u64, num_domains: usize) -> StorageIdentifier {
+        StorageIdentifier::new(EpochId::new(epoch_id), num_domains)
+    }
 
     #[tokio::test]
     async fn test_load_store() {
@@ -403,7 +396,7 @@ mod tests {
             "public_key": AffinePoint::GENERATOR,
         });
         backend
-            .store(&serde_json::to_vec(&legacy_keyshare).unwrap(), "legacy")
+            .store(&serde_json::to_vec(&legacy_keyshare).unwrap(), id(1, 1))
             .await
             .unwrap();
 
@@ -415,23 +408,14 @@ mod tests {
     }
 
     #[rstest]
-    #[case::next_epoch(
-        &[(0, 1), (1, 1)],
-        &["epoch_0_with_1_domains", "epoch_1_with_1_domains"],
-    )]
-    #[case::two_epochs_later(
-        &[(0, 1), (1, 1), (2, 1)],
-        &["epoch_1_with_1_domains", "epoch_2_with_1_domains"],
-    )]
-    #[case::added_domain(&[(0, 1), (0, 2)], &["epoch_0_with_2_domains"])]
-    #[case::added_domain_after_an_epoch_change(
-        &[(0, 1), (1, 1), (1, 2)],
-        &["epoch_0_with_1_domains", "epoch_1_with_2_domains"],
-    )]
+    #[case::next_epoch(&[(0, 1), (1, 1)], &[id(0, 1), id(1, 1)])]
+    #[case::two_epochs_later(&[(0, 1), (1, 1), (2, 1)], &[id(1, 1), id(2, 1)])]
+    #[case::added_domain(&[(0, 1), (0, 2)], &[id(0, 2)])]
+    #[case::added_domain_after_an_epoch_change(&[(0, 1), (1, 1), (1, 2)], &[id(0, 1), id(1, 2)])]
     #[tokio::test]
     async fn store__should_keep_only_the_latest_keyset_and_the_newest_of_an_earlier_epoch(
         #[case] epochs_and_domains: &[(u64, u64)],
-        #[case] expected_files: &[&str],
+        #[case] expected: &[StorageIdentifier],
     ) {
         // Given
         let mut rng = StdRng::seed_from_u64(42);
@@ -448,10 +432,7 @@ mod tests {
         storage.store(latest).await.unwrap();
 
         // Then
-        assert_eq!(
-            test_utils::list_permanent_key_files(temp.path()),
-            expected_files
-        );
+        assert_eq!(test_utils::list_permanent_keysets(temp.path()), expected);
         assert_eq!(&storage.load().await.unwrap().unwrap(), latest);
     }
 
@@ -485,18 +466,12 @@ mod tests {
 
     /// The backend makes the last keyset it stores the stored one, whatever its epoch.
     #[rstest]
-    #[case::older_than_the_previous_epoch(
-        &[0, 1, 2],
-        &["epoch_1_with_1_domains", "epoch_2_with_1_domains"],
-    )]
-    #[case::not_newer_than_the_stored_one(
-        &[0, 1, 3, 2],
-        &["epoch_1_with_1_domains", "epoch_2_with_1_domains", "epoch_3_with_1_domains"],
-    )]
+    #[case::older_than_the_previous_epoch(&[0, 1, 2], &[id(1, 1), id(2, 1)])]
+    #[case::not_newer_than_the_stored_one(&[0, 1, 3, 2], &[id(1, 1), id(2, 1), id(3, 1)])]
     #[tokio::test]
     async fn prune__should_delete_only_older_keysets_except_the_newest_of_an_earlier_epoch(
         #[case] epochs_in_storing_order: &[u64],
-        #[case] expected_files: &[&str],
+        #[case] expected: &[StorageIdentifier],
     ) {
         // Given
         let mut rng = StdRng::seed_from_u64(42);
@@ -508,25 +483,14 @@ mod tests {
                 KeysetBuilder::new_populated(epoch_id, 1, &mut rng).permanent_key_data()
             })
             .collect();
-        for keyset in &keysets {
-            backend
-                .store(
-                    &serde_json::to_vec(keyset).unwrap(),
-                    &keyset.storage_identifier().to_string(),
-                )
-                .await
-                .unwrap();
-        }
+        test_utils::store_without_pruning(&backend, &keysets).await;
         let storage = PermanentKeyStorage::new(Box::new(backend)).await.unwrap();
 
         // When
         storage.prune().await.unwrap();
 
         // Then
-        assert_eq!(
-            test_utils::list_permanent_key_files(temp.path()),
-            expected_files
-        );
+        assert_eq!(test_utils::list_permanent_keysets(temp.path()), expected);
         assert_eq!(storage.load().await.unwrap().as_ref(), keysets.last());
     }
 
@@ -536,12 +500,8 @@ mod tests {
         let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
         let temp = tempfile::tempdir().unwrap();
         let backend = test_utils::open_test_permanent_backend(temp.path()).await;
-        let keyset = KeysetBuilder::new_populated(0, 1, &mut rng).permanent_key_data();
-        let identifier = keyset.storage_identifier().to_string();
-        backend
-            .store(&serde_json::to_vec(&keyset).unwrap(), &identifier)
-            .await
-            .unwrap();
+        let keysets = keysets_of_one_key_per_domain(&[(0, 1), (1, 1), (2, 1)], &mut rng);
+        test_utils::store_without_pruning(&backend, &keysets).await;
         std::fs::remove_file(home_paths::permanent_key_link(temp.path())).unwrap();
         let storage = PermanentKeyStorage::new(Box::new(backend)).await.unwrap();
 
@@ -550,79 +510,68 @@ mod tests {
 
         // Then
         assert_eq!(
-            test_utils::list_permanent_key_files(temp.path()),
-            [identifier]
+            test_utils::list_permanent_keysets(temp.path()),
+            [id(0, 1), id(1, 1), id(2, 1)]
         );
     }
 
     #[rstest]
-    #[case::nothing_next_to_only_the_previous_epoch(
-        (1, 1),
-        &["epoch_0_with_1_domains", "epoch_1_with_1_domains"],
-        &[],
-    )]
+    #[case::nothing_next_to_only_the_previous_epoch(id(1, 1), &[id(0, 1), id(1, 1)], &[])]
     #[case::the_epochs_before_the_previous_one(
-        (3, 1),
-        &[
-            "epoch_0_with_1_domains",
-            "epoch_1_with_1_domains",
-            "epoch_2_with_1_domains",
-            "epoch_3_with_1_domains",
-        ],
-        &["epoch_0_with_1_domains", "epoch_1_with_1_domains"],
+        id(3, 1),
+        &[id(0, 1), id(1, 1), id(2, 1), id(3, 1)],
+        &[id(0, 1), id(1, 1)],
     )]
     #[case::the_epochs_before_the_previous_one_across_a_skipped_epoch(
-        (3, 1),
-        &["epoch_0_with_1_domains", "epoch_1_with_1_domains", "epoch_3_with_1_domains"],
-        &["epoch_0_with_1_domains"],
+        id(3, 1),
+        &[id(0, 1), id(1, 1), id(3, 1)],
+        &[id(0, 1)],
     )]
     #[case::the_older_keysets_of_the_previous_epoch(
-        (2, 1),
-        &["epoch_1_with_1_domains", "epoch_1_with_2_domains", "epoch_2_with_1_domains"],
-        &["epoch_1_with_1_domains"],
+        id(2, 1),
+        &[id(1, 1), id(1, 2), id(2, 1)],
+        &[id(1, 1)],
     )]
     #[case::the_older_keysets_of_the_current_epoch(
-        (1, 2),
-        &["epoch_0_with_1_domains", "epoch_1_with_1_domains", "epoch_1_with_2_domains"],
-        &["epoch_1_with_1_domains"],
+        id(1, 2),
+        &[id(0, 1), id(1, 1), id(1, 2)],
+        &[id(1, 1)],
     )]
     #[case::not_newer_keysets(
-        (2, 1),
-        &[
-            "epoch_0_with_1_domains",
-            "epoch_1_with_1_domains",
-            "epoch_2_with_1_domains",
-            "epoch_2_with_2_domains",
-            "epoch_3_with_1_domains",
-        ],
-        &["epoch_0_with_1_domains"],
-    )]
-    #[case::not_other_names(
-        (2, 1),
-        &[
-            "epoch_0_with_1_domains",
-            "epoch_00_with_1_domains",
-            "epoch_+0_with_1_domains",
-            "epoch_0_with_1_domains.bak",
-            "epoch_1_with_1_domains",
-            "epoch_2_with_1_domains",
-            "key",
-        ],
-        &["epoch_0_with_1_domains"],
+        id(2, 1),
+        &[id(0, 1), id(1, 1), id(2, 1), id(2, 2), id(3, 1)],
+        &[id(0, 1)],
     )]
     fn identifiers_to_delete__should_return_only_older_keysets_except_the_newest_of_an_earlier_epoch(
-        #[case] current: (u64, usize),
-        #[case] stored: &[&str],
-        #[case] expected: &[&str],
+        #[case] current: StorageIdentifier,
+        #[case] stored: &[StorageIdentifier],
+        #[case] expected: &[StorageIdentifier],
     ) {
         // Given
-        let current = StorageIdentifier::new(EpochId::new(current.0), current.1);
-        let stored: Vec<String> = stored.iter().map(ToString::to_string).collect();
+        let stored: BTreeSet<_> = stored.iter().copied().collect();
+        let expected: BTreeSet<_> = expected.iter().copied().collect();
 
         // When
         let to_delete = super::identifiers_to_delete(current, &stored);
 
         // Then
         assert_eq!(to_delete, expected);
+    }
+
+    #[rstest]
+    #[case::the_written_form("epoch_2_with_3_domains", Some(id(2, 3)))]
+    #[case::a_leading_zero("epoch_02_with_3_domains", None)]
+    #[case::a_plus_sign("epoch_+2_with_3_domains", None)]
+    #[case::an_extension("epoch_2_with_3_domains.bak", None)]
+    #[case::another_name("key", None)]
+    fn parse__should_accept_only_what_display_writes(
+        #[case] name: &str,
+        #[case] expected: Option<StorageIdentifier>,
+    ) {
+        // When
+        let parsed = StorageIdentifier::parse(name);
+
+        // Then
+        assert_eq!(parsed, expected);
     }
 }

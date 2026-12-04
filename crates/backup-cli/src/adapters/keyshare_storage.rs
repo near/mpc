@@ -60,7 +60,6 @@ impl KeyShareRepository for KeyshareStorageAdapter {
 #[expect(non_snake_case)]
 mod tests {
     use super::*;
-    use mpc_node::keyshare::permanent::PermanentKeyStorageBackend;
     use mpc_node::keyshare::test_utils::{self, KeysetBuilder};
     use rand::SeedableRng;
     use std::path::Path;
@@ -85,23 +84,18 @@ mod tests {
                 KeysetBuilder::new_populated(epoch_id, 1, &mut rng).permanent_key_data()
             })
             .collect();
-        let identifiers: Vec<String> = keysets
+        let identifiers: Vec<_> = keysets
             .iter()
-            .map(|keyset| keyset.storage_identifier().to_string())
+            .map(PermanentKeyshareData::storage_identifier)
             .collect();
-        for (keyset, identifier) in keysets.iter().zip(&identifiers) {
-            backend
-                .store(&serde_json::to_vec(keyset).unwrap(), identifier)
-                .await
-                .unwrap();
-        }
+        test_utils::store_without_pruning(&backend, &keysets).await;
 
         // When
         let _storage = open_test_storage(temp_dir.path()).await;
 
         // Then
         assert_eq!(
-            test_utils::list_permanent_key_files(temp_dir.path()),
+            test_utils::list_permanent_keysets(temp_dir.path()),
             identifiers[1..]
         );
     }
