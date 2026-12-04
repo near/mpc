@@ -7,7 +7,8 @@ use ed25519_dalek::SigningKey;
 use launcher_interface::types::{TeeAuthorityConfig, TeeConfig};
 use mpc_node_config::{
     BlockArgs, CKDConfig, ChainId, ConfigFile, IndexerConfig, KeygenConfig, LogConfig, LogFormat,
-    NearInitConfig, SecretsStartConfig, SignatureConfig, StartConfig, SyncMode, TripleConfig,
+    NearInitConfig, ReadRpcConfig, SecretsStartConfig, SignatureConfig, StartConfig, SyncMode,
+    TripleConfig,
 };
 use near_indexer_primitives::{CryptoHash, types::Finality};
 use near_kit::AccountId;
@@ -490,6 +491,7 @@ impl MpcNodeSetup {
                 ckd: CKDConfig { timeout_sec: 60 },
                 keygen: KeygenConfig { timeout_sec: 60 },
                 foreign_chains: self.foreign_chains_config.clone(),
+                read_rpc: ReadRpcConfig::default(),
             },
             pccs_endpoints: mpc_node_config::default_pccs_endpoints(),
         };

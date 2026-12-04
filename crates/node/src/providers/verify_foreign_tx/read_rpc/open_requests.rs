@@ -241,8 +241,6 @@ impl OpenReadRpcRequests {
         }
     }
 
-    // TODO(#5425): call from followers to check the `Start` message outcome.
-    #[cfg(test)]
     pub(crate) fn latest_inspection(&self, id: ReadRpcId) -> Option<LatestInspection> {
         self.open_request(id)?;
         Some(self.state().requests.get(&id)?.latest_inspection)
