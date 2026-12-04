@@ -1,12 +1,21 @@
 use std::collections::HashSet;
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use anyhow::Context;
+use near_mpc_contract_interface::call_args::ReadRpcRespondArgs;
 use near_mpc_contract_interface::types as dtos;
+use near_time::Clock;
 use threshold_signatures::ecdsa::Signature;
 use threshold_signatures::frost_secp256k1::VerifyingKey;
-use tokio::time;
+use tokio::time::{self, Instant};
 
+use super::inspection::{self, InspectReadRpc};
+use super::node_outcome::NodeOutcome;
+use super::open_requests::{LatestInspection, MAX_WAIT_FOR_INSPECTION, OpenReadRpcRequests};
+use super::sign_request;
+use crate::indexer::tx_sender::TransactionSender;
+use crate::indexer::types::{ChainSendTransactionRequest, ReadRpcRespondArgsExt};
 use crate::network::wire_format::VerifyForeignTxTaskId;
 use crate::network::{MeshNetworkClient, NetworkTaskChannel};
 use crate::primitives::{ParticipantId, UniqueId};
@@ -14,10 +23,9 @@ use crate::protocol_version::NetworkProtocolVersion;
 use crate::providers::ecdsa::TripleStorage;
 use crate::providers::ecdsa::triple::{self, PairedTriple};
 use crate::providers::verify_foreign_tx::VerifyForeignTxProvider;
+use crate::requests::queue::ComputationProgress;
 use crate::types::{ReadRpcId, ReadRpcRequest, SignatureRequest};
 
-// TODO(#5457): lead read_rpc requests with this computation.
-#[expect(dead_code, reason = "the read_rpc leader is not wired yet")]
 pub(crate) trait ComputeReadRpcSignature {
     fn compute_read_rpc_signature(
         &self,
@@ -25,6 +33,101 @@ pub(crate) trait ComputeReadRpcSignature {
         outcome: dtos::ReadRpcOutcome,
         sign_request: SignatureRequest,
     ) -> impl Future<Output = anyhow::Result<(Signature, VerifyingKey)>> + Send;
+}
+
+// TODO(#5426): call from the read_rpc leader queue.
+/// Resubmits a response from an earlier attempt instead of starting a new computation.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the read_rpc leader queue is not wired yet")
+)]
+pub(crate) async fn lead_read_rpc(
+    inspector: &impl InspectReadRpc,
+    open_requests: &OpenReadRpcRequests,
+    computation: &impl ComputeReadRpcSignature,
+    progress: &Mutex<ComputationProgress<ReadRpcRespondArgs>>,
+    id: ReadRpcId,
+    tx_sender: &impl TransactionSender,
+    clock: &Clock,
+) -> anyhow::Result<()> {
+    let computed = lock(progress).computed_response.clone();
+    let response = match computed {
+        Some(response) => response,
+        None => {
+            let response = compute_response(inspector, open_requests, computation, id).await?;
+            lock(progress).computed_response = Some(response.clone());
+            response
+        }
+    };
+    anyhow::ensure!(
+        open_requests.open_request(id).is_some(),
+        "read_rpc request {id} closed before this node submitted its response"
+    );
+    tx_sender
+        .send(ChainSendTransactionRequest::ReadRpcRespond(response))
+        .await?;
+    lock(progress).last_response_submission = Some(clock.now());
+    Ok(())
+}
+
+async fn compute_response(
+    inspector: &impl InspectReadRpc,
+    open_requests: &OpenReadRpcRequests,
+    computation: &impl ComputeReadRpcSignature,
+    id: ReadRpcId,
+) -> anyhow::Result<ReadRpcRespondArgs> {
+    let request = open_requests
+        .open_request(id)
+        .with_context(|| format!("read_rpc request {id} is not open"))?;
+    let outcome =
+        dtos::ReadRpcOutcome::from(leader_outcome(inspector, open_requests, &request).await?);
+    let sign_request = sign_request::build_read_rpc_sign_request(&request, outcome)?;
+    let payload_hash = *sign_request
+        .payload
+        .as_ecdsa()
+        .context("expected an ECDSA payload for a read_rpc sign request")?;
+    let (signature, public_key) = computation
+        .compute_read_rpc_signature(&request, outcome, sign_request)
+        .await?;
+    ReadRpcRespondArgs::from_signature(
+        request.yield_id,
+        outcome,
+        &payload_hash,
+        &signature,
+        &public_key,
+    )
+}
+
+/// Reuses the latest conclusive outcome to avoid an extra provider call on the first attempt.
+async fn leader_outcome(
+    inspector: &impl InspectReadRpc,
+    open_requests: &OpenReadRpcRequests,
+    request: &ReadRpcRequest,
+) -> anyhow::Result<NodeOutcome> {
+    // TODO(#5124): inspect again when a backup leader starts its turn.
+    // TODO(#5125): inspect again before each retry.
+    let latest = match open_requests.latest_inspection(request.id) {
+        Some(LatestInspection::Pending) => {
+            let deadline = Instant::now() + MAX_WAIT_FOR_INSPECTION;
+            open_requests
+                .wait_for_inspection(request.id, deadline)
+                .await
+        }
+        latest => latest,
+    }
+    .with_context(|| format!("read_rpc request {} is not open", request.id))?;
+    match latest {
+        LatestInspection::Conclusive(outcome) => Ok(NodeOutcome::from(Ok(outcome))),
+        LatestInspection::Pending | LatestInspection::NoConclusiveOutcome => {
+            inspection::inspect_and_keep_outcome(inspector, open_requests, request)
+                .await
+                .with_context(|| format!("cannot inspect read_rpc request {}", request.id))
+        }
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl ComputeReadRpcSignature for VerifyForeignTxProvider {
