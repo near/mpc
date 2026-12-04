@@ -123,10 +123,10 @@ async fn handle_message(
         for outcome in shard.receipt_execution_outcomes {
             chain_gateway::event_subscriber::metrics::MPC_INDEXER_NUM_RECEIPT_EXECUTION_OUTCOMES
                 .inc();
-            let receipt = outcome.receipt.clone();
-            let execution_outcome = outcome.execution_outcome.clone();
+            let receipt = &outcome.receipt;
+            let execution_outcome = &outcome.execution_outcome;
 
-            match try_index_request(&receipt, &execution_outcome, mpc_contract_id) {
+            match try_index_request(receipt, execution_outcome, mpc_contract_id) {
                 Some(IndexedRequest::Signature(request)) => {
                     signature_requests.push(request);
                     metrics::MPC_NUM_SIGN_REQUESTS_INDEXED.inc();
@@ -146,17 +146,14 @@ async fn handle_message(
                 None => {}
             }
 
-            let yield_ids = read_rpc::try_index_read_rpc_responses(
-                &receipt,
-                &execution_outcome,
-                mpc_contract_id,
-            );
+            let yield_ids =
+                read_rpc::try_index_read_rpc_responses(receipt, execution_outcome, mpc_contract_id);
             metrics::MPC_NUM_READ_RPC_RESPONSES_INDEXED
                 .inc_by(u64::try_from(yield_ids.len()).unwrap_or(u64::MAX));
             completed_read_rpcs.extend(yield_ids);
 
-            if let Some(request_id) = try_get_request_completion(&receipt, mpc_contract_id)
-                && let Some((_, method_name)) = try_extract_function_call_args(&receipt)
+            if let Some(request_id) = try_get_request_completion(receipt, mpc_contract_id)
+                && let Some((_, method_name)) = try_extract_function_call_args(receipt)
             {
                 match method_name.as_str() {
                     RETURN_SIGNATURE_AND_CLEAN_STATE_ON_SUCCESS => {

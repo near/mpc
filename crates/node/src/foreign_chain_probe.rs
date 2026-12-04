@@ -12,10 +12,11 @@ use tokio::sync::watch;
 use crate::indexer::foreign_chain::ForeignChainWhitelist;
 use crate::tick::Tick;
 
+#[cfg(test)]
+pub(crate) mod test_utils;
+
 mod chain_health;
 mod report;
-#[cfg(test)]
-mod test_utils;
 mod whitelist_diagnostics;
 
 /// Asks every configured RPC provider which network it serves, once per tick of `ticker` and
