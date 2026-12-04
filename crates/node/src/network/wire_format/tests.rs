@@ -157,6 +157,20 @@ fn mpc_task_id__should_not_decode_retired_discriminant(#[case] retired_prefix: [
 }
 
 #[rstest]
+#[case::eddsa_signature_start(
+    start(EddsaTaskId::Signature { id: hash(1) }.into()),
+    NetworkProtocolVersion::Dec2025
+)]
+#[case::online_presign_signature_start(
+    start(
+        EcdsaTaskId::OnlinePresignSignature {
+            id: hash(1),
+            paired_triple_id: uid(2),
+        }
+        .into()
+    ),
+    NetworkProtocolVersion::Sep2026
+)]
 #[case::verify_foreign_tx_start(
     start(
         VerifyForeignTxTaskId::VerifyForeignTx {
@@ -165,7 +179,7 @@ fn mpc_task_id__should_not_decode_retired_discriminant(#[case] retired_prefix: [
         }
         .into()
     ),
-    NetworkProtocolVersion::Dec2025
+    NetworkProtocolVersion::Oct2026
 )]
 #[case::computation(MpcMessageKind::Computation(vec![vec![1]]), NetworkProtocolVersion::Dec2025)]
 #[case::abort(MpcMessageKind::Abort("err".to_owned()), NetworkProtocolVersion::Dec2025)]

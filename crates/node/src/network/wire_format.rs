@@ -109,8 +109,7 @@ impl MpcTaskId {
             MpcTaskId::EcdsaTaskId(
                 EcdsaTaskId::KeyGeneration { .. }
                 | EcdsaTaskId::KeyResharing { .. }
-                | EcdsaTaskId::ManyTriples { .. }
-                | EcdsaTaskId::OnlinePresignSignature { .. },
+                | EcdsaTaskId::ManyTriples { .. },
             )
             | MpcTaskId::EddsaTaskId(
                 EddsaTaskId::KeyGeneration { .. }
@@ -126,9 +125,12 @@ impl MpcTaskId {
                 RobustEcdsaTaskId::KeyGeneration { .. }
                 | RobustEcdsaTaskId::KeyResharing { .. }
                 | RobustEcdsaTaskId::Signature { .. },
-            )
-            | MpcTaskId::VerifyForeignTxTaskId(VerifyForeignTxTaskId::VerifyForeignTx { .. }) => {
-                NetworkProtocolVersion::Dec2025
+            ) => NetworkProtocolVersion::Dec2025,
+            MpcTaskId::EcdsaTaskId(EcdsaTaskId::OnlinePresignSignature { .. }) => {
+                NetworkProtocolVersion::Sep2026
+            }
+            MpcTaskId::VerifyForeignTxTaskId(VerifyForeignTxTaskId::VerifyForeignTx { .. }) => {
+                NetworkProtocolVersion::Oct2026
             }
         }
     }
