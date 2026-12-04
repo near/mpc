@@ -600,9 +600,11 @@ where
             block_height,
         } = update;
 
-        queue_metrics
-            .requests_indexed
-            .inc_by(u64::try_from(requests.len()).unwrap_or(u64::MAX));
+        if let Some(queue_metrics) = &queue_metrics {
+            queue_metrics
+                .requests_indexed
+                .inc_by(u64::try_from(requests.len()).unwrap_or(u64::MAX));
+        }
         let now = self.clock.now();
         for request in requests {
             self.requests
@@ -616,9 +618,11 @@ where
                     now,
                 ));
         }
-        queue_metrics
-            .responses_indexed
-            .inc_by(u64::try_from(completed_requests.len()).unwrap_or(u64::MAX));
+        if let Some(queue_metrics) = &queue_metrics {
+            queue_metrics
+                .responses_indexed
+                .inc_by(u64::try_from(completed_requests.len()).unwrap_or(u64::MAX));
+        }
         let indexed_respond_tx = IndexedRespondTx {
             block_status: block_status.clone(),
             received_at: now,
@@ -629,7 +633,9 @@ where
                 .entry(request_id)
                 .and_modify(|queued_request| {
                     queued_request.add_indexed_respond_tx(indexed_respond_tx.clone());
-                    queue_metrics.matching_responses_indexed.inc();
+                    if let Some(queue_metrics) = &queue_metrics {
+                        queue_metrics.matching_responses_indexed.inc();
+                    }
                 });
         }
     }
@@ -767,13 +773,15 @@ where
                         });
                     let latency_duration = received_at.signed_duration_since(request.time_indexed);
 
-                    queue_metrics.finalized_responses_indexed.inc();
-                    queue_metrics.response_latency_blocks.observe(f64::from(
-                        u32::try_from(u64::from(latency_blocks)).unwrap_or(u32::MAX),
-                    ));
-                    queue_metrics
-                        .response_latency_seconds
-                        .observe(latency_duration.as_seconds_f64());
+                    if let Some(queue_metrics) = &queue_metrics {
+                        queue_metrics.finalized_responses_indexed.inc();
+                        queue_metrics.response_latency_blocks.observe(f64::from(
+                            u32::try_from(u64::from(latency_blocks)).unwrap_or(u32::MAX),
+                        ));
+                        queue_metrics
+                            .response_latency_seconds
+                            .observe(latency_duration.as_seconds_f64());
+                    }
 
                     requests_to_remove.push((
                         *id,
@@ -803,12 +811,14 @@ where
                     });
             }
         }
-        queue_metrics
-            .queue_size
-            .set(i64::try_from(self.requests.len()).unwrap_or(i64::MAX));
-        queue_metrics
-            .attempts_generated
-            .inc_by(u64::try_from(result.len()).unwrap_or(u64::MAX));
+        if let Some(queue_metrics) = &queue_metrics {
+            queue_metrics
+                .queue_size
+                .set(i64::try_from(self.requests.len()).unwrap_or(i64::MAX));
+            queue_metrics
+                .attempts_generated
+                .inc_by(u64::try_from(result.len()).unwrap_or(u64::MAX));
+        }
         result
     }
 }

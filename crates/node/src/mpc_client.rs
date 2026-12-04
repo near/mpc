@@ -1,5 +1,7 @@
 mod read_rpc;
 
+use read_rpc::ReadRpcLeaderQueue;
+
 use crate::assets::metrics::{ASSET_METRICS_REPORTING_INTERVAL, ClearOwnedAssetGaugesOnDrop};
 use crate::indexer::handler::ChainBlockUpdate;
 use crate::indexer::tx_sender::TransactionSender;
@@ -287,6 +289,12 @@ impl MpcClient {
                 .new_eligible_leaders_refiner(),
         );
 
+        let mut read_rpc_leader_queue = ReadRpcLeaderQueue::new(
+            Clock::real(),
+            self.network_client.clone(),
+            self.verify_foreign_tx_provider
+                .new_eligible_leaders_refiner(),
+        );
         let read_rpc_inspection_permits =
             Arc::new(Semaphore::new(MAX_CONCURRENT_INSPECTIONS_AT_FINALITY));
 
@@ -347,6 +355,7 @@ impl MpcClient {
                     pending_verify_foreign_txs.notify_new_block(verify_foreign_tx_requests);
 
                     self.notify_read_rpc_block(
+                        &mut read_rpc_leader_queue,
                         &block_update.block,
                         block_status,
                         block_update.read_rpc_requests,
@@ -534,6 +543,8 @@ impl MpcClient {
                     },
                 );
             }
+
+            self.spawn_read_rpc_leaders(&mut read_rpc_leader_queue, &chain_txn_sender, &mut tasks);
         }
     }
 

@@ -58,6 +58,7 @@ pub enum RequestType {
     Signature,
     CKD,
     VerifyForeignTx,
+    ReadRpc,
 }
 
 pub type RequestId = CryptoHash;
@@ -147,6 +148,7 @@ impl fmt::Display for RequestType {
             RequestType::Signature => write!(f, "signature"),
             RequestType::CKD => write!(f, "ckd"),
             RequestType::VerifyForeignTx => write!(f, "verify_foreign_tx"),
+            RequestType::ReadRpc => write!(f, "read_rpc"),
         }
     }
 }
