@@ -20,20 +20,24 @@ pub mod starknet;
 pub mod svm;
 pub mod validation;
 
+mod read_rpc_verifier;
 #[cfg(test)]
 mod test_fixtures;
+
+pub use read_rpc_verifier::{VerifiedReadRpcResponse, verify_read_rpc_response};
 
 use near_mpc_contract_interface::types::PublicKey;
 // response types
 pub use near_mpc_contract_interface::types::{
-    Hash256, SignatureResponse, VerifyForeignTransactionResponse,
+    BlockHeight, Hash256, ReadRpcOutcome, ReadRpcResponse, SignatureResponse,
+    VerifyForeignTransactionResponse, YieldId,
 };
 
 // raw request arg type
 pub use near_mpc_contract_interface::types::{
     BlockConfirmations, DomainId, ExtractedValue, ForeignChain, ForeignChainRpcRequest,
-    ForeignTxPayloadVersion, ForeignTxSignPayload, ForeignTxSignPayloadV1,
-    MAX_EXTRACTORS_PER_REQUEST, VerifyForeignTransactionRequestArgs,
+    ForeignTxPayloadVersion, ForeignTxSignPayload, ForeignTxSignPayloadV1, ForeignTxSignPayloadV2,
+    MAX_EXTRACTORS_PER_REQUEST, ReadRpcRequestArgs, VerifyForeignTransactionRequestArgs,
 };
 
 #[derive(Debug, Clone, Eq, PartialEq, Ord, PartialOrd, Hash, BorshSerialize, BorshDeserialize)]
