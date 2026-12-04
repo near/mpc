@@ -1525,9 +1525,14 @@ mod tests {
         NetworkProtocolVersion::Unknown(42),
         true
     )]
-    #[case::verify_foreign_tx_start_to_dec2025_peer(
+    #[case::verify_foreign_tx_start_to_older_peer(
         verify_foreign_tx_start(),
-        NetworkProtocolVersion::Dec2025,
+        NetworkProtocolVersion::Sep2026,
+        false
+    )]
+    #[case::verify_foreign_tx_start_to_oct2026_peer(
+        verify_foreign_tx_start(),
+        NetworkProtocolVersion::Oct2026,
         true
     )]
     #[tokio::test]
