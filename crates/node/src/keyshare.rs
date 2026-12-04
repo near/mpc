@@ -324,19 +324,14 @@ impl KeyshareStorage {
                 .find(|k| k.domain_id == domain_id)
                 .ok_or_else(|| {
                     anyhow::anyhow!(
-                        "Existing permanent keyshare for epoch {:?} has domain {:?} not found in expected keyset",
+                        "Keyshare for epoch {:?} has domain {:?} not found in expected keyset",
                         epoch_id,
                         domain_id
                     )
                 })?;
             existing_keyshare
                 .check_consistency(epoch_id, domain)
-                .with_context(|| {
-                    format!(
-                        "Existing permanent keyshare epoch {:?} domain {:?}",
-                        epoch_id, domain_id
-                    )
-                })?;
+                .with_context(|| format!("Keyshare epoch {:?} domain {:?}", epoch_id, domain_id))?;
         }
         Ok(())
     }
