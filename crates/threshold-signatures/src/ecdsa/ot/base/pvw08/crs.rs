@@ -62,6 +62,45 @@ impl Crs {
     }
 }
 
+#[cfg(test)]
+impl Crs {
+    /// Samples a messy-mode string together with its trapdoor.
+    pub fn messy_with_trapdoor(rng: &mut impl rand_core::CryptoRngCore) -> (Self, MessyTrapdoor) {
+        let g0 = ProjectivePoint::GENERATOR * random_nonzero(rng);
+        let g1 = ProjectivePoint::GENERATOR * random_nonzero(rng);
+        let x0 = random_nonzero(rng);
+        let x1 = random_nonzero(rng);
+        let crs = Self {
+            g0,
+            h0: g0 * x0,
+            g1,
+            h1: g1 * x1,
+        };
+        (crs, MessyTrapdoor { x0, x1 })
+    }
+}
+
+#[cfg(test)]
+fn random_nonzero(rng: &mut impl rand_core::CryptoRngCore) -> crate::ecdsa::Scalar {
+    frost_core::random_nonzero::<crate::ecdsa::Secp256K1Sha256, _>(rng)
+}
+
+/// The exponents `x0` and `x1` with `h0 = x0 * g0` and `h1 = x1 * g1`.
+#[cfg(test)]
+pub struct MessyTrapdoor {
+    x0: crate::ecdsa::Scalar,
+    x1: crate::ecdsa::Scalar,
+}
+
+#[cfg(test)]
+impl MessyTrapdoor {
+    /// Tells, for each branch, whether the public key `(p, q)` is a common
+    /// multiple of that branch's pair, i.e. whether its key can be recovered.
+    pub fn decryptable_branches(&self, p: &ProjectivePoint, q: &ProjectivePoint) -> [bool; 2] {
+        [*q == *p * self.x0, *q == *p * self.x1]
+    }
+}
+
 /// Hashes the concatenation of `msg` with the RFC 9380 suite
 /// `secp256k1_XMD:SHA-256_SSWU_RO_`.
 fn hash_to_curve(domain: &[u8], msg: &[&[u8]]) -> Result<ProjectivePoint, ProtocolError> {
