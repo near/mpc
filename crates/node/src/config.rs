@@ -370,19 +370,8 @@ where
 
 pub(crate) fn load_config_file(home_dir: &Path) -> anyhow::Result<ConfigFile> {
     let config_path = home_dir.join("config.yaml");
-    let original_config_string =
-        fs::read_to_string(&config_path).context("failed to read config.yaml")?;
-    let config =
-        ConfigFile::from_yaml(&original_config_string).context("failed to parse config.yaml")?;
-
-    let re_serialized = serde_yaml::to_string(&config)?;
-    let update_config_with_new_schema = re_serialized != original_config_string;
-    if update_config_with_new_schema {
-        durable_fs::write_file_durably(&config_path, re_serialized.as_bytes())
-            .context("failed to rewrite config.yaml")?;
-    }
-
-    Ok(config)
+    let config_string = fs::read_to_string(&config_path).context("failed to read config.yaml")?;
+    ConfigFile::from_yaml(&config_string).context("failed to parse config.yaml")
 }
 
 #[cfg(feature = "network-hardship-simulation")]
@@ -614,53 +603,6 @@ cores: 4
     }
 
     #[test]
-    fn config_from_file_re_serializes_with_updated_fields() {
-        // given: config with old WebUIConfig format (host + port as separate fields)
-        let old_format_config = r#"
-my_near_account_id: sam.test.near
-web_ui:
-  host: 127.0.0.1
-  port: 8082
-migration_web_ui:
-  host: 127.0.0.1
-  port: 8078
-pprof_bind_address: 127.0.0.1:34002
-triple:
-  concurrency: 2
-  desired_triples_to_buffer: 128
-  timeout_sec: 120
-  parallel_triple_generation_stagger_time_sec: 1
-signature:
-  timeout_sec: 60
-indexer:
-  validate_genesis: false
-  sync_mode: Latest
-  mpc_contract_id: mpc-contract.test.near
-  finality: optimistic
-ckd:
-  timeout_sec: 60
-cores: 4
-"#;
-
-        // when: deserialize and re-serialize
-        let config: ConfigFile = serde_yaml::from_str(old_format_config).unwrap();
-        let re_serialized = serde_yaml::to_string(&config).unwrap();
-
-        // then: re-serialized config uses the new SocketAddr format (not host+port)
-        let re_deserialized: ConfigFile = serde_yaml::from_str(&re_serialized).unwrap();
-        assert_eq!(config, re_deserialized);
-        // The re-serialized YAML should contain the flat socket address format
-        assert!(
-            re_serialized.contains("web_ui: 127.0.0.1:8082"),
-            "Expected flat SocketAddr format, got:\n{re_serialized}"
-        );
-        assert!(
-            re_serialized.contains("migration_web_ui: 127.0.0.1:8078"),
-            "Expected flat SocketAddr format, got:\n{re_serialized}"
-        );
-    }
-
-    #[test]
     fn old_web_ui_config_format_deserializes_to_socket_addr() {
         // given: config with old WebUIConfig format
         let old_format_config = CONFIG_EXAMPLE.replace(
@@ -765,48 +707,25 @@ cores: 4
         );
     }
 
-    #[test]
-    fn load_config_file__should_not_rewrite_when_already_current_format() {
+    #[rstest]
+    #[case::old_web_ui_format(CONFIG_EXAMPLE.replace(
+        "web_ui: 127.0.0.1:8082",
+        "web_ui:\n  host: 127.0.0.1\n  port: 8082",
+    ))]
+    #[case::legacy_indexer_concurrency(
+        CONFIG_EXAMPLE.replace("indexer:\n", "indexer:\n  concurrency: 1\n")
+    )]
+    fn load_config_file__should_leave_the_file_unchanged(#[case] config_yaml: String) {
         // Given
-        let dir = tempfile::TempDir::new().unwrap();
+        let dir = TempDir::new().unwrap();
         let path = dir.path().join("config.yaml");
-
-        let config: ConfigFile = serde_yaml::from_str(CONFIG_EXAMPLE).unwrap();
-        let canonical = serde_yaml::to_string(&config).unwrap();
-        fs::write(&path, &canonical).unwrap();
+        fs::write(&path, &config_yaml).unwrap();
 
         // When
-        let _ = load_config_file(dir.path()).unwrap();
+        load_config_file(dir.path()).unwrap();
 
         // Then
-        let content_after = fs::read_to_string(&path).unwrap();
-        assert_eq!(canonical, content_after);
-    }
-
-    #[test]
-    fn load_config_file__should_rewrite_old_format_atomically() {
-        // Given
-        let dir = tempfile::TempDir::new().unwrap();
-        let path = dir.path().join("config.yaml");
-
-        let old_format = CONFIG_EXAMPLE.replace(
-            "web_ui: 127.0.0.1:8082",
-            "web_ui:\n  host: 127.0.0.1\n  port: 8082",
-        );
-        fs::write(&path, &old_format).unwrap();
-
-        // When
-        let config = load_config_file(dir.path()).unwrap();
-
-        // Then
-        let content_after = fs::read_to_string(&path).unwrap();
-        assert!(
-            content_after.contains("web_ui: 127.0.0.1:8082"),
-            "Expected new SocketAddr format, got:\n{content_after}"
-        );
-        assert!(!dir.path().join("config.yaml.tmp").exists());
-        let re_read: ConfigFile = serde_yaml::from_str(&content_after).unwrap();
-        assert_eq!(config, re_read);
+        assert_eq!(fs::read_to_string(&path).unwrap(), config_yaml);
     }
 
     #[test]
