@@ -121,8 +121,8 @@ Account for gas costs, deposits and existing limits in resource attacks.
 Production `mpc-node` and `tee-launcher` binaries use the `reproducible`
 profile (`Cargo.toml`): overflow checks are on and `panic = "abort"`, so an
 arithmetic overflow or any other panic, including one inside a spawned task,
-kills the node. The contract uses `release-contract`: overflow checks are off,
-so overflow wraps silently. `debug_assert!` is off in every production build,
+kills the node. The contract uses `release-contract`: overflow checks are on,
+so an overflow panics. `debug_assert!` is off in every production build,
 so a failing debug assertion alone is not a crash. A contract panic reverts
 that receipt only and is not a crash unless it blocks progress.
 
