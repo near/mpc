@@ -20,6 +20,9 @@ pub mod starknet;
 pub mod svm;
 pub mod validation;
 
+#[cfg(test)]
+mod test_fixtures;
+
 use near_mpc_contract_interface::types::PublicKey;
 // response types
 pub use near_mpc_contract_interface::types::{
@@ -39,10 +42,15 @@ pub struct ForeignChainSignatureVerifier {
     request: ForeignChainRpcRequest,
 }
 
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum VerifyForeignChainError {
+    #[error("failed to compute the expected payload hash")]
     FailedToComputeMsgHash,
+    #[error("the response payload hash {got:?} does not match the expected hash {expected:?}")]
     IncorrectPayloadSigned { got: Hash256, expected: Hash256 },
+    #[error("the signature scheme does not match the public key")]
     UnexpectedSignatureScheme,
+    #[error("the signature does not verify under the public key")]
     SignatureVerificationFailed,
 }
 
@@ -57,39 +65,59 @@ impl ForeignChainSignatureVerifier {
             expected_payload_hash(self.request, self.expected_extracted_values)
                 .map_err(|_| VerifyForeignChainError::FailedToComputeMsgHash)?;
 
-        let payload_is_correct = expected_payload_hash == response.payload_hash;
-
-        if !payload_is_correct {
-            return Err(VerifyForeignChainError::IncorrectPayloadSigned {
-                got: response.payload_hash.clone(),
-                expected: expected_payload_hash,
-            });
-        }
-        let verification_result = match (public_key, &response.signature) {
-            (
-                PublicKey::Secp256k1(secp256k1_public_key),
-                SignatureResponse::Secp256k1(k256_signature),
-            ) => near_mpc_signature_verifier::verify_ecdsa_signature(
-                k256_signature,
-                &expected_payload_hash,
-                secp256k1_public_key,
-            ),
-            (PublicKey::Ed25519(ed25519_public_key), SignatureResponse::Ed25519 { signature }) => {
-                near_mpc_signature_verifier::verify_eddsa_signature(
-                    signature,
-                    expected_payload_hash.as_slice(),
-                    ed25519_public_key,
-                )
-            }
-            // TODO(#2234): improve types so these errors can't happen
-            (PublicKey::Bls12381(_bls12381_g2_public_key), _) => {
-                return Err(VerifyForeignChainError::UnexpectedSignatureScheme);
-            }
-            _ => return Err(VerifyForeignChainError::UnexpectedSignatureScheme),
-        };
-
-        verification_result.map_err(|_| VerifyForeignChainError::SignatureVerificationFailed)
+        verify_signed_payload_hash(
+            expected_payload_hash,
+            &response.payload_hash,
+            &response.signature,
+            public_key,
+        )
     }
+}
+
+fn verify_signed_payload_hash(
+    expected_payload_hash: Hash256,
+    response_payload_hash: &Hash256,
+    signature: &SignatureResponse,
+    public_key: &PublicKey,
+) -> Result<(), VerifyForeignChainError> {
+    if expected_payload_hash != *response_payload_hash {
+        return Err(VerifyForeignChainError::IncorrectPayloadSigned {
+            got: response_payload_hash.clone(),
+            expected: expected_payload_hash,
+        });
+    }
+    verify_payload_signature(&expected_payload_hash, signature, public_key)
+}
+
+fn verify_payload_signature(
+    payload_hash: &Hash256,
+    signature: &SignatureResponse,
+    public_key: &PublicKey,
+) -> Result<(), VerifyForeignChainError> {
+    let verification_result = match (public_key, signature) {
+        (
+            PublicKey::Secp256k1(secp256k1_public_key),
+            SignatureResponse::Secp256k1(k256_signature),
+        ) => near_mpc_signature_verifier::verify_ecdsa_signature(
+            k256_signature,
+            payload_hash,
+            secp256k1_public_key,
+        ),
+        (PublicKey::Ed25519(ed25519_public_key), SignatureResponse::Ed25519 { signature }) => {
+            near_mpc_signature_verifier::verify_eddsa_signature(
+                signature,
+                payload_hash.as_slice(),
+                ed25519_public_key,
+            )
+        }
+        // TODO(#2234): improve types so these errors can't happen
+        (PublicKey::Bls12381(_bls12381_g2_public_key), _) => {
+            return Err(VerifyForeignChainError::UnexpectedSignatureScheme);
+        }
+        _ => return Err(VerifyForeignChainError::UnexpectedSignatureScheme),
+    };
+
+    verification_result.map_err(|_| VerifyForeignChainError::SignatureVerificationFailed)
 }
 
 pub const DEFAULT_PAYLOAD_VERSION: ForeignTxPayloadVersion = ForeignTxPayloadVersion::V1;
@@ -177,3 +205,50 @@ pub enum BuildRequestError {
 }
 
 impl std::error::Error for BuildRequestError {}
+
+#[cfg(test)]
+#[expect(non_snake_case)]
+mod tests {
+    use super::*;
+    use crate::foreign_chain::test_fixtures::{self, Scheme};
+    use near_mpc_contract_interface::types::EvmTxId;
+    use rstest::rstest;
+
+    fn v1_verifier() -> ForeignChainSignatureVerifier {
+        ForeignChainSignatureVerifier {
+            expected_extracted_values: test_fixtures::block_hash_values(Hash256([0xef; 32])),
+            request: test_fixtures::ethereum_request(EvmTxId([0xab; 32])),
+        }
+    }
+
+    fn signed_v1_response(scheme: Scheme) -> VerifyForeignTransactionResponse {
+        let verifier = v1_verifier();
+        let payload_hash =
+            expected_payload_hash(verifier.request, verifier.expected_extracted_values).unwrap();
+        VerifyForeignTransactionResponse {
+            signature: test_fixtures::sign(scheme, &payload_hash),
+            payload_hash,
+        }
+    }
+
+    #[rstest]
+    #[case::domain_key(test_fixtures::domain_public_key, Ok(()))]
+    #[case::other_key(
+        test_fixtures::other_public_key,
+        Err(VerifyForeignChainError::SignatureVerificationFailed)
+    )]
+    fn verify_signature__should_accept_only_a_v1_response_signed_with_the_domain_key(
+        #[case] public_key: fn(Scheme) -> PublicKey,
+        #[case] expected: Result<(), VerifyForeignChainError>,
+        #[values(Scheme::Ed25519, Scheme::Secp256k1)] scheme: Scheme,
+    ) {
+        // Given
+        let response = signed_v1_response(scheme);
+
+        // When
+        let result = v1_verifier().verify_signature(&response, &public_key(scheme));
+
+        // Then
+        assert_eq!(result, expected);
+    }
+}
