@@ -200,6 +200,30 @@ fn reported_by_provider(observed: &mut mpsc::UnboundedReceiver<ReportedCall>) ->
     calls
 }
 
+fn quorum(required: usize, whitelisted: &[usize]) -> RpcQuorum {
+    RpcQuorum {
+        required: NonZeroUsize::new(required).unwrap(),
+        whitelisted: whitelisted
+            .iter()
+            .map(|&index| common::provider_id(index))
+            .collect(),
+    }
+}
+
+fn transient() -> ResponseFn {
+    err(|| ForeignChainInspectionError::RpcRequestFailed("connection refused".to_string()))
+}
+
+fn mock_answering_after(delay: Duration, response: ResponseFn) -> MockInspector {
+    mock_awaiting(Arc::new(move || {
+        let response = Arc::clone(&response);
+        Box::pin(async move {
+            tokio::time::sleep(delay).await;
+            response()
+        })
+    }))
+}
+
 mod measurement {
     use super::*;
 
@@ -227,20 +251,15 @@ mod measurement {
             .unwrap();
 
         // Then
-        let calls = reported_by_provider(&mut observed);
-        let calls: Vec<(&str, CallEnd)> = calls
-            .iter()
-            .map(|(provider, end)| (provider.0.as_str(), *end))
-            .collect();
         assert_eq!(
-            calls,
+            reported_by_provider(&mut observed),
             [
-                ("provider-0", CallEnd::Observed(None)),
+                (common::provider_id(0), CallEnd::Observed(None)),
                 (
-                    "provider-1",
+                    common::provider_id(1),
                     CallEnd::Observed(Some(ProviderFailure::Unreachable))
                 ),
-                ("provider-2", CallEnd::Observed(None)),
+                (common::provider_id(2), CallEnd::Observed(None)),
             ]
         );
     }
@@ -264,7 +283,7 @@ mod measurement {
         // Then
         let call = tokio::time::timeout(Duration::from_secs(5), observed.recv())
             .await
-            .expect("the abandoned call must be observed");
+            .expect("the dropped call must be reported");
         assert_matches!(call, Some((_, CallEnd::Dropped)));
     }
 }
@@ -514,21 +533,6 @@ mod all_err {
 mod quorum {
     use super::*;
 
-    /// `required` of the providers named by `whitelisted` (indices into the fan-out).
-    fn quorum(required: usize, whitelisted: &[usize]) -> RpcQuorum {
-        RpcQuorum {
-            required: NonZeroUsize::new(required).unwrap(),
-            whitelisted: whitelisted
-                .iter()
-                .map(|index| ProviderId(format!("provider-{index}")))
-                .collect(),
-        }
-    }
-
-    fn transient() -> ResponseFn {
-        err(|| ForeignChainInspectionError::RpcRequestFailed("connection refused".to_string()))
-    }
-
     #[tokio::test]
     async fn fan_out__should_accept_the_verdict_when_exactly_the_quorum_of_whitelisted_providers_agree()
      {
@@ -634,25 +638,105 @@ mod quorum {
 mod deadline {
     use super::*;
 
+    #[rstest]
+    #[case::hanging_provider_is_whitelisted(
+        vec![mock_returning(ok(vec![1])), mock_returning(ok(vec![1])), mock_hanging()],
+        quorum(2, &[0, 1, 2]),
+        Ok(Verdict::Extracted(vec![1])),
+    )]
+    #[case::disagreeing_answer_before_the_deadline_vetoes(
+        vec![
+            mock_returning(ok(vec![1])),
+            mock_returning(ok(vec![1])),
+            mock_answering_after(INSPECTION_TIMEOUT / 2, ok(vec![9])),
+            mock_hanging(),
+        ],
+        quorum(2, &[0, 1]),
+        Err(ForeignChainInspectionError::InspectorResponseMismatch),
+    )]
+    #[case::whitelisted_provider_misses_the_deadline(
+        vec![mock_returning(ok(vec![1])), mock_hanging()],
+        quorum(2, &[0, 1]),
+        Err(ForeignChainInspectionError::SubQuorum {
+            agreeing: 1,
+            required: NonZeroUsize::new(2).unwrap(),
+        }),
+    )]
+    #[case::every_provider_hangs(
+        vec![mock_hanging(), mock_hanging()],
+        quorum(1, &[0, 1]),
+        Err(ForeignChainInspectionError::Timeout),
+    )]
+    #[case::errored_provider_outranks_the_deadline(
+        vec![mock_returning(transient()), mock_hanging()],
+        quorum(1, &[0, 1]),
+        Err(ForeignChainInspectionError::RpcRequestFailed("connection refused".to_string())),
+    )]
     #[tokio::test(start_paused = true)]
-    async fn fan_out__should_fail_with_timeout_and_drop_the_call_when_a_provider_never_answers() {
+    async fn fan_out__should_judge_only_the_answers_that_arrive_before_the_deadline(
+        #[case] inspectors: Vec<MockInspector>,
+        #[case] required_quorum: RpcQuorum,
+        #[case] expected: Result<Verdict<u32>, ForeignChainInspectionError>,
+    ) {
         // Given
-        let (fan_out, mut observed) = measured_fan_out_of(vec![mock_hanging()]);
-        let quorum = common::any_single_provider(&fan_out);
+        let fan_out = common::fan_out_of(inspectors);
+
+        // When
+        let result = fan_out
+            .extract_with_quorum(&required_quorum, INSPECTION_TIMEOUT, (), (), vec![])
+            .await;
+
+        // Then
+        assert_eq!(
+            result.map_err(|error| error.to_string()),
+            expected.map_err(|error| error.to_string()),
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn fan_out__should_judge_as_soon_as_the_last_provider_returns() {
+        // Given
+        let last_answer = INSPECTION_TIMEOUT / 5;
+        let fan_out = common::fan_out_of(vec![
+            mock_returning(ok(vec![1])),
+            mock_answering_after(last_answer, ok(vec![1])),
+        ]);
         let start = tokio::time::Instant::now();
 
         // When
         let result = fan_out
-            .extract_with_quorum(&quorum, INSPECTION_TIMEOUT, (), (), vec![])
+            .extract_with_quorum(&quorum(2, &[0, 1]), INSPECTION_TIMEOUT, (), (), vec![])
             .await;
-        let waited = start.elapsed();
 
         // Then
-        assert_matches!(result, Err(ForeignChainInspectionError::Timeout));
-        assert_eq!(waited, INSPECTION_TIMEOUT);
-        let call = tokio::time::timeout(Duration::from_secs(5), observed.recv())
-            .await
-            .expect("the dropped call must be reported");
-        assert_matches!(call, Some((_, CallEnd::Dropped)));
+        assert_eq!(result.unwrap(), Verdict::Extracted(vec![1]));
+        assert_eq!(start.elapsed(), last_answer);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn fan_out__should_judge_at_its_deadline_and_report_the_dropped_call() {
+        // Given
+        let (fan_out, mut observed) =
+            measured_fan_out_of(vec![mock_returning(ok(vec![1])), mock_hanging()]);
+        let start = tokio::time::Instant::now();
+
+        // When
+        let result = tokio::time::timeout(
+            INSPECTION_TIMEOUT * 10,
+            fan_out.extract_with_quorum(&quorum(1, &[0]), INSPECTION_TIMEOUT, (), (), vec![]),
+        )
+        .await
+        .expect("the fan out must judge at its deadline");
+
+        // Then
+        assert_eq!(result.unwrap(), Verdict::Extracted(vec![1]));
+        assert_eq!(start.elapsed(), INSPECTION_TIMEOUT);
+        assert_eq!(
+            reported_by_provider(&mut observed),
+            [
+                (common::provider_id(0), CallEnd::Observed(None)),
+                (common::provider_id(1), CallEnd::Dropped),
+            ]
+        );
     }
 }
