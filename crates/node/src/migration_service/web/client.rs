@@ -129,6 +129,12 @@ fn decrypt_and_check_keyshares(
         &keyset.domains,
     )
     .context("the node returned keyshares that do not match the requested keyset")?;
+    anyhow::ensure!(
+        keyshares.len() == keyset.domains.len(),
+        "the node returned {} keyshares for a keyset of {} domains",
+        keyshares.len(),
+        keyset.domains.len()
+    );
     Ok(keyshares)
 }
 
@@ -180,31 +186,40 @@ pub async fn make_set_keyshares_request(
 #[expect(non_snake_case)]
 mod tests {
     use rand::{SeedableRng as _, rngs::StdRng};
+    use rstest::rstest;
 
     use crate::{
         config::AesKey256,
-        keyshare::test_utils::{self, KeysetBuilder},
+        keyshare::{Keyshare, test_utils::KeysetBuilder},
         migration_service::web::serialization,
     };
 
-    #[test]
-    fn decrypt_and_check_keyshares__should_reject_keyshares_that_do_not_match_the_keyset() {
+    #[rstest]
+    #[case::of_another_public_key(|mut keyshares: Vec<Keyshare>| {
+        keyshares[0].data = keyshares[1].data.clone();
+        keyshares
+    })]
+    #[case::of_only_some_domains(|mut keyshares: Vec<Keyshare>| {
+        keyshares.truncate(1);
+        keyshares
+    })]
+    fn decrypt_and_check_keyshares__should_reject_keyshares_that_do_not_match_the_keyset(
+        #[case] served: fn(Vec<Keyshare>) -> Vec<Keyshare>,
+    ) {
         // Given
         let mut rng = StdRng::seed_from_u64(42);
         let backup_encryption_key = AesKey256::from([1; 32]);
-        let (epoch_id, domain_id, attempt_id) = (5, 0, 1);
-        let served = test_utils::generate_dummy_keyshare(epoch_id, domain_id, attempt_id, &mut rng);
-        let same_id_other_key =
-            test_utils::generate_dummy_keyshare(epoch_id, domain_id, attempt_id, &mut rng);
-        let response_body =
-            serialization::serialize_and_encrypt_keyshares(&[served], &backup_encryption_key)
-                .unwrap();
-        let requested = KeysetBuilder::from_keyshares(epoch_id, &[same_id_other_key]).keyset();
+        let requested = KeysetBuilder::new_populated(5, 2, &mut rng);
+        let response_body = serialization::serialize_and_encrypt_keyshares(
+            &served(requested.keyshares().to_vec()),
+            &backup_encryption_key,
+        )
+        .unwrap();
 
         // When
         let result = super::decrypt_and_check_keyshares(
             response_body.as_bytes(),
-            &requested,
+            &requested.keyset(),
             &backup_encryption_key,
         );
 
