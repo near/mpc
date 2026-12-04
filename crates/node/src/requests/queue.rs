@@ -1,7 +1,7 @@
 use super::debug::{CompletedRequest, CompletedRequests};
 use crate::indexer::types::ChainRespondArgs;
 use crate::primitives::ParticipantId;
-use crate::requests::metrics;
+use crate::requests::metrics::{self, QueueMetrics};
 use crate::types::{self, Request, RequestId, RequestsUpdate};
 use chain_gateway::event_subscriber::recent_blocks_tracker::BlockStatusHandle;
 use k256::sha2::Sha256;
@@ -13,6 +13,10 @@ use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, Weak};
 use time::ext::InstantExt as _;
+
+mod attempt_budget;
+
+use attempt_budget::{AttemptBudget, ComputationProgressStatus};
 
 /// Thin API that the queue needs from the network.
 pub trait NetworkAPIForRequests: Send + Sync + 'static {
@@ -259,36 +263,6 @@ impl<ChainRespondArgsType: ChainRespondArgs> Default for ComputationProgress<Cha
     }
 }
 
-enum ComputationProgressStatus {
-    NewAttempt,
-    Pending,
-    MaxAttemptsExceeded,
-}
-
-impl<ChainRespondArgsType: ChainRespondArgs> ComputationProgress<ChainRespondArgsType> {
-    /// If [`Self::attempts`] is less than `max_attempts`, then increments
-    /// [`Self::attempts`] by one and returns [`ComputationProgressStatus::NewAttempt`].
-    /// Otherwise returns [`ComputationProgressStatus::MaxAttemptsExceeded`] or
-    /// [`ComputationProgressStatus::Pending`].
-    fn update_computation_progress(
-        &mut self,
-        now: near_time::Instant,
-        max_attempts: u64,
-    ) -> ComputationProgressStatus {
-        if self.attempts >= max_attempts {
-            ComputationProgressStatus::MaxAttemptsExceeded
-        } else if self
-            .last_response_submission
-            .is_some_and(|t| now < t + MAX_LATENCY_BEFORE_EXPECTING_TRANSACTION_TO_FINALIZE)
-        {
-            ComputationProgressStatus::Pending
-        } else {
-            self.attempts += 1;
-            ComputationProgressStatus::NewAttempt
-        }
-    }
-}
-
 impl<RequestType: Request, ChainRespondArgsType: ChainRespondArgs>
     QueuedRequest<RequestType, ChainRespondArgsType>
 {
@@ -482,12 +456,7 @@ impl<RequestType: Request + Clone, ChainRespondArgsType: ChainRespondArgs>
         match decision {
             LeaderDecision::Wait(reason) => RequestStatus::Wait(reason),
             LeaderDecision::Lead { rank } => {
-                let max_attempts = if rank == 0 {
-                    MAX_ATTEMPTS_PER_REQUEST_AS_LEADER
-                } else {
-                    MAX_ATTEMPTS_PER_REQUEST_AS_FAILOVER_LEADER
-                };
-                match progress.update_computation_progress(now, max_attempts) {
+                match progress.update_computation_progress(now, AttemptBudget::for_leader(rank)) {
                     ComputationProgressStatus::MaxAttemptsExceeded if rank > 0 => {
                         // A failover leader must not drop the request: it stays queued so
                         // this node can still step up should it later become the primary.
@@ -623,27 +592,7 @@ where
     /// These are the requests successfully submitted in the block, and the
     /// completed_requests are the requests whose responses are included in the block.
     pub(crate) fn notify_new_block(&mut self, update: RequestsUpdate<RequestType>) {
-        let (
-            mpc_pending_queue_responses_indexed,
-            mpc_pending_queue_matching_responses_indexed,
-            mpc_pending_requests_queue_requests_indexed,
-        ) = match RequestType::get_type() {
-            types::RequestType::CKD => (
-                &metrics::MPC_PENDING_CKDS_QUEUE_RESPONSES_INDEXED,
-                &metrics::MPC_PENDING_CKDS_QUEUE_MATCHING_RESPONSES_INDEXED,
-                &metrics::MPC_PENDING_CKDS_QUEUE_REQUESTS_INDEXED,
-            ),
-            types::RequestType::Signature => (
-                &metrics::MPC_PENDING_SIGNATURES_QUEUE_RESPONSES_INDEXED,
-                &metrics::MPC_PENDING_SIGNATURES_QUEUE_MATCHING_RESPONSES_INDEXED,
-                &metrics::MPC_PENDING_SIGNATURES_QUEUE_REQUESTS_INDEXED,
-            ),
-            types::RequestType::VerifyForeignTx => (
-                &metrics::MPC_PENDING_VERIFY_FOREIGN_TXS_QUEUE_RESPONSES_INDEXED_TOTAL,
-                &metrics::MPC_PENDING_VERIFY_FOREIGN_TXS_QUEUE_MATCHING_RESPONSES_INDEXED_TOTAL,
-                &metrics::MPC_PENDING_VERIFY_FOREIGN_TXS_QUEUE_REQUESTS_INDEXED_TOTAL,
-            ),
-        };
+        let queue_metrics = QueueMetrics::of(RequestType::get_type());
         let RequestsUpdate::<RequestType> {
             requests,
             completed_requests,
@@ -651,7 +600,9 @@ where
             block_height,
         } = update;
 
-        mpc_pending_requests_queue_requests_indexed.inc_by(requests.len() as u64);
+        queue_metrics
+            .requests_indexed
+            .inc_by(u64::try_from(requests.len()).unwrap_or(u64::MAX));
         let now = self.clock.now();
         for request in requests {
             self.requests
@@ -665,7 +616,9 @@ where
                     now,
                 ));
         }
-        mpc_pending_queue_responses_indexed.inc_by(completed_requests.len() as u64);
+        queue_metrics
+            .responses_indexed
+            .inc_by(u64::try_from(completed_requests.len()).unwrap_or(u64::MAX));
         let indexed_respond_tx = IndexedRespondTx {
             block_status: block_status.clone(),
             received_at: now,
@@ -676,7 +629,7 @@ where
                 .entry(request_id)
                 .and_modify(|queued_request| {
                     queued_request.add_indexed_respond_tx(indexed_respond_tx.clone());
-                    mpc_pending_queue_matching_responses_indexed.inc();
+                    queue_metrics.matching_responses_indexed.inc();
                 });
         }
     }
@@ -725,27 +678,7 @@ where
     pub fn get_requests_to_attempt(
         &mut self,
     ) -> Vec<Arc<GenerationAttempt<RequestType, ChainRespondArgsType>>> {
-        let (
-            mpc_pending_queue_finalized_responses,
-            request_response_latency_blocks,
-            request_response_latency_seconds,
-        ) = match RequestType::get_type() {
-            types::RequestType::CKD => (
-                &metrics::MPC_PENDING_CKDS_QUEUE_FINALIZED_RESPONSES_INDEXED,
-                &metrics::CKD_REQUEST_RESPONSE_LATENCY_BLOCKS,
-                &metrics::CKD_REQUEST_RESPONSE_LATENCY_SECONDS,
-            ),
-            types::RequestType::Signature => (
-                &metrics::MPC_PENDING_SIGNATURES_QUEUE_FINALIZED_RESPONSES_INDEXED,
-                &metrics::SIGNATURE_REQUEST_RESPONSE_LATENCY_BLOCKS,
-                &metrics::SIGNATURE_REQUEST_RESPONSE_LATENCY_SECONDS,
-            ),
-            types::RequestType::VerifyForeignTx => (
-                &metrics::MPC_PENDING_VERIFY_FOREIGN_TXS_QUEUE_FINALIZED_RESPONSES_INDEXED_TOTAL,
-                &metrics::VERIFY_FOREIGN_TXS_REQUEST_RESPONSE_LATENCY_BLOCKS,
-                &metrics::VERIFY_FOREIGN_TXS_REQUEST_RESPONSE_LATENCY_SECONDS,
-            ),
-        };
+        let queue_metrics = QueueMetrics::of(RequestType::get_type());
         let now = self.clock.now();
 
         let EligibleLeadersAndHeights {
@@ -821,7 +754,6 @@ where
                     received_at,
                     block_height,
                 } => {
-                    mpc_pending_queue_finalized_responses.inc();
                     // Response block ≥ request block by construction; `None` means a reorg or a bug.
                     let latency_blocks = block_height
                         .blocks_since(request.block_height)
@@ -835,8 +767,13 @@ where
                         });
                     let latency_duration = received_at.signed_duration_since(request.time_indexed);
 
-                    request_response_latency_blocks.observe(u64::from(latency_blocks) as f64);
-                    request_response_latency_seconds.observe(latency_duration.as_seconds_f64());
+                    queue_metrics.finalized_responses_indexed.inc();
+                    queue_metrics.response_latency_blocks.observe(f64::from(
+                        u32::try_from(u64::from(latency_blocks)).unwrap_or(u32::MAX),
+                    ));
+                    queue_metrics
+                        .response_latency_seconds
+                        .observe(latency_duration.as_seconds_f64());
 
                     requests_to_remove.push((
                         *id,
@@ -866,24 +803,12 @@ where
                     });
             }
         }
-        let (mpc_pending_requests_queue_size, mpc_pending_requests_queue_attempts_generated) =
-            match RequestType::get_type() {
-                types::RequestType::CKD => (
-                    &metrics::MPC_PENDING_CKDS_QUEUE_SIZE,
-                    &metrics::MPC_PENDING_CKDS_QUEUE_ATTEMPTS_GENERATED,
-                ),
-                types::RequestType::Signature => (
-                    &metrics::MPC_PENDING_SIGNATURES_QUEUE_SIZE,
-                    &metrics::MPC_PENDING_SIGNATURES_QUEUE_ATTEMPTS_GENERATED,
-                ),
-                types::RequestType::VerifyForeignTx => (
-                    &metrics::MPC_PENDING_VERIFY_FOREIGN_TX_QUEUE_SIZE_TOTAL,
-                    &metrics::MPC_PENDING_VERIFY_FOREIGN_TX_QUEUE_ATTEMPTS_GENERATED_TOTAL,
-                ),
-            };
-
-        mpc_pending_requests_queue_size.set(self.requests.len() as i64);
-        mpc_pending_requests_queue_attempts_generated.inc_by(result.len() as u64);
+        queue_metrics
+            .queue_size
+            .set(i64::try_from(self.requests.len()).unwrap_or(i64::MAX));
+        queue_metrics
+            .attempts_generated
+            .inc_by(u64::try_from(result.len()).unwrap_or(u64::MAX));
         result
     }
 }
