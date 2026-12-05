@@ -247,7 +247,7 @@ mod tests {
     #[test]
     fn TcbInfo__should_deserialize_from_real_test_data() {
         // Given
-        const TCB_INFO_JSON: &str = include_str!("../assets/tcb_info.json");
+        const TCB_INFO_JSON: &str = include_str!("../../mpc-attestation/assets/tcb_info.json");
 
         // When
         let tcb_info: TcbInfo = serde_json::from_str(TCB_INFO_JSON).unwrap();
@@ -284,7 +284,7 @@ mod tests {
     #[test]
     fn TcbInfo__should_succeed_tryfrom_DstackTcbInfo() {
         // Given
-        const TCB_INFO_JSON: &str = include_str!("../assets/tcb_info.json");
+        const TCB_INFO_JSON: &str = include_str!("../../mpc-attestation/assets/tcb_info.json");
         let dstack_tcb_info: DstackTcbInfo = serde_json::from_str(TCB_INFO_JSON).unwrap();
 
         // When
@@ -305,7 +305,7 @@ mod tests {
         #[case] expected_error: ParsingError,
     ) {
         // Given
-        const TCB_INFO_JSON: &str = include_str!("../assets/tcb_info.json");
+        const TCB_INFO_JSON: &str = include_str!("../../mpc-attestation/assets/tcb_info.json");
         let mut dstack_tcb_info: DstackTcbInfo = serde_json::from_str(TCB_INFO_JSON).unwrap();
         dstack_tcb_info.mrtd = mrtd;
 
