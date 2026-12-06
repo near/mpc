@@ -186,6 +186,7 @@ mod tests {
         BorshStorageKey,
         borsh::{BorshDeserialize, BorshSerialize},
     };
+    use rand::{SeedableRng, rngs::StdRng};
     use std::{
         collections::{BTreeMap, BTreeSet},
         hash::Hash,
@@ -194,7 +195,7 @@ mod tests {
 
     use crate::primitives::participants::ParticipantCount;
     use crate::primitives::proposal_hash::ProposalHash;
-    use crate::primitives::test_utils::gen_authenticated_participants;
+    use crate::primitives::test_utils;
     use crate::primitives::votes::{VoterSet, Votes};
 
     #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, BorshDeserialize, BorshSerialize)]
@@ -507,7 +508,8 @@ mod tests {
     #[expect(non_snake_case)]
     fn voter_set_count_participants__should_ignore_votes_from_dropped_participants() {
         // Given
-        let (participants, auth_ids) = gen_authenticated_participants(3);
+        let mut rng = StdRng::seed_from_u64(42);
+        let (participants, auth_ids) = test_utils::gen_authenticated_participants(3, &mut rng);
         let voter_set = VoterSet(auth_ids.into_iter().collect());
         let current = participants.subset(0..2);
 

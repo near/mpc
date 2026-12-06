@@ -4,7 +4,7 @@ use anyhow::Context as _;
 use near_mpc_bounded_collections::NonEmptyBTreeMap;
 use near_mpc_contract_interface::call_args::VoteUpdateForeignChainProvidersArgs;
 use near_mpc_contract_interface::types::{ChainEntry, ForeignChain};
-use near_mpc_sdk::foreign_chain::validation::{ChainEntryValidationError, validate_chain_entry};
+use near_mpc_sdk::foreign_chain::validation::{self, ChainEntryValidationError};
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize)]
@@ -20,11 +20,11 @@ pub struct ConfigError {
     pub source: ChainEntryValidationError,
 }
 
-/// Validates each entry with [`validate_chain_entry`], then renders the
+/// Validates each entry with [`validation::validate_chain_entry`], then renders the
 /// `vote_update_foreign_chain_providers` call argument.
 pub fn build_payload(config: ProposalConfig) -> anyhow::Result<String> {
     for (chain, entry) in config.chains.iter() {
-        validate_chain_entry(entry.clone()).map_err(|source| ConfigError {
+        validation::validate_chain_entry(entry.clone()).map_err(|source| ConfigError {
             chain: *chain,
             source,
         })?;

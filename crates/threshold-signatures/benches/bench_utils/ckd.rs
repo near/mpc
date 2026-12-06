@@ -11,7 +11,7 @@ use threshold_signatures::{
     },
     participants::Participant,
     protocol::Protocol,
-    test_utils::{MockCryptoRng, generate_participants_with_random_ids, run_keygen},
+    test_utils::{self, MockCryptoRng},
 };
 
 use super::MAX_MALICIOUS;
@@ -22,8 +22,8 @@ pub fn prepare_ckd<R: CryptoRngCore + SeedableRng + Send + 'static>(
 ) -> PreparedCkdPackage {
     let num_participants = threshold.value();
     // collect all participants
-    let participants = generate_participants_with_random_ids(num_participants, rng);
-    let key_packages = run_keygen(&participants, *MAX_MALICIOUS + 1, rng);
+    let participants = test_utils::generate_participants_with_random_ids(num_participants, rng);
+    let key_packages = test_utils::run_keygen(&participants, *MAX_MALICIOUS + 1, rng);
 
     // choose a coordinator at random
     let coordinator_index = rng.gen_range(0..num_participants);

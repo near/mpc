@@ -157,12 +157,11 @@ pub(crate) fn refund_to(account_id: &AccountId, amount: NearToken) {
 #[expect(non_snake_case)]
 mod tests {
     use super::*;
-    use crate::api::test_utils::basic_setup;
+    use crate::api::test_utils;
     use dtos::Curve;
     use near_sdk::test_utils::VMContextBuilder;
     use near_sdk::testing_env;
-    use rand::SeedableRng;
-    use rand::rngs::OsRng;
+    use rand::{SeedableRng, rngs::StdRng};
 
     fn override_context_for_preconditions(deposit: NearToken, prepaid_gas: Gas) {
         let predecessor: AccountId = "contract_account.near".parse().unwrap();
@@ -178,7 +177,7 @@ mod tests {
     #[test]
     fn check_request_preconditions__returns_domain_config_and_predecessor_on_valid_call() {
         let mut rng = rand::rngs::StdRng::from_seed([42u8; 32]);
-        let (_, contract, _) = basic_setup(Curve::Secp256k1, &mut rng);
+        let (_, contract, _) = test_utils::basic_setup(Curve::Secp256k1, &mut rng);
         let (config, predecessor) = contract.check_request_preconditions(
             dtos::DomainId::default(),
             dtos::DomainPurpose::Sign,
@@ -195,7 +194,7 @@ mod tests {
     #[should_panic(expected = "was not found")]
     fn check_request_preconditions__panics_when_domain_does_not_exist() {
         let mut rng = rand::rngs::StdRng::from_seed([42u8; 32]);
-        let (_, contract, _) = basic_setup(Curve::Secp256k1, &mut rng);
+        let (_, contract, _) = test_utils::basic_setup(Curve::Secp256k1, &mut rng);
         contract.check_request_preconditions(
             dtos::DomainId(999),
             dtos::DomainPurpose::Sign,
@@ -208,7 +207,7 @@ mod tests {
     #[should_panic(expected = "purpose")]
     fn check_request_preconditions__panics_when_domain_purpose_does_not_match() {
         let mut rng = rand::rngs::StdRng::from_seed([42u8; 32]);
-        let (_, contract, _) = basic_setup(Curve::Secp256k1, &mut rng);
+        let (_, contract, _) = test_utils::basic_setup(Curve::Secp256k1, &mut rng);
         contract.check_request_preconditions(
             dtos::DomainId::default(),
             dtos::DomainPurpose::CKD,
@@ -220,7 +219,8 @@ mod tests {
     #[test]
     #[should_panic(expected = "Provided gas is lower than required")]
     fn check_request_preconditions__panics_when_prepaid_gas_is_insufficient() {
-        let (_, contract, _) = basic_setup(Curve::Secp256k1, &mut OsRng);
+        let mut rng = StdRng::seed_from_u64(42);
+        let (_, contract, _) = test_utils::basic_setup(Curve::Secp256k1, &mut rng);
         override_context_for_preconditions(NearToken::from_yoctonear(1), Gas::from_tgas(1));
         contract.check_request_preconditions(
             dtos::DomainId::default(),
@@ -233,7 +233,8 @@ mod tests {
     #[test]
     #[should_panic(expected = "Attached deposit is lower than required")]
     fn check_request_preconditions__panics_when_attached_deposit_is_insufficient() {
-        let (_, contract, _) = basic_setup(Curve::Secp256k1, &mut OsRng);
+        let mut rng = StdRng::seed_from_u64(42);
+        let (_, contract, _) = test_utils::basic_setup(Curve::Secp256k1, &mut rng);
         override_context_for_preconditions(NearToken::ZERO, Gas::from_tgas(300));
         contract.check_request_preconditions(
             dtos::DomainId::default(),
@@ -247,7 +248,7 @@ mod tests {
     #[should_panic(expected = "TEE validation")]
     fn check_request_preconditions__panics_when_contract_is_not_accepting_requests() {
         let mut rng = rand::rngs::StdRng::from_seed([42u8; 32]);
-        let (_, mut contract, _) = basic_setup(Curve::Secp256k1, &mut rng);
+        let (_, mut contract, _) = test_utils::basic_setup(Curve::Secp256k1, &mut rng);
         contract.accept_requests = false;
         contract.check_request_preconditions(
             dtos::DomainId::default(),

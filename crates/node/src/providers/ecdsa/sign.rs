@@ -4,9 +4,7 @@ use crate::network::computation::MpcLeaderCentricComputation;
 use crate::network::wire_format::EcdsaTaskId;
 use crate::primitives::UniqueId;
 use crate::protocol::NamedProtocol;
-use crate::providers::ecdsa::triple::{
-    PairedTriple, participants_from_triples, validate_paired_triple_request,
-};
+use crate::providers::ecdsa::triple::{self, PairedTriple};
 use crate::providers::ecdsa::{EcdsaKeyshare, EcdsaSignatureProvider, KeygenOutput, TripleStorage};
 use crate::types::{SignatureId, SignatureRequest};
 use anyhow::Context;
@@ -20,7 +18,7 @@ use threshold_signatures::ecdsa::ot_based_ecdsa::{SignArguments, sign};
 use threshold_signatures::ecdsa::{Signature, SignatureOption};
 use threshold_signatures::frost_secp256k1::VerifyingKey;
 use threshold_signatures::participants::Participant;
-use tokio::time::timeout;
+use tokio::time;
 
 impl EcdsaSignatureProvider {
     pub(super) async fn make_signature_leader(
@@ -38,7 +36,7 @@ impl EcdsaSignatureProvider {
                 id,
                 paired_triple_id,
             },
-            participants_from_triples(&triples.0, &triples.1),
+            triple::participants_from_triples(&triples.0, &triples.1),
         )?;
         self.make_online_presign_signature_leader_given_parameters(
             sign_request,
@@ -96,7 +94,7 @@ impl EcdsaSignatureProvider {
         paired_triple_id: UniqueId,
     ) -> anyhow::Result<()> {
         metrics::MPC_NUM_PASSIVE_SIGN_REQUESTS_RECEIVED.inc();
-        let sign_request = timeout(
+        let sign_request = time::timeout(
             Duration::from_secs(self.config.signature.timeout_sec),
             self.sign_request_store.get(id),
         )
@@ -120,7 +118,7 @@ impl EcdsaSignatureProvider {
         let keyshare = self.keyshare(sign_request.domain)?;
         let reconstruction_threshold: usize =
             keyshare.reconstruction_threshold.value().try_into()?;
-        validate_paired_triple_request(
+        triple::validate_paired_triple_request(
             channel.sender().get_leader(),
             paired_triple_id,
             channel.participants().len(),
@@ -255,13 +253,13 @@ impl MpcLeaderCentricComputation<()> for OnlinePresignFollowerSignComputation {
 #[expect(non_snake_case)]
 mod tests {
     use super::OnlinePresignSignComputation;
+    use crate::network;
     use crate::network::computation::MpcLeaderCentricComputation;
-    use crate::network::testing::run_test_clients;
     use crate::primitives::{ParticipantId, UniqueId};
     use crate::providers::ecdsa::EcdsaTaskId;
     use crate::providers::ecdsa::triple::PairedTriple;
-    use crate::tests::into_participant_ids;
-    use crate::tracking::testing::start_root_task_with_periodic_dump;
+    use crate::tests;
+    use crate::tracking::testing;
     use anyhow::Context;
     use k256::Scalar;
     use k256::elliptic_curve::PrimeField;
@@ -276,7 +274,7 @@ mod tests {
     use threshold_signatures::ecdsa::KeygenOutput;
     use threshold_signatures::frost_secp256k1::Secp256K1Sha256;
     use threshold_signatures::participants::Participant;
-    use threshold_signatures::test_utils::{deal_triple, generate_participants, run_keygen};
+    use threshold_signatures::test_utils;
 
     const TWEAK: [u8; 32] = [1u8; 32];
     const MSG_HASH: [u8; 32] = [2u8; 32];
@@ -292,11 +290,11 @@ mod tests {
         HashMap<ParticipantId, (KeygenOutput, PairedTriple)>,
     ) {
         let keys: HashMap<Participant, KeygenOutput> =
-            run_keygen::<Secp256K1Sha256, _>(participants, threshold, rng)
+            test_utils::run_keygen::<Secp256K1Sha256, _>(participants, threshold, rng)
                 .into_iter()
                 .collect();
-        let (pub0, shares0) = deal_triple(rng, participants, threshold.into()).unwrap();
-        let (pub1, shares1) = deal_triple(rng, participants, threshold.into()).unwrap();
+        let (pub0, shares0) = test_utils::deal_triple(rng, participants, threshold.into()).unwrap();
+        let (pub1, shares1) = test_utils::deal_triple(rng, participants, threshold.into()).unwrap();
         let public_keygen_output = keys[&participants[0]].clone();
         let shares = participants
             .iter()
@@ -313,47 +311,50 @@ mod tests {
     #[test_log::test(tokio::test(flavor = "multi_thread"))]
     async fn online_presign_sign_computation__should_produce_a_signature_verifiable_under_the_derived_key()
      {
-        start_root_task_with_periodic_dump(async {
+        testing::start_root_task_with_periodic_dump(async {
             // Given
             const THRESHOLD: usize = 3;
             let mut rng = StdRng::seed_from_u64(42);
-            let ts_participants = generate_participants(THRESHOLD);
-            let participants = into_participant_ids(&ts_participants);
+            let ts_participants = test_utils::generate_participants(THRESHOLD);
+            let participants = tests::into_participant_ids(&ts_participants);
             let leader = *participants.iter().min().unwrap();
             let (keygen_output, shares) = deal_shares(&ts_participants, THRESHOLD, &mut rng);
             let shares = Arc::new(shares);
 
             // When
-            let results = run_test_clients(participants.clone(), move |client, mut receiver| {
-                let shares = shares.clone();
-                let participants = participants.clone();
-                async move {
-                    let me = client.my_participant_id();
-                    let (keygen_out, triples) = shares[&me].clone();
-                    let computation = OnlinePresignSignComputation {
-                        keygen_out,
-                        reconstruction_threshold: TSReconstructionThreshold::from(THRESHOLD),
-                        triples,
-                        msg_hash: MSG_HASH,
-                        tweak: Tweak::new(TWEAK),
-                    };
-                    let channel = if me == leader {
-                        client.new_channel_for_task(
-                            EcdsaTaskId::OnlinePresignSignature {
-                                id: CryptoHash::default(),
-                                paired_triple_id: UniqueId::new(leader, 1, 0),
-                            },
-                            participants,
-                        )?
-                    } else {
-                        receiver.recv().await.context("no channel received")?
-                    };
-                    let (signature, verifying_key) = computation
-                        .perform_leader_centric_computation(channel, Duration::from_mins(1))
-                        .await?;
-                    Ok(signature.map(|signature| (signature, verifying_key)))
-                }
-            })
+            let results = network::testing::run_test_clients(
+                participants.clone(),
+                move |client, mut receiver| {
+                    let shares = shares.clone();
+                    let participants = participants.clone();
+                    async move {
+                        let me = client.my_participant_id();
+                        let (keygen_out, triples) = shares[&me].clone();
+                        let computation = OnlinePresignSignComputation {
+                            keygen_out,
+                            reconstruction_threshold: TSReconstructionThreshold::from(THRESHOLD),
+                            triples,
+                            msg_hash: MSG_HASH,
+                            tweak: Tweak::new(TWEAK),
+                        };
+                        let channel = if me == leader {
+                            client.new_channel_for_task(
+                                EcdsaTaskId::OnlinePresignSignature {
+                                    id: CryptoHash::default(),
+                                    paired_triple_id: UniqueId::new(leader, 1, 0),
+                                },
+                                participants,
+                            )?
+                        } else {
+                            receiver.recv().await.context("no channel received")?
+                        };
+                        let (signature, verifying_key) = computation
+                            .perform_leader_centric_computation(channel, Duration::from_mins(1))
+                            .await?;
+                        Ok(signature.map(|signature| (signature, verifying_key)))
+                    }
+                },
+            )
             .await
             .unwrap();
 

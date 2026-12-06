@@ -1,4 +1,4 @@
-use dstack_sdk_types::dstack::TcbInfo as DstackTcbInfo;
+use dstack_sdk_types::dstack_v0::TcbInfo as DstackTcbInfo;
 use serde_json::Value;
 
 use attestation::AppCompose;

@@ -35,7 +35,7 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc;
-use tokio::time::{sleep, timeout};
+use tokio::time;
 
 /// A one-time delay before processing requests on startup. This is to prevent the case
 /// where we have not yet connected to all participants, and the signature/ckd request processing code thinks
@@ -92,7 +92,7 @@ async fn run_led_computation<T>(
     deadline: Duration,
     computation: impl Future<Output = anyhow::Result<T>>,
 ) -> anyhow::Result<T> {
-    let (outcome_label, result) = match timeout(deadline, computation).await {
+    let (outcome_label, result) = match time::timeout(deadline, computation).await {
         Ok(Ok(value)) => (metrics::SUCCEEDED_OUTCOME_LABEL, Ok(value)),
         Ok(Err(error)) => (metrics::FAILED_OUTCOME_LABEL, Err(error)),
         Err(elapsed) => (
@@ -198,7 +198,7 @@ impl MpcClient {
                         return;
                     }
                     metrics::VERIFY_TEE_REQUESTS_SENT.inc();
-                    sleep(TEE_CONTRACT_VERIFICATION_INVOCATION_INTERVAL_DURATION).await;
+                    time::sleep(TEE_CONTRACT_VERIFICATION_INVOCATION_INTERVAL_DURATION).await;
                 }
             })
         };

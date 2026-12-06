@@ -100,10 +100,11 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::assets::test_utils::{TestContext, make_triple};
+    use crate::assets::test_utils::{self, TestContext};
     use crate::db::DBCol;
     use crate::primitives::ParticipantId;
     use crate::providers::ecdsa::triple::PairedTriple;
+    use rand::{SeedableRng, rngs::StdRng};
     use serial_test::serial;
     use std::sync::{Arc, Mutex};
 
@@ -182,6 +183,7 @@ mod tests {
     #[expect(non_snake_case)]
     async fn report_store__should_follow_the_store_after_take_owned() {
         // Given
+        let mut rng = StdRng::seed_from_u64(42);
         let participants: Vec<ParticipantId> = (0..3).map(ParticipantId::from_raw).collect();
         let ctx = TestContext::new(participants[0], Arc::new(Mutex::new(participants.clone())));
         let store = ctx.new_store::<PairedTriple>(DBCol::TripleV2, Vec::new());
@@ -189,7 +191,7 @@ mod tests {
             store
                 .add_owned(
                     store.generate_and_reserve_id().unwrap(),
-                    make_triple(&participants),
+                    test_utils::make_triple(&participants, &mut rng),
                 )
                 .unwrap();
         }

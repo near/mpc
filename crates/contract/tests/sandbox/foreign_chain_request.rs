@@ -1,53 +1,61 @@
 #![allow(non_snake_case)]
 
-use crate::sandbox::common::{
-    SandboxTestSetup, abstract_evm_request, adi_evm_request, aptos_extracted_values, aptos_request,
-    arbitrum_evm_request, avalanche_evm_request,
-    await_pending_foreign_tx_request_observed_on_contract, base_evm_request,
-    bitcoin_extracted_values, bitcoin_request, bnb_evm_request, bogus_ton_log_extracted_value,
-    ethereum_evm_request, evm_block_hash_extracted_values, fogo_request, hyper_evm_request,
-    make_foreign_chain_available, polygon_evm_request, sign_foreign_tx_response, solana_request,
-    starknet_extracted_values, starknet_request, sui_extracted_values, sui_request,
-    svm_extracted_values, ton_request,
-};
+use crate::sandbox::common::{self, SandboxTestSetup};
 use crate::sandbox::utils::transactions::CallMpcContract;
 use near_mpc_contract_interface::types::{
     self as dtos, ExtractedValue, ForeignChainRpcRequest, ForeignTxPayloadVersion,
     VerifyForeignTransactionRequest, VerifyForeignTransactionResponse,
 };
+use rand::{SeedableRng, rngs::StdRng};
 use rstest::rstest;
 
 const SIGNATURE_TIMEOUT_BLOCKS: u64 = 200;
 
 #[rstest]
-#[case::ethereum(ethereum_evm_request(), evm_block_hash_extracted_values())]
-#[case::abstract_(abstract_evm_request(), evm_block_hash_extracted_values())]
-#[case::bitcoin(bitcoin_request(), bitcoin_extracted_values())]
-#[case::starknet(starknet_request(), starknet_extracted_values())]
-#[case::bnb(bnb_evm_request(), evm_block_hash_extracted_values())]
-#[case::base(base_evm_request(), evm_block_hash_extracted_values())]
-#[case::arbitrum(arbitrum_evm_request(), evm_block_hash_extracted_values())]
-#[case::polygon(polygon_evm_request(), evm_block_hash_extracted_values())]
-#[case::hyper_evm(hyper_evm_request(), evm_block_hash_extracted_values())]
-#[case::ton(ton_request(), bogus_ton_log_extracted_value())]
-#[case::aptos(aptos_request(), aptos_extracted_values())]
-#[case::sui(sui_request(), sui_extracted_values())]
-#[case::avalanche(avalanche_evm_request(), evm_block_hash_extracted_values())]
-#[case::adi(adi_evm_request(), evm_block_hash_extracted_values())]
-#[case::solana(solana_request(), svm_extracted_values())]
-#[case::fogo(fogo_request(), svm_extracted_values())]
+#[case::ethereum(
+    common::ethereum_evm_request(),
+    common::evm_block_hash_extracted_values()
+)]
+#[case::abstract_(
+    common::abstract_evm_request(),
+    common::evm_block_hash_extracted_values()
+)]
+#[case::bitcoin(common::bitcoin_request(), common::bitcoin_extracted_values())]
+#[case::starknet(common::starknet_request(), common::starknet_extracted_values())]
+#[case::bnb(common::bnb_evm_request(), common::evm_block_hash_extracted_values())]
+#[case::base(common::base_evm_request(), common::evm_block_hash_extracted_values())]
+#[case::arbitrum(
+    common::arbitrum_evm_request(),
+    common::evm_block_hash_extracted_values()
+)]
+#[case::polygon(
+    common::polygon_evm_request(),
+    common::evm_block_hash_extracted_values()
+)]
+#[case::hyper_evm(common::hyper_evm_request(), common::evm_block_hash_extracted_values())]
+#[case::ton(common::ton_request(), common::bogus_ton_log_extracted_value())]
+#[case::aptos(common::aptos_request(), common::aptos_extracted_values())]
+#[case::sui(common::sui_request(), common::sui_extracted_values())]
+#[case::avalanche(
+    common::avalanche_evm_request(),
+    common::evm_block_hash_extracted_values()
+)]
+#[case::adi(common::adi_evm_request(), common::evm_block_hash_extracted_values())]
+#[case::solana(common::solana_request(), common::svm_extracted_values())]
+#[case::fogo(common::fogo_request(), common::svm_extracted_values())]
 #[tokio::test]
 async fn verify_foreign_transaction__should_succeed(
     #[case] rpc_request: ForeignChainRpcRequest,
     #[case] extracted_values: Vec<ExtractedValue>,
 ) {
+    let mut rng = StdRng::seed_from_u64(42);
     let chain = rpc_request.chain();
     let setup = SandboxTestSetup::builder()
         .with_foreign_tx_domain()
-        .build()
+        .build(&mut rng)
         .await;
     let foreign_tx_key = setup.foreign_tx_key();
-    make_foreign_chain_available(chain, &setup.contract, &setup.mpc_signer_accounts).await;
+    common::make_foreign_chain_available(chain, &setup.contract, &setup.mpc_signer_accounts).await;
 
     let user = setup.worker.dev_create_account().await.unwrap();
     let domain_id = dtos::DomainId(foreign_tx_key.domain_id().0);
@@ -72,9 +80,10 @@ async fn verify_foreign_transaction__should_succeed(
         request: rpc_request,
     };
 
-    await_pending_foreign_tx_request_observed_on_contract(&setup.contract, &verify_request).await;
+    common::await_pending_foreign_tx_request_observed_on_contract(&setup.contract, &verify_request)
+        .await;
 
-    let (payload, response) = sign_foreign_tx_response(
+    let (payload, response) = common::sign_foreign_tx_response(
         &verify_request.request,
         extracted_values,
         foreign_tx_key.as_secp256k1(),
@@ -101,15 +110,16 @@ async fn verify_foreign_transaction__should_succeed(
 async fn verify_foreign_transaction__should_fan_out_response_to_duplicates_from_different_callers()
 {
     // Given
-    let rpc_request = bitcoin_request();
-    let extracted_values = bitcoin_extracted_values();
+    let mut rng = StdRng::seed_from_u64(42);
+    let rpc_request = common::bitcoin_request();
+    let extracted_values = common::bitcoin_extracted_values();
     let chain = rpc_request.chain();
     let setup = SandboxTestSetup::builder()
         .with_foreign_tx_domain()
-        .build()
+        .build(&mut rng)
         .await;
     let foreign_tx_key = setup.foreign_tx_key();
-    make_foreign_chain_available(chain, &setup.contract, &setup.mpc_signer_accounts).await;
+    common::make_foreign_chain_available(chain, &setup.contract, &setup.mpc_signer_accounts).await;
 
     let alice = setup.worker.dev_create_account().await.unwrap();
     let bob = setup.worker.dev_create_account().await.unwrap();
@@ -138,9 +148,10 @@ async fn verify_foreign_transaction__should_fan_out_response_to_duplicates_from_
         .verify_foreign_transaction(request_args.clone())
         .await
         .unwrap();
-    await_pending_foreign_tx_request_observed_on_contract(&setup.contract, &verify_request).await;
+    common::await_pending_foreign_tx_request_observed_on_contract(&setup.contract, &verify_request)
+        .await;
 
-    let (payload, response) = sign_foreign_tx_response(
+    let (payload, response) = common::sign_foreign_tx_response(
         &verify_request.request,
         extracted_values,
         foreign_tx_key.as_secp256k1(),
@@ -177,14 +188,15 @@ async fn verify_foreign_transaction__should_fan_out_response_to_duplicates_from_
 #[tokio::test]
 async fn respond_verify_foreign_tx__should_reject_response_not_matching_expected_payload_hash() {
     // Given
-    let rpc_request = bitcoin_request();
+    let mut rng = StdRng::seed_from_u64(42);
+    let rpc_request = common::bitcoin_request();
     let chain = rpc_request.chain();
     let setup = SandboxTestSetup::builder()
         .with_foreign_tx_domain()
-        .build()
+        .build(&mut rng)
         .await;
     let foreign_tx_key = setup.foreign_tx_key();
-    make_foreign_chain_available(chain, &setup.contract, &setup.mpc_signer_accounts).await;
+    common::make_foreign_chain_available(chain, &setup.contract, &setup.mpc_signer_accounts).await;
 
     let user = setup.worker.dev_create_account().await.unwrap();
     let domain_id = dtos::DomainId(foreign_tx_key.domain_id().0);
@@ -206,11 +218,12 @@ async fn respond_verify_foreign_tx__should_reject_response_not_matching_expected
         .verify_foreign_transaction(request_args)
         .await
         .unwrap();
-    await_pending_foreign_tx_request_observed_on_contract(&setup.contract, &verify_request).await;
+    common::await_pending_foreign_tx_request_observed_on_contract(&setup.contract, &verify_request)
+        .await;
 
-    let (_payload, response) = sign_foreign_tx_response(
+    let (_payload, response) = common::sign_foreign_tx_response(
         &verify_request.request,
-        bitcoin_extracted_values(),
+        common::bitcoin_extracted_values(),
         foreign_tx_key.as_secp256k1(),
     );
 
@@ -234,20 +247,21 @@ async fn respond_verify_foreign_tx__should_reject_response_not_matching_expected
 #[tokio::test]
 async fn verify_foreign_transaction__should_succeed_when_response_matches_expected_payload_hash() {
     // Given
-    let rpc_request = bitcoin_request();
-    let extracted_values = bitcoin_extracted_values();
+    let mut rng = StdRng::seed_from_u64(42);
+    let rpc_request = common::bitcoin_request();
+    let extracted_values = common::bitcoin_extracted_values();
     let chain = rpc_request.chain();
     let setup = SandboxTestSetup::builder()
         .with_foreign_tx_domain()
-        .build()
+        .build(&mut rng)
         .await;
     let foreign_tx_key = setup.foreign_tx_key();
-    make_foreign_chain_available(chain, &setup.contract, &setup.mpc_signer_accounts).await;
+    common::make_foreign_chain_available(chain, &setup.contract, &setup.mpc_signer_accounts).await;
 
     let user = setup.worker.dev_create_account().await.unwrap();
     let domain_id = dtos::DomainId(foreign_tx_key.domain_id().0);
 
-    let (payload, response) = sign_foreign_tx_response(
+    let (payload, response) = common::sign_foreign_tx_response(
         &rpc_request,
         extracted_values,
         foreign_tx_key.as_secp256k1(),
@@ -273,7 +287,8 @@ async fn verify_foreign_transaction__should_succeed_when_response_matches_expect
         .verify_foreign_transaction(request_args)
         .await
         .unwrap();
-    await_pending_foreign_tx_request_observed_on_contract(&setup.contract, &verify_request).await;
+    common::await_pending_foreign_tx_request_observed_on_contract(&setup.contract, &verify_request)
+        .await;
 
     let respond_result = setup.mpc_signer_accounts[0]
         .call_mpc(setup.contract.id())
@@ -293,29 +308,30 @@ async fn verify_foreign_transaction__should_succeed_when_response_matches_expect
 }
 
 #[rstest]
-#[case::ethereum(ethereum_evm_request())]
-#[case::abstract_(abstract_evm_request())]
-#[case::bitcoin(bitcoin_request())]
-#[case::starknet(starknet_request())]
-#[case::bnb(bnb_evm_request())]
-#[case::base(base_evm_request())]
-#[case::arbitrum(arbitrum_evm_request())]
-#[case::polygon(polygon_evm_request())]
-#[case::hyper_evm(hyper_evm_request())]
-#[case::ton(ton_request())]
-#[case::aptos(aptos_request())]
-#[case::sui(sui_request())]
-#[case::avalanche(avalanche_evm_request())]
-#[case::adi(adi_evm_request())]
-#[case::solana(solana_request())]
-#[case::fogo(fogo_request())]
+#[case::ethereum(common::ethereum_evm_request())]
+#[case::abstract_(common::abstract_evm_request())]
+#[case::bitcoin(common::bitcoin_request())]
+#[case::starknet(common::starknet_request())]
+#[case::bnb(common::bnb_evm_request())]
+#[case::base(common::base_evm_request())]
+#[case::arbitrum(common::arbitrum_evm_request())]
+#[case::polygon(common::polygon_evm_request())]
+#[case::hyper_evm(common::hyper_evm_request())]
+#[case::ton(common::ton_request())]
+#[case::aptos(common::aptos_request())]
+#[case::sui(common::sui_request())]
+#[case::avalanche(common::avalanche_evm_request())]
+#[case::adi(common::adi_evm_request())]
+#[case::solana(common::solana_request())]
+#[case::fogo(common::fogo_request())]
 #[tokio::test]
 async fn verify_foreign_transaction__should_reject_without_policy(
     #[case] rpc_request: ForeignChainRpcRequest,
 ) {
+    let mut rng = StdRng::seed_from_u64(42);
     let setup = SandboxTestSetup::builder()
         .with_foreign_tx_domain()
-        .build()
+        .build(&mut rng)
         .await;
     let foreign_tx_key = setup.foreign_tx_key();
     let user = setup.worker.dev_create_account().await.unwrap();
@@ -341,33 +357,34 @@ async fn verify_foreign_transaction__should_reject_without_policy(
 }
 
 #[rstest]
-#[case::ethereum(ethereum_evm_request())]
-#[case::abstract_(abstract_evm_request())]
-#[case::bitcoin(bitcoin_request())]
-#[case::starknet(starknet_request())]
-#[case::bnb(bnb_evm_request())]
-#[case::base(base_evm_request())]
-#[case::arbitrum(arbitrum_evm_request())]
-#[case::polygon(polygon_evm_request())]
-#[case::hyper_evm(hyper_evm_request())]
-#[case::ton(ton_request())]
-#[case::aptos(aptos_request())]
-#[case::sui(sui_request())]
-#[case::avalanche(avalanche_evm_request())]
-#[case::adi(adi_evm_request())]
-#[case::solana(solana_request())]
-#[case::fogo(fogo_request())]
+#[case::ethereum(common::ethereum_evm_request())]
+#[case::abstract_(common::abstract_evm_request())]
+#[case::bitcoin(common::bitcoin_request())]
+#[case::starknet(common::starknet_request())]
+#[case::bnb(common::bnb_evm_request())]
+#[case::base(common::base_evm_request())]
+#[case::arbitrum(common::arbitrum_evm_request())]
+#[case::polygon(common::polygon_evm_request())]
+#[case::hyper_evm(common::hyper_evm_request())]
+#[case::ton(common::ton_request())]
+#[case::aptos(common::aptos_request())]
+#[case::sui(common::sui_request())]
+#[case::avalanche(common::avalanche_evm_request())]
+#[case::adi(common::adi_evm_request())]
+#[case::solana(common::solana_request())]
+#[case::fogo(common::fogo_request())]
 #[tokio::test]
 async fn verify_foreign_transaction__should_timeout_without_response(
     #[case] rpc_request: ForeignChainRpcRequest,
 ) {
+    let mut rng = StdRng::seed_from_u64(42);
     let chain = rpc_request.chain();
     let setup = SandboxTestSetup::builder()
         .with_foreign_tx_domain()
-        .build()
+        .build(&mut rng)
         .await;
     let foreign_tx_key = setup.foreign_tx_key();
-    make_foreign_chain_available(chain, &setup.contract, &setup.mpc_signer_accounts).await;
+    common::make_foreign_chain_available(chain, &setup.contract, &setup.mpc_signer_accounts).await;
 
     let user = setup.worker.dev_create_account().await.unwrap();
 
