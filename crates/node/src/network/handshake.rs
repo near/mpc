@@ -280,9 +280,7 @@ impl ConnectionInfo {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        DialerData, HandshakeOutcome, ListenerData, p2p_handshake_dialer, p2p_handshake_listener,
-    };
+    use super::{DialerData, HandshakeOutcome, ListenerData};
     use crate::network::handshake::{ConnectionInfo, MAGIC_BYTE};
     use crate::protocol_version::{CURRENT_PROTOCOL_VERSION, NetworkProtocolVersion};
     use rstest::*;
@@ -323,13 +321,16 @@ mod tests {
         let handle = tokio::spawn(async move {
             match role {
                 HandshakeRole::Dialer(dialer_data) => {
-                    tokio::time::timeout(TIMEOUT, p2p_handshake_dialer(dialer_data, &mut stream))
-                        .await?
+                    tokio::time::timeout(
+                        TIMEOUT,
+                        super::p2p_handshake_dialer(dialer_data, &mut stream),
+                    )
+                    .await?
                 }
                 HandshakeRole::Listener(listener_data) => {
                     tokio::time::timeout(
                         TIMEOUT,
-                        p2p_handshake_listener(listener_data, &mut stream),
+                        super::p2p_handshake_listener(listener_data, &mut stream),
                     )
                     .await?
                 }

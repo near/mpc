@@ -16,11 +16,11 @@ use tee_verifier_interface::{
     VerificationResult, VerificationResultWithCollateralDates, VerifiedReport, VerifierError,
 };
 use test_utils::attestation::{
-    AttestationFixture, DSTACK_0_5_8, DSTACK_0_6_5, VALID_ATTESTATION_TIMESTAMP, collateral, quote,
+    self, AttestationFixture, DSTACK_0_5_8, DSTACK_0_6_5, VALID_ATTESTATION_TIMESTAMP,
 };
 
 fn make_quote_bytes() -> QuoteBytes {
-    QuoteBytes(Vec::from(quote()))
+    QuoteBytes(Vec::from(attestation::quote()))
 }
 
 fn set_timestamp_context(now: Duration) {
@@ -45,7 +45,7 @@ fn verify_quote__should_return_verified_td10_report_for_valid_fixture() {
     set_valid_timestamp_context();
     let contract = TeeVerifier::default();
     let quote = make_quote_bytes();
-    let collateral = collateral();
+    let collateral = attestation::collateral();
 
     // When
     let result = contract.verify_quote(quote, collateral);
@@ -131,7 +131,7 @@ fn verify_quote__should_reject_valid_fixture_when_block_time_is_past_collateral_
     set_timestamp_context(ten_years_after_fixture());
     let contract = TeeVerifier::default();
     let quote = make_quote_bytes();
-    let collateral = collateral();
+    let collateral = attestation::collateral();
 
     // When
     let result = contract.verify_quote(quote, collateral);
@@ -151,7 +151,7 @@ fn verify_quote__should_reject_without_panicking_for_invalid_quote() {
     // Given: a structurally broken quote against otherwise-valid collateral.
     set_valid_timestamp_context();
     let contract = TeeVerifier::default();
-    let collateral = collateral();
+    let collateral = attestation::collateral();
 
     // When
     let result = contract.verify_quote(invalid_quote(), collateral);
@@ -192,13 +192,14 @@ fn verify_quote_with_collateral_dates__should_return_verify_quote_report_and_fix
     set_valid_timestamp_context();
     let contract = TeeVerifier::default();
     let VerificationResult::Verified(expected_report) =
-        contract.verify_quote(make_quote_bytes(), collateral())
+        contract.verify_quote(make_quote_bytes(), attestation::collateral())
     else {
         panic!("verify_quote must accept the valid fixture");
     };
 
     // When
-    let result = contract.verify_quote_with_collateral_dates(make_quote_bytes(), collateral());
+    let result =
+        contract.verify_quote_with_collateral_dates(make_quote_bytes(), attestation::collateral());
 
     // Then
     assert_eq!(
@@ -283,7 +284,7 @@ fn invalid_quote() -> QuoteBytes {
 
 /// The fixture collateral with a corrupted TCB Info signature.
 fn mismatched_collateral() -> Collateral {
-    let mut collateral = collateral();
+    let mut collateral = attestation::collateral();
     collateral.tcb_info_signature[0] ^= 1;
     collateral
 }
@@ -294,14 +295,14 @@ fn collateral_with_unparsable_pck_crl_issuer_chain() -> Collateral {
         pck_crl_issuer_chain: String::from(
             "-----BEGIN CERTIFICATE-----\n!!!\n-----END CERTIFICATE-----\n",
         ),
-        ..collateral()
+        ..attestation::collateral()
     }
 }
 
 /// The fixture collateral with a certificate that is not valid DER appended to
 /// the TCB Info issuer chain.
 fn collateral_with_garbage_certificate_in_tcb_info_issuer_chain() -> Collateral {
-    let mut collateral = collateral();
+    let mut collateral = attestation::collateral();
     collateral
         .tcb_info_issuer_chain
         .push_str("-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n");
@@ -309,11 +310,15 @@ fn collateral_with_garbage_certificate_in_tcb_info_issuer_chain() -> Collateral 
 }
 
 #[rstest]
-#[case::expired_collateral(ten_years_after_fixture(), make_quote_bytes(), collateral())]
+#[case::expired_collateral(
+    ten_years_after_fixture(),
+    make_quote_bytes(),
+    attestation::collateral()
+)]
 #[case::invalid_quote(
     Duration::from_secs(VALID_ATTESTATION_TIMESTAMP),
     invalid_quote(),
-    collateral()
+    attestation::collateral()
 )]
 #[case::mismatched_collateral(
     Duration::from_secs(VALID_ATTESTATION_TIMESTAMP),
@@ -394,7 +399,7 @@ fn hex_arr<const N: usize>(s: &str) -> [u8; N] {
 #[test]
 fn verify_quote_args_fixture__should_match_committed_file() {
     let mut expected = borsh::to_vec(&make_quote_bytes()).unwrap();
-    expected.extend(borsh::to_vec(&collateral()).unwrap());
+    expected.extend(borsh::to_vec(&attestation::collateral()).unwrap());
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/tests/fixtures/verify_quote_args.borsh"

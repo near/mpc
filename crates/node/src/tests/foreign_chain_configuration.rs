@@ -1,5 +1,5 @@
 use crate::p2p::testing::port_seed;
-use crate::tests::{DEFAULT_BLOCK_TIME, IntegrationTestSetup, wait_and_assert_registrations};
+use crate::tests::{self, DEFAULT_BLOCK_TIME, IntegrationTestSetup};
 use crate::tracking::AutoAbortTask;
 use mpc_node_config::foreign_chains::RpcProviderName;
 use mpc_node_config::{
@@ -11,6 +11,7 @@ use near_mpc_contract_interface::types::{
     Protocol, ProviderConfig, ProviderId, ReconstructionThreshold,
 };
 use near_time::Clock;
+use rand::{SeedableRng, rngs::StdRng};
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU64;
 
@@ -20,6 +21,7 @@ use std::num::NonZeroU64;
 async fn foreign_chain_configuration_auto_registered_to_contract_on_startup__should_use_local_config()
  {
     // Given
+    let mut rng = StdRng::seed_from_u64(42);
     const GOVERNANCE_THRESHOLD: usize = 2;
     const RECONSTRUCTION_THRESHOLD: usize = 2;
     const TXN_DELAY_BLOCKS: u64 = 1;
@@ -33,6 +35,7 @@ async fn foreign_chain_configuration_auto_registered_to_contract_on_startup__sho
         TXN_DELAY_BLOCKS,
         port_seed::FOREIGN_CHAIN_POLICY_TEST,
         DEFAULT_BLOCK_TIME,
+        &mut rng,
     );
 
     let foreign_chains = solana_only_config();
@@ -63,7 +66,7 @@ async fn foreign_chain_configuration_auto_registered_to_contract_on_startup__sho
 
     // When
     let node_count = setup.participants.participants.len();
-    wait_and_assert_registrations(&setup.indexer, node_count, &BTreeSet::new()).await;
+    tests::wait_and_assert_registrations(&setup.indexer, node_count, &BTreeSet::new()).await;
 
     // Then
     {
@@ -71,7 +74,8 @@ async fn foreign_chain_configuration_auto_registered_to_contract_on_startup__sho
         assert!(contract.available_foreign_chains().is_empty());
         contract.whitelist_foreign_chain_providers(solana_whitelist());
     }
-    wait_and_assert_registrations(&setup.indexer, node_count, &expected_foreign_chains).await;
+    tests::wait_and_assert_registrations(&setup.indexer, node_count, &expected_foreign_chains)
+        .await;
     let contract = setup.indexer.contract_mut().await;
     assert_eq!(
         **contract.available_foreign_chains(),
@@ -86,6 +90,7 @@ async fn foreign_chain_configuration_auto_registered_to_contract_on_startup__sho
 #[expect(non_snake_case)]
 async fn foreign_chains_registrar__should_reregister_after_the_contract_loses_the_registrations() {
     // Given
+    let mut rng = StdRng::seed_from_u64(42);
     const GOVERNANCE_THRESHOLD: usize = 2;
     const RECONSTRUCTION_THRESHOLD: usize = 2;
     const TXN_DELAY_BLOCKS: u64 = 1;
@@ -99,6 +104,7 @@ async fn foreign_chains_registrar__should_reregister_after_the_contract_loses_th
         TXN_DELAY_BLOCKS,
         port_seed::FOREIGN_CHAIN_REREGISTRATION_TEST,
         DEFAULT_BLOCK_TIME,
+        &mut rng,
     );
     for config in &mut setup.configs {
         config.config.foreign_chains = solana_only_config();
@@ -121,7 +127,7 @@ async fn foreign_chains_registrar__should_reregister_after_the_contract_loses_th
         .collect::<Vec<_>>();
     let node_count = setup.participants.participants.len();
     let solana = BTreeSet::from([ForeignChain::Solana]);
-    wait_and_assert_registrations(&setup.indexer, node_count, &solana).await;
+    tests::wait_and_assert_registrations(&setup.indexer, node_count, &solana).await;
 
     // When
     setup
@@ -131,7 +137,7 @@ async fn foreign_chains_registrar__should_reregister_after_the_contract_loses_th
         .wipe_foreign_chains_configs();
 
     // Then
-    wait_and_assert_registrations(&setup.indexer, node_count, &solana).await;
+    tests::wait_and_assert_registrations(&setup.indexer, node_count, &solana).await;
 }
 
 const PROVIDER: &str = "public";

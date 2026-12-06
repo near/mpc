@@ -5,16 +5,15 @@ use std::{
 
 use ed25519_dalek::SigningKey;
 use near_mpc_contract_interface::types::BackupServiceInfo;
-use rand::rngs::OsRng;
 use tempfile::TempDir;
 use tokio::sync::{RwLock, watch};
 
 use crate::{
     config::AesKey256,
-    keyshare::{Keyshare, KeyshareStorage, generate_key_storage},
+    keyshare::{self, Keyshare, KeyshareStorage},
     migration_service::{
         types::MigrationInfo,
-        web::{server::start_web_server, types::WebServerState},
+        web::{server, types::WebServerState},
     },
     p2p::testing::TestPorts,
 };
@@ -30,10 +29,13 @@ pub struct TestSetup {
     pub _tmpdir: TempDir,
 }
 
-pub async fn setup(ports: TestPorts) -> TestSetup {
-    let backup_encryption_key: AesKey256 = rand::random::<[u8; 32]>().into();
-    let client_key = SigningKey::generate(&mut OsRng);
-    let server_key = SigningKey::generate(&mut OsRng);
+pub async fn setup(
+    ports: TestPorts,
+    rng: &mut (impl rand::CryptoRng + rand::RngCore),
+) -> TestSetup {
+    let backup_encryption_key = AesKey256::generate(rng);
+    let client_key = SigningKey::generate(rng);
+    let server_key = SigningKey::generate(rng);
 
     let port: u16 = ports.migration_web_ui_port(0);
     let target_address = SocketAddr::new(Ipv4Addr::LOCALHOST.into(), port);
@@ -45,7 +47,7 @@ pub async fn setup(ports: TestPorts) -> TestSetup {
         active_migration: false,
     });
 
-    let (storage, _tmpdir) = generate_key_storage().await;
+    let (storage, _tmpdir) = keyshare::generate_key_storage().await;
     let keyshare_storage = Arc::new(RwLock::new(storage));
 
     let (import_keyshares_sender, import_keyshares_receiver) = watch::channel(vec![]);
@@ -55,7 +57,7 @@ pub async fn setup(ports: TestPorts) -> TestSetup {
         backup_encryption_key: backup_encryption_key.clone(),
         onboarded: watch::channel(true).1,
     });
-    start_web_server(
+    server::start_web_server(
         web_server_state.clone(),
         target_address,
         migration_state_receiver,

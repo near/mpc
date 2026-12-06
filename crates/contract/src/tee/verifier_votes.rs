@@ -105,8 +105,9 @@ impl TeeVerifierVotes {
 #[expect(non_snake_case)]
 mod tests {
     use super::*;
-    use crate::primitives::test_utils::{gen_authenticated_participants, gen_participants};
+    use crate::primitives::test_utils;
     use mpc_primitives::GovernanceThreshold;
+    use rand::{SeedableRng, rngs::StdRng};
 
     fn proposal(account: &str, hash_byte: u8) -> VerifierChangeProposal {
         VerifierChangeProposal {
@@ -123,8 +124,8 @@ mod tests {
     }
 
     impl Voting {
-        fn with_threshold(governance_threshold: u64) -> Self {
-            let (participants, voters) = gen_authenticated_participants(3);
+        fn with_threshold(governance_threshold: u64, rng: &mut impl rand::Rng) -> Self {
+            let (participants, voters) = test_utils::gen_authenticated_participants(3, rng);
             let params = GovernanceThresholdParameters::new_unvalidated(
                 participants.clone(),
                 GovernanceThreshold::new(governance_threshold),
@@ -176,7 +177,8 @@ mod tests {
     #[test]
     fn vote__should_not_cross_below_threshold() {
         // Given 3 participants, governance threshold 2
-        let mut voting = Voting::with_threshold(2);
+        let mut rng = StdRng::seed_from_u64(42);
+        let mut voting = Voting::with_threshold(2, &mut rng);
         let proposal = proposal("v.near", 1);
 
         // When one participant votes
@@ -193,7 +195,8 @@ mod tests {
     #[test]
     fn vote__should_cross_threshold_and_clear_pending() {
         // Given 3 participants, governance threshold 2
-        let mut voting = Voting::with_threshold(2);
+        let mut rng = StdRng::seed_from_u64(42);
+        let mut voting = Voting::with_threshold(2, &mut rng);
         let proposal = proposal("v.near", 1);
 
         // When two participants vote for the same (account, hash)
@@ -208,7 +211,8 @@ mod tests {
     #[test]
     fn vote__should_not_combine_same_account_different_hashes() {
         // Given 3 participants, governance threshold 2
-        let mut voting = Voting::with_threshold(2);
+        let mut rng = StdRng::seed_from_u64(42);
+        let mut voting = Voting::with_threshold(2, &mut rng);
         let candidate = "v.near";
         let proposal_hash_1 = proposal(candidate, 1);
         let proposal_hash_2 = proposal(candidate, 2);
@@ -232,7 +236,8 @@ mod tests {
     #[test]
     fn revote__should_replace_previous_vote() {
         // Given 3 participants, governance threshold 2
-        let mut voting = Voting::with_threshold(2);
+        let mut rng = StdRng::seed_from_u64(42);
+        let mut voting = Voting::with_threshold(2, &mut rng);
         let first_proposal = proposal("a.near", 1);
         let second_proposal = proposal("b.near", 1);
 
@@ -253,7 +258,8 @@ mod tests {
     #[test]
     fn withdraw__should_remove_caller_vote() {
         // Given 3 participants, governance threshold 2, and one recorded vote
-        let mut voting = Voting::with_threshold(2);
+        let mut rng = StdRng::seed_from_u64(42);
+        let mut voting = Voting::with_threshold(2, &mut rng);
         let proposal = proposal("v.near", 1);
         voting.cast_votes(0, &proposal);
         assert_eq!(
@@ -275,7 +281,8 @@ mod tests {
     #[test]
     fn retain__should_keep_current_participants_and_drop_the_rest() {
         // Given 3 participants, governance threshold 3, and two voters sharing one bucket
-        let mut voting = Voting::with_threshold(3);
+        let mut rng = StdRng::seed_from_u64(42);
+        let mut voting = Voting::with_threshold(3, &mut rng);
         let proposal = proposal("v.near", 1);
         voting.cast_votes(0, &proposal);
         voting.cast_votes(1, &proposal);
@@ -297,7 +304,9 @@ mod tests {
         );
 
         // When retaining against an empty set (no current participants)
-        voting.votes.retain(&gen_participants(0));
+        voting
+            .votes
+            .retain(&test_utils::gen_participants(0, &mut rng));
         // Then all votes are dropped
         assert_eq!(voting.votes.pending(), BTreeMap::new());
     }

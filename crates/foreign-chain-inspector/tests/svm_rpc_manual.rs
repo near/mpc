@@ -5,7 +5,6 @@ use std::time::Duration;
 use foreign_chain_inspector::svm::inspector::{SolanaInspector, SvmExtractor, SvmFinality};
 use foreign_chain_inspector::svm::{SvmExtractedValue, SvmTransactionSignature};
 use foreign_chain_inspector::{ForeignChainInspector, NetworkFingerprintInspector};
-use foreign_chain_rpc_factory::build_http_client;
 use foreign_chain_rpc_interfaces::svm::{Commitment, GetTransactionArgs, GetTransactionResponse};
 use jsonrpsee::core::client::ClientT;
 use jsonrpsee::http_client::HttpClient;
@@ -27,7 +26,7 @@ const USDC_MINT: &str = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const TOKEN_PROGRAM: &str = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 
 fn live_client() -> HttpClient {
-    build_http_client(&mpc_node_config::ForeignChainProviderConfig {
+    foreign_chain_rpc_factory::build_http_client(&mpc_node_config::ForeignChainProviderConfig {
         rpc_url: PUBLIC_NODE_URL.to_string(),
         auth: mpc_node_config::AuthConfig::None,
     })

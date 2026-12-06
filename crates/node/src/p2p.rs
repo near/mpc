@@ -16,10 +16,7 @@ use crate::{
         constants::{
             ECHO_INTERVAL, ECHO_TIMEOUT, MAX_MESSAGE_SIZE_BYTES, MESSAGE_READ_TIMEOUT_DURATION,
         },
-        handshake::{
-            DialerData, HandshakeOutcome, ListenerData, MIN_EXPECTED_CONNECTION_ID,
-            p2p_handshake_dialer, p2p_handshake_listener,
-        },
+        handshake::{self, DialerData, HandshakeOutcome, ListenerData, MIN_EXPECTED_CONNECTION_ID},
         liveness_check::EchoTracker,
         wire_format::{MpcMessageKind, Packet},
         {MeshNetworkTransportReceiver, MeshNetworkTransportSender, SendError},
@@ -53,7 +50,7 @@ use tokio::{
     io::{AsyncRead, AsyncWrite, AsyncWriteExt},
     net::{TcpListener, TcpStream},
     sync::mpsc::{self, UnboundedReceiver},
-    time::{Instant, MissedTickBehavior, interval_at, sleep_until, timeout},
+    time::{Instant, MissedTickBehavior, interval_at, sleep_until},
 };
 use tokio_rustls::{TlsAcceptor, client::TlsStream};
 use tokio_util::{
@@ -303,7 +300,7 @@ impl OutgoingConnection {
         client_config: Arc<ClientConfig>,
         target_address: &str,
     ) -> anyhow::Result<TlsStream<TcpStream>> {
-        let tls_stream = timeout(Self::CONNECT_TIMEOUT, async {
+        let tls_stream = tokio::time::timeout(Self::CONNECT_TIMEOUT, async {
             let tcp_stream = TcpStream::connect(target_address)
                 .await
                 .context("failed to establish tcp stream")?;
@@ -341,9 +338,9 @@ impl OutgoingConnection {
         tls_stream: &mut TlsStream<TcpStream>,
         sender_connection_id: u32,
     ) -> anyhow::Result<NetworkProtocolVersion> {
-        let connection_info = timeout(
+        let connection_info = tokio::time::timeout(
             Self::HANDSHAKE_TIMEOUT,
-            p2p_handshake_dialer(
+            handshake::p2p_handshake_dialer(
                 DialerData {
                     sender_connection_id,
                 },
@@ -908,7 +905,7 @@ async fn incoming_connection_handler(
     incoming_connection_limits: Arc<IncomingConnectionLimits>,
 ) -> anyhow::Result<()> {
     let tcp_stream = configure_tcp_stream(tcp_stream)?;
-    let mut tls_stream = timeout(TLS_ACCEPT_TIMEOUT, tls_acceptor.accept(tcp_stream))
+    let mut tls_stream = tokio::time::timeout(TLS_ACCEPT_TIMEOUT, tls_acceptor.accept(tcp_stream))
         .await
         .context("timed out accepting TLS connection")??;
 
@@ -938,9 +935,9 @@ async fn incoming_connection_handler(
         None => MIN_EXPECTED_CONNECTION_ID,
     };
 
-    let connection_info = timeout(
+    let connection_info = tokio::time::timeout(
         OutgoingConnection::HANDSHAKE_TIMEOUT,
-        p2p_handshake_listener(
+        handshake::p2p_handshake_listener(
             ListenerData {
                 min_expected_connection_id,
             },
@@ -1299,7 +1296,7 @@ pub mod testing {
     use crate::primitives::ParticipantId;
     use ed25519_dalek::SigningKey;
     use near_account_id::AccountId;
-    use rand::rngs::OsRng;
+    use rand::Rng;
     pub use test_port_allocator::{NodeTestPorts, TestPorts};
 
     /// Each place that passes a port seed into [`generate_test_p2p_configs`] or
@@ -1358,10 +1355,11 @@ pub mod testing {
         // this is a hack to make sure that when tests run in parallel, they don't
         // collide on the same port.
         ports: &TestPorts,
+        rng: &mut (impl rand::CryptoRng + rand::RngCore),
     ) -> anyhow::Result<Vec<(MpcConfig, SigningKey)>> {
         let p2p_keypairs = participant_accounts
             .iter()
-            .map(|_account_id| SigningKey::generate(&mut OsRng))
+            .map(|_account_id| SigningKey::generate(rng))
             .collect::<Vec<_>>();
         let mut participants = Vec::new();
         for (i, (participant_account, p2p_signing_key)) in participant_accounts
@@ -1370,7 +1368,7 @@ pub mod testing {
             .enumerate()
         {
             participants.push(ParticipantInfo {
-                id: ParticipantId::from_raw(rand::random()),
+                id: ParticipantId::from_raw(rng.r#gen()),
                 address: "127.0.0.1".to_string(),
                 port: ports.p2p_port(i),
                 p2p_public_key: p2p_signing_key.verifying_key(),
@@ -1405,6 +1403,8 @@ mod tests {
         OutgoingWatchdog, ParticipantIdentities, PersistentConnection, incoming_connection_handler,
         outgoing_queue::OutgoingQueue,
     };
+    use crate::p2p;
+    use crate::tracking::testing::start_root_task_with_periodic_dump;
     use crate::{
         config::MpcConfig,
         network::{
@@ -1412,18 +1412,18 @@ mod tests {
             wire_format::{EcdsaTaskId, MpcTaskId, Packet},
             {MeshNetworkTransportReceiver, MeshNetworkTransportSender},
         },
-        p2p::testing::{generate_test_p2p_configs, port_seed},
+        p2p::testing::port_seed,
         primitives::{
             ChannelId, ConnectedPeersInfo, MpcMessage, MpcStartMessage, ParticipantId, PeerMessage,
             UniqueId,
         },
         protocol_version::{CURRENT_PROTOCOL_VERSION, NetworkProtocolVersion},
-        tracking::{self, testing::start_root_task_with_periodic_dump},
+        tracking::{self, testing},
     };
     use ed25519_dalek::SigningKey;
     use futures::FutureExt;
     use mpc_primitives::{AttemptId, EpochId, KeyEventId, domain::DomainId};
-    use mpc_tls::tls::configure_tls;
+    use mpc_tls::tls;
     use rand::{Rng, SeedableRng, rngs::StdRng};
     use rstest::rstest;
     use rustls::ClientConfig;
@@ -1433,7 +1433,7 @@ mod tests {
         net::{TcpListener, TcpStream},
         sync::mpsc,
         task::JoinHandle,
-        time::timeout,
+        time,
     };
     use tokio_rustls::TlsAcceptor;
     use tokio_util::sync::CancellationToken;
@@ -1441,10 +1441,12 @@ mod tests {
     #[tokio::test]
     #[test_log::test]
     async fn test_basic_tls_mesh_network() {
-        let configs = generate_test_p2p_configs(
+        let mut rng = StdRng::seed_from_u64(42);
+        let configs = p2p::testing::generate_test_p2p_configs(
             &["test0".parse().unwrap(), "test1".parse().unwrap()],
             2,
             &port_seed::P2P_BASIC_TEST,
+            &mut rng,
         )
         .unwrap();
         let participant0 = configs[0].0.my_participant_id;
@@ -1452,7 +1454,7 @@ mod tests {
 
         let all_participants = [participant0, participant1];
 
-        start_root_task_with_periodic_dump(async move {
+        testing::start_root_task_with_periodic_dump(async move {
             let (sender0, mut receiver0) =
                 super::new_tls_mesh_network(&configs[0].0, &configs[0].1)
                     .await
@@ -1465,7 +1467,6 @@ mod tests {
             sender0.wait_for_ready(2, &all_participants).await.unwrap();
             sender1.wait_for_ready(2, &all_participants).await.unwrap();
 
-            let mut rng = StdRng::seed_from_u64(42);
             for _ in 0..100 {
                 // TODO: adjust test
                 let domain_id = rng.r#gen();
@@ -1526,17 +1527,19 @@ mod tests {
     #[test_log::test]
     async fn tls_mesh_network__should_record_peer_protocol_version_after_handshake() {
         // Given
-        let configs = generate_test_p2p_configs(
+        let mut rng = StdRng::seed_from_u64(42);
+        let configs = p2p::testing::generate_test_p2p_configs(
             &["test0".parse().unwrap(), "test1".parse().unwrap()],
             2,
             &port_seed::PEER_PROTOCOL_VERSION_TEST,
+            &mut rng,
         )
         .unwrap();
         let participant0 = configs[0].0.my_participant_id;
         let participant1 = configs[1].0.my_participant_id;
         let all_participants = [participant0, participant1];
 
-        start_root_task_with_periodic_dump(async move {
+        testing::start_root_task_with_periodic_dump(async move {
             let (sender0, _receiver0) = super::new_tls_mesh_network(&configs[0].0, &configs[0].1)
                 .await
                 .unwrap();
@@ -1603,7 +1606,8 @@ mod tests {
     #[tokio::test]
     #[test_log::test]
     async fn test_wait_for_ready() {
-        let mut configs = generate_test_p2p_configs(
+        let mut rng = StdRng::seed_from_u64(42);
+        let mut configs = p2p::testing::generate_test_p2p_configs(
             &[
                 "test0".parse().unwrap(),
                 "test1".parse().unwrap(),
@@ -1612,6 +1616,7 @@ mod tests {
             ],
             4,
             &port_seed::P2P_WAIT_FOR_READY_TEST,
+            &mut rng,
         )
         .unwrap();
 
@@ -1620,7 +1625,7 @@ mod tests {
         // Make node 3 use the wrong address for the 0th node. All connections should work
         // except from 3 to 0.
         configs[3].0.participants.participants[0].address = "169.254.1.1".to_owned();
-        start_root_task_with_periodic_dump(async move {
+        testing::start_root_task_with_periodic_dump(async move {
             let (sender0, _receiver0) = super::new_tls_mesh_network(&configs[0].0, &configs[0].1)
                 .await
                 .unwrap();
@@ -1643,13 +1648,13 @@ mod tests {
             sender2.wait_for_ready(4, all_participants2).await.unwrap();
             // Node 3 should not be able to connect to node 0, so if we wait for 4,
             // it should fail. This goes both ways (3 to 0 and 0 to 3).
-            let _ = timeout(
+            let _ = time::timeout(
                 Duration::from_secs(1),
                 sender0.wait_for_ready(4, all_participants0),
             )
             .await
             .unwrap_err();
-            let _ = timeout(
+            let _ = time::timeout(
                 Duration::from_secs(1),
                 sender3.wait_for_ready(4, all_participants3),
             )
@@ -1779,10 +1784,12 @@ mod tests {
     #[tokio::test]
     #[test_log::test]
     async fn test_receiver_does_not_accept_new_connection_if_connected() {
-        let mut configs = generate_test_p2p_configs(
+        let mut rng = StdRng::seed_from_u64(42);
+        let mut configs = p2p::testing::generate_test_p2p_configs(
             &["test0".parse().unwrap(), "test1".parse().unwrap()],
             2,
             &port_seed::RECONNECTION_TEST,
+            &mut rng,
         )
         .unwrap();
 
@@ -1923,12 +1930,12 @@ mod tests {
     }
 
     fn make_client_config() -> Arc<ClientConfig> {
-        let (_server_config, client_config) = configure_tls(&make_signing_key()).unwrap();
+        let (_server_config, client_config) = tls::configure_tls(&make_signing_key()).unwrap();
         Arc::new(client_config)
     }
 
     fn make_tls_acceptor() -> TlsAcceptor {
-        let (server_config, _client_config) = configure_tls(&make_signing_key()).unwrap();
+        let (server_config, _client_config) = tls::configure_tls(&make_signing_key()).unwrap();
         TlsAcceptor::from(Arc::new(server_config))
     }
 
@@ -1942,7 +1949,7 @@ mod tests {
 
         // When dialing it (under an outer timeout so a regression fails the
         // test instead of hanging it).
-        let result = timeout(
+        let result = time::timeout(
             Duration::from_mins(1),
             OutgoingConnection::new(
                 make_client_config(),
@@ -1976,7 +1983,7 @@ mod tests {
         let my_id = ParticipantId::from_raw(0);
         let target_id = ParticipantId::from_raw(1);
 
-        start_root_task_with_periodic_dump(async move {
+        testing::start_root_task_with_periodic_dump(async move {
             let connectivities =
                 AllNodeConnectivities::<OutgoingConnection, IncomingConnectionInfo>::new(
                     my_id,
@@ -1998,7 +2005,7 @@ mod tests {
             // Then each hung attempt times out and is retried, so the listener
             // keeps receiving fresh dial attempts.
             for _ in 0..3 {
-                timeout(Duration::from_mins(2), accept_rx.recv())
+                time::timeout(Duration::from_mins(2), accept_rx.recv())
                     .await
                     .expect("retry loop stopped dialing after a hung attempt")
                     .unwrap();
@@ -2022,7 +2029,7 @@ mod tests {
         let (resolved_address_tx, resolved_address_rx) =
             tokio::sync::watch::channel(addr_a.clone());
 
-        start_root_task_with_periodic_dump(async move {
+        testing::start_root_task_with_periodic_dump(async move {
             let connectivities =
                 AllNodeConnectivities::<OutgoingConnection, IncomingConnectionInfo>::new(
                     my_id,
@@ -2041,7 +2048,7 @@ mod tests {
             )
             .unwrap();
 
-            timeout(Duration::from_mins(2), accept_a.recv())
+            time::timeout(Duration::from_mins(2), accept_a.recv())
                 .await
                 .expect("should dial the initial address A")
                 .unwrap();
@@ -2050,7 +2057,7 @@ mod tests {
             resolved_address_tx.send_replace(addr_b.clone());
 
             // Then
-            timeout(Duration::from_mins(2), accept_b.recv())
+            time::timeout(Duration::from_mins(2), accept_b.recv())
                 .await
                 .expect("should dial the updated address B after the resolver update")
                 .unwrap();
@@ -2075,9 +2082,9 @@ mod tests {
         >::new(my_id, &[my_id]));
 
         // When
-        let result = timeout(
+        let result = time::timeout(
             Duration::from_mins(1),
-            incoming_connection_handler(
+            super::incoming_connection_handler(
                 message_sender,
                 connectivities,
                 tcp_stream,
@@ -2104,7 +2111,7 @@ mod tests {
     #[test_log::test]
     async fn incoming_connection_handler__should_close_connection_when_peer_connection_limit_is_reached()
      {
-        start_root_task_with_periodic_dump(async move {
+        testing::start_root_task_with_periodic_dump(async move {
             // Given
             let my_id = ParticipantId::from_raw(0);
             let peer_id = ParticipantId::from_raw(1);
@@ -2124,7 +2131,7 @@ mod tests {
             let (server_tcp, client_tcp) = must_accept_silent_connection().await;
             let _handler = tracking::spawn(
                 "incoming connection handler",
-                incoming_connection_handler(
+                super::incoming_connection_handler(
                     message_sender,
                     connectivities,
                     server_tcp,
@@ -2143,7 +2150,7 @@ mod tests {
 
             // Then
             let mut buf = [0u8; 1];
-            let bytes_read = timeout(
+            let bytes_read = time::timeout(
                 OutgoingConnection::HANDSHAKE_TIMEOUT / 2,
                 client.read(&mut buf),
             )
@@ -2172,14 +2179,13 @@ mod tests {
             primitives::Heartbeat,
         };
         use bytes::Bytes;
-        use futures::SinkExt;
+        use futures::{SinkExt, StreamExt};
         use prometheus::Histogram;
         use std::sync::atomic::{AtomicU8, Ordering};
         use tokio::{
             sync::mpsc::{self, error::TryRecvError},
             time::{Duration, advance, pause, resume, sleep},
         };
-        use tokio_stream::StreamExt;
         use tokio_util::sync::CancellationToken;
 
         fn setup_liveness() -> (
@@ -2195,7 +2201,7 @@ mod tests {
         }
 
         async fn assert_cancelled(token: &CancellationToken) {
-            timeout(Duration::from_secs(1), token.cancelled())
+            tokio::time::timeout(Duration::from_secs(1), token.cancelled())
                 .await
                 .unwrap();
         }
@@ -2511,7 +2517,7 @@ mod tests {
             advance(Duration::from_millis(250)).await;
 
             // Then
-            let result = timeout(Duration::from_secs(1), handle).await;
+            let result = tokio::time::timeout(Duration::from_secs(1), handle).await;
             let loop_result = result.unwrap().unwrap();
             assert!(loop_result.is_err());
             assert!(
@@ -2580,7 +2586,9 @@ mod tests {
                             nonce: Rfc1982SerialU8::new(1),
                         }))
                         .await;
-                    let reply = timeout(Duration::from_secs(5), rx.recv()).await.unwrap();
+                    let reply = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+                        .await
+                        .unwrap();
                     assert!(matches!(reply, Some(Packet::EchoAck(_))));
                 }
             })
@@ -2606,7 +2614,9 @@ mod tests {
                     .await;
 
                 // Then
-                let reply = timeout(Duration::from_secs(5), rx.recv()).await.unwrap();
+                let reply = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+                    .await
+                    .unwrap();
                 let Some(Packet::EchoAck(Heartbeat { nonce })) = reply else {
                     panic!("Expected Packet::EchoAck");
                 };
@@ -2635,7 +2645,7 @@ mod tests {
                     .await;
 
                 // Then
-                let nonce = timeout(Duration::from_secs(5), ack_rx.recv())
+                let nonce = tokio::time::timeout(Duration::from_secs(5), ack_rx.recv())
                     .await
                     .unwrap()
                     .unwrap();
@@ -2665,7 +2675,7 @@ mod tests {
             assert!(!closed.is_cancelled());
             let _ = framed_client.next().await;
             advance(Duration::from_secs(1)).await;
-            let result = timeout(Duration::from_secs(1), handle).await;
+            let result = tokio::time::timeout(Duration::from_secs(1), handle).await;
             let loop_output = result.unwrap().unwrap();
             assert!(loop_output.is_err());
             assert!(

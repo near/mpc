@@ -88,22 +88,20 @@ impl NodeMigrations {
 #[cfg(test)]
 mod tests {
 
+    use rand::{SeedableRng, rngs::StdRng};
     use std::collections::BTreeMap;
 
     use near_mpc_contract_interface::types::BackupServiceInfo;
 
-    use crate::{
-        api::test_utils::destination_of,
-        node_migrations::NodeMigrations,
-        primitives::test_utils::{bogus_ed25519_public_key, gen_account_id, node_for},
-    };
+    use crate::{api, node_migrations::NodeMigrations, primitives::test_utils};
 
     #[test]
     fn test_set_backup_service_info() {
+        let mut rng = StdRng::seed_from_u64(42);
         let mut migrations = NodeMigrations::default();
-        let backup_service_pk = bogus_ed25519_public_key();
+        let backup_service_pk = test_utils::bogus_ed25519_public_key(&mut rng);
 
-        let account_id = gen_account_id();
+        let account_id = test_utils::gen_account_id(&mut rng);
         let info = BackupServiceInfo {
             public_key: backup_service_pk,
         };
@@ -134,9 +132,11 @@ mod tests {
 
     #[test]
     fn test_ongoing_migrations() {
+        let mut rng = StdRng::seed_from_u64(42);
         let mut migrations = NodeMigrations::default();
-        let account_id = gen_account_id();
-        let destination_node_info = destination_of(&node_for(&account_id));
+        let account_id = test_utils::gen_account_id(&mut rng);
+        let destination_node_info =
+            api::test_utils::destination_of(&test_utils::node_for(&account_id, &mut rng));
         // sanity checks
         assert!(migrations.ongoing_migrations.get(&account_id).is_none());
         assert!(migrations.remove_migration(&account_id).is_none());
@@ -186,15 +186,17 @@ mod tests {
 
     #[test]
     fn test_remove_account_data() {
+        let mut rng = StdRng::seed_from_u64(42);
         let mut migrations = NodeMigrations::default();
-        let account_id = gen_account_id();
-        let backup_service_pk = bogus_ed25519_public_key();
+        let account_id = test_utils::gen_account_id(&mut rng);
+        let backup_service_pk = test_utils::bogus_ed25519_public_key(&mut rng);
 
         let info = BackupServiceInfo {
             public_key: backup_service_pk,
         };
 
-        let destination_node_info = destination_of(&node_for(&account_id));
+        let destination_node_info =
+            api::test_utils::destination_of(&test_utils::node_for(&account_id, &mut rng));
 
         // sanity checks
         assert!(migrations.ongoing_migrations.get(&account_id).is_none());
