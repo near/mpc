@@ -654,15 +654,17 @@ mod tests {
         let (mut contract, participants, _, _) = running_contract(&mut rng);
         let domains =
             test_utils::gen_domains_to_add(contract.protocol_state.domain_registry().unwrap(), 1);
-        let frost_domains = vec![dtos::DomainConfig {
-            protocol: Protocol::Frost,
-            ..domains[0].clone()
-        }];
+        let [caitsith, frost] = [Protocol::CaitSith, Protocol::Frost].map(|protocol| {
+            vec![dtos::DomainConfig {
+                protocol,
+                ..domains[0].clone()
+            }]
+        });
         let (last, others) = participants.participants().split_last().unwrap();
         for (account_id, _, _) in others {
-            vote_domains(&mut contract, account_id, &domains, &mut rng).unwrap();
+            vote_domains(&mut contract, account_id, &caitsith, &mut rng).unwrap();
         }
-        vote_domains(&mut contract, &last.0, &frost_domains, &mut rng).unwrap();
+        vote_domains(&mut contract, &last.0, &frost, &mut rng).unwrap();
         enter_state(&mut contract);
 
         // When
@@ -671,14 +673,14 @@ mod tests {
         // Then
         let expected = dtos::AddDomainsVotes(BTreeMap::from([
             (
-                domains.to_proposal_hash(),
+                caitsith.to_proposal_hash(),
                 others
                     .iter()
                     .map(|(_, id, _)| dtos::AuthenticatedParticipantId(*id))
                     .collect(),
             ),
             (
-                frost_domains.to_proposal_hash(),
+                frost.to_proposal_hash(),
                 BTreeSet::from([dtos::AuthenticatedParticipantId(last.1)]),
             ),
         ]));
@@ -710,7 +712,8 @@ mod tests {
     #[rstest]
     #[case::vote_new_parameters(|contract: &mut MpcContract| {
         let proposal = key_refresh(contract);
-        contract.vote_new_parameters(RESHARING_EPOCH_ID, (&proposal).into_dto_type())
+        let epoch_id = contract.protocol_state.current_epoch().next();
+        contract.vote_new_parameters(epoch_id, (&proposal).into_dto_type())
     })]
     #[case::vote_add_domains(|contract: &mut MpcContract| contract.vote_add_domains(vec![]))]
     #[should_panic(expected = "Caller must be the signer account")]
