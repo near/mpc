@@ -2,6 +2,7 @@ use crate::sign::NotSet;
 use borsh::{BorshDeserialize, BorshSerialize};
 use near_mpc_bounded_collections::BoundedVecOutOfBounds;
 pub use near_mpc_contract_interface::method_names::VERIFY_FOREIGN_TRANSACTION as VERIFY_FOREIGN_TRANSACTION_METHOD_NAME;
+use std::fmt;
 
 pub mod abstract_chain;
 pub mod adi;
@@ -46,12 +47,27 @@ pub struct ForeignChainSignatureVerifier {
 pub enum VerifyForeignChainError {
     #[error("failed to compute the expected payload hash")]
     FailedToComputeMsgHash,
-    #[error("the response payload hash {got:?} does not match the expected hash {expected:?}")]
+    #[error(
+        "the response payload hash {} does not match the expected hash {}",
+        HexHash(got),
+        HexHash(expected)
+    )]
     IncorrectPayloadSigned { got: Hash256, expected: Hash256 },
     #[error("the signature scheme does not match the public key")]
     UnexpectedSignatureScheme,
     #[error("the signature does not verify under the public key")]
     SignatureVerificationFailed,
+}
+
+struct HexHash<'a>(&'a Hash256);
+
+impl fmt::Display for HexHash<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for byte in self.0.0 {
+            write!(f, "{byte:02x}")?;
+        }
+        Ok(())
+    }
 }
 
 impl ForeignChainSignatureVerifier {
@@ -288,6 +304,28 @@ mod tests {
         assert_eq!(
             result,
             Err(VerifyForeignChainError::UnexpectedSignatureScheme)
+        );
+    }
+
+    #[test]
+    fn verify_foreign_chain_error__should_format_payload_hash_mismatch_as_hex() {
+        // Given
+        let error = VerifyForeignChainError::IncorrectPayloadSigned {
+            got: Hash256([0x0a; 32]),
+            expected: Hash256([0xff; 32]),
+        };
+
+        // When
+        let message = error.to_string();
+
+        // Then
+        assert_eq!(
+            message,
+            format!(
+                "the response payload hash {} does not match the expected hash {}",
+                "0a".repeat(32),
+                "ff".repeat(32),
+            )
         );
     }
 }
