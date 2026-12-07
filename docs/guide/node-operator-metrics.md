@@ -167,11 +167,11 @@ provider once, whitelisted or not, and waits at most 5 seconds, with no retries.
 | `unreachable` | connection failure, HTTP 5xx, 408 or 429, or rate limiting | Usually clears on its own. |
 | `rejected` | refused, for example over a wrong, expired or not enabled API key | Fix the provider. |
 | `malformed` | an answer the node cannot use | Fix or replace the provider. |
-| `timed_out` | Aptos and Sui only, when `timeout_sec` is below 5 and the client gives up first | Treat it like `unreachable`. |
+| `timed_out` | no answer within `timeout_sec`, possible only when it is below 5 | Treat it like `unreachable`. |
 
 An error alone does not fail the request while the whitelisted providers that
-agree still reach the quorum. A dropped check always does. On most chains it
-means a slow provider.
+agree still reach the quorum. A dropped check always does, and usually means a
+slow provider.
 
 A transaction that is not final, lacks confirmations, failed or does not exist
 gives `outcome="answered"`, not an error.
