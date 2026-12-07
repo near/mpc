@@ -12,6 +12,7 @@ To ensure consistent high quality code, every PR must conform to the following p
 - [Declare referencing types first](#declare-referencing-types-first)
 - [Separate wire format, storage and internal types](#separate-wire-format-storage-and-internal-types)
 - [Qualify calls to top-level functions](#qualify-calls-to-top-level-functions)
+- [Avoid deprecated crates](#avoid-deprecated-crates)
 
 Beyond our engineering standards,
 The Rust library team maintains a set of [API guidelines](https://rust-lang.github.io/api-guidelines/about.html).
@@ -460,3 +461,12 @@ let tweak = kdf::derive_tweak(&predecessor_id, &request.path);
 ```
 
 This applies to small std functions such as `mem::take`, `cmp::max` and `iter::once` too. It does not apply to macros, `pub use` re-exports, `use super::*` in test modules, or generated code.
+
+## Avoid deprecated crates
+Don't add a dependency on a crate that its maintainers have deprecated or stopped maintaining. Such a crate gets no more fixes, including security fixes, and each new dependent adds to the work of replacing it.
+
+cargo-deny catches only some of these crates. It reports crates with a RustSec "unmaintained" advisory, but a crate can be deprecated without one, and `deny.toml` ignores the advisories of some unmaintained crates we can't drop yet. So check a new crate's crates.io page and README. Some crates also say so in their version, e.g. `serde_yaml 0.9.34+deprecated`.
+
+When a change moves or narrows a dependency on such a crate, for example from `[dependencies]` to `[dev-dependencies]`, check whether the change can remove it instead.
+
+`deny.toml` bans `serde_yaml` and lists the crates that still depend on it as `wrappers`. Shorten that list when a crate stops using it, and don't add workspace crates to it. A third-party crate, such as one from nearcore, may be added when an upgrade makes it depend on `serde_yaml`.

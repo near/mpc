@@ -8,11 +8,12 @@ license = { workspace = true }
 anyhow = { workspace = true }
 ed25519-dalek = { workspace = true }
 rcgen = { workspace = true }
-rustls = { workspace = true }
+rustls = { workspace = true, features = ["aws_lc_rs"] }
 x509-parser = { workspace = true }
 
 [dev-dependencies]
 rand = { workspace = true }
+rstest = { workspace = true }
 
 [lints]
 workspace = true
