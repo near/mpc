@@ -1,5 +1,6 @@
 use super::Keyshare;
 use anyhow::Context;
+use derive_more::{Constructor, Display};
 use mpc_primitives::{EpochId, domain::DomainId};
 use near_mpc_bounded_collections::NonEmptyBTreeMap;
 use serde::{Deserialize, Serialize};
@@ -250,7 +251,7 @@ fn identifiers_to_delete(
 
 /// Identifier under which [`PermanentKeyStorage`] stores a keyset. Orders keysets by age, since
 /// a keyset only ever gains domains within an epoch.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, derive_more::Display)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Constructor, Display)]
 #[display("epoch_{epoch_id}_with_{num_domains}_domains")]
 pub struct StorageIdentifier {
     epoch_id: EpochId,
@@ -258,13 +259,6 @@ pub struct StorageIdentifier {
 }
 
 impl StorageIdentifier {
-    pub(crate) const fn new(epoch_id: EpochId, num_domains: usize) -> Self {
-        Self {
-            epoch_id,
-            num_domains,
-        }
-    }
-
     /// Parses exactly the identifiers that [`std::fmt::Display`] writes.
     pub(crate) fn parse(identifier: &str) -> Option<Self> {
         let (epoch_id, num_domains) = identifier
