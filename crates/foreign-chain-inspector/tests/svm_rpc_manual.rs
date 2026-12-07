@@ -1,5 +1,7 @@
 #![allow(non_snake_case)]
 
+pub mod common;
+
 use std::time::Duration;
 
 use foreign_chain_inspector::svm::inspector::{SolanaInspector, SvmExtractor, SvmFinality};
@@ -31,7 +33,7 @@ fn live_client() -> HttpClient {
             rpc_url: PUBLIC_NODE_URL.to_string(),
             auth: mpc_node_config::AuthConfig::None,
         },
-        Duration::from_secs(10),
+        common::RPC_REQUEST_TIMEOUT,
     )
     .unwrap()
 }

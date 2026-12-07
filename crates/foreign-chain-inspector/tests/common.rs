@@ -133,6 +133,7 @@ impl SequentialResponseMockClientBuilder {
 }
 
 pub const INSPECTION_TIMEOUT: Duration = Duration::from_secs(5);
+pub const RPC_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub fn http_client_for(server: &httpmock::MockServer) -> jsonrpsee::http_client::HttpClient {
     foreign_chain_rpc_factory::build_http_client(
@@ -140,7 +141,7 @@ pub fn http_client_for(server: &httpmock::MockServer) -> jsonrpsee::http_client:
             rpc_url: server.url("/"),
             auth: mpc_node_config::AuthConfig::None,
         },
-        Duration::from_secs(10),
+        RPC_REQUEST_TIMEOUT,
     )
     .unwrap()
 }

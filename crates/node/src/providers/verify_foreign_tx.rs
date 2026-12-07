@@ -72,7 +72,7 @@ impl ForeignChainInspectors<HttpClient> {
             let Some(c) = chain_config else {
                 return Ok(None);
             };
-            let timeout = Duration::from_secs(c.timeout_sec.get());
+            let timeout = c.timeout_duration();
             let inspectors = c.providers.try_map_to_vec(|name, p| {
                 let inspector = new_inspector(p, timeout)?;
                 anyhow::Ok((ProviderId(name.as_str().to_owned()), inspector))
