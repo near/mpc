@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 
 This changelog is maintained using [git-cliff](https://git-cliff.org/) and [conventional commits](https://www.conventionalcommits.org/en/v1.0.0/).
 
+## [3.20.1] - 2026-12-07
+
+### 🚀 Features
+
+- [#5552](https://github.com/near/mpc/pull/5552)(@pbeza): *(node)* Use X25519MLKEM768 key exchange for p2p mTLS (#5528) (#5552)
+
+
+### 🐛 Bug Fixes
+
+- [#5549](https://github.com/near/mpc/pull/5549)(@pbeza): *(node)* Stop rewriting `config.yaml` on startup (#5525) (#5549)
+
+
+### ⚙️ Miscellaneous Tasks
+
+- [#5550](https://github.com/near/mpc/pull/5550)(@pbeza): Bump nearcore to 2.15.0 (#5539) (#5550)
+
+
 ## [3.20.0] - 2026-12-04
 
 ### 🚀 Features
