@@ -3,6 +3,7 @@ use super::permanent::{PermanentKeyStorageBackend, PermanentKeyshareData, Storag
 use super::{Keyshare, KeyshareData};
 use crate::config::AesKey128;
 use crate::home_paths;
+use itertools::Itertools;
 use mpc_primitives::{EpochId, KeyEventId, domain::DomainId};
 use near_mpc_crypto_types::{KeyForDomain, Keyset};
 use rand::{CryptoRng, Rng, RngCore, SeedableRng};
@@ -28,13 +29,12 @@ pub async fn open_test_permanent_backend(home_dir: &Path) -> LocalPermanentKeySt
 
 /// The keysets in the permanent keys directory, oldest first.
 pub fn list_permanent_keysets(home_dir: &Path) -> Vec<StorageIdentifier> {
-    let mut keysets: Vec<_> = std::fs::read_dir(home_paths::permanent_keys_dir(home_dir))
+    std::fs::read_dir(home_paths::permanent_keys_dir(home_dir))
         .unwrap()
         .map(|entry| entry.unwrap().file_name())
         .map(|name| StorageIdentifier::parse(name.to_str().unwrap()).unwrap())
-        .collect();
-    keysets.sort();
-    keysets
+        .sorted()
+        .collect()
 }
 
 pub async fn store_without_pruning(
