@@ -99,17 +99,23 @@ impl PermanentKeyshareData {
 }
 
 /// Backend for storing the permanent keyshare data.
-#[async_trait::async_trait]
 pub trait PermanentKeyStorageBackend: Send + Sync {
     /// Loads the latest stored data; or None if no data was ever stored.
-    async fn load(&self) -> anyhow::Result<Option<Vec<u8>>>;
+    fn load(&self) -> impl Future<Output = anyhow::Result<Option<Vec<u8>>>> + Send;
     /// Stores the data, making it the latest. The local backend writes the data to a file named
     /// after `identifier` and then points the main file at it.
-    async fn store(&self, data: &[u8], identifier: StorageIdentifier) -> anyhow::Result<()>;
+    fn store(
+        &self,
+        data: &[u8],
+        identifier: StorageIdentifier,
+    ) -> impl Future<Output = anyhow::Result<()>> + Send;
     /// Lists the identifiers that data is stored under.
-    async fn list(&self) -> anyhow::Result<BTreeSet<StorageIdentifier>>;
+    fn list(&self) -> impl Future<Output = anyhow::Result<BTreeSet<StorageIdentifier>>> + Send;
     /// Deletes the data stored under `identifiers`. Never changes what [`Self::load`] returns.
-    async fn delete(&self, identifiers: BTreeSet<StorageIdentifier>) -> anyhow::Result<()>;
+    fn delete(
+        &self,
+        identifiers: BTreeSet<StorageIdentifier>,
+    ) -> impl Future<Output = anyhow::Result<()>> + Send;
 }
 
 /// Manages permanent keyshares. These are the keyshares we see from the Running state.
@@ -119,12 +125,12 @@ pub trait PermanentKeyStorageBackend: Send + Sync {
 /// Keysets older than the latest one are deleted, since a share of an earlier epoch still counts
 /// towards reconstructing the key. The exception is the newest keyset of an earlier epoch, kept
 /// as a fallback should the keys of the latest epoch prove unusable.
-pub struct PermanentKeyStorage {
-    backend: Box<dyn PermanentKeyStorageBackend>,
+pub struct PermanentKeyStorage<B> {
+    backend: B,
 }
 
-impl PermanentKeyStorage {
-    pub async fn new(backend: Box<dyn PermanentKeyStorageBackend>) -> anyhow::Result<Self> {
+impl<B: PermanentKeyStorageBackend> PermanentKeyStorage<B> {
+    pub async fn new(backend: B) -> anyhow::Result<Self> {
         let storage = Self { backend };
         // Fails at startup, not at the first key use, on keyshares that cannot be decrypted or parsed.
         storage
@@ -291,7 +297,7 @@ mod tests {
         let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
         let temp = tempfile::tempdir().unwrap();
         let backend = test_utils::open_test_permanent_backend(temp.path()).await;
-        let storage = PermanentKeyStorage::new(Box::new(backend)).await.unwrap();
+        let storage = PermanentKeyStorage::new(backend).await.unwrap();
         assert!(storage.load().await.unwrap().is_none());
 
         let (key_1, key_1_alternate) = test_utils::generate_dummy_keyshares(1, 0, 1, &mut rng);
@@ -374,7 +380,7 @@ mod tests {
             .unwrap();
 
         // When
-        let result = PermanentKeyStorage::new(Box::new(backend)).await;
+        let result = PermanentKeyStorage::new(backend).await;
 
         // Then
         assert!(result.is_err());
@@ -396,7 +402,7 @@ mod tests {
         let (latest, earlier) = keysets.split_last().unwrap();
         let temp = tempfile::tempdir().unwrap();
         let backend = test_utils::open_test_permanent_backend(temp.path()).await;
-        let storage = PermanentKeyStorage::new(Box::new(backend)).await.unwrap();
+        let storage = PermanentKeyStorage::new(backend).await.unwrap();
         for keyset in earlier {
             storage.store(keyset).await.unwrap();
         }
@@ -457,7 +463,7 @@ mod tests {
             })
             .collect();
         test_utils::store_without_pruning(&backend, &keysets).await;
-        let storage = PermanentKeyStorage::new(Box::new(backend)).await.unwrap();
+        let storage = PermanentKeyStorage::new(backend).await.unwrap();
 
         // When
         storage.prune().await.unwrap();
@@ -476,7 +482,7 @@ mod tests {
         let keysets = keysets_of_one_key_per_domain(&[(0, 1), (1, 1), (2, 1)], &mut rng);
         test_utils::store_without_pruning(&backend, &keysets).await;
         std::fs::remove_file(home_paths::permanent_key_link(temp.path())).unwrap();
-        let storage = PermanentKeyStorage::new(Box::new(backend)).await.unwrap();
+        let storage = PermanentKeyStorage::new(backend).await.unwrap();
 
         // When
         storage.prune().await.unwrap();

@@ -27,7 +27,6 @@ impl LocalPermanentKeyStorageBackend {
     }
 }
 
-#[async_trait::async_trait]
 impl PermanentKeyStorageBackend for LocalPermanentKeyStorageBackend {
     async fn load(&self) -> anyhow::Result<Option<Vec<u8>>> {
         let keyfile = home_paths::permanent_key_link(&self.home_dir);
