@@ -6319,6 +6319,7 @@ dependencies = [
  "ed25519-dalek 2.2.0",
  "rand 0.8.8",
  "rcgen",
+ "rstest",
  "rustls",
  "x509-parser 0.18.1",
 ]
