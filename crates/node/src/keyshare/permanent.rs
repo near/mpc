@@ -178,35 +178,15 @@ impl PermanentKeyStorage {
     /// * `Ok(())` if the keyset was successfully stored.
     /// * `Err(anyhow::Error)` otherwise.
     pub async fn store(&self, keyshare_data: &PermanentKeyshareData) -> anyhow::Result<()> {
+        let identifier = keyshare_data.storage_identifier();
         let existing = self.load().await.context("Checking existing keyshare")?;
         if let Some(existing) = existing {
-            let existing_keyset_is_more_recent =
-                existing.epoch_id().get() > keyshare_data.epoch_id().get();
-            if existing_keyset_is_more_recent {
-                anyhow::bail!(
-                    "Refusing to overwrite existing permanent keyshares of epoch {} with new permanent keyshares of older epoch {}",
-                    existing.epoch_id().get(),
-                    keyshare_data.epoch_id().get(),
-                );
-            }
-            let existing_keset_has_more_domains =
-                existing.keyshares().len() > keyshare_data.keyshares().len();
-            if existing_keset_has_more_domains {
-                anyhow::bail!(
-                    "Refusing to overwrite existing permanent keyshares for {} domains with new permanent keyshares for fewer domains {}",
-                    existing.keyshares().len(),
-                    keyshare_data.keyshares().len()
-                );
-            }
+            let existing_identifier = existing.storage_identifier();
+            anyhow::ensure!(
+                identifier > existing_identifier,
+                "Refusing to overwrite permanent keyshares {existing_identifier} with {identifier}, which is not newer"
+            );
             let is_same_epoch_id = existing.epoch_id().get() == keyshare_data.epoch_id().get();
-            let does_not_extend_keyset =
-                existing.keyshares().len() >= keyshare_data.keyshares().len();
-            if is_same_epoch_id && does_not_extend_keyset {
-                anyhow::bail!(
-                    "Refusing to overwrite existing permanent keyshares of epoch {} with new permanent keyshares of same epoch but equal number of domains",
-                    existing.epoch_id().get(),
-                );
-            }
             for (domain_id, existing_keyshare) in existing.keyshares() {
                 let Some(new_keyshare) = keyshare_data.keyshares().get(domain_id) else {
                     anyhow::bail!(
@@ -238,7 +218,6 @@ impl PermanentKeyStorage {
                 }
             }
         }
-        let identifier = keyshare_data.storage_identifier();
         self.backend
             .store(&super::to_json_zeroizing(keyshare_data)?, identifier)
             .await?;
