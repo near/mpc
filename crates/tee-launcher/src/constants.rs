@@ -6,6 +6,8 @@ pub const DSTACK_USER_CONFIG_FILE: &str = "/tapp/user_config";
 /// guest rootfs (dm-verity, measured in RTMR2), so the host cannot swap it.
 pub const DSTACK_UTIL_PATH: &str = "/usr/local/bin/dstack-util";
 pub const MPC_HOME_DIR: &str = "/data";
+/// User and group the TEE MPC container runs as, outside the ranges an OS assigns to accounts.
+pub const MPC_UID: u32 = 65532;
 
 /// Path on the shared volume where the launcher writes the MPC config and the
 /// MPC container reads it.  Both containers mount `shared-volume` at `/mnt/shared`.

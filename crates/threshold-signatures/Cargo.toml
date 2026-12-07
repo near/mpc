@@ -54,7 +54,7 @@ criterion.workspace = true
 hkdf.workspace = true
 insta.workspace = true
 rand.workspace = true
-rand_core = { workspace = true, features = ["getrandom"] }
+rand_core.workspace = true
 rstest.workspace = true
 statrs.workspace = true
 threshold-signatures = { path = ".", features = ["test-utils"] }

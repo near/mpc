@@ -11,9 +11,7 @@ use crate::{
 use crate::crypto::constants::SECURITY_PARAMETER;
 use crate::ecdsa::ot::{
     bits::{BitVector, ChoiceVector, DoubleBitVector, SquareBitMatrix},
-    extension::kos15_roy22::correlated::{
-        CorrelatedOtParams, correlated_ot_receiver, correlated_ot_sender,
-    },
+    extension::kos15_roy22::correlated::{self, CorrelatedOtParams},
 };
 
 use elliptic_curve::ops::Reduce;
@@ -138,7 +136,7 @@ pub async fn random_ot_extension_sender(
     let adjusted_size = adjust_size(params.batch_size);
 
     // Step 2
-    let q = correlated_ot_sender(
+    let q = correlated::correlated_ot_sender(
         chan.child(0),
         CorrelatedOtParams {
             sid: params.sid,
@@ -234,7 +232,7 @@ pub async fn random_ot_extension_receiver(
     let x = b.expand_rows();
 
     // Step 2
-    let t = correlated_ot_receiver(
+    let t = correlated::correlated_ot_receiver(
         chan.child(0),
         CorrelatedOtParams {
             sid: params.sid,
@@ -295,11 +293,11 @@ pub async fn random_ot_extension_receiver(
 #[cfg(test)]
 mod test {
     use crate::{
-        ecdsa::ot::test::run_batch_random_ot,
+        ecdsa::ot::test,
         errors::ProtocolError,
         participants::Participant,
-        protocol::internal::{Comms, make_protocol},
-        test_utils::{MockCryptoRng, run_two_party_protocol},
+        protocol::internal::{self, Comms},
+        test_utils::{self, MockCryptoRng},
     };
 
     use super::*;
@@ -327,10 +325,10 @@ mod test {
         let seed_s = random_ot_extension_sender_helper(rng);
         let seed_r = random_ot_extension_receiver_helper(batch_size, rng)?;
 
-        run_two_party_protocol(
+        test_utils::run_two_party_protocol(
             s,
             r,
-            &mut make_protocol(comms_s.clone(), async move {
+            &mut internal::make_protocol(comms_s.clone(), async move {
                 let params = RandomOtExtensionParams {
                     sid: &sid_s,
                     batch_size,
@@ -344,7 +342,7 @@ mod test {
                 )
                 .await
             }),
-            &mut make_protocol(comms_r.clone(), async move {
+            &mut internal::make_protocol(comms_r.clone(), async move {
                 let params = RandomOtExtensionParams {
                     sid: &sid_r,
                     batch_size,
@@ -364,7 +362,7 @@ mod test {
     #[test]
     fn test_random_ot() {
         let mut rng = MockCryptoRng::seed_from_u64(42);
-        let ((k0, k1), (delta, k)) = run_batch_random_ot().unwrap();
+        let ((k0, k1), (delta, k)) = test::run_batch_random_ot().unwrap();
         let batch_size = 16;
         let (sender_out, receiver_out) = run_random_ot(
             (delta, k),
@@ -386,7 +384,7 @@ mod test {
     fn random_ot_extension_sender__should_reject_inconsistent_receiver() {
         // Given
         let mut rng = MockCryptoRng::seed_from_u64(42);
-        let ((k0, k1), (delta, k)) = run_batch_random_ot().unwrap();
+        let ((k0, k1), (delta, k)) = test::run_batch_random_ot().unwrap();
 
         // When
         // Swapped base OT keys break `q = t ^ (x & delta)` in every column.

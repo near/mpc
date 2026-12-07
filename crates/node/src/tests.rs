@@ -1,12 +1,10 @@
-use aes_gcm::{Aes256Gcm, Key};
 use blstrs::{G1Projective, G2Projective, Scalar};
 use elliptic_curve::{Field as _, Group as _};
 use near_mpc_contract_interface::types::ProtocolContractState;
 use near_mpc_contract_interface::types::{
     EDDSA_PAYLOAD_SIZE_UPPER_BOUND_BYTES, EvmExtractor, EvmFinality, EvmRpcRequest, EvmTxId,
-    ForeignChainRpcRequest, ForeignTxPayloadVersion, VerifyForeignTransactionRequestArgs,
+    ForeignChainRpcRequest, ForeignTxPayloadVersion, VerifyForeignTransactionRequest,
 };
-use rand::rngs::OsRng;
 use std::{
     assert_matches,
     net::{Ipv4Addr, SocketAddr},
@@ -14,22 +12,21 @@ use std::{
 
 use tokio::sync::{RwLock, watch};
 
-use crate::config::{ParticipantsConfig, PersistentSecrets, SecretsConfig};
+use crate::config::{AesKey128, AesKey256, ParticipantsConfig, PersistentSecrets, SecretsConfig};
 use crate::coordinator::Coordinator;
 use crate::db::SecretDB;
 use crate::indexer::IndexerAPI;
 use crate::indexer::fake::FakeIndexerManager;
 use crate::indexer::handler::{
-    CKDArgs, CKDRequestFromChain, SignArgs, SignatureRequestFromChain,
-    VerifyForeignTxRequestFromChain,
+    CKDRequestFromChain, SignatureRequestFromChain, VerifyForeignTxRequestFromChain,
 };
 use crate::keyshare::{KeyStorageConfig, Keyshare};
 use crate::metrics::{
     ECDSA_PROTOCOL_SCHEME_LABEL, MPC_LED_COMPUTATION_DURATION_SECONDS, SUCCEEDED_OUTCOME_LABEL,
     TRIPLE_GENERATION_TASK_LABEL,
 };
-use crate::migration_service::spawn_recovery_server_and_run_onboarding;
-use crate::p2p::testing::{TestPorts, generate_test_p2p_configs};
+use crate::migration_service;
+use crate::p2p::testing::{self, TestPorts};
 use mpc_node_config::{
     CKDConfig, ConfigFile, ForeignChainsConfig, IndexerConfig, KeygenConfig, SignatureConfig,
     SyncMode, TripleBatchSize, TripleConfig,
@@ -37,10 +34,9 @@ use mpc_node_config::{
 
 use crate::primitives::ParticipantId;
 use crate::tests::common::MockTransactionSender;
-use crate::tracking::{self, AutoAbortTask, start_root_task};
+use crate::tracking::{self, AutoAbortTask};
+use crate::web;
 use crate::web::recent_transactions::SharedRecentTransactions;
-use crate::web::{start_web_server, static_web_data};
-use aes_gcm::aead::Generate;
 use mpc_primitives::domain::{Curve, Protocol};
 use near_account_id::AccountId;
 use near_indexer_primitives::CryptoHash;
@@ -49,10 +45,10 @@ use near_mpc_bounded_collections::UpperBoundedVec;
 use near_mpc_contract_interface::types::DomainConfig;
 use near_mpc_contract_interface::types::Payload;
 use near_time::Clock;
-use rand::{Rng, RngCore};
+use rand::Rng;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
-use tokio::time::timeout;
+use tokio::time;
 
 pub mod common;
 
@@ -87,7 +83,7 @@ pub struct OneNodeTestConfig {
 
 pub fn make_key_storage_config(
     home_dir: PathBuf,
-    local_encryption_key: [u8; 16],
+    local_encryption_key: AesKey128,
 ) -> KeyStorageConfig {
     KeyStorageConfig {
         home_dir,
@@ -97,7 +93,7 @@ pub fn make_key_storage_config(
 
 pub async fn get_keyshares(
     home_dir: PathBuf,
-    local_encryption_key: [u8; 16],
+    local_encryption_key: AesKey128,
     keyset: &near_mpc_contract_interface::types::Keyset,
 ) -> anyhow::Result<Vec<Keyshare>> {
     let key_storage_config = make_key_storage_config(home_dir, local_encryption_key);
@@ -121,11 +117,11 @@ impl OneNodeTestConfig {
                 let (_, dummy_migration_state_receiver) = watch::channel((0, Default::default()));
                 // The fake indexer never records, so the buffer stays empty.
                 // TODO(#3522): wire it into the fake indexer and assert on it.
-                let web_server = start_web_server(
+                let web_server = web::start_web_server(
                     root_task.into(),
                     debug_request_sender.clone(),
                     self.config.web_ui,
-                    static_web_data(&self.secrets, None),
+                    web::static_web_data(&self.secrets, None),
                     dummy_protocol_state_receiver,
                     dummy_migration_state_receiver,
                     self.config.clone(),
@@ -135,9 +131,11 @@ impl OneNodeTestConfig {
                 .await?;
                 let _web_server = tracking::spawn_checked("web server", web_server);
 
-                let secret_db = SecretDB::new(&self.home_dir, self.secrets.local_storage_aes_key)?;
-                let key_storage_config =
-                    make_key_storage_config(self.home_dir, self.secrets.local_storage_aes_key);
+                let secret_db = SecretDB::new(&self.home_dir, &self.secrets.local_storage_aes_key)?;
+                let key_storage_config = make_key_storage_config(
+                    self.home_dir,
+                    self.secrets.local_storage_aes_key.clone(),
+                );
                 let keystore = Arc::new(RwLock::new(
                     key_storage_config
                         .create()
@@ -145,7 +143,7 @@ impl OneNodeTestConfig {
                         .expect("require keystore for integration tests"),
                 ));
 
-                spawn_recovery_server_and_run_onboarding(
+                migration_service::spawn_recovery_server_and_run_onboarding(
                     self.config.migration_web_ui,
                     (&self.secrets).into(),
                     self.config.my_near_account_id.clone(),
@@ -170,7 +168,7 @@ impl OneNodeTestConfig {
                 };
                 coordinator.run().await
             };
-            start_root_task(&format!("root for {}", my_account_id), root_future)
+            tracking::start_root_task(&format!("root for {}", my_account_id), root_future)
                 .0
                 .await?;
             Ok(())
@@ -190,6 +188,7 @@ pub struct IntegrationTestSetup {
 impl IntegrationTestSetup {
     /// Generates test node configs and a fake indexer; each config can then be used
     /// to start running the node.
+    #[expect(clippy::too_many_arguments)]
     pub fn new(
         clock: Clock,
         temp_dir: &Path,
@@ -198,12 +197,18 @@ impl IntegrationTestSetup {
         txn_delay_blocks: u64,
         ports: TestPorts,
         block_time: std::time::Duration,
+        rng: &mut (impl rand::CryptoRng + rand::RngCore),
     ) -> IntegrationTestSetup {
-        let p2p_configs =
-            generate_test_p2p_configs(&participant_accounts, governance_threshold, &ports).unwrap();
+        let p2p_configs = testing::generate_test_p2p_configs(
+            &participant_accounts,
+            governance_threshold,
+            &ports,
+            rng,
+        )
+        .unwrap();
         let participants = p2p_configs[0].0.participants.clone();
         let mut indexer_manager =
-            FakeIndexerManager::new(clock.clone(), txn_delay_blocks, block_time);
+            FakeIndexerManager::new(clock.clone(), txn_delay_blocks, block_time, rng);
 
         let mut configs = Vec::new();
         for (i, (_, p2p_key)) in p2p_configs.into_iter().enumerate() {
@@ -212,7 +217,6 @@ impl IntegrationTestSetup {
                 separate_asset_generation_runtime: true,
                 // Indexer config is just a dummy.
                 indexer: IndexerConfig {
-                    concurrency: 1.try_into().unwrap(),
                     finality: Finality::Final,
                     mpc_contract_id: "test".parse().unwrap(),
                     genesis_hash: None,
@@ -246,10 +250,10 @@ impl IntegrationTestSetup {
             let secrets = SecretsConfig {
                 persistent_secrets: PersistentSecrets {
                     p2p_private_key: p2p_key.clone(),
-                    near_signer_key: ed25519_dalek::SigningKey::generate(&mut OsRng),
+                    near_signer_key: ed25519_dalek::SigningKey::generate(rng),
                 },
-                local_storage_aes_key: rand::random(),
-                backup_encryption_key: Key::<Aes256Gcm>::generate().into(),
+                local_storage_aes_key: AesKey128::generate(rng),
+                backup_encryption_key: AesKey256::generate(rng),
             };
             let (indexer_api, task, currently_running_job_name) = indexer_manager.add_indexer_node(
                 i.into(),
@@ -284,18 +288,19 @@ pub async fn request_signature_and_await_response(
     user: &str,
     domain: &DomainConfig,
     timeout_sec: std::time::Duration,
+    rng: &mut impl Rng,
 ) -> Option<std::time::Duration> {
     let payload = match domain.protocol {
         Protocol::CaitSith | Protocol::RobustEcdsa => {
             let mut payload = [0; 32];
-            rand::thread_rng().fill_bytes(payload.as_mut());
+            rng.fill_bytes(payload.as_mut());
 
             Payload::Ecdsa(payload.into())
         }
         Protocol::Frost => {
-            let len = rand::thread_rng().gen_range(0..=EDDSA_PAYLOAD_SIZE_UPPER_BOUND_BYTES);
+            let len = rng.gen_range(0..=EDDSA_PAYLOAD_SIZE_UPPER_BOUND_BYTES);
             let mut payload = vec![0; len];
-            rand::thread_rng().fill_bytes(payload.as_mut());
+            rng.fill_bytes(payload.as_mut());
 
             let bounded_payload: UpperBoundedVec<u8, EDDSA_PAYLOAD_SIZE_UPPER_BOUND_BYTES> =
                 payload.try_into().unwrap();
@@ -304,16 +309,8 @@ pub async fn request_signature_and_await_response(
         }
         Protocol::ConfidentialKeyDerivation => unreachable!(),
     };
-    let request = SignatureRequestFromChain {
-        signature_id: CryptoHash(rand::random()),
-        receipt_id: CryptoHash(rand::random()),
-        predecessor_id: user.parse().unwrap(),
-        request: SignArgs {
-            domain_id: domain.id,
-            path: "m/44'/60'/0'/0/0".to_string(),
-            payload,
-        },
-    };
+    let request =
+        SignatureRequestFromChain::with_random_ids(rng, user.parse().unwrap(), domain.id, payload);
     tracing::info!(
         "Sending signature request from user {}, payload {:?}",
         user,
@@ -322,7 +319,7 @@ pub async fn request_signature_and_await_response(
     indexer.request_signature(request.clone());
     let start_time = std::time::Instant::now();
     loop {
-        match timeout(timeout_sec, indexer.next_response()).await {
+        match time::timeout(timeout_sec, indexer.next_response()).await {
             Ok(signature) => {
                 if signature.request.payload != request.request.payload {
                     // This can legitimately happen when multiple nodes submit responses
@@ -366,13 +363,14 @@ pub async fn request_ckd_and_await_response(
     user: &str,
     domain: &DomainConfig,
     timeout_sec: std::time::Duration,
+    rng: &mut impl Rng,
 ) -> Option<std::time::Duration> {
     let app_public_key = near_mpc_contract_interface::types::CKDAppPublicKey::AppPublicKey(
         "bls12381g1:6KtVVcAAGacrjNGePN8bp3KV6fYGrw1rFsyc7cVJCqR16Zc2ZFg3HX3hSZxSfv1oH6"
             .parse()
             .unwrap(),
     );
-    do_request_ckd_and_await_response(indexer, user, domain, timeout_sec, app_public_key).await
+    do_request_ckd_and_await_response(indexer, user, domain, timeout_sec, app_public_key, rng).await
 }
 
 /// Request a ckd with public verifiability from the indexer and wait for the response.
@@ -382,8 +380,9 @@ pub async fn request_ckd_pv_and_await_response(
     user: &str,
     domain: &DomainConfig,
     timeout_sec: std::time::Duration,
+    rng: &mut impl Rng,
 ) -> Option<std::time::Duration> {
-    let app_sk = Scalar::random(&mut OsRng);
+    let app_sk = Scalar::random(&mut *rng);
     let pk1 = G1Projective::generator() * app_sk;
     let pk2 = G2Projective::generator() * app_sk;
     let app_public_key = near_mpc_contract_interface::types::CKDAppPublicKey::AppPublicKeyPV(
@@ -392,7 +391,7 @@ pub async fn request_ckd_pv_and_await_response(
             pk2: (&pk2).into(),
         },
     );
-    do_request_ckd_and_await_response(indexer, user, domain, timeout_sec, app_public_key).await
+    do_request_ckd_and_await_response(indexer, user, domain, timeout_sec, app_public_key, rng).await
 }
 
 async fn do_request_ckd_and_await_response(
@@ -401,21 +400,14 @@ async fn do_request_ckd_and_await_response(
     domain: &DomainConfig,
     timeout_sec: std::time::Duration,
     app_public_key: near_mpc_contract_interface::types::CKDAppPublicKey,
+    rng: &mut impl Rng,
 ) -> Option<std::time::Duration> {
     assert_matches!(
         Curve::from(domain.protocol),
         Curve::Bls12381,
         "`request_ckd_and_await_response` must be called with a compatible domain",
     );
-    let request = CKDRequestFromChain {
-        ckd_id: CryptoHash(rand::random()),
-        receipt_id: CryptoHash(rand::random()),
-        request: CKDArgs {
-            app_public_key,
-            domain_id: domain.id,
-            app_id: [1u8; 32].into(),
-        },
-    };
+    let request = CKDRequestFromChain::with_random_ids(rng, domain.id, app_public_key);
     tracing::info!(
         "Sending ckd request from user {}, app_id {:?}, app_public_key {:?}",
         user,
@@ -425,7 +417,7 @@ async fn do_request_ckd_and_await_response(
     indexer.request_ckd(request.clone());
     let start_time = std::time::Instant::now();
     loop {
-        match timeout(timeout_sec, indexer.next_response_ckd()).await {
+        match time::timeout(timeout_sec, indexer.next_response_ckd()).await {
             Ok(ckd_response_args) => {
                 if ckd_response_args.request.app_id != request.request.app_id {
                     // This can legitimately happen when multiple nodes submit responses
@@ -482,6 +474,7 @@ pub async fn request_verify_foreign_tx_and_await_response(
     domain: &DomainConfig,
     tx_id: [u8; 32],
     timeout_sec: std::time::Duration,
+    rng: &mut impl Rng,
 ) -> Option<std::time::Duration> {
     assert_matches!(
         Curve::from(domain.protocol),
@@ -489,9 +482,9 @@ pub async fn request_verify_foreign_tx_and_await_response(
         "`request_verify_foreign_tx_and_await_response` must be called with a compatible domain",
     );
     let request = VerifyForeignTxRequestFromChain {
-        verify_foreign_tx_id: CryptoHash(rand::random()),
-        receipt_id: CryptoHash(rand::random()),
-        request: VerifyForeignTransactionRequestArgs {
+        verify_foreign_tx_id: CryptoHash(rng.r#gen()),
+        receipt_id: CryptoHash(rng.r#gen()),
+        request: VerifyForeignTransactionRequest {
             request: ForeignChainRpcRequest::Ethereum(EvmRpcRequest {
                 tx_id: EvmTxId(tx_id),
                 extractors: [EvmExtractor::BlockHash].into(),
@@ -510,7 +503,7 @@ pub async fn request_verify_foreign_tx_and_await_response(
     indexer.request_verify_foreign_tx(request.clone());
     let start_time = std::time::Instant::now();
     loop {
-        match timeout(timeout_sec, indexer.next_response_verify_foreign_tx()).await {
+        match time::timeout(timeout_sec, indexer.next_response_verify_foreign_tx()).await {
             Ok(verify_foreign_tx_response_args) => {
                 if verify_foreign_tx_response_args.request.request != request.request.request {
                     // This can legitimately happen when multiple nodes submit responses

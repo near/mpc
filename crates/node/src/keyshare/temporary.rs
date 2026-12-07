@@ -1,11 +1,13 @@
 use super::Keyshare;
-use crate::db::{decrypt, encrypt};
-use crate::durable_fs::sync_parent_dir;
+use crate::config::AesKey128;
+use crate::db;
+use crate::durable_fs;
 use aes_gcm::{Aes128Gcm, KeyInit};
 use anyhow::Context;
 use mpc_primitives::{EpochId, KeyEventId};
 use std::path::PathBuf;
 use tokio::io::AsyncWriteExt;
+use zeroize::Zeroizing;
 
 /// Stores keyshares that we generated (from keygen or resharing) but which have not yet been
 /// definitively included in a Running state by the contract. Each locally successful keygen
@@ -14,14 +16,14 @@ use tokio::io::AsyncWriteExt;
 /// we are sure to have persisted them in temporary key storage.
 pub struct TemporaryKeyStorage {
     storage_dir: PathBuf,
-    local_encryption_key: [u8; 16],
+    local_encryption_key: AesKey128,
 }
 
 impl TemporaryKeyStorage {
-    pub fn new(home_dir: PathBuf, local_encryption_key: [u8; 16]) -> anyhow::Result<Self> {
+    pub fn new(home_dir: PathBuf, local_encryption_key: AesKey128) -> anyhow::Result<Self> {
         let storage_dir = home_dir.join("temporary_keys");
         std::fs::create_dir_all(&storage_dir)?;
-        sync_parent_dir(&storage_dir)?;
+        durable_fs::sync_parent_dir(&storage_dir)?;
         Ok(Self {
             storage_dir,
             local_encryption_key,
@@ -63,7 +65,7 @@ impl TemporaryKeyStorage {
         Ok(PendingKeyshareStorageHandle {
             path,
             key_id,
-            local_encryption_key: self.local_encryption_key,
+            local_encryption_key: self.local_encryption_key.clone(),
         })
     }
 
@@ -76,8 +78,8 @@ impl TemporaryKeyStorage {
         }
 
         let data = tokio::fs::read(&path).await?;
-        let cipher = Aes128Gcm::new(&self.local_encryption_key.into());
-        let decrypted = decrypt(&cipher, &data)?;
+        let cipher = Aes128Gcm::new(self.local_encryption_key.as_bytes().into());
+        let decrypted = Zeroizing::new(db::decrypt(&cipher, &data)?);
         let keyshare: Keyshare = serde_json::from_slice(&decrypted)?;
         if keyshare.key_id != key_id {
             anyhow::bail!(
@@ -128,7 +130,7 @@ impl TemporaryKeyStorage {
 pub struct PendingKeyshareStorageHandle {
     pub path: PathBuf,
     key_id: KeyEventId,
-    local_encryption_key: [u8; 16],
+    local_encryption_key: AesKey128,
 }
 
 impl PendingKeyshareStorageHandle {
@@ -141,9 +143,9 @@ impl PendingKeyshareStorageHandle {
             "Keyshare has unexpected key ID {:?}",
             keyshare.key_id
         );
-        let data = serde_json::to_vec(&keyshare)?;
-        let cipher = Aes128Gcm::new(&self.local_encryption_key.into());
-        let encrypted = encrypt(&cipher, &data);
+        let data = super::to_json_zeroizing(&keyshare)?;
+        let cipher = Aes128Gcm::new(self.local_encryption_key.as_bytes().into());
+        let encrypted = db::encrypt(&cipher, &data);
 
         let mut file = tokio::fs::File::create_new(&self.path).await?;
         file.write_all(&encrypted).await?;
@@ -154,7 +156,7 @@ impl PendingKeyshareStorageHandle {
 }
 
 async fn sync_parent_dir_async(path: PathBuf) -> anyhow::Result<()> {
-    tokio::task::spawn_blocking(move || sync_parent_dir(&path))
+    tokio::task::spawn_blocking(move || durable_fs::sync_parent_dir(&path))
         .await
         .context("directory sync task failed")??;
     Ok(())
@@ -162,26 +164,25 @@ async fn sync_parent_dir_async(path: PathBuf) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use crate::keyshare;
     use crate::keyshare::temporary::TemporaryKeyStorage;
-    use crate::keyshare::test_utils::generate_dummy_keyshare;
+    use crate::keyshare::test_utils;
     use mpc_primitives::EpochId;
     use rand::SeedableRng as _;
 
     #[tokio::test]
     async fn test_temporary_key_storage() {
         let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
-        let home_dir = tempfile::tempdir().unwrap();
-        let local_encryption_key = [3; 16];
-        let storage =
-            TemporaryKeyStorage::new(home_dir.path().to_path_buf(), local_encryption_key).unwrap();
+        let (cfg, _tempdir) = keyshare::generate_key_storage_config();
+        let storage = TemporaryKeyStorage::new(cfg.home_dir, cfg.local_encryption_key).unwrap();
 
-        let key1 = generate_dummy_keyshare(1, 2, 1, &mut rng);
-        let key2 = generate_dummy_keyshare(1, 2, 2, &mut rng);
-        let key3 = generate_dummy_keyshare(1, 2, 3, &mut rng);
-        let key4 = generate_dummy_keyshare(1, 3, 2, &mut rng);
-        let key5 = generate_dummy_keyshare(2, 1, 1, &mut rng);
-        let key6 = generate_dummy_keyshare(2, 2, 1, &mut rng);
-        let key7 = generate_dummy_keyshare(3, 1, 7, &mut rng);
+        let key1 = test_utils::generate_dummy_keyshare(1, 2, 1, &mut rng);
+        let key2 = test_utils::generate_dummy_keyshare(1, 2, 2, &mut rng);
+        let key3 = test_utils::generate_dummy_keyshare(1, 2, 3, &mut rng);
+        let key4 = test_utils::generate_dummy_keyshare(1, 3, 2, &mut rng);
+        let key5 = test_utils::generate_dummy_keyshare(2, 1, 1, &mut rng);
+        let key6 = test_utils::generate_dummy_keyshare(2, 2, 1, &mut rng);
+        let key7 = test_utils::generate_dummy_keyshare(3, 1, 7, &mut rng);
 
         assert!(storage.load_keyshare(key1.key_id).await.unwrap().is_none());
 

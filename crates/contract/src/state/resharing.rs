@@ -209,32 +209,30 @@ impl ResharingContractState {
 pub mod tests {
     use crate::primitives::test_utils::NUM_PROTOCOLS;
     use crate::state::{
-        key_event::tests::{Environment, find_leader},
+        key_event::tests::{self, Environment},
         running::RunningContractState,
     };
     use crate::{
         primitives::{
+            self,
             key_state::{AttemptId, KeyEventId},
-            test_utils::gen_account_id,
             threshold_votes::GovernanceThresholdParametersVotes,
             thresholds::{
                 GovernanceThreshold, GovernanceThresholdParameters,
                 ProposedGovernanceThresholdParameters,
             },
         },
-        state::test_utils::{
-            RunningStateParams, gen_resharing_state, gen_running_state_with_params,
-            threshold_voters,
-        },
+        state::test_utils::{self, RunningStateParams},
     };
     use near_account_id::AccountId;
     use near_mpc_contract_interface::types::{BlockCount, DomainId, ReconstructionThreshold};
+    use rand::{SeedableRng, rngs::StdRng};
     use rstest::rstest;
     use std::collections::{BTreeMap, BTreeSet};
 
-    fn test_resharing_contract_state_for(num_domains: usize) {
+    fn test_resharing_contract_state_for(num_domains: usize, rng: &mut impl rand::Rng) {
         println!("Testing with {} domains", num_domains);
-        let (mut env, mut state) = gen_resharing_state(num_domains);
+        let (mut env, mut state) = test_utils::gen_resharing_state(num_domains, rng);
         let candidates: BTreeSet<AccountId> = state
             .resharing_key
             .proposed_parameters()
@@ -258,7 +256,7 @@ pub mod tests {
                     .id,
                 epoch_id: state.prospective_epoch_id(),
             };
-            let leader = find_leader(&state.resharing_key);
+            let leader = tests::find_leader(&state.resharing_key);
             for c in &candidates {
                 env.set_signer(c);
                 // verify that no votes can be cast before the resharing started.
@@ -285,7 +283,7 @@ pub mod tests {
 
             // check that randos can't vote.
             for _ in 0..20 {
-                env.set_signer(&gen_account_id());
+                env.set_signer(&primitives::test_utils::gen_account_id(rng));
                 let _ = state.vote_reshared(key_event).unwrap_err();
                 let _ = state.vote_abort(key_event).unwrap_err();
             }
@@ -377,16 +375,18 @@ pub mod tests {
     #[case(NUM_PROTOCOLS)]
     #[case(2*NUM_PROTOCOLS)]
     fn test_resharing_contract_state(#[case] num_domains: usize) {
-        test_resharing_contract_state_for(num_domains);
+        let mut rng = StdRng::seed_from_u64(42);
+        test_resharing_contract_state_for(num_domains, &mut rng);
     }
 
     #[test]
     fn test_resharing_reproposal() {
+        let mut rng = StdRng::seed_from_u64(42);
         let mut votes = GovernanceThresholdParametersVotes::default();
-        let (mut env, mut state) = gen_resharing_state(NUM_PROTOCOLS);
+        let (mut env, mut state) = test_utils::gen_resharing_state(NUM_PROTOCOLS, &mut rng);
 
         // Vote for first domain's key.
-        let leader = find_leader(&state.resharing_key);
+        let leader = tests::find_leader(&state.resharing_key);
         env.set_signer(&leader.0);
         let first_key_event_id = KeyEventId {
             attempt_id: AttemptId::new(),
@@ -432,7 +432,8 @@ pub mod tests {
         // GovernanceThreshold valid for the grown set (1.5x): old_len sits within
         // [ceil(0.6 * 1.5n), 1.5n].
         let new_threshold = GovernanceThreshold::new(old_participants.count().value());
-        new_participants_1.add_random_participants_till_n((old_participants.len() * 3).div_ceil(2));
+        new_participants_1
+            .add_random_participants_till_n((old_participants.len() * 3).div_ceil(2), &mut rng);
         let new_participants_2 = new_participants_1
             .subset(new_participants_1.len() - old_participants.len()..new_participants_1.len());
         let new_params_1 =
@@ -475,7 +476,7 @@ pub mod tests {
 
         // Repropose with new_params_1.
         let mut new_state = None;
-        for account in threshold_voters(&state.previous_running_state.parameters) {
+        for account in test_utils::threshold_voters(&state.previous_running_state.parameters) {
             env.set_signer(&account);
             assert!(new_state.is_none());
             new_state = state
@@ -525,15 +526,19 @@ pub mod tests {
     #[expect(non_snake_case)]
     #[test]
     fn vote_reshared__final_transition__should_apply_threshold_updates_to_registry() {
+        let mut rng = StdRng::seed_from_u64(42);
         let mut votes = GovernanceThresholdParametersVotes::default();
         // Given a CaitSith domain at the default threshold 2 and a key-refresh proposal
         // moving it to the GovernanceThreshold.
-        let mut env = Environment::new(Some(100), None, None);
-        let mut running = gen_running_state_with_params(RunningStateParams {
-            num_domains: 1,
-            num_participants: 5,
-            governance_threshold: GovernanceThreshold::new(4),
-        });
+        let mut env = Environment::new(Some(100), None, None, &mut rng);
+        let mut running = test_utils::gen_running_state_with_params(
+            RunningStateParams {
+                num_domains: 1,
+                num_participants: 5,
+                governance_threshold: GovernanceThreshold::new(4),
+            },
+            &mut rng,
+        );
         let current_params = running.parameters.clone();
         let domain_id = running.domains.domains()[0].id;
         let original_threshold = running.domains.domains()[0].reconstruction_threshold;
@@ -549,7 +554,7 @@ pub mod tests {
         // threshold-update validation in `process_new_parameters_proposal`).
         let prospective_epoch_id = running.prospective_epoch_id();
         let mut state = None;
-        for account in threshold_voters(&current_params) {
+        for account in test_utils::threshold_voters(&current_params) {
             env.set_signer(&account);
             state = running
                 .vote_new_parameters(prospective_epoch_id, &proposal, &mut votes)
@@ -558,7 +563,7 @@ pub mod tests {
         let mut state = state.expect("Should've transitioned into resharing");
 
         // When all candidates vote-reshared for the (single) domain
-        let leader = find_leader(&state.resharing_key);
+        let leader = tests::find_leader(&state.resharing_key);
         env.set_signer(&leader.0);
         let key_event_id = KeyEventId {
             attempt_id: AttemptId::new(),
@@ -596,15 +601,19 @@ pub mod tests {
     #[expect(non_snake_case)]
     #[test]
     fn vote_reshared__final_transition__should_apply_distinct_thresholds_per_domain() {
+        let mut rng = StdRng::seed_from_u64(42);
         let mut votes = GovernanceThresholdParametersVotes::default();
         // Given CaitSith (index 0) and Frost (index 1) at default threshold 2, and a
         // proposal moving only Frost to the GovernanceThreshold.
-        let mut env = Environment::new(Some(100), None, None);
-        let mut running = gen_running_state_with_params(RunningStateParams {
-            num_domains: 2,
-            num_participants: 5,
-            governance_threshold: GovernanceThreshold::new(4),
-        });
+        let mut env = Environment::new(Some(100), None, None, &mut rng);
+        let mut running = test_utils::gen_running_state_with_params(
+            RunningStateParams {
+                num_domains: 2,
+                num_participants: 5,
+                governance_threshold: GovernanceThreshold::new(4),
+            },
+            &mut rng,
+        );
         let current_params = running.parameters.clone();
         let caitsith_id = running.domains.domains()[0].id;
         let frost_id = running.domains.domains()[1].id;
@@ -619,7 +628,7 @@ pub mod tests {
         // Drive the proposal to acceptance via the real vote path.
         let prospective_epoch_id = running.prospective_epoch_id();
         let mut state = None;
-        for account in threshold_voters(&current_params) {
+        for account in test_utils::threshold_voters(&current_params) {
             env.set_signer(&account);
             state = running
                 .vote_new_parameters(prospective_epoch_id, &proposal, &mut votes)
@@ -645,7 +654,7 @@ pub mod tests {
                 .get_domain_by_index(i)
                 .unwrap()
                 .id;
-            let leader = find_leader(&state.resharing_key);
+            let leader = tests::find_leader(&state.resharing_key);
             env.set_signer(&leader.0);
             let key_event_id = KeyEventId {
                 attempt_id: AttemptId::new(),

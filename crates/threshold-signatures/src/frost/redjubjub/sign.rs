@@ -4,12 +4,11 @@ use crate::{
     ReconstructionThreshold,
     crypto::random::Randomness,
     errors::{InitializationError, ProtocolError},
-    frost::assert_sign_inputs,
+    frost,
     participants::{Participant, ParticipantList},
     protocol::{
-        Protocol,
-        helpers::recv_from_others,
-        internal::{Comms, SharedChannel, make_protocol},
+        Protocol, helpers,
+        internal::{self, Comms, SharedChannel},
     },
 };
 
@@ -63,7 +62,7 @@ where
     T: Into<ReconstructionThreshold>,
 {
     let threshold = threshold.into();
-    let participants = assert_sign_inputs(participants, threshold, me, coordinator)?;
+    let participants = frost::assert_sign_inputs(participants, threshold, me, coordinator)?;
 
     let comms = Comms::with_buffer_capacity(REDJUBJUB_SIGN_MAX_INCOMING_COORDINATOR_ENTRIES);
     let chan = comms.shared_channel();
@@ -78,7 +77,7 @@ where
         message,
         randomizer_seed,
     );
-    Ok(make_protocol(comms, fut))
+    Ok(internal::make_protocol(comms, fut))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -182,7 +181,7 @@ async fn do_sign_coordinator(
     let mut signature_shares: BTreeMap<Identifier, SignatureShare> = BTreeMap::new();
     signature_shares.insert(me.to_identifier()?, signature_share);
     for (from, signature_share) in
-        recv_from_others(&chan, sign_waitpoint, &participants, me).await?
+        helpers::recv_from_others(&chan, sign_waitpoint, &participants, me).await?
     {
         signature_shares.insert(from.to_identifier()?, signature_share);
     }
@@ -293,23 +292,19 @@ fn construct_key_package(
 mod test {
     use super::{
         REDJUBJUB_SIGN_MAX_INCOMING_COORDINATOR_ENTRIES,
-        REDJUBJUB_SIGN_MAX_INCOMING_PARTICIPANT_ENTRIES, fut_wrapper,
+        REDJUBJUB_SIGN_MAX_INCOMING_PARTICIPANT_ENTRIES,
     };
-    use crate::test_utils::{
-        assert_buffer_capacity, build_frost_key_packages_with_dealer, expected_buffer_by_role,
-    };
+    use crate::test_utils;
     use crate::{
         Protocol,
-        crypto::{hash::hash, random::Randomness},
-        frost::redjubjub::{
-            PresignOutput, SignatureOption, sign::sign, test::run_sign_with_presign,
-        },
-        test_utils::{MockCryptoRng, check_one_coordinator_output},
+        crypto::{hash, random::Randomness},
+        frost::redjubjub::{PresignOutput, SignatureOption, sign, test},
+        test_utils::MockCryptoRng,
     };
     use frost_core::Field;
     use rand::{SeedableRng, seq::SliceRandom as _};
     use rand_core::RngCore;
-    use reddsa::frost::redjubjub::{JubjubBlake2b512, JubjubScalarField, round1::commit};
+    use reddsa::frost::redjubjub::{JubjubBlake2b512, JubjubScalarField, round1};
     use rstest::rstest;
     use std::collections::BTreeMap;
 
@@ -319,15 +314,18 @@ mod test {
 
         let max_signers = 7;
         let msg = "hello_near";
-        let msg_hash = hash(&msg).unwrap();
+        let msg_hash = hash::hash(&msg).unwrap();
 
         for threshold in 2..max_signers {
             for actual_signers in threshold..=max_signers {
-                let key_packages =
-                    build_frost_key_packages_with_dealer(max_signers, threshold, &mut rng);
+                let key_packages = test_utils::build_frost_key_packages_with_dealer(
+                    max_signers,
+                    threshold,
+                    &mut rng,
+                );
                 let threshold: usize = threshold.into();
                 let coordinator = key_packages[0].0;
-                let data = run_sign_with_presign(
+                let data = test::run_sign_with_presign(
                     &key_packages,
                     actual_signers.into(),
                     coordinator,
@@ -335,7 +333,7 @@ mod test {
                     msg_hash,
                 )
                 .unwrap();
-                check_one_coordinator_output(data, coordinator).unwrap();
+                test_utils::check_one_coordinator_output(data, coordinator).unwrap();
             }
         }
     }
@@ -344,7 +342,7 @@ mod test {
     fn test_signature_correctness() {
         let mut rng = MockCryptoRng::seed_from_u64(42);
         let threshold = 6;
-        let keys = build_frost_key_packages_with_dealer(11, threshold, &mut rng);
+        let keys = test_utils::build_frost_key_packages_with_dealer(11, threshold, &mut rng);
         let public_key = keys[0].1.public_key.to_element();
 
         let msg = b"hello world".to_vec();
@@ -361,7 +359,7 @@ mod test {
         let mut nonces_map = BTreeMap::new();
         for (p, (keygen, rng_p)) in &mut participants_sign_builder {
             // Creating two commitments and corresponding nonces
-            let (nonces, commitments) = commit(&keygen.private_share, rng_p);
+            let (nonces, commitments) = round1::commit(&keygen.private_share, rng_p);
             commitments_map.insert(p.to_identifier().unwrap(), commitments);
             nonces_map.insert(*p, nonces);
         }
@@ -385,7 +383,7 @@ mod test {
                 } else {
                     None
                 };
-                sign(
+                sign::sign(
                     participants,
                     threshold as usize,
                     me,
@@ -399,7 +397,7 @@ mod test {
             },
         )
         .unwrap();
-        let signature = check_one_coordinator_output(result, coordinator).unwrap();
+        let signature = test_utils::check_one_coordinator_output(result, coordinator).unwrap();
         insta::assert_json_snapshot!(signature);
     }
 
@@ -410,7 +408,7 @@ mod test {
     fn test_sign_buffer_entries(#[case] num_participants: usize, #[case] threshold: usize) {
         // Given
         let mut rng = MockCryptoRng::seed_from_u64(42);
-        let keys = build_frost_key_packages_with_dealer(
+        let keys = test_utils::build_frost_key_packages_with_dealer(
             u16::try_from(num_participants).unwrap(),
             u16::try_from(threshold).unwrap(),
             &mut rng,
@@ -433,7 +431,7 @@ mod test {
         let participants_list: Vec<_> = keys.iter().map(|(p, _)| *p).collect();
 
         // When + Then
-        assert_buffer_capacity(
+        test_utils::assert_buffer_capacity(
             &participants_list,
             &mut rng,
             |comms, p_list, p, _rng_p| {
@@ -447,7 +445,7 @@ mod test {
                 } else {
                     None
                 };
-                fut_wrapper(
+                super::fut_wrapper(
                     comms.shared_channel(),
                     p_list,
                     threshold.into(),
@@ -459,7 +457,7 @@ mod test {
                     seed,
                 )
             },
-            expected_buffer_by_role(
+            test_utils::expected_buffer_by_role(
                 coordinator,
                 REDJUBJUB_SIGN_MAX_INCOMING_COORDINATOR_ENTRIES,
                 REDJUBJUB_SIGN_MAX_INCOMING_PARTICIPANT_ENTRIES,

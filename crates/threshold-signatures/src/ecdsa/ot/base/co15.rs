@@ -165,11 +165,11 @@ pub async fn batch_random_ot_receiver(
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::ecdsa::ot::test::run_batch_random_ot;
+    use crate::ecdsa::ot::test;
 
     #[test]
     fn test_batch_random_ot() {
-        let ((k0, k1), (delta, k_delta)) = run_batch_random_ot().unwrap();
+        let ((k0, k1), (delta, k_delta)) = test::run_batch_random_ot().unwrap();
 
         // Check that we've gotten the right rows of the two matrices.
         for (((row0, row1), delta_i), row_delta) in k0

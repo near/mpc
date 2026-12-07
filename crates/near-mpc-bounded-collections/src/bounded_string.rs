@@ -76,7 +76,7 @@ mod borsh_impl {
     mod schema {
         use super::BoundedString;
         use borsh::BorshSchema;
-        use borsh::schema::{Declaration, Definition, add_definition};
+        use borsh::schema::{self, Declaration, Definition};
         use std::collections::BTreeMap;
 
         impl<const U: usize> BorshSchema for BoundedString<U> {
@@ -90,7 +90,7 @@ mod borsh_impl {
                     length_range: 0..=(U as u64),
                     elements: u8::declaration(),
                 };
-                add_definition(Self::declaration(), definition, definitions);
+                schema::add_definition(Self::declaration(), definition, definitions);
                 u8::add_definitions_recursively(definitions);
             }
         }

@@ -4,7 +4,7 @@ use pprof::{Frames, ProfilerGuardBuilder, Report};
 use regex::Regex;
 use std::{collections::HashMap, io, iter, sync::LazyLock, time::Duration};
 use thiserror::Error;
-use tokio::task::{JoinError, spawn_blocking};
+use tokio::task::{self, JoinError};
 
 static THREAD_ID_SUFFIX_REGEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[_-]\d+$").unwrap());
 
@@ -47,7 +47,7 @@ pub(super) async fn collect_pprof(
     frequency_hz: i32,
 ) -> Result<Report, ProfileCollectionError> {
     // building a profile guard is blocking, ~50ms
-    let guard = spawn_blocking(move || {
+    let guard = task::spawn_blocking(move || {
         ProfilerGuardBuilder::default()
             .frequency(frequency_hz)
             .blocklist(SYS_CALL_BLOCK_LIST)
