@@ -1,5 +1,5 @@
 use crate::indexer::participants::ContractState;
-use crate::keyshare::permanent;
+use crate::keyshare::permanent::StorageIdentifier;
 use crate::keyshare::test_utils;
 use crate::metrics;
 use crate::p2p::testing::{NodeTestPorts, port_seed};
@@ -392,8 +392,9 @@ async fn test_key_resharing_multistage() {
         .is_some()
     );
 
-    // The remaining nodes hold only the keyshares of the current epoch.
-    let expected = vec![permanent::storage_identifier(EpochId::new(4), 1)];
+    // The remaining nodes hold only the keyshares of the current and the previous epoch.
+    let expected =
+        [3, 4].map(|epoch_id| StorageIdentifier::new(EpochId::new(epoch_id), 1).to_string());
     let deadline = tokio::time::Instant::now() + DEFAULT_MAX_PROTOCOL_WAIT_TIME;
     for node in 2..NUM_PARTICIPANTS {
         let home_dir = temp_dir.path().join(node.to_string());

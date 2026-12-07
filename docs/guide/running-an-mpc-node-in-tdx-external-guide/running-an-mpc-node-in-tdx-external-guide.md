@@ -2814,9 +2814,11 @@ You usually don't need to edit `user-config.toml` after initial deployment. Howe
 
 | Operation | Action |
 |-----------|--------|
-| Stop the CVM | Press **Stop** |
+| Stop the CVM | Press **Shutdown** |
 | Start the CVM | Press **Start** |
 | Update `user-config.toml` | Stop the CVM → press **update** → upload the new file → press **Upgrade** → start the CVM |
+
+Don't use **Kill** to stop the CVM: it ends the VM without letting the MPC node shut down cleanly.
 
 ![](attachments/cvm_options.png)
 

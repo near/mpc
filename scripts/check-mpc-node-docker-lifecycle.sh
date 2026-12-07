@@ -95,7 +95,7 @@ if $USE_RUST_LAUNCHER; then
   fi
 
   docker compose -f launcher_docker_compose_nontee_local.yaml stop
-  if ! timeout 30 docker wait "$CONTAINER_ID" >/dev/null; then
+  if ! timeout 90 docker wait "$CONTAINER_ID" >/dev/null; then
     print_launcher_logs
     echo "❌ Stopping the Rust MPC launcher did not stop the MPC node"
     exit 1

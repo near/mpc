@@ -5,6 +5,8 @@ members = [
     "crates/attestation-cli",
     "crates/attestation-types",
     "crates/backup-cli",
+    "crates/blaire",
+    "crates/blaire-interface",
     "crates/chain-gateway",
     "crates/chain-gateway-test-contract",
     "crates/ckd-example-cli",
@@ -47,7 +49,7 @@ members = [
 ]
 
 [workspace.package]
-version = "3.19.0"
+version = "3.20.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/near/mpc"
@@ -56,6 +58,7 @@ repository = "https://github.com/near/mpc"
 #workspace members
 attestation = { path = "crates/attestation" }
 attestation-types = { path = "crates/attestation-types" }
+blaire-interface = { path = "crates/blaire-interface" }
 chain-gateway = { path = "crates/chain-gateway" }
 chain-gateway-test-contract = { path = "crates/chain-gateway-test-contract" }
 contract-history = { path = "crates/contract-history" }
