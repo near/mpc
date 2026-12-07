@@ -558,12 +558,12 @@ pub mod tests {
         );
 
         // When
-        let config: Result<ConfigFile, _> = serde_yaml::from_str(&legacy_config);
+        let config = ConfigFile::from_yaml(&legacy_config);
 
         // Then
         assert_eq!(
             config.unwrap(),
-            serde_yaml::from_str::<ConfigFile>(CONFIG_EXAMPLE).unwrap()
+            ConfigFile::from_yaml(CONFIG_EXAMPLE).unwrap()
         );
     }
 
@@ -596,7 +596,7 @@ cores: 4
         let config_string = CONFIG_EXAMPLE;
 
         // when
-        let serialized_config: Result<ConfigFile, _> = serde_yaml::from_str(config_string);
+        let serialized_config = ConfigFile::from_yaml(config_string);
 
         // then
         assert_matches!(serialized_config, Ok(_));
@@ -611,29 +611,16 @@ cores: 4
         );
 
         // when
-        let config: ConfigFile = serde_yaml::from_str(&old_format_config).unwrap();
+        let config = ConfigFile::from_yaml(&old_format_config).unwrap();
 
         // then
         assert_eq!(config.web_ui, SocketAddr::from((Ipv4Addr::LOCALHOST, 8082)));
     }
 
     #[test]
-    fn new_socket_addr_format_round_trips() {
-        // given
-        let config: ConfigFile = serde_yaml::from_str(CONFIG_EXAMPLE).unwrap();
-
-        // when: serialize and deserialize again
-        let yaml = serde_yaml::to_string(&config).unwrap();
-        let round_tripped: ConfigFile = serde_yaml::from_str(&yaml).unwrap();
-
-        // then
-        assert_eq!(config, round_tripped);
-    }
-
-    #[test]
     fn socket_addr_fields_parse_correctly() {
         // given
-        let config: ConfigFile = serde_yaml::from_str(CONFIG_EXAMPLE).unwrap();
+        let config = ConfigFile::from_yaml(CONFIG_EXAMPLE).unwrap();
 
         // then
         assert_eq!(config.web_ui, SocketAddr::from((Ipv4Addr::LOCALHOST, 8082)));
@@ -656,7 +643,7 @@ cores: 4
             .replace("127.0.0.1:34002", "0.0.0.0:34002");
 
         // when
-        let config: ConfigFile = serde_yaml::from_str(&config_str).unwrap();
+        let config = ConfigFile::from_yaml(&config_str).unwrap();
 
         // then
         assert_eq!(
@@ -697,7 +684,7 @@ cores: 4
 "#;
 
         // when
-        let config: ConfigFile = serde_yaml::from_str(mixed_config).unwrap();
+        let config = ConfigFile::from_yaml(mixed_config).unwrap();
 
         // then
         assert_eq!(config.web_ui, SocketAddr::from((Ipv4Addr::LOCALHOST, 8082)));

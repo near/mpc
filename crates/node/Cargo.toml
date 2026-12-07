@@ -120,7 +120,6 @@ mpc-contract = { workspace = true, features = ["test-utils"] }
 near-contract-transport = { workspace = true, features = ["test-utils"] }
 near-crypto = { workspace = true }
 rstest = { workspace = true }
-serde_yaml = { workspace = true }
 serial_test = { workspace = true }
 statrs = { workspace = true }
 tempfile = { workspace = true }

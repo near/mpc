@@ -6244,7 +6244,6 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
- "serde_yaml",
  "serial_test",
  "sha3 0.10.9",
  "socket2",
