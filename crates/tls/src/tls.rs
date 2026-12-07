@@ -149,6 +149,7 @@ fn post_quantum_provider() -> CryptoProvider {
     CryptoProvider {
         kx_groups: vec![
             aws_lc_rs::kx_group::X25519MLKEM768,
+            // TODO(#5529): remove the X25519 fallback once all peers support X25519MLKEM768.
             aws_lc_rs::kx_group::X25519,
         ],
         ..aws_lc_rs::default_provider()
