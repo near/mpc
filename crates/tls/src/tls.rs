@@ -270,6 +270,11 @@ mod tests {
     #[case::both_upgraded(configure_tls, configure_tls, NamedGroup::X25519MLKEM768)]
     #[case::legacy_client(configure_legacy_ring_tls, configure_tls, NamedGroup::X25519)]
     #[case::legacy_server(configure_tls, configure_legacy_ring_tls, NamedGroup::X25519)]
+    #[case::both_upgraded_after_legacy_handshake(
+        configure_tls_after_legacy_handshake,
+        configure_tls,
+        NamedGroup::X25519MLKEM768
+    )]
     fn configure_tls__should_negotiate_strongest_common_key_exchange_group(
         #[case] configure_client: BuildTlsConfigs,
         #[case] configure_server: BuildTlsConfigs,
@@ -295,6 +300,17 @@ mod tests {
             p2p_private_key,
             Arc::new(rustls::crypto::ring::default_provider()),
         )
+    }
+
+    fn configure_tls_after_legacy_handshake(
+        p2p_private_key: &ed25519_dalek::SigningKey,
+    ) -> anyhow::Result<(rustls::ServerConfig, rustls::ClientConfig)> {
+        let (server_config, client_config) = configure_tls(p2p_private_key)?;
+        let (legacy_server_config, _) = configure_legacy_ring_tls(p2p_private_key)?;
+        // rustls caches the negotiated group per server name and all peers share one name, so the
+        // client's next handshake offers only an X25519 key share, whoever the server is.
+        complete_handshake(client_config.clone(), legacy_server_config);
+        Ok((server_config, client_config))
     }
 
     fn complete_handshake(
