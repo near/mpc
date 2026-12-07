@@ -546,22 +546,19 @@ pub mod test_utils {
 #[expect(non_snake_case)]
 mod tests {
     use super::{BlockHeight, ContractState};
-    use crate::indexer::participants::{
-        UNREACHABLE_PARTICIPANT_ADDRESS, convert_participant_infos,
-    };
+    use crate::indexer::participants::{self, UNREACHABLE_PARTICIPANT_ADDRESS};
     use crate::providers::PublicKeyConversion;
-    use mpc_contract::state::{
-        ProtocolContractState as InternalContractState, test_utils::gen_resharing_state,
-    };
+    use mpc_contract::state::{self, ProtocolContractState as InternalContractState};
     use near_account_id::AccountId;
     use near_mpc_contract_interface::types::AccountId as DtoAccountId;
     use near_mpc_contract_interface::types::{
         GovernanceThreshold, GovernanceThresholdParameters, ParticipantId, ParticipantInfo,
         Participants, ProtocolContractState, ReconstructionThreshold,
     };
+    use rand::{SeedableRng, rngs::StdRng};
     use std::collections::{BTreeMap, HashMap};
 
-    use super::test_utils::{base_config, participant, resharing};
+    use super::test_utils;
 
     fn create_participant_data_raw() -> Vec<(String, String, String)> {
         vec![
@@ -628,7 +625,7 @@ mod tests {
             threshold: GovernanceThreshold(3),
         };
 
-        let converted = convert_participant_infos(params, None).unwrap();
+        let converted = participants::convert_participant_infos(params, None).unwrap();
         assert_eq!(converted.threshold, 3);
         for (i, p) in converted.participants.iter().enumerate() {
             assert!(p.near_account_id == account_ids[i]);
@@ -653,12 +650,12 @@ mod tests {
             participants: chain_infos,
             threshold: GovernanceThreshold(3),
         };
-        let converted = convert_participant_infos(params.clone(), None)
+        let converted = participants::convert_participant_infos(params.clone(), None)
             .unwrap()
             .participants;
         converted.into_iter().for_each(|p| assert!(p.port == 3000));
 
-        let with_override = convert_participant_infos(params, Some(443))
+        let with_override = participants::convert_participant_infos(params, Some(443))
             .unwrap()
             .participants;
         with_override
@@ -685,7 +682,7 @@ mod tests {
         };
 
         // When
-        let converted = convert_participant_infos(params, None).unwrap();
+        let converted = participants::convert_participant_infos(params, None).unwrap();
 
         // Then
         assert_eq!(converted.participants.len(), original_count);
@@ -714,7 +711,7 @@ mod tests {
         };
 
         // When
-        let converted = convert_participant_infos(params, Some(8080)).unwrap();
+        let converted = participants::convert_participant_infos(params, Some(8080)).unwrap();
 
         // Then
         let entry = converted
@@ -730,7 +727,8 @@ mod tests {
     fn from_contract_state__should_override_resharing_key_threshold_from_per_domain_thresholds() {
         // Given a resharing state where the threshold update travels only in
         // per_domain_thresholds; the contract leaves resharing_key at the old threshold.
-        let (_, mut resharing) = gen_resharing_state(1);
+        let mut rng = StdRng::seed_from_u64(42);
+        let (_, mut resharing) = state::test_utils::gen_resharing_state(1, &mut rng);
         let domain_id = resharing.resharing_key.domain().id;
         let old_threshold = resharing.resharing_key.domain().reconstruction_threshold;
         let new_threshold = ReconstructionThreshold::new(old_threshold.value() + 1);
@@ -764,7 +762,8 @@ mod tests {
     #[test]
     fn from_contract_state__should_keep_resharing_key_threshold_when_no_update_present() {
         // Given a resharing state with no per-domain threshold updates.
-        let (_, resharing) = gen_resharing_state(1);
+        let mut rng = StdRng::seed_from_u64(42);
+        let (_, resharing) = state::test_utils::gen_resharing_state(1, &mut rng);
         let old_threshold = resharing.resharing_key.domain().reconstruction_threshold;
         assert!(resharing.per_domain_thresholds.is_empty());
         let dto: ProtocolContractState = InternalContractState::Resharing(resharing).into();
@@ -786,15 +785,15 @@ mod tests {
     #[test]
     fn mesh_participants__should_return_new_participants_during_resharing() {
         // Given
-        let mut new_participants = base_config();
-        new_participants.participants.push(participant(
+        let mut new_participants = test_utils::base_config();
+        new_participants.participants.push(test_utils::participant(
             2,
             "carol.near",
             "carol.example.com",
             7000,
             3,
         ));
-        let state = resharing(base_config(), new_participants.clone(), 5);
+        let state = test_utils::resharing(test_utils::base_config(), new_participants.clone(), 5);
 
         // When / Then
         assert_eq!(state.mesh_participants(), Some(&new_participants));

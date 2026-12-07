@@ -1,0 +1,5 @@
+---
+source: crates/threshold-signatures/src/crypto/session_id.rs
+expression: "hex::encode(sid.as_ref())"
+---
+c7e17d52dfa0df46b51b928bb9726ba6f2ce9c78655d4cd03894fc5fc716b7f9

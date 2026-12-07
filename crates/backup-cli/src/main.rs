@@ -1,4 +1,4 @@
-use backup_cli::backup::run_command;
+use backup_cli::backup;
 use backup_cli::cli;
 use clap::Parser as _;
 use tracing_subscriber::EnvFilter;
@@ -23,5 +23,5 @@ async fn main() {
         )
         .init();
     let args = cli::Args::parse();
-    run_command(args).await;
+    backup::run_command(args).await;
 }

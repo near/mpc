@@ -1,17 +1,15 @@
+use rand::{SeedableRng, rngs::StdRng};
 use std::path::PathBuf;
 use std::time::Duration;
 use std::{assert_matches, net::SocketAddr};
 
 use crate::config::{AesKey128, AesKey256, NodeStatus, ParticipantInfo, ParticipantStatus};
-use crate::indexer::fake::participant_info_from_config;
+use crate::indexer::fake;
 use crate::indexer::participants::ContractState;
 use crate::migration_service;
 use crate::p2p::testing::port_seed;
 use crate::tests::DEFAULT_BLOCK_TIME;
-use crate::tests::{
-    DEFAULT_MAX_PROTOCOL_WAIT_TIME, IntegrationTestSetup, get_keyshares,
-    request_signature_and_await_response,
-};
+use crate::tests::{self, DEFAULT_MAX_PROTOCOL_WAIT_TIME, IntegrationTestSetup};
 use crate::tracking::AutoAbortTask;
 use ed25519_dalek::{SigningKey, VerifyingKey};
 use mpc_contract::state::ProtocolContractState;
@@ -21,7 +19,6 @@ use near_mpc_contract_interface::types::{
 };
 use near_mpc_contract_interface::types::{DomainConfig, DomainPurpose, Keyset};
 use near_time::Clock;
-use rand::rngs::OsRng;
 
 use super::OneNodeTestConfig;
 
@@ -67,6 +64,7 @@ impl MigrationTestNodeInfo {
 #[tokio::test]
 #[test_log::test]
 async fn test_onboarding() {
+    let mut rng = StdRng::seed_from_u64(42);
     const NUM_PARTICIPANTS: usize = 2;
     const GOVERNANCE_THRESHOLD: usize = 2;
     const TXN_DELAY_BLOCKS: u64 = 1;
@@ -83,6 +81,7 @@ async fn test_onboarding() {
         TXN_DELAY_BLOCKS,
         port_seed::ONBOARDING_TEST,
         DEFAULT_BLOCK_TIME,
+        &mut rng,
     );
 
     const PARTING_NODE_ID: usize = 0;
@@ -97,7 +96,8 @@ async fn test_onboarding() {
         setup.get_config(DESTINATION_NODE_ID).unwrap(),
         all_participants.get(DESTINATION_NODE_ID).unwrap().clone(),
     );
-    let destination_node_info = participant_info_from_config(&onboarding_node.participant_info);
+    let destination_node_info =
+        fake::participant_info_from_config(&onboarding_node.participant_info);
     // Initialize the contract with the first two nodes
     let mut initial_participants = setup.participants.clone();
     initial_participants.participants.pop();
@@ -131,11 +131,12 @@ async fn test_onboarding() {
         .expect("timout waiting for running state");
 
     assert!(
-        request_signature_and_await_response(
+        tests::request_signature_and_await_response(
             &mut setup.indexer,
             "user0",
             &domain,
-            std::time::Duration::from_mins(1)
+            std::time::Duration::from_mins(1),
+            &mut rng
         )
         .await
         .is_some()
@@ -153,12 +154,12 @@ async fn test_onboarding() {
             .info(&onboarding_node.participant_info.near_account_id)
             .unwrap();
 
-        let expected_info = participant_info_from_config(&leaving_node.participant_info);
+        let expected_info = fake::participant_info_from_config(&leaving_node.participant_info);
         assert_eq!(init_participant_info, &expected_info);
         assert_ne!(init_participant_info, &destination_node_info);
     }
 
-    let backup_service_key = SigningKey::generate(&mut OsRng);
+    let backup_service_key = SigningKey::generate(&mut rng);
     {
         tracing::info!("Setting backup and destination node info");
         let mut contract = setup.indexer.contract_mut().await;
@@ -218,9 +219,10 @@ async fn test_onboarding() {
         )
         .await
         .unwrap();
-        let expected = get_keyshares(leaving_node.home_dir, leaving_node.storage_key, &keyset)
-            .await
-            .unwrap();
+        let expected =
+            tests::get_keyshares(leaving_node.home_dir, leaving_node.storage_key, &keyset)
+                .await
+                .unwrap();
         assert_eq!(keyshares, expected);
         tracing::info!("Received keyshares from parting node.");
         keyshares
@@ -249,7 +251,7 @@ async fn test_onboarding() {
 
         let imported_keyshares = tokio::time::timeout(DEFAULT_MAX_PROTOCOL_WAIT_TIME, async {
             loop {
-                if let Ok(keyshares) = get_keyshares(
+                if let Ok(keyshares) = tests::get_keyshares(
                     onboarding_node.home_dir.clone(),
                     onboarding_node.storage_key.clone(),
                     &keyset,
@@ -307,33 +309,36 @@ async fn test_onboarding() {
 
     tracing::info!("sending signature requests as a sanity check");
     assert!(
-        request_signature_and_await_response(
+        tests::request_signature_and_await_response(
             &mut setup.indexer,
             "user1",
             &domain,
-            std::time::Duration::from_mins(1)
+            std::time::Duration::from_mins(1),
+            &mut rng
         )
         .await
         .is_some()
     );
 
     assert!(
-        request_signature_and_await_response(
+        tests::request_signature_and_await_response(
             &mut setup.indexer,
             "user2",
             &domain,
-            std::time::Duration::from_mins(1)
+            std::time::Duration::from_mins(1),
+            &mut rng
         )
         .await
         .is_some()
     );
 
     assert!(
-        request_signature_and_await_response(
+        tests::request_signature_and_await_response(
             &mut setup.indexer,
             "user3",
             &domain,
-            std::time::Duration::from_mins(1)
+            std::time::Duration::from_mins(1),
+            &mut rng
         )
         .await
         .is_some()

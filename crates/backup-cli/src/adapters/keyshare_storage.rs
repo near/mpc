@@ -16,9 +16,15 @@ pub struct KeyshareStorageAdapter {
 }
 
 impl KeyshareStorageAdapter {
+    /// Also deletes the stored keysets that [`PermanentKeyStorage::prune`] does not keep.
     pub async fn new(home_dir: PathBuf, encryption_key: AesKey128) -> anyhow::Result<Self> {
         let backend = LocalPermanentKeyStorageBackend::new(home_dir, encryption_key).await?;
         let storage = PermanentKeyStorage::new(Box::new(backend)).await?;
+        // Storing prunes the keysets, but earlier versions kept them all, and a failed deletion
+        // leaves some behind.
+        if let Err(err) = storage.prune().await {
+            tracing::error!(?err, "failed to delete outdated permanent keyshares");
+        }
 
         Ok(Self { storage })
     }
@@ -51,24 +57,64 @@ impl KeyShareRepository for KeyshareStorageAdapter {
 }
 
 #[cfg(test)]
+#[expect(non_snake_case)]
 mod tests {
     use super::*;
-    use mpc_node::keyshare::test_utils::generate_dummy_keyshare;
+    use mpc_node::keyshare::permanent::PermanentKeyStorageBackend;
+    use mpc_node::keyshare::test_utils::{self, KeysetBuilder};
     use rand::SeedableRng;
-    use tempfile::tempdir;
+    use std::path::Path;
+
+    async fn open_test_storage(home_dir: &Path) -> KeyshareStorageAdapter {
+        KeyshareStorageAdapter::new(
+            home_dir.to_path_buf(),
+            test_utils::test_local_encryption_key(),
+        )
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn new__should_delete_keysets_left_by_earlier_versions() {
+        // Given
+        let mut rng = rand::rngs::StdRng::seed_from_u64(42);
+        let temp_dir = tempfile::tempdir().unwrap();
+        let backend = test_utils::open_test_permanent_backend(temp_dir.path()).await;
+        let keysets: Vec<PermanentKeyshareData> = (0..3)
+            .map(|epoch_id| {
+                KeysetBuilder::new_populated(epoch_id, 1, &mut rng).permanent_key_data()
+            })
+            .collect();
+        let identifiers: Vec<String> = keysets
+            .iter()
+            .map(|keyset| keyset.storage_identifier().to_string())
+            .collect();
+        for (keyset, identifier) in keysets.iter().zip(&identifiers) {
+            backend
+                .store(&serde_json::to_vec(keyset).unwrap(), identifier)
+                .await
+                .unwrap();
+        }
+
+        // When
+        let _storage = open_test_storage(temp_dir.path()).await;
+
+        // Then
+        assert_eq!(
+            test_utils::list_permanent_key_files(temp_dir.path()),
+            identifiers[1..]
+        );
+    }
 
     #[tokio::test]
     async fn test_store_and_load_keyshares() {
         let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
         // Given
-        let temp_dir = tempdir().unwrap();
-        let encryption_key = [42u8; 16].into();
-        let storage = KeyshareStorageAdapter::new(temp_dir.path().to_path_buf(), encryption_key)
-            .await
-            .unwrap();
+        let temp_dir = tempfile::tempdir().unwrap();
+        let storage = open_test_storage(temp_dir.path()).await;
         let keyshares = vec![
-            generate_dummy_keyshare(1, 0, 1, &mut rng),
-            generate_dummy_keyshare(1, 1, 1, &mut rng),
+            test_utils::generate_dummy_keyshare(1, 0, 1, &mut rng),
+            test_utils::generate_dummy_keyshare(1, 1, 1, &mut rng),
         ];
 
         // When
@@ -82,11 +128,8 @@ mod tests {
     #[tokio::test]
     async fn test_store_empty_keyshares_fails() {
         // Given
-        let temp_dir = tempdir().unwrap();
-        let encryption_key = [42u8; 16].into();
-        let storage = KeyshareStorageAdapter::new(temp_dir.path().to_path_buf(), encryption_key)
-            .await
-            .unwrap();
+        let temp_dir = tempfile::tempdir().unwrap();
+        let storage = open_test_storage(temp_dir.path()).await;
 
         // When
         let result = storage.store_keyshares(&[]).await;
@@ -100,14 +143,11 @@ mod tests {
     async fn test_store_inconsistent_epochs_fails() {
         let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
         // Given
-        let temp_dir = tempdir().unwrap();
-        let encryption_key = [42u8; 16].into();
-        let storage = KeyshareStorageAdapter::new(temp_dir.path().to_path_buf(), encryption_key)
-            .await
-            .unwrap();
+        let temp_dir = tempfile::tempdir().unwrap();
+        let storage = open_test_storage(temp_dir.path()).await;
         let keyshares = vec![
-            generate_dummy_keyshare(1, 0, 1, &mut rng),
-            generate_dummy_keyshare(2, 1, 1, &mut rng), // Different epoch!
+            test_utils::generate_dummy_keyshare(1, 0, 1, &mut rng),
+            test_utils::generate_dummy_keyshare(2, 1, 1, &mut rng), // Different epoch!
         ];
 
         // When
@@ -123,11 +163,8 @@ mod tests {
     #[tokio::test]
     async fn test_load_before_store_returns_empty() {
         // Given
-        let temp_dir = tempdir().unwrap();
-        let encryption_key = [42u8; 16].into();
-        let storage = KeyshareStorageAdapter::new(temp_dir.path().to_path_buf(), encryption_key)
-            .await
-            .unwrap();
+        let temp_dir = tempfile::tempdir().unwrap();
+        let storage = open_test_storage(temp_dir.path()).await;
 
         // When
         let loaded = storage.load_keyshares().await.unwrap();
@@ -140,16 +177,13 @@ mod tests {
     async fn test_cannot_downgrade_epoch() {
         let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
         // Given
-        let temp_dir = tempdir().unwrap();
-        let encryption_key = [42u8; 16].into();
-        let storage = KeyshareStorageAdapter::new(temp_dir.path().to_path_buf(), encryption_key)
-            .await
-            .unwrap();
-        let keyshares1 = vec![generate_dummy_keyshare(2, 0, 1, &mut rng)];
+        let temp_dir = tempfile::tempdir().unwrap();
+        let storage = open_test_storage(temp_dir.path()).await;
+        let keyshares1 = vec![test_utils::generate_dummy_keyshare(2, 0, 1, &mut rng)];
         storage.store_keyshares(&keyshares1).await.unwrap();
 
         // When
-        let keyshares2 = vec![generate_dummy_keyshare(1, 0, 1, &mut rng)];
+        let keyshares2 = vec![test_utils::generate_dummy_keyshare(1, 0, 1, &mut rng)];
         let result = storage.store_keyshares(&keyshares2).await;
 
         // Then

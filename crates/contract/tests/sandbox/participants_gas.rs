@@ -11,11 +11,11 @@
 //! [`Participants`]: mpc_contract::primitives::participants::Participants
 
 use crate::sandbox::{
-    common::{candidates, init_contract, init_contract_running, make_threshold_params},
+    common,
     utils::{
-        contract_build::current_contract_with_bench_methods,
+        contract_build,
         sandbox_mpc_contract::{SandboxMpcContract, SandboxMpcContractExt as _},
-        shared_key_utils::new_secp256k1,
+        shared_key_utils,
     },
 };
 use near_account_id::AccountId;
@@ -25,6 +25,7 @@ use near_mpc_contract_interface::types::{
 };
 use near_sdk::Gas;
 use near_workspaces::Account;
+use rand::{SeedableRng, rngs::StdRng};
 use rstest::rstest;
 use serde::Deserialize;
 use serde_json::json;
@@ -143,7 +144,8 @@ async fn gas_regression(
     #[case] use_lookups: bool,
     #[case] running_state: bool,
 ) {
-    run_gas_regression(method, get_threshold, use_lookups, running_state).await;
+    let mut rng = StdRng::seed_from_u64(42);
+    run_gas_regression(method, get_threshold, use_lookups, running_state, &mut rng).await;
 }
 
 /// Runs a gas regression test across all participant counts defined in the config.
@@ -162,6 +164,7 @@ async fn run_gas_regression<F>(
     get_threshold: F,
     use_lookups: bool,
     running_state: bool,
+    rng: &mut impl rand_core::CryptoRngCore,
 ) where
     F: Fn(&GasThresholds) -> Gas,
 {
@@ -170,9 +173,9 @@ async fn run_gas_regression<F>(
     for n in config.participant_counts() {
         println!("\n  Testing with {} participants...", n);
         let env = if running_state {
-            setup_test_env_running(n).await
+            setup_test_env_running(n, rng).await
         } else {
-            setup_test_env(n).await
+            setup_test_env(n, rng).await
         };
         let threshold = get_threshold(&config.get(n));
         if use_lookups {
@@ -251,26 +254,33 @@ fn assert_gas_within_threshold(operation: &str, gas_burnt: Gas, max_gas: Gas) {
     );
 }
 
-async fn setup_test_env(n_participants: usize) -> TestEnv {
-    setup_test_env_with_state(n_participants, false).await
+async fn setup_test_env(n_participants: usize, rng: &mut impl rand_core::CryptoRngCore) -> TestEnv {
+    setup_test_env_with_state(n_participants, false, rng).await
 }
 
 /// Setup for tests that need [`Running`](mpc_contract::state::ProtocolContractState::Running) state (mutation operations).
-async fn setup_test_env_running(n_participants: usize) -> TestEnv {
-    setup_test_env_with_state(n_participants, true).await
+async fn setup_test_env_running(
+    n_participants: usize,
+    rng: &mut impl rand_core::CryptoRngCore,
+) -> TestEnv {
+    setup_test_env_with_state(n_participants, true, rng).await
 }
 
-async fn setup_test_env_with_state(n_participants: usize, running_state: bool) -> TestEnv {
+async fn setup_test_env_with_state(
+    n_participants: usize,
+    running_state: bool,
+    rng: &mut impl rand_core::CryptoRngCore,
+) -> TestEnv {
     let worker = test_utils::sandbox::start_sandbox().await.unwrap();
-    let wasm = current_contract_with_bench_methods();
+    let wasm = contract_build::current_contract_with_bench_methods();
     let contract = worker.dev_deploy(wasm).await.unwrap();
     let contract = SandboxMpcContract::from_deployed(&worker, contract);
     let account_ids: Vec<AccountId> = (0..n_participants)
         .map(|i| format!("node-{i}.test.near").parse().unwrap())
         .collect();
-    let participants = candidates(Some(account_ids.clone()));
+    let participants = common::candidates(Some(account_ids.clone()), rng);
 
-    let threshold_params = make_threshold_params(&participants);
+    let threshold_params = common::make_threshold_params(&participants);
     if running_state {
         // Create a dummy domain and keyset for running state
         let domain_id = DomainId(0);
@@ -280,7 +290,7 @@ async fn setup_test_env_with_state(n_participants: usize, running_state: bool) -
             reconstruction_threshold: ReconstructionThreshold::new(2),
             purpose: DomainPurpose::Sign,
         };
-        let (dto_pk, _) = new_secp256k1();
+        let (dto_pk, _) = shared_key_utils::new_secp256k1(rng);
         let key = KeyForDomain {
             attempt: AttemptId::new(),
             domain_id,
@@ -289,7 +299,7 @@ async fn setup_test_env_with_state(n_participants: usize, running_state: bool) -
         let keyset = Keyset::new(EpochId::new(1), vec![key]);
         let domains = vec![domain];
         let next_domain_id = DomainId(domains.len() as u64 + 1);
-        init_contract_running(
+        common::init_contract_running(
             &contract,
             domains,
             next_domain_id,
@@ -299,7 +309,7 @@ async fn setup_test_env_with_state(n_participants: usize, running_state: bool) -
         )
         .await;
     } else {
-        init_contract(&contract, threshold_params, None).await;
+        common::init_contract(&contract, threshold_params, None).await;
     }
 
     let caller = worker.root_account().unwrap();

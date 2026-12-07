@@ -149,20 +149,25 @@ impl InitializingContractState {
 
 #[cfg(test)]
 pub mod tests {
+    use crate::primitives;
     use crate::primitives::key_state::{AttemptId, KeyEventId};
-    use crate::primitives::test_utils::{
-        NUM_PROTOCOLS, bogus_ed25519_public_key_extended, gen_account_id,
-    };
-    use crate::state::key_event::tests::find_leader;
+    use crate::primitives::test_utils::NUM_PROTOCOLS;
+    use crate::state::key_event::tests;
     use crate::state::running::RunningContractState;
-    use crate::state::test_utils::gen_initializing_state;
+    use crate::state::test_utils;
     use near_account_id::AccountId;
     use near_mpc_contract_interface::types::{BlockCount, DomainId};
+    use rand::{SeedableRng, rngs::StdRng};
     use rstest::rstest;
     use std::collections::BTreeSet;
 
-    fn test_initializing_contract_state_for(num_domains: usize, num_already_generated: usize) {
-        let (mut env, mut state) = gen_initializing_state(num_domains, num_already_generated);
+    fn test_initializing_contract_state_for(
+        num_domains: usize,
+        num_already_generated: usize,
+        rng: &mut impl rand::Rng,
+    ) {
+        let (mut env, mut state) =
+            test_utils::gen_initializing_state(num_domains, num_already_generated, rng);
         let candidates: BTreeSet<AccountId> = state
             .generating_key
             .proposed_parameters()
@@ -181,12 +186,15 @@ pub mod tests {
                 domain_id: state.domains.get_domain_by_index(i).unwrap().id,
                 epoch_id: state.epoch_id,
             };
-            let leader = find_leader(&state.generating_key);
+            let leader = tests::find_leader(&state.generating_key);
             for c in &candidates {
                 env.set_signer(c);
                 // verify that no votes can be cast before the keygen started.
                 let _ = state
-                    .vote_pk(first_key_event_id, bogus_ed25519_public_key_extended())
+                    .vote_pk(
+                        first_key_event_id,
+                        primitives::test_utils::bogus_ed25519_public_key_extended(rng),
+                    )
                     .unwrap_err();
                 let _ = state.vote_abort(first_key_event_id).unwrap_err();
                 if *c != leader.0 {
@@ -210,9 +218,12 @@ pub mod tests {
 
             // check that randos can't vote.
             for _ in 0..20 {
-                env.set_signer(&gen_account_id());
+                env.set_signer(&primitives::test_utils::gen_account_id(rng));
                 let _ = state
-                    .vote_pk(key_event, bogus_ed25519_public_key_extended())
+                    .vote_pk(
+                        key_event,
+                        primitives::test_utils::bogus_ed25519_public_key_extended(rng),
+                    )
                     .unwrap_err();
                 let _ = state.vote_abort(key_event).unwrap_err();
             }
@@ -223,7 +234,10 @@ pub mod tests {
             for c in &candidates {
                 env.set_signer(c);
                 let _ = state
-                    .vote_pk(key_event, bogus_ed25519_public_key_extended())
+                    .vote_pk(
+                        key_event,
+                        primitives::test_utils::bogus_ed25519_public_key_extended(rng),
+                    )
                     .unwrap_err();
                 let _ = state.vote_abort(key_event).unwrap_err();
                 assert!(!state.generating_key.is_active());
@@ -256,7 +270,10 @@ pub mod tests {
                 for c in &candidates {
                     env.set_signer(c);
                     let _ = state
-                        .vote_pk(bad_key_event, bogus_ed25519_public_key_extended())
+                        .vote_pk(
+                            bad_key_event,
+                            primitives::test_utils::bogus_ed25519_public_key_extended(rng),
+                        )
                         .unwrap_err();
                     let _ = state.vote_abort(bad_key_event).unwrap_err();
                 }
@@ -266,7 +283,10 @@ pub mod tests {
             // assert that voting for different keys will fail
             for (j, account) in candidates.iter().enumerate() {
                 env.set_signer(account);
-                let res = state.vote_pk(key_event, bogus_ed25519_public_key_extended());
+                let res = state.vote_pk(
+                    key_event,
+                    primitives::test_utils::bogus_ed25519_public_key_extended(rng),
+                );
                 // the first vote goes through, the second vote resets the instance; the third and subsequent ones fail.
                 if j < 2 {
                     assert!(res.expect("Should not fail").is_none());
@@ -292,7 +312,7 @@ pub mod tests {
                 .start(key_event.next_attempt(), BlockCount::from(0))
                 .unwrap();
             let key_event = state.generating_key.current_key_event_id().unwrap();
-            let pk = bogus_ed25519_public_key_extended();
+            let pk = primitives::test_utils::bogus_ed25519_public_key_extended(rng);
             for (i, c) in candidates.clone().into_iter().enumerate() {
                 env.set_signer(&c);
                 assert!(resulting_running_state.is_none());
@@ -328,15 +348,17 @@ pub mod tests {
         #[case] domains: usize,
         #[case] num_already_generated: usize,
     ) {
-        test_initializing_contract_state_for(domains, num_already_generated);
+        let mut rng = StdRng::seed_from_u64(42);
+        test_initializing_contract_state_for(domains, num_already_generated, &mut rng);
     }
 
     #[test]
     fn test_cancel_key_generation() {
-        let (mut env, mut state) = gen_initializing_state(NUM_PROTOCOLS, 2);
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut env, mut state) = test_utils::gen_initializing_state(NUM_PROTOCOLS, 2, &mut rng);
 
         // Vote for domain #2.
-        let leader = find_leader(&state.generating_key);
+        let leader = tests::find_leader(&state.generating_key);
         env.set_signer(&leader.0);
         let first_key_event_id = KeyEventId {
             attempt_id: AttemptId::new(),
@@ -347,7 +369,7 @@ pub mod tests {
             .start(first_key_event_id, BlockCount::from(0))
             .unwrap();
 
-        let pk = bogus_ed25519_public_key_extended();
+        let pk = primitives::test_utils::bogus_ed25519_public_key_extended(&mut rng);
         let participants = state
             .generating_key
             .proposed_parameters()

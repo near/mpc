@@ -1,8 +1,8 @@
 //! Signature request entrypoints: submitting a `sign` request, the node's `respond`,
 //! and the yield-resume callback that returns the signature to the original caller.
 
-use crate::crypto_shared::derive_key_secp256k1;
-use crate::crypto_shared::kdf::derive_public_key_edwards_point_ed25519;
+use crate::crypto_shared;
+use crate::crypto_shared::kdf;
 use crate::crypto_shared::types::PublicKeyExtended;
 use crate::errors::{Error, InvalidState, RespondError, TeeError};
 use crate::{MpcContract, MpcContractExt, pending_requests};
@@ -113,7 +113,8 @@ impl MpcContract {
                     .expect("stored key is always valid")
                     .as_affine();
                 let expected_public_key =
-                    derive_key_secp256k1(&affine, &request.tweak).map_err(RespondError::from)?;
+                    crypto_shared::derive_key_secp256k1(&affine, &request.tweak)
+                        .map_err(RespondError::from)?;
 
                 let payload_hash = request.payload.as_ecdsa().expect("Payload is not ECDSA");
 
@@ -132,7 +133,7 @@ impl MpcContract {
                     ..
                 },
             ) => {
-                let derived_public_key_edwards_point = derive_public_key_edwards_point_ed25519(
+                let derived_public_key_edwards_point = kdf::derive_public_key_edwards_point_ed25519(
                     &public_key_edwards_point,
                     &request.tweak,
                 );
@@ -224,18 +225,14 @@ impl MpcContract {
 #[expect(non_snake_case)]
 mod tests {
     use super::*;
-    use crate::api::test_utils::{
-        SharedSecretKey, basic_setup, basic_setup_with_protocol,
-        with_active_participant_and_attested_context,
-    };
+    use crate::api::test_utils::{self, SharedSecretKey};
     use crate::pending_requests::MAX_PENDING_REQUEST_FAN_OUT;
     use dtos::{Curve, DomainId, Payload, Tweak};
     use k256::ecdsa::SigningKey;
     use k256::{Secp256k1, elliptic_curve};
-    use near_mpc_contract_interface::types::kdf::derive_tweak;
+    use near_mpc_contract_interface::types::kdf;
     use near_sdk::AccountId;
-    use rand::rngs::OsRng;
-    use rand::{RngCore, SeedableRng};
+    use rand::{RngCore, SeedableRng, rngs::StdRng};
     use rstest::rstest;
     use std::{assert_matches, panic};
 
@@ -254,7 +251,7 @@ mod tests {
         path: &str,
         payload: &Payload,
     ) -> dtos::K256Signature {
-        let derivation_path = derive_tweak(predecessor, path);
+        let derivation_path = kdf::derive_tweak(predecessor, path);
         let secret_key_ec: elliptic_curve::SecretKey<Secp256k1> =
             elliptic_curve::SecretKey::from_bytes(&secret_key.to_bytes()).unwrap();
         let derived_secret_key = derive_secret_key(&secret_key_ec, &derivation_path);
@@ -266,13 +263,14 @@ mod tests {
     }
 
     fn test_signature_common(success: bool, legacy_v1_api: bool, protocol: dtos::Protocol) {
+        let mut rng = StdRng::seed_from_u64(42);
         let (context, mut contract, secret_key) =
-            basic_setup_with_protocol(protocol, dtos::DomainPurpose::Sign, &mut OsRng);
+            test_utils::basic_setup_with_protocol(protocol, dtos::DomainPurpose::Sign, &mut rng);
         let SharedSecretKey::Secp256k1(secret_key) = secret_key else {
             unreachable!();
         };
         let mut payload_hash = [0u8; 32];
-        OsRng.fill_bytes(&mut payload_hash);
+        rng.fill_bytes(&mut payload_hash);
         let payload = Payload::from_legacy_ecdsa(payload_hash);
         let key_path = "m/44'\''/60'\''/0'\''/0/0".to_string();
 
@@ -314,7 +312,7 @@ mod tests {
             dtos::SignatureResponse::Secp256k1(bad_sig)
         };
 
-        with_active_participant_and_attested_context(&contract);
+        test_utils::with_active_participant_and_attested_context(&contract);
 
         match contract.respond(signature_request.clone(), signature_response.clone()) {
             Ok(_) => {
@@ -350,7 +348,8 @@ mod tests {
 
     #[test]
     fn test_signature_timeout() {
-        let (context, mut contract, _) = basic_setup(Curve::Secp256k1, &mut OsRng);
+        let mut rng = StdRng::seed_from_u64(42);
+        let (context, mut contract, _) = test_utils::basic_setup(Curve::Secp256k1, &mut rng);
         let payload = Payload::from_legacy_ecdsa([0u8; 32]);
         let key_path = "m/44'\''/60'\''/0'\''/0/0".to_string();
 
@@ -379,8 +378,9 @@ mod tests {
 
     #[test]
     fn test_signature_timeout__request_in_neither_map_still_schedules_fail() {
+        let mut rng = StdRng::seed_from_u64(42);
         // given
-        let (context, mut contract, _) = basic_setup(Curve::Secp256k1, &mut OsRng);
+        let (context, mut contract, _) = test_utils::basic_setup(Curve::Secp256k1, &mut rng);
         let signature_request = dtos::SignatureRequest::new(
             DomainId::default(),
             Payload::from_legacy_ecdsa([0u8; 32]),
@@ -405,8 +405,9 @@ mod tests {
 
     #[test]
     fn test_signature_success__returns_value_directly() {
+        let mut rng = StdRng::seed_from_u64(42);
         // given
-        let (context, mut contract, _) = basic_setup(Curve::Secp256k1, &mut OsRng);
+        let (context, mut contract, _) = test_utils::basic_setup(Curve::Secp256k1, &mut rng);
         let signature_request = dtos::SignatureRequest::new(
             DomainId::default(),
             Payload::from_legacy_ecdsa([0u8; 32]),
@@ -435,10 +436,11 @@ mod tests {
     #[test]
     fn sign__should_queue_duplicate_requests_and_drain_all_on_respond() {
         // Given
-        let (context, mut contract, secret_key) = basic_setup_with_protocol(
+        let mut rng = StdRng::seed_from_u64(42);
+        let (context, mut contract, secret_key) = test_utils::basic_setup_with_protocol(
             dtos::Protocol::CaitSith,
             dtos::DomainPurpose::Sign,
-            &mut OsRng,
+            &mut rng,
         );
         let SharedSecretKey::Secp256k1(secret_key) = secret_key else {
             unreachable!();
@@ -479,7 +481,7 @@ mod tests {
             &payload,
         ));
 
-        with_active_participant_and_attested_context(&contract);
+        test_utils::with_active_participant_and_attested_context(&contract);
         contract
             .respond(signature_request.clone(), signature_response)
             .expect("respond should succeed");
@@ -496,7 +498,8 @@ mod tests {
     #[test]
     fn add_signature_request__should_panic_when_pending_queue_is_full() {
         // Given: a contract with a queue already at the fan-out cap for some request key.
-        let (context, mut contract, _) = basic_setup(Curve::Secp256k1, &mut OsRng);
+        let mut rng = StdRng::seed_from_u64(42);
+        let (context, mut contract, _) = test_utils::basic_setup(Curve::Secp256k1, &mut rng);
         let signature_request = dtos::SignatureRequest::new(
             DomainId::default(),
             Payload::from_legacy_ecdsa([3u8; 32]),
@@ -543,7 +546,8 @@ mod tests {
     #[test]
     fn return_signature_and_clean_state_on_success__should_pop_only_oldest_yield_on_timeout() {
         // Given: three duplicate sign requests queued for the same key.
-        let (context, mut contract, _) = basic_setup(Curve::Secp256k1, &mut OsRng);
+        let mut rng = StdRng::seed_from_u64(42);
+        let (context, mut contract, _) = test_utils::basic_setup(Curve::Secp256k1, &mut rng);
         let signature_request = dtos::SignatureRequest::new(
             DomainId::default(),
             Payload::from_legacy_ecdsa([0u8; 32]),
@@ -606,7 +610,8 @@ mod tests {
     ) {
         // Given
         let mut rng = rand::rngs::StdRng::from_seed([42u8; 32]);
-        let (_context, mut contract, _sk) = basic_setup_with_protocol(protocol, purpose, &mut rng);
+        let (_context, mut contract, _sk) =
+            test_utils::basic_setup_with_protocol(protocol, purpose, &mut rng);
 
         // When
         contract.sign(dtos::SignRequestArgs {

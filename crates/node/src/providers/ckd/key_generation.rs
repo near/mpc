@@ -60,13 +60,13 @@ impl MpcLeaderCentricComputation<KeygenOutput> for KeyGenerationComputation {
 
 #[cfg(test)]
 mod tests {
+    use crate::network;
     use crate::network::computation::MpcLeaderCentricComputation;
-    use crate::network::testing::run_test_clients;
     use crate::network::wire_format::CKDTaskId;
     use crate::network::{MeshNetworkClient, NetworkTaskChannel};
     use crate::providers::ckd::key_generation::KeyGenerationComputation;
-    use crate::tests::into_participant_ids;
-    use crate::tracking::testing::start_root_task_with_periodic_dump;
+    use crate::tests;
+    use crate::tracking::testing;
     use mpc_primitives::domain::DomainId;
     use near_mpc_contract_interface::types::{AttemptId, EpochId, KeyEventId};
     use std::sync::Arc;
@@ -74,15 +74,15 @@ mod tests {
     use threshold_signatures::confidential_key_derivation::KeygenOutput;
     use threshold_signatures::frost_core::Group;
     use threshold_signatures::participants::Participant;
-    use threshold_signatures::test_utils::generate_participants;
+    use threshold_signatures::test_utils;
     use threshold_signatures::{ParticipantList, confidential_key_derivation as ckd};
     use tokio::sync::mpsc;
 
     #[tokio::test]
     async fn ckd_test_key_generation() {
-        start_root_task_with_periodic_dump(async move {
-            let participants_ids = into_participant_ids(&generate_participants(4));
-            let results = run_test_clients(
+        testing::start_root_task_with_periodic_dump(async move {
+            let participants_ids = tests::into_participant_ids(&test_utils::generate_participants(4));
+            let results = network::testing::run_test_clients(
                 participants_ids.clone(),
                 run_keygen_client,
             )

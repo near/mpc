@@ -13,8 +13,6 @@ use foreign_chain_rpc_interfaces::sui::GrpcSuiClient;
 use mpc_node_config::ForeignChainProviderConfig;
 use near_mpc_contract_interface::types::ForeignChain;
 
-use crate::{build_http_client, resolve_provider_auth};
-
 #[derive(Clone, Copy)]
 pub struct InspectorFactory;
 
@@ -27,52 +25,33 @@ impl BuildInspectors for InspectorFactory {
         provider: &ForeignChainProviderConfig,
         timeout: Duration,
     ) -> anyhow::Result<Option<Self::Inspector>> {
+        let http_client = || crate::build_http_client(provider, timeout);
         Ok(Some(match chain {
-            ForeignChain::Abstract => {
-                RpcInspector::Abstract(EvmInspector::new(build_http_client(provider)?))
-            }
-            ForeignChain::Adi => RpcInspector::Adi(EvmInspector::new(build_http_client(provider)?)),
+            ForeignChain::Abstract => RpcInspector::Abstract(EvmInspector::new(http_client()?)),
+            ForeignChain::Adi => RpcInspector::Adi(EvmInspector::new(http_client()?)),
             ForeignChain::Aptos => {
-                let (url, auth_header) = resolve_provider_auth(provider)?;
+                let (url, auth_header) = crate::resolve_provider_auth(provider)?;
                 RpcInspector::Aptos(AptosInspector::new(ReqwestAptosClient::new(
                     url,
                     auth_header,
                     timeout,
                 )))
             }
-            ForeignChain::Arbitrum => {
-                RpcInspector::Arbitrum(EvmInspector::new(build_http_client(provider)?))
-            }
-            ForeignChain::Avalanche => {
-                RpcInspector::Avalanche(EvmInspector::new(build_http_client(provider)?))
-            }
-            ForeignChain::Base => {
-                RpcInspector::Base(EvmInspector::new(build_http_client(provider)?))
-            }
-            ForeignChain::Bitcoin => {
-                RpcInspector::Bitcoin(BitcoinInspector::new(build_http_client(provider)?))
-            }
-            ForeignChain::Bnb => RpcInspector::Bnb(EvmInspector::new(build_http_client(provider)?)),
-            ForeignChain::Ethereum => {
-                RpcInspector::Ethereum(EvmInspector::new(build_http_client(provider)?))
-            }
-            ForeignChain::Fogo => {
-                RpcInspector::Fogo(SvmInspector::new(build_http_client(provider)?))
-            }
-            ForeignChain::HyperEvm => {
-                RpcInspector::HyperEvm(EvmInspector::new(build_http_client(provider)?))
-            }
-            ForeignChain::Polygon => {
-                RpcInspector::Polygon(EvmInspector::new(build_http_client(provider)?))
-            }
-            ForeignChain::Solana => {
-                RpcInspector::Solana(SvmInspector::new(build_http_client(provider)?))
-            }
+            ForeignChain::Arbitrum => RpcInspector::Arbitrum(EvmInspector::new(http_client()?)),
+            ForeignChain::Avalanche => RpcInspector::Avalanche(EvmInspector::new(http_client()?)),
+            ForeignChain::Base => RpcInspector::Base(EvmInspector::new(http_client()?)),
+            ForeignChain::Bitcoin => RpcInspector::Bitcoin(BitcoinInspector::new(http_client()?)),
+            ForeignChain::Bnb => RpcInspector::Bnb(EvmInspector::new(http_client()?)),
+            ForeignChain::Ethereum => RpcInspector::Ethereum(EvmInspector::new(http_client()?)),
+            ForeignChain::Fogo => RpcInspector::Fogo(SvmInspector::new(http_client()?)),
+            ForeignChain::HyperEvm => RpcInspector::HyperEvm(EvmInspector::new(http_client()?)),
+            ForeignChain::Polygon => RpcInspector::Polygon(EvmInspector::new(http_client()?)),
+            ForeignChain::Solana => RpcInspector::Solana(SvmInspector::new(http_client()?)),
             ForeignChain::Starknet => {
-                RpcInspector::Starknet(StarknetInspector::new(build_http_client(provider)?))
+                RpcInspector::Starknet(StarknetInspector::new(http_client()?))
             }
             ForeignChain::Sui => {
-                let (url, auth_header) = resolve_provider_auth(provider)?;
+                let (url, auth_header) = crate::resolve_provider_auth(provider)?;
                 RpcInspector::Sui(SuiInspector::new(
                     GrpcSuiClient::new(url, auth_header, timeout)
                         .map_err(|e| anyhow::anyhow!("failed to build the Sui gRPC client: {e}"))?,

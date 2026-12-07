@@ -4,6 +4,7 @@ use near_mpc_contract_interface::types::ProviderId;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use jsonrpsee::core::{
     client::BatchResponse,
@@ -129,6 +130,20 @@ impl SequentialResponseMockClientBuilder {
             }
         })
     }
+}
+
+pub const INSPECTION_TIMEOUT: Duration = Duration::from_secs(5);
+pub const RPC_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+
+pub fn http_client_for(server: &httpmock::MockServer) -> jsonrpsee::http_client::HttpClient {
+    foreign_chain_rpc_factory::build_http_client(
+        &mpc_node_config::ForeignChainProviderConfig {
+            rpc_url: server.url("/"),
+            auth: mpc_node_config::AuthConfig::None,
+        },
+        RPC_REQUEST_TIMEOUT,
+    )
+    .unwrap()
 }
 
 pub fn fan_out_of<Inspector>(inspectors: Vec<Inspector>) -> FanOut<Inspector> {

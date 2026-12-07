@@ -1,8 +1,8 @@
 use super::permanent::PermanentKeyStorageBackend;
 use crate::config::AesKey128;
 use crate::db;
-use crate::durable_fs::{rename_durably, sync_dir, sync_parent_dir};
-use crate::home_paths::{permanent_key_link, permanent_keys_dir};
+use crate::durable_fs;
+use crate::home_paths;
 use aes_gcm::{Aes128Gcm, KeyInit};
 use anyhow::Context;
 use std::path::PathBuf;
@@ -17,7 +17,7 @@ pub struct LocalPermanentKeyStorageBackend {
 
 impl LocalPermanentKeyStorageBackend {
     pub async fn new(home_dir: PathBuf, key: AesKey128) -> anyhow::Result<Self> {
-        let permanent_key_dir = permanent_keys_dir(&home_dir);
+        let permanent_key_dir = home_paths::permanent_keys_dir(&home_dir);
         tokio::fs::create_dir_all(&permanent_key_dir).await?;
         Ok(Self {
             home_dir,
@@ -30,7 +30,7 @@ impl LocalPermanentKeyStorageBackend {
 #[async_trait::async_trait]
 impl PermanentKeyStorageBackend for LocalPermanentKeyStorageBackend {
     async fn load(&self) -> anyhow::Result<Option<Vec<u8>>> {
-        let keyfile = permanent_key_link(&self.home_dir);
+        let keyfile = home_paths::permanent_key_link(&self.home_dir);
         if !keyfile.exists() {
             return Ok(None);
         }
@@ -59,15 +59,16 @@ impl PermanentKeyStorageBackend for LocalPermanentKeyStorageBackend {
 
         // Replace `key` with a rename, never deleting it first: `load` treats a missing `key`
         // as no keyshare.
-        let keyfile = permanent_key_link(&self.home_dir);
+        let keyfile = home_paths::permanent_key_link(&self.home_dir);
         let keyfile_tmp = keyfile.with_added_extension("tmp");
         tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
-            sync_parent_dir(&keyfile_for_epoch)
+            durable_fs::sync_parent_dir(&keyfile_for_epoch)
                 .context("Failed to sync the permanent keys directory")?;
             std::fs::remove_file(&keyfile_tmp).ok(); // left behind by an interrupted store
             std::fs::hard_link(&keyfile_for_epoch, &keyfile_tmp)
                 .context("Failed to link PermanentKeyshareData file")?;
-            rename_durably(&keyfile_tmp, &keyfile).context("Failed to replace the key link")?;
+            durable_fs::rename_durably(&keyfile_tmp, &keyfile)
+                .context("Failed to replace the key link")?;
             Ok(())
         })
         .await
@@ -75,22 +76,29 @@ impl PermanentKeyStorageBackend for LocalPermanentKeyStorageBackend {
         Ok(())
     }
 
+    async fn list(&self) -> anyhow::Result<Vec<String>> {
+        let context = "Failed to list the permanent keys directory";
+        let mut entries = tokio::fs::read_dir(&self.permanent_key_dir)
+            .await
+            .context(context)?;
+        let mut identifiers = Vec::new();
+        while let Some(entry) = entries.next_entry().await.context(context)? {
+            identifiers.extend(entry.file_name().into_string().ok());
+        }
+        Ok(identifiers)
+    }
+
     /// `key` is a hard link, so it keeps its data even if its file here is removed.
-    async fn delete_all_except(&self, identifier: &str) -> anyhow::Result<()> {
+    async fn delete(&self, identifiers: Vec<String>) -> anyhow::Result<()> {
         let permanent_key_dir = self.permanent_key_dir.clone();
-        let identifier = identifier.to_owned();
         tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
-            for entry in std::fs::read_dir(&permanent_key_dir)
-                .context("Failed to list the permanent keys directory")?
-            {
-                let entry = entry.context("Failed to list the permanent keys directory")?;
-                if entry.file_name() != identifier.as_str() {
-                    let path = entry.path();
-                    std::fs::remove_file(&path)
-                        .with_context(|| format!("Failed to remove {path:?}"))?;
-                }
+            for identifier in identifiers {
+                let path = permanent_key_dir.join(identifier);
+                std::fs::remove_file(&path)
+                    .with_context(|| format!("Failed to remove {path:?}"))?;
             }
-            sync_dir(&permanent_key_dir).context("Failed to sync the permanent keys directory")
+            durable_fs::sync_dir(&permanent_key_dir)
+                .context("Failed to sync the permanent keys directory")
         })
         .await
         .context("keyshare deletion task failed")?
@@ -100,19 +108,14 @@ impl PermanentKeyStorageBackend for LocalPermanentKeyStorageBackend {
 #[cfg(test)]
 #[expect(non_snake_case)]
 mod tests {
-    use crate::keyshare::local::LocalPermanentKeyStorageBackend;
     use crate::keyshare::permanent::PermanentKeyStorageBackend;
-    use crate::keyshare::test_utils::list_permanent_key_files;
+    use crate::keyshare::test_utils;
     use rstest::rstest;
 
     #[tokio::test]
     async fn test_local_keyshare_storage_backend() {
         let dir = tempfile::tempdir().unwrap();
-        let encryption_key = [1; 16].into();
-        let storage =
-            LocalPermanentKeyStorageBackend::new(dir.path().to_path_buf(), encryption_key)
-                .await
-                .unwrap();
+        let storage = test_utils::open_test_permanent_backend(dir.path()).await;
         assert!(storage.load().await.unwrap().is_none());
         storage.store(b"123", "id1").await.unwrap();
         assert_eq!(storage.load().await.unwrap().unwrap(), b"123");
@@ -125,10 +128,7 @@ mod tests {
     async fn store__should_replace_key_link_even_with_stale_temp_link() {
         // Given
         let dir = tempfile::tempdir().unwrap();
-        let storage =
-            LocalPermanentKeyStorageBackend::new(dir.path().to_path_buf(), [1; 16].into())
-                .await
-                .unwrap();
+        let storage = test_utils::open_test_permanent_backend(dir.path()).await;
         storage.store(b"123", "id1").await.unwrap();
         std::fs::write(dir.path().join("key.tmp"), b"stale").unwrap();
 
@@ -140,28 +140,47 @@ mod tests {
         assert!(!std::fs::exists(dir.path().join("key.tmp")).unwrap());
     }
 
-    #[rstest]
-    #[case::the_latest("id2", &["id2"])]
-    #[case::an_unknown_one("id3", &[])]
     #[tokio::test]
-    async fn delete_all_except__should_keep_only_the_given_file_and_the_latest_data(
-        #[case] identifier: &str,
+    async fn list__should_return_the_stored_identifiers() {
+        // Given
+        let dir = tempfile::tempdir().unwrap();
+        let storage = test_utils::open_test_permanent_backend(dir.path()).await;
+        let stored = ["id1", "id2"];
+        for identifier in stored {
+            storage.store(b"123", identifier).await.unwrap();
+        }
+
+        // When
+        let mut identifiers = storage.list().await.unwrap();
+
+        // Then
+        identifiers.sort();
+        assert_eq!(identifiers, stored);
+    }
+
+    #[rstest]
+    #[case::an_older_one(&["id1"], &["id2"])]
+    #[case::the_latest(&["id2"], &["id1"])]
+    #[tokio::test]
+    async fn delete__should_remove_only_the_given_files_and_keep_the_latest_data(
+        #[case] identifiers: &[&str],
         #[case] expected_files: &[&str],
     ) {
         // Given
         let dir = tempfile::tempdir().unwrap();
-        let storage =
-            LocalPermanentKeyStorageBackend::new(dir.path().to_path_buf(), [1; 16].into())
-                .await
-                .unwrap();
+        let storage = test_utils::open_test_permanent_backend(dir.path()).await;
         storage.store(b"123", "id1").await.unwrap();
         storage.store(b"456", "id2").await.unwrap();
+        let identifiers: Vec<String> = identifiers.iter().map(ToString::to_string).collect();
 
         // When
-        storage.delete_all_except(identifier).await.unwrap();
+        storage.delete(identifiers).await.unwrap();
 
         // Then
-        assert_eq!(list_permanent_key_files(dir.path()), expected_files);
+        assert_eq!(
+            test_utils::list_permanent_key_files(dir.path()),
+            expected_files
+        );
         assert_eq!(storage.load().await.unwrap().unwrap(), b"456");
     }
 }

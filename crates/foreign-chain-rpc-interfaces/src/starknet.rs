@@ -167,7 +167,7 @@ impl ChainIdResponse {
 mod tests {
     use super::{
         BlockId, ChainIdResponse, GetBlockWithTxHashesArgs, GetBlockWithTxHashesResponse,
-        GetTransactionReceiptResponse, StarknetExecutionStatus, StarknetFinalityStatus, parse_felt,
+        GetTransactionReceiptResponse, StarknetExecutionStatus, StarknetFinalityStatus,
     };
     use rstest::rstest;
 
@@ -228,7 +228,7 @@ mod tests {
 
         assert_eq!(
             receipt.block_hash,
-            parse_felt(SHORT_HEX_BLOCK_HASH).unwrap()
+            super::parse_felt(SHORT_HEX_BLOCK_HASH).unwrap()
         );
         assert_eq!(receipt.block_number, TEST_RECEIPT_BLOCK_NUMBER);
         assert_eq!(
@@ -240,19 +240,23 @@ mod tests {
         assert_eq!(receipt.events.len(), 1);
         let event = &receipt.events[0];
 
-        assert_eq!(event.data, vec![parse_felt("0x2b").unwrap()]);
+        assert_eq!(event.data, vec![super::parse_felt("0x2b").unwrap()]);
         assert_eq!(
             event.from_address,
-            parse_felt("0x387b62e702a722396a056e60b6affecebaddc258170446b07d57e47c541a0dd")
+            super::parse_felt("0x387b62e702a722396a056e60b6affecebaddc258170446b07d57e47c541a0dd")
                 .unwrap()
         );
         assert_eq!(
             event.keys,
             vec![
-                parse_felt("0x2b0cdef3c28f9d954382f060df168ae56204d5937d2f0cd1fd9ce759afaf095")
-                    .unwrap(),
-                parse_felt("0x4322cec55a56b85793864e0cfd27a563849ac9209d4307621d65bcd616c1dd8")
-                    .unwrap(),
+                super::parse_felt(
+                    "0x2b0cdef3c28f9d954382f060df168ae56204d5937d2f0cd1fd9ce759afaf095"
+                )
+                .unwrap(),
+                super::parse_felt(
+                    "0x4322cec55a56b85793864e0cfd27a563849ac9209d4307621d65bcd616c1dd8"
+                )
+                .unwrap(),
             ]
         );
     }
@@ -288,7 +292,7 @@ mod tests {
         assert_eq!(
             response,
             GetBlockWithTxHashesResponse {
-                block_hash: parse_felt(SHORT_HEX_BLOCK_HASH).unwrap(),
+                block_hash: super::parse_felt(SHORT_HEX_BLOCK_HASH).unwrap(),
                 block_number: TEST_BLOCK_NUMBER,
             }
         );

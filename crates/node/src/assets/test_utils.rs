@@ -2,21 +2,20 @@ use crate::assets::DistributedAssetStorage;
 use crate::assets::cleanup::EpochData;
 use crate::config::ParticipantsConfig;
 use crate::db::SecretDB;
-use crate::indexer::participants::convert_participant_infos;
+use crate::indexer::participants;
+use crate::network::testing;
 use crate::providers::HasParticipants;
-use crate::providers::ecdsa::triple::PairedTriple;
+use crate::providers::ecdsa::triple::{PairedTriple, TripleStorage};
 use crate::{
     db::DBCol,
     primitives::{ParticipantId, UniqueId},
 };
 use ed25519_dalek::{SigningKey, VerifyingKey};
 use k256::ProjectivePoint;
-use mpc_contract::primitives::test_utils::gen_participants;
+use mpc_contract::primitives::test_utils;
 use mpc_contract::primitives::thresholds::{GovernanceThreshold, GovernanceThresholdParameters};
 use mpc_primitives::{EpochId, ReconstructionThreshold};
 use near_time::FakeClock;
-use rand::RngCore;
-use rand::rngs::OsRng;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::sync::{Arc, Mutex};
@@ -25,9 +24,8 @@ use threshold_signatures::ecdsa::ot_based_ecdsa::triples::{
     TripleGenerationOutput, TriplePub, TripleShare,
 };
 
-pub fn random_verifying_key() -> VerifyingKey {
-    let mut csprng = OsRng;
-    let signing_key = SigningKey::generate(&mut csprng);
+pub fn random_verifying_key(rng: &mut (impl rand::CryptoRng + rand::RngCore)) -> VerifyingKey {
+    let signing_key = SigningKey::generate(rng);
     signing_key.verifying_key()
 }
 
@@ -43,17 +41,20 @@ pub fn triple_v2_key(t: ReconstructionThreshold, id: UniqueId) -> Vec<u8> {
 /// Generates a 4-participant test fixture with threshold 3. Returns the epoch
 /// data, the local participant's ID, and the reconstruction threshold so
 /// callers don't have to restate the magic number alongside the fixture.
-pub fn gen_four_participants() -> (EpochData, ParticipantId, ReconstructionThreshold) {
+pub fn gen_four_participants(
+    rng: &mut impl rand::Rng,
+) -> (EpochData, ParticipantId, ReconstructionThreshold) {
     let reconstruction_threshold = ReconstructionThreshold::new(3);
-    let epoch_id = EpochId::new(rand::thread_rng().next_u64());
+    let epoch_id = EpochId::new(rng.next_u64());
     let parameters = GovernanceThresholdParameters::new(
-        gen_participants(4),
+        test_utils::gen_participants(4, rng),
         GovernanceThreshold::new(reconstruction_threshold.value()),
     )
     .unwrap();
     let parameters_dto: near_mpc_contract_interface::types::GovernanceThresholdParameters =
         parameters.into();
-    let participants: ParticipantsConfig = convert_participant_infos(parameters_dto, None).unwrap();
+    let participants: ParticipantsConfig =
+        participants::convert_participant_infos(parameters_dto, None).unwrap();
     let epoch_data = EpochData {
         epoch_id,
         participants,
@@ -73,6 +74,7 @@ pub fn get_participant_ids(epoch_data: EpochData) -> Vec<ParticipantId> {
 
 pub struct TestContext {
     pub db: Arc<SecretDB>,
+    _db_dir: tempfile::TempDir,
     pub clock: FakeClock,
     pub my_participant_id: ParticipantId,
     pub alive_participants: Arc<Mutex<Vec<ParticipantId>>>,
@@ -81,8 +83,11 @@ pub struct TestContext {
     pub triple_threshold: ReconstructionThreshold,
 }
 
-pub fn make_triple(participants: &[ParticipantId]) -> PairedTriple {
-    let g = Polynomial::generate_polynomial(None, 2 - 1, &mut OsRng).unwrap();
+pub fn make_triple(
+    participants: &[ParticipantId],
+    rng: &mut (impl rand::CryptoRng + rand::RngCore),
+) -> PairedTriple {
+    let g = Polynomial::generate_polynomial(None, 2 - 1, rng).unwrap();
     let scalar = g.eval_at_zero().unwrap().0;
     let affine_point = (ProjectivePoint::GENERATOR * scalar.invert().unwrap()).to_affine();
     let cait_sith_participants: Vec<threshold_signatures::participants::Participant> =
@@ -110,9 +115,10 @@ impl TestContext {
         alive_participants: Arc<Mutex<Vec<ParticipantId>>>,
     ) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let db = crate::db::SecretDB::new(dir.path(), &[1; 16].into()).unwrap();
+        let db = crate::db::SecretDB::new_for_test(dir.path());
         Self {
             db,
+            _db_dir: dir,
             clock: FakeClock::default(),
             my_participant_id,
             alive_participants,
@@ -143,15 +149,34 @@ impl TestContext {
         .unwrap()
     }
 
-    pub fn populate(&self, participants: &[ParticipantId]) {
+    pub fn populate(
+        &self,
+        participants: &[ParticipantId],
+        rng: &mut (impl rand::CryptoRng + rand::RngCore),
+    ) {
         // Mirror cleanup's view of triples: per-`t` TripleV2 column.
         let store = self.new_store::<PairedTriple>(DBCol::TripleV2, self.triple_prefix());
         let id = store.generate_and_reserve_id();
-        store.add_owned(id, make_triple(participants));
+        store.add_owned(id, make_triple(participants, rng));
     }
 
     pub fn assert_owned(&self, expected: usize) {
         let store = self.new_store::<PairedTriple>(DBCol::TripleV2, self.triple_prefix());
         assert_eq!(store.num_owned(), expected);
     }
+}
+
+pub fn new_triple_store(
+    db: &Arc<SecretDB>,
+    my_participant_id: ParticipantId,
+    reconstruction_threshold: ReconstructionThreshold,
+    participants: &[ParticipantId],
+) -> TripleStorage {
+    TripleStorage::new(
+        FakeClock::default().clock(),
+        db.clone(),
+        testing::new_test_client(participants.to_vec(), my_participant_id),
+        reconstruction_threshold,
+    )
+    .unwrap()
 }

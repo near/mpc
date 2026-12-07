@@ -46,14 +46,14 @@ use super::{Action, MessageData, Participant, Protocol, ProtocolError};
 use crate::errors::MessageError;
 use futures::future::BoxFuture;
 use futures::lock::Mutex;
-use futures::task::noop_waker;
+use futures::task;
 use futures::{FutureExt, StreamExt};
 use serde::{Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll};
-use std::{collections::HashMap, error, future::poll_fn, sync::Arc};
+use std::{collections::HashMap, error, future, sync::Arc};
 
 use crate::crypto::constants::NEAR_CHANNEL_TAGS_DOMAIN;
 
@@ -325,7 +325,7 @@ impl Comms {
     pub(crate) async fn yield_point(&self) {
         self.yield_requested.store(true, Ordering::Relaxed);
         let mut yielded = false;
-        poll_fn(move |cx| {
+        future::poll_fn(move |cx| {
             if yielded {
                 Poll::Ready(())
             } else {
@@ -604,7 +604,7 @@ impl<T> Protocol for ProtocolExecutor<T> {
             // Now poll the future. It may generate some more messages to send or a return value,
             // so go back and check all of those again.
             polled_once_already = true;
-            let waker = noop_waker();
+            let waker = task::noop_waker();
             let mut cx = Context::from_waker(&waker);
             if let Poll::Ready(result) = fut.poll_unpin(&mut cx) {
                 self.result = Some(result);

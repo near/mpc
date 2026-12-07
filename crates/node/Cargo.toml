@@ -72,7 +72,6 @@ rocksdb = { workspace = true }
 rustls = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-serde_yaml = { workspace = true }
 sha3 = { workspace = true }
 socket2 = { workspace = true }
 subtle = { workspace = true }
@@ -87,7 +86,6 @@ time = { workspace = true }
 tokio = { workspace = true }
 tokio-metrics = { workspace = true }
 tokio-rustls = { workspace = true }
-tokio-stream = { workspace = true }
 tokio-util = { workspace = true }
 tower = { workspace = true, features = ["limit"] }
 tracing = { workspace = true }
