@@ -123,10 +123,10 @@ In the case where the protocol allows distinguishing between normal participants
 
 | Scheme | Parties | Two Triples Gen | Presign | Sign |
 |:------:|:-------:|-----------:|--------:|-----:|
-| **OT based ECDSA** | 7 | 595260 Bytes  | 1416 Bytes | 557 Bytes |
-| **Ed25519 Frost**   | 7 | N/A       | N/A | 1510 Bytes |
-| **Ed25519 Frost with Presign**   | 7 | N/A       | 918 Bytes | 609 Bytes |
-| **Confidential key derivation**   | 7 | N/A       | N/A | 1154 Bytes |
+| **OT based ECDSA** | 7 | 502853 Bytes  | 1416 Bytes | 557 Bytes |
+| **Ed25519 Frost**   | 7 | N/A       | N/A | 1200 Bytes |
+| **Ed25519 Frost with Presign**   | 7 | N/A       | 702 Bytes | 498 Bytes |
+| **Confidential key derivation**   | 7 | N/A       | N/A | 846 Bytes |
 
 | **Maximum number of malicious parties: 6** |
 |--------------------------------------------|
@@ -137,10 +137,10 @@ In the case where the protocol allows distinguishing between normal participants
 
 | Scheme | Parties | Two Triples Gen | Presign | Sign |
 |:------:|:-------:|-----------:|--------:|-----:|
-| **OT based ECDSA** | 16 | 2088966 Bytes  | 3485 Bytes | 1360 Bytes |
-| **Ed25519 Frost**   | 16 | N/A       | N/A | 3818 Bytes |
-| **Ed25519 Frost with Presign**   | 16 | N/A       | 2274 Bytes |  1513 Bytes |
-| **Confidential key derivation**   | 16 | N/A       | N/A | 2894 Bytes |
+| **OT based ECDSA** | 16 | 1762390 Bytes  | 3485 Bytes | 1360 Bytes |
+| **Ed25519 Frost**   | 16 | N/A       | N/A | 3000 Bytes |
+| **Ed25519 Frost with Presign**   | 16 | N/A       | 1755 Bytes |  1245 Bytes |
+| **Confidential key derivation**   | 16 | N/A       | N/A | 2115 Bytes |
 
 | **Maximum number of malicious parties: 15** |
 |---------------------------------------------|
@@ -156,15 +156,15 @@ technique (a simulated replay against a snapshot, as in the `advanced_dkg` bench
 without network latency. As before, the numbers are from the perspective of a single
 participant: the time a participant takes to complete a DKG run and the size of the data
 it receives during that run. Each time is the best of 3 replays; the received data size
-is deterministic for a fixed set of participant ids. These numbers were measured in
-October 2026 on an **Intel Core Ultra 9 288V** with **32 GB RAM**, so they are comparable
-with each other but not with the tables above.
+is deterministic for a fixed set of participant ids. The times were measured in October
+2026 on an **Intel Core Ultra 9 288V** with **32 GB RAM**, so they are comparable with each
+other but not with the tables above; the data sizes were last measured in December 2026.
 
 | Curve | Parties | DKG | Data received |
 |:-----:|:-------:|----:|--------------:|
-| **secp256k1** | 8 | 28.96 ms | 135318 Bytes |
-| **ed25519**   | 8 | 67.22 ms | 133702 Bytes |
-| **bls12381**  | 8 | 135.94 ms | 285241 Bytes |
+| **secp256k1** | 8 | 28.96 ms | 99897 Bytes |
+| **ed25519**   | 8 | 67.22 ms | 98322 Bytes |
+| **bls12381**  | 8 | 135.94 ms | 199122 Bytes |
 
 | **Maximum number of malicious parties: 7** | **Network Latency: 0 ms** |
 |--------------------------------------------|---------------------------|
@@ -173,9 +173,9 @@ with each other but not with the tables above.
 
 | Curve | Parties | DKG | Data received |
 |:-----:|:-------:|----:|--------------:|
-| **secp256k1** | 16 | 132.71 ms | 874941 Bytes |
-| **ed25519**   | 16 | 351.50 ms | 863275 Bytes |
-| **bls12381**  | 16 | 717.46 ms | 2065133 Bytes |
+| **secp256k1** | 16 | 132.71 ms | 624735 Bytes |
+| **ed25519**   | 16 | 351.50 ms | 612240 Bytes |
+| **bls12381**  | 16 | 717.46 ms | 1411920 Bytes |
 
 | **Maximum number of malicious parties: 15** | **Network Latency: 0 ms** |
 |---------------------------------------------|---------------------------|
@@ -184,9 +184,9 @@ with each other but not with the tables above.
 
 | Curve | Parties | DKG | Data received |
 |:-----:|:-------:|----:|--------------:|
-| **secp256k1** | 41 | 2.0764 s | 12337135 Bytes |
-| **ed25519**   | 41 | 8.8304 s | 12156511 Bytes |
-| **bls12381**  | 41 | 17.077 s | 32117098 Bytes |
+| **secp256k1** | 41 | 2.0764 s | 8546960 Bytes |
+| **ed25519**   | 41 | 8.8304 s | 8338640 Bytes |
+| **bls12381**  | 41 | 17.077 s | 21671120 Bytes |
 
 | **Maximum number of malicious parties: 40** | **Network Latency: 0 ms** |
 |---------------------------------------------|---------------------------|

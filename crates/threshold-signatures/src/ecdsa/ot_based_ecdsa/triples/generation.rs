@@ -897,6 +897,7 @@ mod test {
         test_utils::{self, MockCryptoRng},
     };
     use frost_core::serialization::SerializableScalar;
+    use rmp_serde::config::BytesMode;
 
     use super::{
         C, CheckBatchLen, PolynomialCommitmentsMessageMany, ProtocolError, TripleGenerationOutput,
@@ -1188,6 +1189,92 @@ mod test {
         assert_eq!(a * b, c);
 
         insta::assert_json_snapshot!(result);
+    }
+
+    #[rstest]
+    #[case::one_node(&[0])]
+    #[case::two_nodes(&[0, 2])]
+    #[case::all_nodes(&[0, 1, 2])]
+    fn generate_triple_many__should_produce_the_same_triples_when_some_nodes_use_normal_rmp_serde_bytes_mode(
+        #[case] normal_bytes_mode_nodes: &[usize],
+    ) {
+        // Given
+        let participants = test_utils::generate_participants(3);
+        let normal_bytes_mode_nodes: Vec<Participant> = normal_bytes_mode_nodes
+            .iter()
+            .map(|&i| participants[i])
+            .collect();
+        let threshold: usize = 3;
+        let (expected_protocols, _) = test_utils::build_buffer_test(
+            &participants,
+            &mut MockCryptoRng::seed_from_u64(42),
+            |comms, participant_list, me, rng| {
+                super::do_generation_many(
+                    comms.clone(),
+                    participant_list,
+                    me,
+                    threshold.into(),
+                    1,
+                    rng,
+                )
+            },
+        );
+        let expected = test_utils::run_protocol(expected_protocols).unwrap();
+        let (protocols, _) = test_utils::build_buffer_test(
+            &participants,
+            &mut MockCryptoRng::seed_from_u64(42),
+            |comms, participant_list, me, rng| {
+                let comms = if normal_bytes_mode_nodes.contains(&me) {
+                    comms.clone().with_bytes_mode(BytesMode::Normal)
+                } else {
+                    comms.clone()
+                };
+                super::do_generation_many(comms, participant_list, me, threshold.into(), 1, rng)
+            },
+        );
+
+        // When
+        let triples = test_utils::run_protocol(protocols).unwrap();
+
+        // Then
+        assert_eq!(
+            serde_json::to_value(triples).unwrap(),
+            serde_json::to_value(expected).unwrap()
+        );
+    }
+
+    #[test]
+    fn generate_triple_many__should_keep_the_bytes_each_participant_receives() {
+        // Given
+        let participants = test_utils::generate_participants(3);
+        let threshold: usize = 3;
+        let (protocols, _) = test_utils::build_buffer_test(
+            &participants,
+            &mut MockCryptoRng::seed_from_u64(42),
+            |comms, participant_list, me, rng| {
+                super::do_generation_many(
+                    comms.clone(),
+                    participant_list,
+                    me,
+                    threshold.into(),
+                    1,
+                    rng,
+                )
+            },
+        );
+
+        // When
+        let (_, snapshot) = test_utils::run_protocol_and_take_snapshots(protocols).unwrap();
+
+        // Then
+        let received_bytes: Vec<(Participant, usize)> = participants
+            .iter()
+            .map(|p| {
+                let messages = snapshot.get_received_messages(p).unwrap();
+                (*p, messages.iter().map(|(_, message)| message.len()).sum())
+            })
+            .collect();
+        insta::assert_json_snapshot!(received_bytes);
     }
 
     // The formula `131*N*(P-1) + 7` is exact for N=1 (the max-buffered

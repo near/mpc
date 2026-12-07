@@ -1,0 +1,18 @@
+---
+source: crates/threshold-signatures/src/ecdsa/ot_based_ecdsa/triples/generation.rs
+expression: received_bytes
+---
+[
+  [
+    0,
+    51482
+  ],
+  [
+    1,
+    127768
+  ],
+  [
+    2,
+    89625
+  ]
+]
