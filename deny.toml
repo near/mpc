@@ -61,13 +61,11 @@ ignore = [
   # and `wasmtime-wasi-http`, which are not in the tree. near-vm-runner keeps wasmtime's default
   # `Config`, which leaves the threads proposal 0567 needs disabled. Preparation always exports the
   # memory and near-vm-runner resolves it right after instantiation, so host functions never reach
-  # the `Caller::get_module_export` lookup that panics in 0569. The workspace builds wasmtime
-  # without its `gc` feature, so there is no GC heap for 0573.
+  # the `Caller::get_module_export` lookup that panics in 0569.
   "RUSTSEC-2026-0566", # wasmtime-wasi unbounded memory growth via empty `AsyncWriteStream` writes
   "RUSTSEC-2026-0567", # wasmtime aborts on wait/notify in builds without the `threads` feature
   "RUSTSEC-2026-0569", # wasmtime `Caller::get_module_export` panics when not called from Wasm
   "RUSTSEC-2026-0571", # wasmtime-wasi-http unbounded heap usage from empty HTTP/2 body writes
-  "RUSTSEC-2026-0573", # wasmtime aborts when a GC heap reservation is not page-aligned
   ## TEMPORARY, TODO(#4957): near-global-contracts 0.3 (via near-sdk 5.30 and near-kit 0.20) needs ##
   ## proc-macro-error3 >= 3.0.2, while alloy-sol-macro 1.7.3 (via dstack-sdk) caps it at 3.0.1, so
   ## cargo falls back to alloy-sol 1.6, which uses proc-macro-error2. A build time proc macro, no
