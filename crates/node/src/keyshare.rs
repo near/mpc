@@ -99,7 +99,7 @@ impl Keyshare {
 /// will promote the keys into permanent storage if needed.
 pub struct KeyshareStorage {
     temporary: TemporaryKeyStorage,
-    permanent: PermanentKeyStorage,
+    permanent: PermanentKeyStorage<local::LocalPermanentKeyStorageBackend>,
 }
 
 enum LoadedKeyset {
@@ -487,7 +487,7 @@ impl KeyStorageConfig {
             self.local_encryption_key.clone(),
         )
         .await?;
-        let permanent = PermanentKeyStorage::new(Box::new(backend)).await?;
+        let permanent = PermanentKeyStorage::new(backend).await?;
         let temporary =
             TemporaryKeyStorage::new(self.home_dir.clone(), self.local_encryption_key.clone())?;
         Ok(KeyshareStorage {

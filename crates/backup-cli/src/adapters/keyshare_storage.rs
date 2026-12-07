@@ -12,14 +12,14 @@ use crate::ports::KeyShareRepository;
 /// This uses the MPC node's [`PermanentKeyStorage`] to store keyshares locally
 /// in an encrypted format.
 pub struct KeyshareStorageAdapter {
-    storage: PermanentKeyStorage,
+    storage: PermanentKeyStorage<LocalPermanentKeyStorageBackend>,
 }
 
 impl KeyshareStorageAdapter {
     /// Also deletes the stored keysets that [`PermanentKeyStorage::prune`] does not keep.
     pub async fn new(home_dir: PathBuf, encryption_key: AesKey128) -> anyhow::Result<Self> {
         let backend = LocalPermanentKeyStorageBackend::new(home_dir, encryption_key).await?;
-        let storage = PermanentKeyStorage::new(Box::new(backend)).await?;
+        let storage = PermanentKeyStorage::new(backend).await?;
         // Storing prunes the keysets, but earlier versions kept them all, and a failed deletion
         // leaves some behind.
         if let Err(err) = storage.prune().await {
