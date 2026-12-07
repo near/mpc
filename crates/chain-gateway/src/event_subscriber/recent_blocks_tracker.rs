@@ -5,7 +5,10 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 use crate::event_subscriber::block_events::BlockContext;
-use crate::event_subscriber::metrics::{MPC_BLOCKS_INDEXED, MPC_FINALIZED_BLOCKS_INDEXED};
+use crate::event_subscriber::metrics::{
+    MPC_BLOCKS_INDEXED, MPC_BLOCKS_INDEXED_WITHOUT_PARENT, MPC_BLOCKS_MADE_NON_CANONICAL,
+    MPC_FINALIZED_BLOCKS_INDEXED,
+};
 use near_contract_transport::{BlockCount, BlockHeight};
 
 #[expect(rustdoc::private_intra_doc_links)]
@@ -175,6 +178,7 @@ impl AtomicBlockStatus {
             );
             return;
         }
+        MPC_BLOCKS_MADE_NON_CANONICAL.inc();
         self.0.store(
             BlockStatus::OptimisticButNotCanonical.into(),
             Ordering::Relaxed,
@@ -327,6 +331,9 @@ impl RecentBlocksTracker {
         }
         MPC_BLOCKS_INDEXED.inc();
         let parent = self.hash_to_node.get(&block.prev_hash).cloned();
+        if parent.is_none() && !self.hash_to_node.is_empty() {
+            MPC_BLOCKS_INDEXED_WITHOUT_PARENT.inc();
+        }
         let node = Arc::new(BlockNode {
             hash: block.hash,
             height: block.height,
@@ -566,7 +573,7 @@ impl Debug for RecentBlocksTracker {
 pub mod test_utils {
     use super::super::block_events::BlockContext;
     use super::{BlockCount, BlockStatus, BlockStatusHandle, RecentBlocksTracker};
-    use near_indexer::near_primitives::hash::hash;
+    use near_indexer::near_primitives::hash;
     use near_indexer_primitives::CryptoHash;
     use std::collections::HashSet;
     use std::fmt::Write;
@@ -613,7 +620,7 @@ pub mod test_utils {
                         .chain(b"parent")
                         .copied()
                         .collect::<Vec<_>>();
-                    hash(&bytes)
+                    hash::hash(&bytes)
                 }
             };
 
@@ -628,7 +635,7 @@ pub mod test_utils {
                         .chain(b"last_final_block")
                         .copied()
                         .collect::<Vec<_>>();
-                    hash(&bytes)
+                    hash::hash(&bytes)
                 }
             };
 
@@ -663,7 +670,7 @@ pub mod test_utils {
                 .copied()
                 .collect::<Vec<_>>();
             let block = Arc::new(TestBlock {
-                hash: hash(&hash_seed),
+                hash: hash::hash(&hash_seed),
                 timestamp_nanosec: self.timestamp_nanosec + 1000000,
                 height,
                 parent: Some(self.clone()),
@@ -691,7 +698,7 @@ pub mod test_utils {
                 .copied()
                 .collect();
             let block = Arc::new(TestBlock {
-                hash: hash(&hash_seed),
+                hash: hash::hash(&hash_seed),
                 timestamp_nanosec: 42,
                 height,
                 parent: None,

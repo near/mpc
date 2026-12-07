@@ -1,14 +1,12 @@
 use crate::crypto::{
     ciphersuite::Ciphersuite,
-    hash::{DomainSeparator, HashOutput, domain_separate_hash},
+    hash::{self, DomainSeparator, HashOutput},
     polynomials::{Polynomial, PolynomialCommitment},
 };
 
 use crate::errors::{InitializationError, ProtocolError};
 use crate::participants::{Participant, ParticipantList, ParticipantMap};
-use crate::protocol::{
-    echo_broadcast::do_broadcast, helpers::recv_from_others, internal::SharedChannel,
-};
+use crate::protocol::{echo_broadcast, helpers, internal::SharedChannel};
 use crate::{KeygenOutput, ReconstructionThreshold};
 
 use frost_core::keys::{
@@ -18,6 +16,7 @@ use frost_core::{
     Challenge, Element, Error, Field, Group, Scalar, Signature, SigningKey, VerifyingKey,
 };
 use rand_core::CryptoRngCore;
+use zeroize::Zeroizing;
 
 /// This function prevents calling keyshare function with inproper inputs
 fn assert_keyshare_inputs<C: Ciphersuite>(
@@ -234,7 +233,7 @@ fn verify_commitment_hash<C: Ciphersuite>(
 ) -> Result<(), ProtocolError> {
     let actual_commitment_hash = all_hash_commitments.index(participant)?;
     let commitment_hash =
-        domain_separate_hash(domain_separator, &(&participant, &commitment, &session_id))?;
+        hash::domain_separate_hash(domain_separator, &(&participant, &commitment, &session_id))?;
     if *actual_commitment_hash != commitment_hash {
         return Err(ProtocolError::InvalidCommitmentHash);
     }
@@ -317,7 +316,8 @@ async fn broadcast_success(
     session_id: HashOutput,
 ) -> Result<(), ProtocolError> {
     // broadcast node me succeded
-    let vote_list = do_broadcast(chan, participants, me, (true, session_id)).await?;
+    let vote_list =
+        echo_broadcast::do_broadcast(chan, participants, me, (true, session_id)).await?;
     // unwrap here would never fail as the broadcast protocol ends only when the map is full
     let vote_list = vote_list
         .into_vec_or_none()
@@ -350,7 +350,7 @@ async fn do_keyshare<C: Ciphersuite>(
     participants: ParticipantList,
     me: Participant,
     threshold: ReconstructionThreshold,
-    secret: Scalar<C>,
+    secret: Zeroizing<SigningShare<C>>,
     old_reshare_package: Option<(VerifyingKey<C>, ParticipantList)>,
     rng: &mut impl CryptoRngCore,
 ) -> Result<KeygenOutput<C>, ProtocolError> {
@@ -358,14 +358,15 @@ async fn do_keyshare<C: Ciphersuite>(
     let mut domain_separator = DomainSeparator::new();
     // Make sure you do not call do_keyshare with zero as secret on an old participant
     let (old_verification_key, old_participants) =
-        assert_keyshare_inputs(me, &secret, old_reshare_package)?;
+        assert_keyshare_inputs(me, &secret.to_scalar(), old_reshare_package)?;
 
     // Start Round 1
     // Step 1.2
     let mut my_session_id = [0u8; 32]; // 256 bits
     rng.fill_bytes(&mut my_session_id);
     // Step 1.3 & 2.1
-    let session_ids = do_broadcast(&mut chan, &participants, me, my_session_id).await?;
+    let session_ids =
+        echo_broadcast::do_broadcast(&mut chan, &participants, me, my_session_id).await?;
 
     // Start Round 2
     // generate your secret polynomial p with the constant term set to the secret
@@ -373,14 +374,15 @@ async fn do_keyshare<C: Ciphersuite>(
     // because the library does not allow serializing the zero and identity term,
     // this function does not add the zero coefficient
     // Step 2.2
-    let session_id = domain_separate_hash(&mut domain_separator, &session_ids)?;
+    let session_id = hash::domain_separate_hash(&mut domain_separator, &session_ids)?;
     // Step 2.3
     // the degree of the polynomial is threshold - 1
     let degree = threshold
         .value()
         .checked_sub(1)
         .ok_or(ProtocolError::IntegerOverflow)?;
-    let secret_coefficients = Polynomial::<C>::generate_polynomial(Some(secret), degree, rng)?;
+    let secret_coefficients =
+        Polynomial::<C>::generate_polynomial(Some(secret.to_scalar()), degree, rng)?;
 
     // Compute the multiplication of every coefficient of p with the generator G
     // Step 2.4
@@ -414,7 +416,7 @@ async fn do_keyshare<C: Ciphersuite>(
     // Step 2.8
     let commit_domain_separator = domain_separator.clone();
     let commitment_hash =
-        domain_separate_hash(&mut domain_separator, &(&me, &commitment, &session_id))?;
+        hash::domain_separate_hash(&mut domain_separator, &(&me, &commitment, &session_id))?;
 
     // Step 2.9
     let wait_round_1 = chan.next_waitpoint();
@@ -426,7 +428,7 @@ async fn do_keyshare<C: Ciphersuite>(
 
     // Step 3.1
     for (from, their_commitment_hash) in
-        recv_from_others(&chan, wait_round_1, &participants, me).await?
+        helpers::recv_from_others(&chan, wait_round_1, &participants, me).await?
     {
         all_hash_commitments.put(from, their_commitment_hash);
     }
@@ -438,7 +440,7 @@ async fn do_keyshare<C: Ciphersuite>(
 
     // Broadcast the commitment and the proof of knowledge
     // Step 3.2 and 4.1
-    let commitments_and_proofs_map = do_broadcast(
+    let commitments_and_proofs_map = echo_broadcast::do_broadcast(
         &mut chan,
         &participants,
         me,
@@ -519,7 +521,7 @@ async fn do_keyshare<C: Ciphersuite>(
     // receive evaluations from all participants
     // Step 5.1
     for (from, signing_share_from) in
-        recv_from_others(&chan, wait_round_3, &participants, me).await?
+        helpers::recv_from_others(&chan, wait_round_3, &participants, me).await?
     {
         // Verify the share
         // this deviates from the original FROST DKG paper
@@ -555,7 +557,9 @@ pub async fn do_keygen<C: Ciphersuite>(
 ) -> Result<KeygenOutput<C>, ProtocolError> {
     let threshold = threshold.into();
     // pick share at random
-    let secret = SigningKey::<C>::new(&mut rng).to_scalar();
+    let secret = Zeroizing::new(SigningShare::new(
+        SigningKey::<C>::new(&mut rng).to_scalar(),
+    ));
     // call keyshare
     let keygen_output =
         do_keyshare::<C>(chan, participants, me, threshold, secret, None, &mut rng).await?;
@@ -611,7 +615,7 @@ pub async fn do_reshare<C: Ciphersuite>(
     participants: ParticipantList,
     me: Participant,
     threshold: impl Into<ReconstructionThreshold>,
-    old_signing_key: Option<SigningShare<C>>,
+    old_signing_key: Option<Zeroizing<SigningShare<C>>>,
     old_public_key: VerifyingKey<C>,
     old_participants: ParticipantList,
     mut rng: impl CryptoRngCore,
@@ -623,10 +627,10 @@ pub async fn do_reshare<C: Ciphersuite>(
         .map(|x_i| {
             intersection
                 .lagrange::<C>(me)
-                .map(|lambda| lambda * x_i.to_scalar())
+                .map(|lambda| Zeroizing::new(SigningShare::new(lambda * x_i.to_scalar())))
         })
         .transpose()?
-        .unwrap_or_else(<C::Group as Group>::Field::zero);
+        .unwrap_or_else(|| Zeroizing::new(SigningShare::new(<C::Group as Group>::Field::zero())));
 
     let old_reshare_package = Some((old_public_key, old_participants));
     let keygen_output = do_keyshare::<C>(
@@ -648,7 +652,7 @@ pub fn assert_reshare_keys_invariants<C: Ciphersuite>(
     participants: &[Participant],
     me: Participant,
     threshold: impl Into<ReconstructionThreshold>,
-    old_signing_key: Option<SigningShare<C>>,
+    old_signing_key: Option<&SigningShare<C>>,
     old_threshold: impl Into<ReconstructionThreshold>,
     old_participants: &[Participant],
 ) -> Result<(ParticipantList, ParticipantList), InitializationError> {
@@ -680,35 +684,30 @@ pub fn assert_reshare_keys_invariants<C: Ciphersuite>(
 #[cfg(test)]
 pub mod test {
 
-    use super::{
-        assert_key_invariants, assert_reshare_keys_invariants, do_keygen, do_reshare,
-        domain_separate_hash,
-    };
+    use super::hash;
+    use crate::DKG_MAX_INCOMING_BUFFER_ENTRIES;
     use crate::crypto::ciphersuite::Ciphersuite;
     use crate::crypto::hash::DomainSeparator;
     use crate::errors::InitializationError;
     use crate::participants::{Participant, ParticipantList};
     use crate::test_utils::MockCryptoRng;
-    use crate::test_utils::{
-        GenOutput, assert_buffer_capacity, assert_public_key_invariant, build_buffer_test,
-        generate_participants, run_and_assert_buffer_entries, run_keygen, run_refresh, run_reshare,
-    };
-    use crate::{DKG_MAX_INCOMING_BUFFER_ENTRIES, keygen, reshare};
+    use crate::test_utils::{self, GenOutput};
     use crate::{KeygenOutput, ReconstructionThreshold};
     use frost_core::{Field, Group};
     use rand_core::{CryptoRngCore, SeedableRng};
     use rstest::rstest;
+    use zeroize::Zeroizing;
 
     #[test]
     fn test_domain_separate_hash() {
         let mut cnt = DomainSeparator::new();
-        let participants_1 = generate_participants(3);
-        let participants_2 = generate_participants(3);
-        let hash_1 = domain_separate_hash(&mut cnt.clone(), &participants_1);
-        let hash_2 = domain_separate_hash(&mut cnt, &participants_2);
+        let participants_1 = test_utils::generate_participants(3);
+        let participants_2 = test_utils::generate_participants(3);
+        let hash_1 = hash::domain_separate_hash(&mut cnt.clone(), &participants_1);
+        let hash_2 = hash::domain_separate_hash(&mut cnt, &participants_2);
         assert_eq!(hash_1, hash_2);
         // incremented
-        let hash_2 = domain_separate_hash(&mut cnt, &participants_2);
+        let hash_2 = hash::domain_separate_hash(&mut cnt, &participants_2);
         assert_ne!(hash_1, hash_2);
     }
 
@@ -737,9 +736,9 @@ pub mod test {
     where
         <C::Group as Group>::Element: std::fmt::Debug,
     {
-        let result = run_keygen::<C, R>(participants, threshold, rng);
+        let result = test_utils::run_keygen::<C, R>(participants, threshold, rng);
         assert_eq!(result.len(), participants.len());
-        assert_public_key_invariant(&result);
+        test_utils::assert_public_key_invariant(&result);
 
         let pub_key = result[0].1.public_key.to_element();
         let x = compute_private_key(&result);
@@ -757,10 +756,11 @@ pub mod test {
         <C::Group as Group>::Element: std::fmt::Debug,
     {
         let threshold = 1;
-        let participants = generate_participants(2);
+        let participants = test_utils::generate_participants(2);
 
         let rng_keygen = R::seed_from_u64(rng.next_u64());
-        let result = keygen::<C, _, _>(&participants, participants[0], threshold, rng_keygen);
+        let result =
+            crate::keygen::<C, _, _>(&participants, participants[0], threshold, rng_keygen);
 
         assert_eq!(
             result.err().unwrap(),
@@ -779,12 +779,12 @@ pub mod test {
     where
         <C::Group as Group>::Element: std::fmt::Debug,
     {
-        let result0 = run_keygen::<C, R>(participants, threshold, rng);
-        assert_public_key_invariant(&result0);
+        let result0 = test_utils::run_keygen::<C, R>(participants, threshold, rng);
+        test_utils::assert_public_key_invariant(&result0);
         let pub_key0 = result0[0].1.public_key.to_element();
 
-        let result1 = run_refresh(participants, &result0, threshold, rng);
-        assert_public_key_invariant(&result1);
+        let result1 = test_utils::run_refresh(participants, &result0, threshold, rng);
+        test_utils::assert_public_key_invariant(&result1);
         let x1 = compute_private_key(&result1);
 
         assert_eq!(<C::Group as Group>::generator() * x1, pub_key0);
@@ -800,14 +800,14 @@ pub mod test {
     where
         <C::Group as Group>::Element: std::fmt::Debug,
     {
-        let result0 = run_keygen::<C, R>(participants, threshold0, rng);
-        assert_public_key_invariant(&result0);
+        let result0 = test_utils::run_keygen::<C, R>(participants, threshold0, rng);
+        test_utils::assert_public_key_invariant(&result0);
 
         let pub_key0 = result0[0].1.public_key;
 
         let mut new_participant = participants.to_vec();
         new_participant.push(Participant::from(31u32));
-        let result1 = run_reshare(
+        let result1 = test_utils::run_reshare(
             participants,
             &pub_key0,
             &result0,
@@ -816,7 +816,7 @@ pub mod test {
             &new_participant,
             rng,
         );
-        assert_public_key_invariant(&result1);
+        test_utils::assert_public_key_invariant(&result1);
 
         let x1 = compute_private_key(&result1);
 
@@ -833,17 +833,17 @@ pub mod test {
     ) where
         <C::Group as Group>::Element: std::fmt::Debug,
     {
-        let participants = generate_participants(2);
+        let participants = test_utils::generate_participants(2);
         let threshold0 = 2;
         let threshold1 = 1;
 
         let mut rng_keygen = R::seed_from_u64(rng.next_u64());
-        let result0 = run_keygen(&participants, threshold0, &mut rng_keygen);
+        let result0 = test_utils::run_keygen(&participants, threshold0, &mut rng_keygen);
 
         let pub_key = result0[0].1.public_key;
 
         let rng_reshare = R::seed_from_u64(rng.next_u64());
-        let result = reshare::<C, _, _, _>(
+        let result = crate::reshare::<C, _, _, _>(
             &participants,
             threshold0,
             None,
@@ -872,16 +872,17 @@ pub mod test {
     #[case(10, 4)]
     fn test_keygen_buffer_entries(#[case] num_participants: usize, #[case] threshold: usize) {
         // Given
-        let participants = generate_participants(num_participants);
+        let participants = test_utils::generate_participants(num_participants);
         let mut rng = MockCryptoRng::seed_from_u64(42);
 
         // When + Then
-        assert_buffer_capacity(
+        test_utils::assert_buffer_capacity(
             &participants,
             &mut rng,
             |comms, _p_list, p, rng_p| {
-                let participant_list = assert_key_invariants(&participants, p, threshold).unwrap();
-                do_keygen::<frost_ed25519::Ed25519Sha512>(
+                let participant_list =
+                    super::assert_key_invariants(&participants, p, threshold).unwrap();
+                super::do_keygen::<frost_ed25519::Ed25519Sha512>(
                     comms.shared_channel(),
                     participant_list,
                     p,
@@ -904,41 +905,48 @@ pub mod test {
         type C = frost_ed25519::Ed25519Sha512;
 
         // Given
-        let participants = generate_participants(num_participants);
+        let participants = test_utils::generate_participants(num_participants);
         let mut rng = MockCryptoRng::seed_from_u64(42);
-        let keygen_result = run_keygen::<C, MockCryptoRng>(&participants, old_threshold, &mut rng);
+        let keygen_result =
+            test_utils::run_keygen::<C, MockCryptoRng>(&participants, old_threshold, &mut rng);
         let old_public_key = keygen_result[0].1.public_key;
 
         let mut new_participants = participants.clone();
         new_participants.push(Participant::from(31u32));
 
-        let (protocols, comms_refs) =
-            build_buffer_test(&new_participants, &mut rng, |comms, _p_list, p, rng_p| {
+        let (protocols, comms_refs) = test_utils::build_buffer_test(
+            &new_participants,
+            &mut rng,
+            |comms, _p_list, p, rng_p| {
                 let old_signing_key = keygen_result
                     .iter()
                     .find(|(kp, _)| *kp == p)
                     .map(|(_, ko)| ko.private_share);
-                let (participant_list, old_participant_list) = assert_reshare_keys_invariants::<C>(
-                    &new_participants,
-                    p,
-                    new_threshold,
-                    old_signing_key,
-                    old_threshold,
-                    &participants,
-                )
-                .unwrap();
-                do_reshare::<C>(
+                let (participant_list, old_participant_list) =
+                    super::assert_reshare_keys_invariants::<C>(
+                        &new_participants,
+                        p,
+                        new_threshold,
+                        old_signing_key.as_ref(),
+                        old_threshold,
+                        &participants,
+                    )
+                    .unwrap();
+                super::do_reshare::<C>(
                     comms.shared_channel(),
                     participant_list,
                     p,
                     new_threshold,
-                    old_signing_key,
+                    old_signing_key.map(Zeroizing::new),
                     old_public_key,
                     old_participant_list,
                     rng_p,
                 )
-            });
+            },
+        );
         // When + Then
-        run_and_assert_buffer_entries(protocols, &comms_refs, |_| DKG_MAX_INCOMING_BUFFER_ENTRIES);
+        test_utils::run_and_assert_buffer_entries(protocols, &comms_refs, |_| {
+            DKG_MAX_INCOMING_BUFFER_ENTRIES
+        });
     }
 }

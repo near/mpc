@@ -52,6 +52,8 @@ cores = 4
 [mpc_node_config.node.indexer]
 validate_genesis = false
 sync_mode = "Latest"
+# TODO(#5434): remove once `DEFAULT_IMAGE_DIGEST` in `launcher_docker_compose_nontee.yaml`
+# points at a release that ignores this field.
 concurrency = 1
 finality = "optimistic"
 

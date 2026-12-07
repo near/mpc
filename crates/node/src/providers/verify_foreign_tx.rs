@@ -25,7 +25,6 @@ use foreign_chain_inspector::polygon::inspector::PolygonInspector;
 use foreign_chain_inspector::starknet::inspector::StarknetInspector;
 use foreign_chain_inspector::sui::inspector::SuiInspector;
 use foreign_chain_inspector::svm::inspector::{FogoInspector, SolanaInspector};
-use foreign_chain_rpc_factory::{build_http_client, resolve_provider_auth};
 use foreign_chain_rpc_interfaces::aptos::ReqwestAptosClient;
 use foreign_chain_rpc_interfaces::sui::GrpcSuiClient;
 use mpc_node_config::{
@@ -90,7 +89,7 @@ impl ForeignChainInspectors<HttpClient> {
             new_inspector: impl Fn(HttpClient) -> I,
         ) -> impl Fn(&ForeignChainProviderConfig, Duration) -> anyhow::Result<I> {
             move |provider, _timeout| {
-                let client = build_http_client(provider)?;
+                let client = foreign_chain_rpc_factory::build_http_client(provider)?;
                 Ok(new_inspector(client))
             }
         }
@@ -99,7 +98,7 @@ impl ForeignChainInspectors<HttpClient> {
             provider: &ForeignChainProviderConfig,
             timeout: Duration,
         ) -> anyhow::Result<SuiInspector<GrpcSuiClient>> {
-            let (url, auth_header) = resolve_provider_auth(provider)?;
+            let (url, auth_header) = foreign_chain_rpc_factory::resolve_provider_auth(provider)?;
             let client = GrpcSuiClient::new(url, auth_header, timeout)
                 .map_err(|e| anyhow::anyhow!("failed to build the Sui gRPC client: {e}"))?;
             Ok(SuiInspector::new(client))
@@ -109,7 +108,7 @@ impl ForeignChainInspectors<HttpClient> {
             provider: &ForeignChainProviderConfig,
             timeout: Duration,
         ) -> anyhow::Result<AptosInspector<ReqwestAptosClient>> {
-            let (url, auth_header) = resolve_provider_auth(provider)?;
+            let (url, auth_header) = foreign_chain_rpc_factory::resolve_provider_auth(provider)?;
             Ok(AptosInspector::new(ReqwestAptosClient::new(
                 url,
                 auth_header,
@@ -235,17 +234,12 @@ impl VerifyForeignTxProvider {
 
     pub async fn process_channel(&self, channel: NetworkTaskChannel) -> anyhow::Result<()> {
         match channel.task_id() {
-            MpcTaskId::VerifyForeignTxTaskId(
-                VerifyForeignTxTaskId::VerifyForeignTxOnlinePresign {
-                    id,
-                    paired_triple_id,
-                },
-            ) => {
-                self.make_verify_foreign_tx_online_presign_follower(channel, id, paired_triple_id)
+            MpcTaskId::VerifyForeignTxTaskId(VerifyForeignTxTaskId::VerifyForeignTx {
+                id,
+                paired_triple_id,
+            }) => {
+                self.make_verify_foreign_tx_follower(channel, id, paired_triple_id)
                     .await?;
-            }
-            MpcTaskId::VerifyForeignTxTaskId(VerifyForeignTxTaskId::VerifyForeignTx { .. }) => {
-                anyhow::bail!("Retired stored-presignature task rejected");
             }
             _ => anyhow::bail!(
                 "verify_foreign_tx task handler: received unexpected task id: {:?}",

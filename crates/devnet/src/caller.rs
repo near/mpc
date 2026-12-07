@@ -165,7 +165,7 @@ mod tests {
     use ed25519_dalek::SigningKey;
     use httpmock::prelude::*;
     use near_primitives::hash::CryptoHash;
-    use rand::rngs::OsRng;
+    use rand::{SeedableRng, rngs::StdRng};
     use rstest::rstest;
     use serde_json::json;
     use std::assert_matches;
@@ -175,7 +175,11 @@ mod tests {
     const VIEW_RESULT: [u8; 3] = [1, 2, 3];
     const OBSERVED_AT: u64 = 7;
 
-    async fn must_make_caller(server: &MockServer, wait_until: TxExecutionStatus) -> DevnetCaller {
+    async fn must_make_caller(
+        server: &MockServer,
+        wait_until: TxExecutionStatus,
+        rng: &mut (impl rand::CryptoRng + rand::RngCore),
+    ) -> DevnetCaller {
         let client = Arc::new(
             NearRpcClients::new(vec![RpcConfig {
                 url: server.base_url(),
@@ -187,7 +191,7 @@ mod tests {
         );
         let key = OperatingAccessKey::new(
             CONTRACT_ID.parse().unwrap(),
-            SigningKey::generate(&mut OsRng),
+            SigningKey::generate(rng),
             CryptoHash::default(),
             client.clone(),
         );
@@ -238,9 +242,10 @@ mod tests {
         #[case] finality: &str,
     ) {
         // Given
+        let mut rng = StdRng::seed_from_u64(42);
         let server = MockServer::start_async().await;
         mock_call_function(&server, finality).await;
-        let caller = must_make_caller(&server, wait_until).await;
+        let caller = must_make_caller(&server, wait_until, &mut rng).await;
 
         // When
         let observed = caller
@@ -263,6 +268,7 @@ mod tests {
     #[tokio::test]
     async fn view_contract__should_return_rpc_error_when_rpc_fails() {
         // Given
+        let mut rng = StdRng::seed_from_u64(42);
         let server = MockServer::start_async().await;
         server
             .mock_async(|when, then| {
@@ -270,7 +276,7 @@ mod tests {
                 then.status(503);
             })
             .await;
-        let caller = must_make_caller(&server, TxExecutionStatus::Final).await;
+        let caller = must_make_caller(&server, TxExecutionStatus::Final, &mut rng).await;
 
         // When
         let observed = caller

@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 pub use triple::TripleStorage;
 
-use crate::assets::metrics::{TRIPLE_GAUGES, report_store};
+use crate::assets::metrics::{self, TRIPLE_GAUGES};
 use crate::config::{MpcConfig, ParticipantsConfig};
 use crate::db::SecretDB;
 use crate::metrics::tokio_task_metrics::ECDSA_TASK_MONITORS;
@@ -29,6 +29,7 @@ use threshold_signatures::ReconstructionThreshold as TSReconstructionThreshold;
 use threshold_signatures::ecdsa::{KeygenOutput, Secp256K1Sha256, Signature};
 use threshold_signatures::frost_secp256k1::VerifyingKey;
 use threshold_signatures::frost_secp256k1::keys::SigningShare;
+use zeroize::Zeroizing;
 
 pub struct EcdsaSignatureProvider {
     config: Arc<ConfigFile>,
@@ -91,7 +92,7 @@ impl EcdsaSignatureProvider {
     /// labelled by their `t`.
     pub fn report_asset_metrics(&self) {
         for (t, store) in &self.triple_stores {
-            report_store(&TRIPLE_GAUGES, t.value(), store);
+            metrics::report_store(&TRIPLE_GAUGES, t.value(), store);
         }
     }
 
@@ -161,7 +162,7 @@ impl SignatureProvider for EcdsaSignatureProvider {
     async fn run_key_resharing_client(
         new_reconstruction_threshold: TSReconstructionThreshold,
         old_reconstruction_threshold: TSReconstructionThreshold,
-        my_share: Option<SigningShare>,
+        my_share: Option<Zeroizing<SigningShare>>,
         public_key: VerifyingKey,
         old_participants: &ParticipantsConfig,
         channel: NetworkTaskChannel,
@@ -191,9 +192,6 @@ impl SignatureProvider for EcdsaSignatureProvider {
                         .triple_generation_follower
                         .instrument(self.run_triple_generation_follower(channel, start, count))
                         .await?;
-                }
-                EcdsaTaskId::Presignature { .. } | EcdsaTaskId::Signature { .. } => {
-                    anyhow::bail!("Retired stored-presignature task rejected");
                 }
                 EcdsaTaskId::OnlinePresignSignature {
                     id,

@@ -12,15 +12,16 @@ use chain_gateway::{
             BlockEventId, BlockUpdate, EventData, ExecutorFunctionCallSuccessWithPromiseData,
             ReceiverFunctionCallData,
         },
-        metrics::{MPC_INDEXER_LATEST_BLOCK_HEIGHT, MPC_INDEXER_LATEST_BLOCK_TIMESTAMP_SECONDS},
+        metrics::{
+            MPC_INDEXER_LATEST_BLOCK_HEIGHT, MPC_INDEXER_LATEST_BLOCK_TIMESTAMP_SECONDS,
+            MPC_INDEXER_NUM_RECEIPT_EXECUTION_OUTCOMES,
+        },
         subscriber::{BlockEventSubscription, BlockEventSubscriptions},
     },
     transaction_sender::{SubmitFunctionCall, TransactionSigner},
 };
 use chain_gateway_test_contract::{
-    args::{
-        make_private_set_args, make_set_value_in_promise_args, make_spawn_promise_in_callback_args,
-    },
+    args,
     consts::{PRIVATE_SET, SET_VALUE_IN_PROMISE, VIEW_VALUE},
 };
 use near_contract_transport::{Json, ViewArgs, ViewContract, WatchContractState};
@@ -92,7 +93,7 @@ async fn block_event_stream__should_emit_an_update_when_the_call_succeeds_with_a
     let observer_gw = &localnet.observer.chain_gateway;
 
     // When: A transaction returning a promise succeeds
-    let call = make_set_value_in_promise_args("succeeds", false);
+    let call = args::make_set_value_in_promise_args("succeeds", false);
 
     observer_gw
         .submit_function_call_tx(&test_account.signer, contract_id, call.clone())
@@ -148,7 +149,7 @@ async fn block_event_stream__should_advance_progress_without_updates_when_the_pr
     // Add a backmarker to not wait indefinitely or be subject to race conditions.
     let end_marker: &str = "if you read this, you can be sure that the spawned promise has failed";
 
-    let call = make_spawn_promise_in_callback_args(false, end_marker);
+    let call = args::make_spawn_promise_in_callback_args(false, end_marker);
     observer_gw
         .submit_function_call_tx(&test_account.signer, contract_id.clone(), call)
         .await
@@ -184,6 +185,7 @@ async fn block_event_stream__should_advance_progress_without_updates_when_the_pr
         .expect("block height must fit in i64");
     assert!(MPC_INDEXER_LATEST_BLOCK_HEIGHT.get() > observed_at);
     assert!(MPC_INDEXER_LATEST_BLOCK_TIMESTAMP_SECONDS.get() > 0);
+    assert!(MPC_INDEXER_NUM_RECEIPT_EXECUTION_OUTCOMES.get() > 0);
 }
 
 struct ReceiverFunctionCallTest {
@@ -249,7 +251,7 @@ async fn block_event_stream__should_report_whether_a_receiver_function_call_succ
     let observer_gw = &localnet.observer.chain_gateway;
 
     // When: the contract calls itself:
-    let call = make_private_set_args("maybe it works, maybe it doesn't", expect_success);
+    let call = args::make_private_set_args("maybe it works, maybe it doesn't", expect_success);
 
     observer_gw
         .submit_function_call_tx(&contract_signer, contract_id, call)
@@ -292,7 +294,7 @@ async fn block_event_stream__should_report_failure_when_another_account_calls_a_
     let observer_gw = &localnet.observer.chain_gateway;
 
     // When: other than the contract calls it:
-    let call = make_private_set_args("this will fail", true);
+    let call = args::make_private_set_args("this will fail", true);
 
     observer_gw
         .submit_function_call_tx(&test_account.signer, contract_id, call)
@@ -347,7 +349,7 @@ async fn block_event_stream__should_drop_updates_when_the_buffer_is_full(
         .await;
 
     for target in ["first", "second"] {
-        let call = make_private_set_args(target, true);
+        let call = args::make_private_set_args(target, true);
         observer_gw
             .submit_function_call_tx(&contract_signer, contract_id.clone(), call)
             .await
@@ -387,7 +389,7 @@ async fn block_status_handle__should_eventually_report_finality() {
 
     // When: one tx that triggers an event and changes contract state.
     let target_value = "becomes-final";
-    let call = make_set_value_in_promise_args(target_value, false);
+    let call = args::make_set_value_in_promise_args(target_value, false);
     observer_gw
         .submit_function_call_tx(&test_account.signer, contract_id.clone(), call)
         .await

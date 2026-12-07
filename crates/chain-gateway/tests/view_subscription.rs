@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use chain_gateway::transaction_sender::SubmitFunctionCall;
 use chain_gateway_test_contract::{
-    args::make_set_value_args,
+    args,
     consts::{DEFAULT_VALUE, VIEW_VALUE},
 };
 use near_contract_transport::{Json, ViewArgs, ViewContract, WatchContractState};
@@ -31,7 +31,7 @@ async fn test_subscription() {
     // Submit set_value transaction via the observer, using a separate user account
     let new_value = "updated by sender test";
 
-    let call = make_set_value_args(new_value);
+    let call = args::make_set_value_args(new_value);
 
     observer_gw
         .submit_function_call_tx(&signer, contract_id, call)

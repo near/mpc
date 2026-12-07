@@ -195,7 +195,6 @@ impl RefineEligibleLeaders<VerifyForeignTxRequest> for ForeignChainLeadersRefine
 mod tests {
     use super::*;
     use crate::config::{ParticipantInfo, ParticipantsConfig};
-    use crate::tracking::start_root_task;
     use ed25519_dalek::SigningKey;
     use std::time::Duration;
 
@@ -358,7 +357,7 @@ mod tests {
 
     #[tokio::test]
     async fn spawn_supporters_by_foreign_chain__should_republish_on_upstream_change() {
-        let (root, _root_handle) = start_root_task("test-root", async move {
+        let (root, _root_handle) = tracking::start_root_task("test-root", async move {
             // Given: Bitcoin resolved as available from the first snapshot.
             let key1 = make_signing_key(1);
             let participants_config = participants(1, vec![make_participant_info(1, &key1)]);
@@ -389,7 +388,7 @@ mod tests {
 
     #[tokio::test]
     async fn spawn_supporters_by_foreign_chain__should_omit_chain_without_quorum_of_participants() {
-        let (root, _root_handle) = start_root_task("test-root", async move {
+        let (root, _root_handle) = tracking::start_root_task("test-root", async move {
             // Given: threshold 2, Bitcoin registered by one participant and a stranger.
             let key1 = make_signing_key(1);
             let key2 = make_signing_key(2);

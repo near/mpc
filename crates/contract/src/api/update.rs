@@ -1,7 +1,7 @@
 //! Contract updates: voting on the hash of a code or config update, submitting it once
 //! approved, plus sweeping votes from departed participants.
 
-use crate::api::common::refund_to;
+use crate::api::common;
 use crate::config::Config;
 use crate::dto_mapping::IntoInterfaceType;
 use crate::errors::{Error, InvalidParameters, InvalidState};
@@ -12,7 +12,10 @@ use near_mpc_contract_interface::deposits::SUBMIT_CONTRACT_UPDATE_DEPOSIT_YOCTON
 use near_mpc_contract_interface::method_names;
 use near_mpc_contract_interface::types::{self as dtos};
 use near_sdk::{Gas, NearToken, Promise, env, log, near};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
 
 #[near]
 impl MpcContract {
@@ -73,7 +76,7 @@ impl MpcContract {
             }
         }
         .detach();
-        refund_to(&submitter, surplus);
+        common::refund_to(&submitter, surplus);
         Ok(())
     }
 
@@ -152,6 +155,15 @@ impl MpcContract {
     #[private]
     pub fn update_config(&mut self, config: dtos::Config) {
         self.config = config.into();
+        if self.genesis_hash.is_none()
+            && let Some(genesis_hash) = self.config.migration_genesis_hash
+        {
+            self.genesis_hash = Some(genesis_hash);
+            self.tee_state.add_compose_hashes(
+                &genesis_hash,
+                Duration::from_secs(self.config.tee_upgrade_deadline_duration_seconds),
+            );
+        }
     }
 }
 
@@ -160,24 +172,22 @@ impl MpcContract {
 #[expect(non_snake_case)]
 mod tests {
     use super::*;
-    use crate::api::test_utils::{
-        contract_with_participants, initializing_state, resharing_state, running_state,
-    };
+    use crate::api;
+    use crate::primitives;
     use crate::primitives::proposal_hash::ToProposalHash;
-    use crate::primitives::test_utils::{
-        authenticate_account_as, gen_account_id, gen_participants,
-    };
     use crate::state::ProtocolContractState;
     use crate::state::key_event::tests::Environment;
+    use crate::tee::proposal;
+    use mpc_primitives::hash::GenesisHash;
     use near_sdk::mock::MockAction;
-    use near_sdk::test_utils::get_created_receipts;
     use near_sdk::{AccountId, env};
+    use rand::{SeedableRng, rngs::StdRng};
     use rstest::rstest;
     use std::{
         assert_matches,
         collections::{BTreeMap, BTreeSet},
     };
-    use test_utils::contract_types::dummy_config;
+    use test_utils::contract_types;
 
     fn update_hash(byte: u8) -> dtos::UpdateHash {
         dtos::UpdateHash::Code(dtos::Hash256([byte; 32]))
@@ -188,7 +198,7 @@ mod tests {
     }
 
     fn config_update() -> dtos::Update {
-        dtos::Update::Config(dummy_config(1))
+        dtos::Update::Config(contract_types::dummy_config(1))
     }
 
     fn expected_votes(
@@ -218,9 +228,10 @@ mod tests {
     fn contract_with_stale_votes(
         env: &mut Environment,
         state: ProtocolContractState,
+        rng: &mut impl rand::Rng,
     ) -> (MpcContract, Vec<AccountId>, Vec<AccountId>) {
-        let (mut contract, participants) = contract_with_participants(state);
-        let former_set = gen_participants(threshold(&contract));
+        let (mut contract, participants) = api::test_utils::contract_with_participants(state);
+        let former_set = primitives::test_utils::gen_participants(threshold(&contract), rng);
         let former: Vec<AccountId> = former_set
             .participants()
             .iter()
@@ -228,7 +239,7 @@ mod tests {
             .collect();
         for account_id in &former {
             contract.contract_update_votes.vote(
-                authenticate_account_as(account_id, &former_set),
+                primitives::test_utils::authenticate_account_as(account_id, &former_set),
                 update_hash(1).to_proposal_hash(),
             );
         }
@@ -253,13 +264,19 @@ mod tests {
 
     #[rstest]
     fn submit_contract_update__should_apply_an_approved_update_in_any_active_state(
-        #[values(running_state(), resharing_state(), initializing_state())]
-        state: ProtocolContractState,
+        #[values(
+            api::test_utils::running_state,
+            api::test_utils::resharing_state,
+            api::test_utils::initializing_state
+        )]
+        gen_state: fn(&mut StdRng) -> ProtocolContractState,
         #[values(code_update(), config_update())] update: dtos::Update,
     ) {
         // Given
-        let mut env = Environment::new(None, None, None);
-        let (mut contract, participants) = contract_with_participants(state);
+        let mut rng = StdRng::seed_from_u64(42);
+        let state = gen_state(&mut rng);
+        let mut env = Environment::new(None, None, None, &mut rng);
+        let (mut contract, participants) = api::test_utils::contract_with_participants(state);
         approve(&mut env, &mut contract, &participants, &update);
 
         // When
@@ -275,13 +292,19 @@ mod tests {
     #[rstest]
     #[should_panic(expected = "not a voter")]
     fn submit_contract_update__should_panic_for_non_participants(
-        #[values(running_state(), resharing_state(), initializing_state())]
-        state: ProtocolContractState,
+        #[values(
+            api::test_utils::running_state,
+            api::test_utils::resharing_state,
+            api::test_utils::initializing_state
+        )]
+        gen_state: fn(&mut StdRng) -> ProtocolContractState,
     ) {
         // Given
-        let mut env = Environment::new(None, None, None);
+        let mut rng = StdRng::seed_from_u64(42);
+        let state = gen_state(&mut rng);
+        let mut env = Environment::new(None, None, None, &mut rng);
         let mut contract = MpcContract::new_from_protocol_state(state);
-        env.set_signer(&gen_account_id());
+        env.set_signer(&primitives::test_utils::gen_account_id(&mut rng));
 
         // When
         let _ = contract.submit_contract_update(code_update());
@@ -292,8 +315,10 @@ mod tests {
         #[values(code_update(), config_update())] update: dtos::Update,
     ) {
         // Given
-        let mut env = Environment::new(None, None, None);
-        let (mut contract, participants) = contract_with_participants(running_state());
+        let mut rng = StdRng::seed_from_u64(42);
+        let mut env = Environment::new(None, None, None, &mut rng);
+        let (mut contract, participants) =
+            api::test_utils::contract_with_participants(api::test_utils::running_state(&mut rng));
         approve(&mut env, &mut contract, &participants, &update);
         let configured_tera_gas = match &update {
             dtos::Update::Code(_) => contract.config.apply_contract_update_tera_gas,
@@ -306,7 +331,7 @@ mod tests {
         contract.submit_contract_update(update).unwrap();
 
         // Then
-        let attached_gas: Vec<Gas> = get_created_receipts()
+        let attached_gas: Vec<Gas> = near_sdk::test_utils::get_created_receipts()
             .iter()
             .flat_map(|receipt| receipt.actions.iter())
             .filter_map(|action| match action {
@@ -319,12 +344,18 @@ mod tests {
 
     #[rstest]
     fn submit_contract_update__should_reject_an_insufficient_deposit(
-        #[values(running_state(), resharing_state(), initializing_state())]
-        state: ProtocolContractState,
+        #[values(
+            api::test_utils::running_state,
+            api::test_utils::resharing_state,
+            api::test_utils::initializing_state
+        )]
+        gen_state: fn(&mut StdRng) -> ProtocolContractState,
     ) {
         // Given
-        let mut env = Environment::new(None, None, None);
-        let (mut contract, participants) = contract_with_participants(state);
+        let mut rng = StdRng::seed_from_u64(42);
+        let state = gen_state(&mut rng);
+        let mut env = Environment::new(None, None, None, &mut rng);
+        let (mut contract, participants) = api::test_utils::contract_with_participants(state);
         approve(&mut env, &mut contract, &participants, &code_update());
 
         // When
@@ -346,12 +377,18 @@ mod tests {
 
     #[rstest]
     fn submit_contract_update__should_reject_a_hash_that_is_not_approved(
-        #[values(running_state(), resharing_state(), initializing_state())]
-        state: ProtocolContractState,
+        #[values(
+            api::test_utils::running_state,
+            api::test_utils::resharing_state,
+            api::test_utils::initializing_state
+        )]
+        gen_state: fn(&mut StdRng) -> ProtocolContractState,
     ) {
         // Given
-        let mut env = Environment::new(None, None, None);
-        let (mut contract, participants) = contract_with_participants(state);
+        let mut rng = StdRng::seed_from_u64(42);
+        let state = gen_state(&mut rng);
+        let mut env = Environment::new(None, None, None, &mut rng);
+        let (mut contract, participants) = api::test_utils::contract_with_participants(state);
         env.set_signer(&participants[0]);
         env.set_deposit(submit_deposit());
 
@@ -369,12 +406,18 @@ mod tests {
 
     #[rstest]
     fn submit_contract_update__should_clear_the_votes_after_applying(
-        #[values(running_state(), resharing_state(), initializing_state())]
-        state: ProtocolContractState,
+        #[values(
+            api::test_utils::running_state,
+            api::test_utils::resharing_state,
+            api::test_utils::initializing_state
+        )]
+        gen_state: fn(&mut StdRng) -> ProtocolContractState,
     ) {
         // Given
-        let mut env = Environment::new(None, None, None);
-        let (mut contract, participants) = contract_with_participants(state);
+        let mut rng = StdRng::seed_from_u64(42);
+        let state = gen_state(&mut rng);
+        let mut env = Environment::new(None, None, None, &mut rng);
+        let (mut contract, participants) = api::test_utils::contract_with_participants(state);
         approve(&mut env, &mut contract, &participants, &code_update());
         assert_eq!(contract.contract_update_votes().len(), 1);
 
@@ -397,12 +440,18 @@ mod tests {
 
     #[rstest]
     fn vote_contract_update__should_count_only_current_participants(
-        #[values(running_state(), resharing_state(), initializing_state())]
-        state: ProtocolContractState,
+        #[values(
+            api::test_utils::running_state,
+            api::test_utils::resharing_state,
+            api::test_utils::initializing_state
+        )]
+        gen_state: fn(&mut StdRng) -> ProtocolContractState,
     ) {
         // Given
-        let mut env = Environment::new(None, None, None);
-        let (mut contract, participants, _) = contract_with_stale_votes(&mut env, state);
+        let mut rng = StdRng::seed_from_u64(42);
+        let state = gen_state(&mut rng);
+        let mut env = Environment::new(None, None, None, &mut rng);
+        let (mut contract, participants, _) = contract_with_stale_votes(&mut env, state, &mut rng);
         let threshold = threshold(&contract);
 
         // When
@@ -418,12 +467,18 @@ mod tests {
 
     #[rstest]
     fn vote_contract_update__should_replace_the_callers_earlier_vote(
-        #[values(running_state(), resharing_state(), initializing_state())]
-        state: ProtocolContractState,
+        #[values(
+            api::test_utils::running_state,
+            api::test_utils::resharing_state,
+            api::test_utils::initializing_state
+        )]
+        gen_state: fn(&mut StdRng) -> ProtocolContractState,
     ) {
         // Given
-        let mut env = Environment::new(None, None, None);
-        let (mut contract, participants) = contract_with_participants(state);
+        let mut rng = StdRng::seed_from_u64(42);
+        let state = gen_state(&mut rng);
+        let mut env = Environment::new(None, None, None, &mut rng);
+        let (mut contract, participants) = api::test_utils::contract_with_participants(state);
         env.set_signer(&participants[0]);
         contract.vote_contract_update(update_hash(1)).unwrap();
 
@@ -439,13 +494,19 @@ mod tests {
 
     #[rstest]
     fn vote_contract_update__should_reject_non_participants(
-        #[values(running_state(), resharing_state(), initializing_state())]
-        state: ProtocolContractState,
+        #[values(
+            api::test_utils::running_state,
+            api::test_utils::resharing_state,
+            api::test_utils::initializing_state
+        )]
+        gen_state: fn(&mut StdRng) -> ProtocolContractState,
     ) {
         // Given
-        let mut env = Environment::new(None, None, None);
+        let mut rng = StdRng::seed_from_u64(42);
+        let state = gen_state(&mut rng);
+        let mut env = Environment::new(None, None, None, &mut rng);
         let mut contract = MpcContract::new_from_protocol_state(state);
-        let outsider = gen_account_id();
+        let outsider = primitives::test_utils::gen_account_id(&mut rng);
         env.set_signer(&outsider);
 
         // When
@@ -462,12 +523,18 @@ mod tests {
 
     #[rstest]
     fn contract_update_votes__should_report_the_votes(
-        #[values(running_state(), resharing_state(), initializing_state())]
-        state: ProtocolContractState,
+        #[values(
+            api::test_utils::running_state,
+            api::test_utils::resharing_state,
+            api::test_utils::initializing_state
+        )]
+        gen_state: fn(&mut StdRng) -> ProtocolContractState,
     ) {
         // Given
-        let mut env = Environment::new(None, None, None);
-        let (mut contract, voters) = contract_with_participants(state);
+        let mut rng = StdRng::seed_from_u64(42);
+        let state = gen_state(&mut rng);
+        let mut env = Environment::new(None, None, None, &mut rng);
+        let (mut contract, voters) = api::test_utils::contract_with_participants(state);
         assert_eq!(contract.contract_update_votes(), BTreeMap::new());
 
         // When
@@ -485,12 +552,18 @@ mod tests {
 
     #[rstest]
     fn remove_contract_update_vote__should_drop_the_hash_below_the_threshold(
-        #[values(running_state(), resharing_state(), initializing_state())]
-        state: ProtocolContractState,
+        #[values(
+            api::test_utils::running_state,
+            api::test_utils::resharing_state,
+            api::test_utils::initializing_state
+        )]
+        gen_state: fn(&mut StdRng) -> ProtocolContractState,
     ) {
         // Given
-        let mut env = Environment::new(None, None, None);
-        let (mut contract, participants) = contract_with_participants(state);
+        let mut rng = StdRng::seed_from_u64(42);
+        let state = gen_state(&mut rng);
+        let mut env = Environment::new(None, None, None, &mut rng);
+        let (mut contract, participants) = api::test_utils::contract_with_participants(state);
         approve(&mut env, &mut contract, &participants, &code_update());
 
         // When
@@ -509,13 +582,19 @@ mod tests {
 
     #[rstest]
     fn remove_contract_update_vote__should_reject_non_participants(
-        #[values(running_state(), resharing_state(), initializing_state())]
-        state: ProtocolContractState,
+        #[values(
+            api::test_utils::running_state,
+            api::test_utils::resharing_state,
+            api::test_utils::initializing_state
+        )]
+        gen_state: fn(&mut StdRng) -> ProtocolContractState,
     ) {
         // Given
-        let mut env = Environment::new(None, None, None);
+        let mut rng = StdRng::seed_from_u64(42);
+        let state = gen_state(&mut rng);
+        let mut env = Environment::new(None, None, None, &mut rng);
         let mut contract = MpcContract::new_from_protocol_state(state);
-        let outsider = gen_account_id();
+        let outsider = primitives::test_utils::gen_account_id(&mut rng);
         env.set_signer(&outsider);
 
         // When
@@ -542,12 +621,19 @@ mod tests {
     fn remove_non_participant_contract_update_votes__should_clean_only_for_authorized_callers(
         #[case] caller_kind: CallerKind,
         #[case] authorized: bool,
-        #[values(running_state(), resharing_state(), initializing_state())]
-        state: ProtocolContractState,
+        #[values(
+            api::test_utils::running_state,
+            api::test_utils::resharing_state,
+            api::test_utils::initializing_state
+        )]
+        gen_state: fn(&mut StdRng) -> ProtocolContractState,
     ) {
         // Given
-        let mut env = Environment::new(None, None, None);
-        let (mut contract, participants, former) = contract_with_stale_votes(&mut env, state);
+        let mut rng = StdRng::seed_from_u64(42);
+        let state = gen_state(&mut rng);
+        let mut env = Environment::new(None, None, None, &mut rng);
+        let (mut contract, participants, former) =
+            contract_with_stale_votes(&mut env, state, &mut rng);
         let all_voters: Vec<AccountId> = former
             .iter()
             .chain(std::iter::once(&participants[0]))
@@ -560,7 +646,7 @@ mod tests {
         let caller = match caller_kind {
             CallerKind::ContractItself => env::current_account_id(),
             CallerKind::Participant => participants[0].clone(),
-            CallerKind::Outsider => gen_account_id(),
+            CallerKind::Outsider => primitives::test_utils::gen_account_id(&mut rng),
         };
 
         // When
@@ -585,5 +671,42 @@ mod tests {
                 expected_votes(&[(1, &all_voters)])
             );
         }
+    }
+
+    #[rstest]
+    fn update_config__should_take_the_migration_genesis_hash_and_allow_its_compose_hashes_only_if_unset(
+        #[values(None, Some(GenesisHash::MAINNET))] genesis_hash: Option<GenesisHash>,
+        #[values(None, Some(primitives::test_utils::bogus_genesis_hash()))] migration_genesis_hash: Option<GenesisHash>,
+    ) {
+        // Given
+        let mut rng = StdRng::seed_from_u64(42);
+        let launcher = dtos::LauncherImageHash::from([1; 32]);
+        let image = dtos::NodeImageHash::from([2; 32]);
+        let forever = Duration::MAX;
+        let mut contract =
+            MpcContract::new_from_protocol_state(api::test_utils::running_state(&mut rng));
+        contract.genesis_hash = genesis_hash;
+        let tee_state = &mut contract.tee_state;
+        tee_state.whitelist_tee_proposal(image, genesis_hash.as_ref(), forever);
+        tee_state.add_launcher_image(launcher, genesis_hash.as_ref(), forever, forever);
+        let config = dtos::Config {
+            migration_genesis_hash,
+            ..contract.config()
+        };
+
+        // When
+        contract.update_config(config);
+
+        // Then
+        let expected = genesis_hash.or(migration_genesis_hash);
+        let compose_hash = |hash| proposal::get_docker_compose_hash(&launcher, &image, hash);
+        assert_eq!(contract.genesis_hash, expected);
+        assert_eq!(
+            BTreeSet::from_iter(contract.allowed_launcher_compose_hashes()),
+            BTreeSet::from([
+                compose_hash(genesis_hash.as_ref()),
+                compose_hash(expected.as_ref())
+            ]),
+        );
     }
 }

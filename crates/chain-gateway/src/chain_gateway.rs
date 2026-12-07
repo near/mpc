@@ -1,4 +1,4 @@
-use std::cmp::max;
+use std::cmp;
 use std::future::Future;
 use std::path::Path;
 use std::time::Duration;
@@ -8,6 +8,7 @@ use near_async::ActorSystem;
 use near_contract_transport::{HasPollInterval, PollInterval, ViewArgs, ViewContract};
 use near_indexer::StreamerMessage;
 use near_indexer::near_primitives::transaction::SignedTransaction;
+use near_indexer_primitives::CryptoHash;
 use near_store::db::RocksDB;
 use nearcore::{NearConfig, NearNode};
 use tokio::sync::mpsc::Receiver;
@@ -24,9 +25,7 @@ use crate::near_internals_wrapper::{
 };
 use crate::nearcore_workarounds;
 use crate::node_config::NodeConfig;
-use crate::primitives::{
-    FetchLatestFinalBlockInfo, IsSyncing, SubmitSignedTransaction, view_when_synced,
-};
+use crate::primitives::{self, FetchLatestFinalBlockInfo, IsSyncing, SubmitSignedTransaction};
 use near_contract_transport::SerializedObservation;
 
 #[derive(Clone)]
@@ -55,7 +54,8 @@ impl ViewContract for ChainGateway {
         contract_id: &AccountId,
         view_args: ViewArgs,
     ) -> Result<SerializedObservation, Self::Error> {
-        view_when_synced(self, || self.view_client.view_near(contract_id, view_args)).await
+        primitives::view_when_synced(self, || self.view_client.view_near(contract_id, view_args))
+            .await
     }
 }
 
@@ -85,7 +85,7 @@ const MIN_CHAIN_GATEWAY_POLL_INTERVAL: Duration = Duration::from_millis(50);
 const MAX_POLLS_PER_BLOCK: u32 = 2;
 
 fn poll_interval(expected_block_time: Duration) -> PollInterval {
-    PollInterval::new(max(
+    PollInterval::new(cmp::max(
         expected_block_time
             .checked_div(MAX_POLLS_PER_BLOCK)
             .unwrap_or(Duration::ZERO),
@@ -208,6 +208,23 @@ impl ChainGateway {
     pub async fn ensure_head_follows_tip(&self) {
         nearcore_workarounds::ensure_head_follows_tip(&self.client).await
     }
+
+    /// Hash of the genesis block of the chain the node follows.
+    pub async fn genesis_hash(&self) -> Result<CryptoHash, NearClientError> {
+        self.client.genesis_hash().await
+    }
+}
+
+#[cfg(any(test, feature = "test-utils"))]
+impl ChainGateway {
+    /// Whether this node has received the `AccountData` that the validator `account_id`
+    /// broadcasts. Until it has, the node drops every transaction it would forward to that
+    /// validator, while still reporting the submission as routed.
+    pub async fn knows_producer(&self, account_id: &AccountId) -> Result<bool, NearClientError> {
+        self.client
+            .knows_producer(&crate::account_id_compat::to_near_internal(account_id))
+            .await
+    }
 }
 
 type RunNodeResult = Result<(ChainGateway, Option<BlockEventStream>), ChainGatewayError>;
@@ -328,10 +345,8 @@ async fn await_sync_or_shutdown(
 #[cfg(test)]
 #[expect(non_snake_case)]
 mod tests {
-    use super::{
-        MAX_POLLS_PER_BLOCK, MIN_CHAIN_GATEWAY_POLL_INTERVAL, await_sync_or_shutdown, poll_interval,
-    };
-    use std::future::pending;
+    use super::{MAX_POLLS_PER_BLOCK, MIN_CHAIN_GATEWAY_POLL_INTERVAL};
+    use std::future;
     use std::time::Duration;
 
     #[test]
@@ -340,7 +355,7 @@ mod tests {
         let block_time = Duration::from_secs(1);
 
         // When
-        let interval = poll_interval(block_time);
+        let interval = super::poll_interval(block_time);
 
         // Then
         assert_eq!(Duration::from(interval) * MAX_POLLS_PER_BLOCK, block_time);
@@ -352,7 +367,7 @@ mod tests {
         let block_time = MIN_CHAIN_GATEWAY_POLL_INTERVAL;
 
         // When
-        let interval = poll_interval(block_time);
+        let interval = super::poll_interval(block_time);
 
         // Then
         assert_eq!(Duration::from(interval), MIN_CHAIN_GATEWAY_POLL_INTERVAL);
@@ -362,10 +377,10 @@ mod tests {
     async fn await_sync_or_shutdown__should_return_true_when_sync_completes_first() {
         // Given
         let sync = async {};
-        let shutdown = pending::<()>();
+        let shutdown = future::pending::<()>();
 
         // When
-        let synced = await_sync_or_shutdown(sync, shutdown).await;
+        let synced = super::await_sync_or_shutdown(sync, shutdown).await;
 
         // Then
         assert!(synced);
@@ -376,11 +391,11 @@ mod tests {
     #[tokio::test]
     async fn await_sync_or_shutdown__should_return_false_when_shutdown_first() {
         // Given
-        let sync = pending::<()>();
+        let sync = future::pending::<()>();
         let shutdown = async {};
 
         // When
-        let synced = await_sync_or_shutdown(sync, shutdown).await;
+        let synced = super::await_sync_or_shutdown(sync, shutdown).await;
 
         // Then
         assert!(!synced);

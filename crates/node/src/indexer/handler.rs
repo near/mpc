@@ -1,13 +1,18 @@
+mod chain_block_update;
+
+pub use chain_block_update::{
+    CKDArgs, CKDRequestFromChain, ChainBlockUpdate, SignArgs, SignatureRequestFromChain,
+    VerifyForeignTxRequestFromChain,
+};
+
 use crate::indexer::stats::IndexerStats;
 use crate::metrics;
 use crate::types::CKDId;
 use crate::types::SignatureId;
 use crate::types::VerifyForeignTxId;
 use anyhow::Context;
-use chain_gateway::account_id_compat::from_near_internal;
+use chain_gateway::account_id_compat;
 use chain_gateway::event_subscriber::block_events::BlockContext;
-use futures::StreamExt;
-use mpc_primitives::domain::DomainId;
 use near_account_id::AccountId;
 use near_contract_transport::BlockHeight;
 use near_indexer_primitives::CryptoHash;
@@ -20,9 +25,7 @@ use near_mpc_contract_interface::method_names::{
     RETURN_SIGNATURE_AND_CLEAN_STATE_ON_SUCCESS,
     RETURN_VERIFY_FOREIGN_TX_AND_CLEAN_STATE_ON_SUCCESS, SIGN, VERIFY_FOREIGN_TRANSACTION,
 };
-use near_mpc_contract_interface::types as dtos;
 use near_mpc_contract_interface::types::CKDRequestArgs;
-use near_mpc_contract_interface::types::Payload;
 use near_mpc_contract_interface::types::VerifyForeignTransactionRequestArgs;
 use near_mpc_crypto_types::ckd::CKDRequest;
 use near_mpc_crypto_types::sign::SignRequestArgs;
@@ -45,104 +48,45 @@ struct UnvalidatedVerifyForeignTxArgs {
     request: VerifyForeignTransactionRequestArgs,
 }
 
-/// A validated version of the signature request
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
-pub struct SignArgs {
-    pub payload: Payload,
-    pub path: String,
-    pub domain_id: DomainId,
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
-pub struct CKDArgs {
-    pub app_public_key: dtos::CKDAppPublicKey,
-    pub app_id: dtos::CkdAppId,
-    pub domain_id: DomainId,
-}
-
-#[derive(Serialize, Deserialize, Clone)]
-pub struct SignatureRequestFromChain {
-    pub signature_id: SignatureId,
-    pub receipt_id: CryptoHash,
-    pub request: SignArgs,
-    pub predecessor_id: AccountId,
-}
-
-#[derive(Serialize, Deserialize, Clone)]
-pub struct CKDRequestFromChain {
-    pub ckd_id: CKDId,
-    pub receipt_id: CryptoHash,
-    pub request: CKDArgs,
-}
-
-#[derive(Serialize, Deserialize, Clone)]
-pub struct VerifyForeignTxRequestFromChain {
-    pub verify_foreign_tx_id: VerifyForeignTxId,
-    pub receipt_id: CryptoHash,
-    pub request: VerifyForeignTransactionRequestArgs,
-}
-
-#[derive(Clone)]
-pub struct ChainBlockUpdate {
-    pub block: BlockContext,
-    pub signature_requests: Vec<SignatureRequestFromChain>,
-    pub completed_signatures: Vec<SignatureId>,
-    pub ckd_requests: Vec<CKDRequestFromChain>,
-    pub completed_ckds: Vec<CKDId>,
-    pub verify_foreign_tx_requests: Vec<VerifyForeignTxRequestFromChain>,
-    pub completed_verify_foreign_txs: Vec<VerifyForeignTxId>,
-}
-
 #[cfg(feature = "network-hardship-simulation")]
 pub(crate) async fn listen_blocks(
-    stream: tokio::sync::mpsc::Receiver<near_indexer_primitives::StreamerMessage>,
-    concurrency: std::num::NonZeroU16,
+    mut stream: tokio::sync::mpsc::Receiver<near_indexer_primitives::StreamerMessage>,
     stats: Arc<Mutex<IndexerStats>>,
     mpc_contract_id: AccountId,
     block_update_sender: mpsc::UnboundedSender<ChainBlockUpdate>,
     mut process_blocks_receiver: tokio::sync::watch::Receiver<bool>,
 ) -> anyhow::Result<()> {
-    let mut handle_messages = tokio_stream::wrappers::ReceiverStream::new(stream)
-        .map(|streamer_message| {
-            handle_message(
-                streamer_message,
-                Arc::clone(&stats),
-                &mpc_contract_id,
-                block_update_sender.clone(),
-            )
-        })
-        .buffer_unordered(usize::from(concurrency.get()));
-
-    while let Some(handle_message) = handle_messages.next().await {
+    while let Some(streamer_message) = stream.recv().await {
+        let handled = handle_message(
+            streamer_message,
+            Arc::clone(&stats),
+            &mpc_contract_id,
+            block_update_sender.clone(),
+        )
+        .await;
         while !*process_blocks_receiver.borrow() {
             process_blocks_receiver.changed().await?;
         }
-        handle_message?;
+        handled?;
     }
     Ok(())
 }
 
 #[cfg(not(feature = "network-hardship-simulation"))]
 pub(crate) async fn listen_blocks(
-    stream: tokio::sync::mpsc::Receiver<near_indexer_primitives::StreamerMessage>,
-    concurrency: std::num::NonZeroU16,
+    mut stream: tokio::sync::mpsc::Receiver<near_indexer_primitives::StreamerMessage>,
     stats: Arc<Mutex<IndexerStats>>,
     mpc_contract_id: AccountId,
     block_update_sender: mpsc::UnboundedSender<ChainBlockUpdate>,
 ) -> anyhow::Result<()> {
-    let mut handle_messages = tokio_stream::wrappers::ReceiverStream::new(stream)
-        .map(|streamer_message| {
-            handle_message(
-                streamer_message,
-                Arc::clone(&stats),
-                &mpc_contract_id,
-                block_update_sender.clone(),
-            )
-        })
-        .buffer_unordered(usize::from(concurrency.get()));
-
-    while let Some(handle_message) = handle_messages.next().await {
-        handle_message?;
+    while let Some(streamer_message) = stream.recv().await {
+        handle_message(
+            streamer_message,
+            Arc::clone(&stats),
+            &mpc_contract_id,
+            block_update_sender.clone(),
+        )
+        .await?;
     }
 
     Ok(())
@@ -155,9 +99,6 @@ async fn handle_message(
     block_update_sender: mpsc::UnboundedSender<ChainBlockUpdate>,
 ) -> anyhow::Result<()> {
     let block_height = BlockHeight::new(streamer_message.block.header.height);
-    let mut stats_lock = stats.lock().await;
-    stats_lock.block_heights_processing.insert(block_height);
-    drop(stats_lock);
 
     let mut signature_requests = vec![];
     let mut completed_signatures = vec![];
@@ -168,7 +109,8 @@ async fn handle_message(
 
     for shard in streamer_message.shards {
         for outcome in shard.receipt_execution_outcomes {
-            metrics::MPC_INDEXER_NUM_RECEIPT_EXECUTION_OUTCOMES.inc();
+            chain_gateway::event_subscriber::metrics::MPC_INDEXER_NUM_RECEIPT_EXECUTION_OUTCOMES
+                .inc();
             let receipt = outcome.receipt.clone();
             let execution_outcome = outcome.execution_outcome.clone();
 
@@ -279,7 +221,6 @@ async fn handle_message(
         .context("Channel is closed. Could not send block update from indexer to the update.")?;
 
     let mut stats_lock = stats.lock().await;
-    stats_lock.block_heights_processing.remove(&block_height);
     stats_lock.blocks_processed_count += 1;
     stats_lock.last_processed_block_height = block_height;
     drop(stats_lock);
@@ -308,7 +249,7 @@ fn try_extract_function_call_args(receipt: &ReceiptView) -> Option<(&FunctionArg
 }
 
 fn try_convert_predecessor_id(receipt: &ReceiptView, method_name: &str) -> Option<AccountId> {
-    match from_near_internal(&receipt.predecessor_id) {
+    match account_id_compat::from_near_internal(&receipt.predecessor_id) {
         Ok(account_id) => Some(account_id),
         Err(err) => {
             tracing::error!(
@@ -319,7 +260,8 @@ fn try_convert_predecessor_id(receipt: &ReceiptView, method_name: &str) -> Optio
                 "skipping `{method_name}`: predecessor is not a valid account ID for this \
                  workspace's `near-account-id`",
             );
-            metrics::MPC_INDEXER_NUM_UNCONVERTIBLE_PREDECESSOR_IDS.inc();
+            chain_gateway::event_subscriber::metrics::MPC_INDEXER_NUM_UNCONVERTIBLE_PREDECESSOR_IDS
+                .inc();
             None
         }
     }

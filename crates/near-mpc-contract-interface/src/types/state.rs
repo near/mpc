@@ -240,6 +240,7 @@ pub struct KeyEvent {
     pub epoch_id: EpochId,
     pub domain: DomainConfig,
     pub parameters: GovernanceThresholdParameters,
+    /// The attempt active at the queried block height, if any.
     pub instance: Option<KeyEventInstance>,
     pub next_attempt_id: AttemptId,
 }
@@ -317,10 +318,6 @@ fn params_to_string(output: &mut String, parameters: &GovernanceThresholdParamet
 }
 
 /// Formats the protocol state for human-readable display.
-///
-/// This does not calculate automatic timeouts for key generation or resharing
-/// attempts; an instance is reported as "active" whenever `instance` is
-/// populated, regardless of whether it would be considered timed out on-chain.
 pub fn protocol_state_to_string(contract_state: &ProtocolContractState) -> String {
     let mut output = String::new();
     match contract_state {
@@ -362,7 +359,6 @@ pub fn protocol_state_to_string(contract_state: &ProtocolContractState) -> Strin
             }
             output.push_str("  Parameters:\n");
             params_to_string(&mut output, &state.generating_key.parameters);
-            output.push_str("  Warning: this tool does not calculate automatic timeouts for key generation attempts\n");
         }
         ProtocolContractState::Running(state) => {
             output.push_str("Contract is in Running state\n");
@@ -432,8 +428,6 @@ pub fn protocol_state_to_string(contract_state: &ProtocolContractState) -> Strin
             params_to_string(&mut output, &state.previous_running_state.parameters);
             output.push_str("  Proposed Parameters:\n");
             params_to_string(&mut output, &state.resharing_key.parameters);
-
-            output.push_str("  Warning: this tool does not calculate automatic timeouts for resharing attempts\n");
         }
     }
     output
@@ -455,7 +449,6 @@ mod tests {
     }
 
     #[test]
-    #[expect(non_snake_case)]
     fn protocol_state_to_string__should_describe_not_initialized_state() {
         // Given
         let state = ProtocolContractState::NotInitialized;
@@ -484,7 +477,6 @@ mod tests {
     }
 
     #[test]
-    #[expect(non_snake_case)]
     fn proposed_threshold_parameters__handles_current_proposal_payload() {
         // Given
         let participants = sample_participants();
@@ -506,7 +498,6 @@ mod tests {
     }
 
     #[test]
-    #[expect(non_snake_case)]
     fn proposed_threshold_parameters__handles_current_proposal_payload_empty_per_domain_thresholds()
     {
         // Given
@@ -559,7 +550,6 @@ mod tests {
 
     // TODO(#5277): drop once no deployed contract reports add-domains votes in `state()`.
     #[test]
-    #[expect(non_snake_case)]
     fn running_contract_state__should_ignore_the_legacy_add_domains_votes_report() {
         // Given: the `state()` of a 3.19 contract while a vote is pending
         let state = RunningContractState {

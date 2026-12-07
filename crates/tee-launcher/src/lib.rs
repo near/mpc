@@ -1,4 +1,5 @@
 use std::io::Write;
+use std::os::unix;
 use std::path::Path;
 use std::process::Command;
 
@@ -8,16 +9,12 @@ use launcher_interface::types::{
 };
 use mpc_primitives::hash::MPC_IMAGE_HASH_EVENT;
 
-use compose::launch_mpc_container;
-use config::{intercept_node_config, validate_image_reference};
 use constants::{
     DSTACK_UNIX_SOCKET, DSTACK_USER_CONFIG_FILE, DSTACK_UTIL_PATH, IMAGE_DIGEST_FILE,
-    MPC_CONFIG_SHARED_PATH,
+    MPC_CONFIG_SHARED_PATH, MPC_UID,
 };
 use error::LauncherError;
-use selection::select_image_hash;
 use types::{CliArgs, Config, Platform};
-use validation::pull_with_retry;
 
 pub mod compose;
 pub mod config;
@@ -45,13 +42,13 @@ pub async fn run() -> Result<(), LauncherError> {
 
     // The approved hashes file now contains manifest digests.
     // We can pull directly by digest without querying the Docker registry API.
-    let manifest_digest = select_image_hash(
+    let manifest_digest = selection::select_image_hash(
         approved_hashes_on_disk.as_ref(),
         &args.default_image_digest,
         config.launcher_config.mpc_hash_override.as_ref(),
     )?;
 
-    pull_with_retry(
+    validation::pull_with_retry(
         &config.launcher_config.image_reference,
         &manifest_digest,
         config.launcher_config.pull_max_retries,
@@ -60,12 +57,8 @@ pub async fn run() -> Result<(), LauncherError> {
     )
     .await?;
 
-    if args.platform == Platform::Tee {
-        extend_rtmr3_with_dstack_util(&manifest_digest)?;
-    }
-
     let tee_config = build_tee_config(args.platform, manifest_digest.clone());
-    let mpc_node_config = intercept_node_config(
+    let mpc_node_config = config::intercept_node_config(
         config.mpc_node_config,
         &tee_config,
         &args.mpc_contract_id,
@@ -74,14 +67,19 @@ pub async fn run() -> Result<(), LauncherError> {
 
     write_config_atomically(&mpc_node_config)?;
 
-    launch_mpc_container(
+    // Extended last: a launcher that fails a check must not leave RTMR3 naming an image
+    if args.platform == Platform::Tee {
+        extend_rtmr3_with_dstack_util(&manifest_digest)?;
+    }
+
+    compose::launch_mpc_container(
         args.platform,
         &manifest_digest,
         &config.launcher_config.image_reference,
         &config.launcher_config.port_mappings,
     )?;
 
-    Ok(())
+    compose::keep_mpc_container_running()
 }
 
 fn load_config() -> Result<Config, LauncherError> {
@@ -98,7 +96,7 @@ fn load_config() -> Result<Config, LauncherError> {
             source,
         })?;
 
-    validate_image_reference(&config.launcher_config.image_reference)?;
+    config::validate_image_reference(&config.launcher_config.image_reference)?;
 
     Ok(config)
 }
@@ -189,6 +187,9 @@ fn write_config_atomically(mpc_node_config: &toml::Table) -> Result<(), Launcher
     let mut tmp =
         tempfile::NamedTempFile::new_in(config_dir).map_err(LauncherError::TempFileCreate)?;
     tmp.write_all(mpc_config_toml.as_bytes())
+        // The MPC container reads the config and writes its approved hashes next to it
+        .and_then(|()| unix::fs::fchown(&tmp, Some(MPC_UID), Some(MPC_UID)))
+        .and_then(|()| unix::fs::chown(config_dir, Some(MPC_UID), Some(MPC_UID)))
         .map_err(|source| LauncherError::FileWrite {
             path: dest.display().to_string(),
             source,

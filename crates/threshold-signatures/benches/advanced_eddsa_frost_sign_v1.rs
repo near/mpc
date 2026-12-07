@@ -4,18 +4,13 @@ use criterion::{Criterion, criterion_group, criterion_main};
 use rand_core::SeedableRng;
 
 mod bench_utils;
-use crate::bench_utils::{
-    MAX_MALICIOUS, PreparedOutputs, RECONSTRUCTION_LOWER_BOUND, SAMPLE_SIZE,
-    analyze_received_sizes, ed25519_prepare_sign_v1, participant_rng,
-};
+use crate::bench_utils::{MAX_MALICIOUS, PreparedOutputs, RECONSTRUCTION_LOWER_BOUND, SAMPLE_SIZE};
 use threshold_signatures::{
     ReconstructionThreshold,
-    frost::eddsa::{KeygenOutput, SignatureOption, sign::sign_v1},
+    frost::eddsa::{KeygenOutput, SignatureOption, sign},
     participants::Participant,
     protocol::Protocol,
-    test_utils::{
-        MockCryptoRng, Simulator, run_protocol_and_take_snapshots, run_simulated_protocol,
-    },
+    test_utils::{self, MockCryptoRng, Simulator},
 };
 
 type PreparedSimulatedSig = PreparedOutputs<SignatureOption>;
@@ -36,14 +31,18 @@ fn bench_sign(c: &mut Criterion) {
             b.iter_batched(
                 || prepare_simulated_sign(&setup, *RECONSTRUCTION_LOWER_BOUND),
                 |preps| {
-                    run_simulated_protocol(preps.participant, preps.protocol, preps.simulator)
-                        .expect("simulated replay should complete")
+                    test_utils::run_simulated_protocol(
+                        preps.participant,
+                        preps.protocol,
+                        preps.simulator,
+                    )
+                    .expect("simulated replay should complete")
                 },
                 criterion::BatchSize::SmallInput,
             );
         },
     );
-    analyze_received_sizes(&[size], true);
+    bench_utils::analyze_received_sizes(&[size], true);
 }
 
 criterion_group!(benches, bench_sign);
@@ -61,8 +60,8 @@ struct SignSetup {
 /// Expensive one-time setup: runs the full N-party protocol to capture snapshots
 fn setup_sign_snapshot(threshold: ReconstructionThreshold) -> SignSetup {
     let mut rng = MockCryptoRng::seed_from_u64(41);
-    let preps = ed25519_prepare_sign_v1(threshold, &mut rng);
-    let (_, protocol_snapshot) = run_protocol_and_take_snapshots(preps.protocols)
+    let preps = bench_utils::ed25519_prepare_sign_v1(threshold, &mut rng);
+    let (_, protocol_snapshot) = test_utils::run_protocol_and_take_snapshots(preps.protocols)
         .expect("Running protocol with snapshot should not have issues");
 
     let participants: Vec<Participant> = preps
@@ -75,7 +74,7 @@ fn setup_sign_snapshot(threshold: ReconstructionThreshold) -> SignSetup {
     let (real_participant, keygen_out) = preps.key_packages[preps.index].clone();
 
     // rebuild the exact rng the real participant used during snapshot capture
-    let rng_for_protocol = participant_rng(&preps.seeds, real_participant);
+    let rng_for_protocol = bench_utils::participant_rng(&preps.seeds, real_participant);
 
     let cached_simulator = Simulator::new(real_participant, &protocol_snapshot)
         .expect("Simulator should not be empty");
@@ -95,7 +94,7 @@ fn prepare_simulated_sign(
     setup: &SignSetup,
     threshold: ReconstructionThreshold,
 ) -> PreparedSimulatedSig {
-    let real_protocol = sign_v1(
+    let real_protocol = sign::sign_v1(
         &setup.participants,
         threshold,
         setup.real_participant,
