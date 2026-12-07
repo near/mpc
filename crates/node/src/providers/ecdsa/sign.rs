@@ -114,7 +114,7 @@ impl EcdsaSignatureProvider {
             paired_triple_id,
             channel.participants().len(),
             reconstruction_threshold,
-            &metrics::MPC_NUM_BAD_PEER_ONLINE_PRESIGN_REQUESTS,
+            &metrics::MPC_NUM_BAD_PEER_SIGNATURE_REQUESTS,
             sign_request.domain,
         )?;
         let triple_store = self.triple_store_for_t(keyshare.reconstruction_threshold)?;
@@ -198,7 +198,7 @@ impl MpcLeaderCentricComputation<(SignatureOption, VerifyingKey)> for SignComput
             tweak,
             msg_hash,
         )?;
-        let _timer = metrics::MPC_ONLINE_PRESIGN_SIGNATURE_TIME_ELAPSED.start_timer();
+        let _timer = metrics::MPC_ECDSA_SIGNATURE_TIME_ELAPSED.start_timer();
         let signature = Self::run(channel, protocol).await?;
         Ok((signature, derived_public_key))
     }

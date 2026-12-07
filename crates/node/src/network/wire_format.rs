@@ -321,7 +321,7 @@ mod tests {
 
     #[rstest]
     #[case::ecdsa_presignature([0, 3])]
-    #[case::ecdsa_signature([0, 4])]
+    #[case::ecdsa_signature_with_presignature([0, 4])]
     #[case::verify_foreign_tx_with_presignature([4, 0])]
     fn mpc_task_id__should_not_decode_retired_discriminant(#[case] retired_prefix: [u8; 2]) {
         // When
