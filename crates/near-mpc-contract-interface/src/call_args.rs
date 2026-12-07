@@ -31,17 +31,17 @@ pub struct InitRunningArgs {
     pub init_config: Option<InitConfig>,
 }
 
-#[derive(Serialize, Debug, derive_more::Constructor)]
+#[derive(Serialize, Deserialize, Debug, derive_more::Constructor)]
 pub struct SignArgs {
     pub request: SignRequestArgs,
 }
 
-#[derive(Serialize, Debug, derive_more::Constructor)]
+#[derive(Serialize, Deserialize, Debug, derive_more::Constructor)]
 pub struct RequestAppPrivateKeyArgs {
     pub request: CKDRequestArgs,
 }
 
-#[derive(Serialize, Debug, derive_more::Constructor)]
+#[derive(Serialize, Deserialize, Debug, derive_more::Constructor)]
 pub struct VerifyForeignTransactionArgs {
     pub request: VerifyForeignTransactionRequestArgs,
 }
