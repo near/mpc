@@ -108,6 +108,23 @@ ignore = [
   # near-sdk and nearcore still use 4.x. 4.x picks the AVX-512 backend only when built with a
   # nightly compiler, and the workspace builds on stable
   "RUSTSEC-2026-0620", # curve25519-dalek AVX-512 backend miscomputes scalar multiplication
+  # Fixed in wasmtime >= 48.0.11, with no patched 45.x release. 0633, 0646 and 0648 are in the
+  # component model and 0640 in the GC host API, none of which the workspace builds. near-vm-runner
+  # never enables fuel (0638) and never calls into Wasm from a host function (0642). Release and CI
+  # builds target x86_64, where near-vm-runner compiles contracts with Winch, which doesn't use the
+  # Cranelift register allocator that 0634 is in. 0639 lets a guest read memory through a cache side
+  # channel only if it can read a precise timer, and contracts have no clock
+  "RUSTSEC-2026-0633", # wasmtime memory corruption instantiating a component's non-exported module
+  "RUSTSEC-2026-0634", # wasmtime Cranelift spillslot offsets wrap for very large function frames
+  "RUSTSEC-2026-0638", # wasmtime Cranelift LICM makes execution time superlinear in fuel use
+  "RUSTSEC-2026-0639", # wasmtime `memory.copy` and `memory.fill` lack Spectre guards
+  "RUSTSEC-2026-0640", # wasmtime `OwnedRooted` struct/array downcasts return invalid roots
+  "RUSTSEC-2026-0642", # wasmtime stale stack limit on cross-thread re-entry
+  "RUSTSEC-2026-0646", # wasmtime component self-instantiation with resources panics
+  "RUSTSEC-2026-0648", # wasmtime lists of zero-sized types consume no hostcall fuel
+  # TODO(#5542): remove once nearcore pins a wasmtime release with the fix. Winch emits code through
+  # Cranelift's code buffer, and upstream says code size limits don't reliably prevent the bug
+  "RUSTSEC-2026-0637", # wasmtime Cranelift jump offsets overflow at the ends of their ranges
 ]
 
 [bans]
