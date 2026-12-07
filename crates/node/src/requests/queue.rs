@@ -987,7 +987,15 @@ mod tests {
             let participants =
                 tests::into_participant_ids(&test_utils::generate_participants(count));
             let my_participant_id = participants[Self::MY_INDEX];
-            let network_api = Arc::new(MockLivenessReader::new(my_participant_id, &participants));
+            let connected_participants: Vec<_> = participants
+                .iter()
+                .copied()
+                .filter(|participant| *participant != my_participant_id)
+                .collect();
+            let network_api = Arc::new(MockLivenessReader::new(
+                my_participant_id,
+                &connected_participants,
+            ));
 
             let pending_requests = PendingRequests::new(
                 clock.clock(),
