@@ -112,6 +112,17 @@ ignore = [
 
 [bans]
 multiple-versions = "allow"
+deny = [
+  { crate = "serde_yaml", reason = "deprecated upstream", wrappers = [
+    "foreign-chain-config-tester",
+    "mpc-contract",
+    "mpc-devnet",
+    "mpc-node",
+    "mpc-node-config",
+    "near-parameters",
+    "test-utils",
+  ] },
+]
 
 [sources]
 unknown-git = "deny"
