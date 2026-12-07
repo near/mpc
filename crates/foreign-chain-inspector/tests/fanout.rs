@@ -210,8 +210,10 @@ fn quorum(required: usize, whitelisted: &[usize]) -> RpcQuorum {
     }
 }
 
+const TRANSIENT_RPC_ERROR: &str = "connection refused";
+
 fn transient() -> ResponseFn {
-    err(|| ForeignChainInspectionError::RpcRequestFailed("connection refused".to_string()))
+    err(|| ForeignChainInspectionError::RpcRequestFailed(TRANSIENT_RPC_ERROR.to_string()))
 }
 
 fn mock_answering_after(delay: Duration, response: ResponseFn) -> MockInspector {
@@ -231,9 +233,7 @@ mod measurement {
     async fn fan_out_extract__should_report_every_provider_and_only_the_faulty_one_as_failed() {
         // Given
         let answering = mock_returning(ok(vec![1]));
-        let unreachable = mock_returning(err(|| {
-            ForeignChainInspectionError::RpcRequestFailed("connection refused".to_string())
-        }));
+        let unreachable = mock_returning(transient());
         let not_finalized = mock_returning(err(|| ForeignChainInspectionError::NotFinalized));
         let (fan_out, mut observed) =
             measured_fan_out_of(vec![answering, unreachable, not_finalized]);
@@ -654,6 +654,15 @@ mod deadline {
         quorum(2, &[0, 1]),
         Err(ForeignChainInspectionError::InspectorResponseMismatch),
     )]
+    #[case::disagreeing_answer_after_the_deadline_is_ignored(
+        vec![
+            mock_returning(ok(vec![1])),
+            mock_returning(ok(vec![1])),
+            mock_answering_after(INSPECTION_TIMEOUT * 2, ok(vec![9])),
+        ],
+        quorum(2, &[0, 1]),
+        Ok(Verdict::Extracted(vec![1])),
+    )]
     #[case::whitelisted_provider_misses_the_deadline(
         vec![mock_returning(ok(vec![1])), mock_hanging()],
         quorum(2, &[0, 1]),
@@ -670,7 +679,7 @@ mod deadline {
     #[case::errored_provider_outranks_the_deadline(
         vec![mock_returning(transient()), mock_hanging()],
         quorum(1, &[0, 1]),
-        Err(ForeignChainInspectionError::RpcRequestFailed("connection refused".to_string())),
+        Err(ForeignChainInspectionError::RpcRequestFailed(TRANSIENT_RPC_ERROR.to_string())),
     )]
     #[tokio::test(start_paused = true)]
     async fn fan_out__should_judge_only_the_answers_that_arrive_before_the_deadline(
@@ -687,10 +696,7 @@ mod deadline {
             .await;
 
         // Then
-        assert_eq!(
-            result.map_err(|error| error.to_string()),
-            expected.map_err(|error| error.to_string()),
-        );
+        assert_eq!(result, expected);
     }
 
     #[tokio::test(start_paused = true)]

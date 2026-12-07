@@ -260,11 +260,12 @@ increase(mpc_foreign_chain_provider_errors_total{kind=~"rejected|malformed"}[5m]
 # The 15m hold rides out a short burst.
 increase(mpc_foreign_chain_provider_errors_total{kind=~"unreachable|timed_out"}[5m]) > 0  for 15m
 
-# Page: a provider did not respond within the node's 5s limit. Requests succeed
-# if other agreeing whitelisted providers reach the quorum. Each request on that
-# provider's chain still waits the full 5s. A node restart during a request also
-# counts as a dropped check. See During traffic for what to do.
-increase(mpc_foreign_chain_provider_dropped_seconds_count[5m]) > 0  for 5m
+# Warn: a provider did not respond within the node's 5s limit. Requests succeed
+# if other agreeing whitelisted providers reach the quorum, but each request on
+# that provider's chain still waits the full 5s. A node restart during a request
+# also counts as a dropped check. The 15m hold rides out restarts and short
+# bursts. See During traffic for what to do.
+increase(mpc_foreign_chain_provider_dropped_seconds_count[5m]) > 0  for 15m
 
 # Warn: no backup for over a day. Only meaningful once backups are being taken
 # against this node. Both backup gauges read 0 after a node restart until the

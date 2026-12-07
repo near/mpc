@@ -418,7 +418,7 @@ pub enum EthereumFinality {
 
 /// A failure to obtain a [`Verdict`]: the RPC request failed or the transaction's state
 /// has not settled yet.
-#[derive(Error, Debug)]
+#[derive(Error, Debug, PartialEq, Eq)]
 pub enum ForeignChainInspectionError {
     /// Transient provider failure (transport error, timeout, rate limit, 5xx).
     #[error("RPC request failed: {0}")]
