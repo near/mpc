@@ -893,7 +893,7 @@ mod test {
             ot_based_ecdsa::triples,
         },
         participants::{Participant, ParticipantList},
-        protocol::Protocol,
+        protocol::{Protocol, internal},
         test_utils::{self, MockCryptoRng},
     };
     use frost_core::serialization::SerializableScalar;
@@ -916,23 +916,31 @@ mod test {
         randomizers: [Randomness; N],
     }
 
-    #[test]
-    fn batched_round_encoding__should_match_the_legacy_fixed_array_encoding() {
-        // Given the same batch of values held as fixed-size arrays and as vectors
+    #[rstest]
+    fn batched_round_encoding__should_match_the_legacy_fixed_array_encoding(
+        #[values(BytesMode::Normal, BytesMode::ForceAll)] bytes_mode: BytesMode,
+    ) {
+        // Given
         let mut rng = MockCryptoRng::seed_from_u64(42);
         let scalars: [SerializableScalar<C>; 3] =
             std::array::from_fn(|_| SerializableScalar::<C>(Scalar::generate_biased(&mut rng)));
         let randomizers: [Randomness; 3] = std::array::from_fn(|_| Randomness::random(&mut rng));
 
-        // When each is encoded the way the protocol encodes a round message
-        let current = rmp_serde::encode::to_vec(&(scalars.to_vec(), randomizers.to_vec())).unwrap();
-        let legacy = rmp_serde::encode::to_vec(&LegacyFixedArrays {
-            scalars,
-            randomizers,
-        })
+        // When
+        let current =
+            internal::encode_with_tag(&[], &(scalars.to_vec(), randomizers.to_vec()), bytes_mode)
+                .unwrap();
+        let legacy = internal::encode_with_tag(
+            &[],
+            &LegacyFixedArrays {
+                scalars,
+                randomizers,
+            },
+            bytes_mode,
+        )
         .unwrap();
 
-        // Then the bytes are identical
+        // Then
         assert_eq!(legacy, current);
     }
 

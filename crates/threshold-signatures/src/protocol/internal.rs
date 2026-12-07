@@ -59,7 +59,7 @@ use std::{collections::HashMap, error, future, sync::Arc};
 use crate::crypto::constants::NEAR_CHANNEL_TAGS_DOMAIN;
 
 /// Encode an arbitrary serializable with a tag.
-fn encode_with_tag<T: Serialize>(
+pub fn encode_with_tag<T: Serialize>(
     tag: &[u8],
     val: &T,
     bytes_mode: BytesMode,
@@ -323,8 +323,8 @@ impl Comms {
             outgoing: Arc::new(std::sync::Mutex::new(VecDeque::new())),
             yield_requested: Arc::new(AtomicBool::new(false)),
             // Scalars, points and seeds go out as msgpack byte strings rather than one integer
-            // per byte. Peers that still send integers stay compatible, because the decoder reads
-            // a byte string wherever it expects a sequence of `u8`.
+            // per byte. Older peers stay compatible: rmp_serde decodes either a byte string or an
+            // integer array wherever it expects a sequence of `u8`.
             bytes_mode: BytesMode::ForceAll,
         }
     }
