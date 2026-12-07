@@ -2,9 +2,7 @@
 
 pub mod common;
 
-use crate::common::{
-    FixedResponseRpcClient, PROVIDER_TIMEOUT, SequentialResponseMockClientBuilder,
-};
+use crate::common::{FixedResponseRpcClient, SequentialResponseMockClientBuilder};
 use foreign_chain_inspector::Verdict;
 
 use foreign_chain_inspector::{
@@ -14,7 +12,6 @@ use foreign_chain_inspector::{
         inspector::{StarknetExtractor, StarknetFinality, StarknetInspector},
     },
 };
-use mpc_node_config::{AuthConfig, ForeignChainProviderConfig};
 
 use foreign_chain_rpc_interfaces::starknet::{
     GetBlockWithTxHashesResponse, GetTransactionReceiptResponse, H256, StarknetEvent,
@@ -407,14 +404,7 @@ async fn extract__should_return_block_hash_via_http_rpc_client() {
     setup_starknet_rpc_mock(&server);
 
     let tx_id = StarknetTransactionHash::from([9; 32]);
-    let client = foreign_chain_rpc_factory::build_http_client(
-        &ForeignChainProviderConfig {
-            rpc_url: server.url("/"),
-            auth: AuthConfig::None,
-        },
-        PROVIDER_TIMEOUT,
-    )
-    .unwrap();
+    let client = common::http_client_for(&server);
     let inspector = StarknetInspector::new(client);
 
     // when
@@ -566,14 +556,7 @@ async fn extract__should_return_event_log_for_specific_index_via_http_rpc_client
     setup_starknet_rpc_mock(&server);
 
     let tx_id = StarknetTransactionHash::from([9; 32]);
-    let client = foreign_chain_rpc_factory::build_http_client(
-        &ForeignChainProviderConfig {
-            rpc_url: server.url("/"),
-            auth: AuthConfig::None,
-        },
-        PROVIDER_TIMEOUT,
-    )
-    .unwrap();
+    let client = common::http_client_for(&server);
     let inspector = StarknetInspector::new(client);
 
     // when

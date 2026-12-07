@@ -388,7 +388,6 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn build__should_time_out_a_jsonrpc_provider_slower_than_the_chain_timeout() {
         // Given
-        let chain_timeout = Duration::from_secs(1);
         // The server waits in real time, so the chain timeout elapses first on the paused
         // test clock.
         let provider_delay = Duration::from_mins(1);
@@ -399,19 +398,19 @@ mod tests {
             })
             .await;
         let provider_name = RpcProviderName::from("slow".to_string());
+        let polygon_config = ForeignChainConfig {
+            providers: NonEmptyBTreeMap::new(
+                provider_name.clone(),
+                ForeignChainProviderConfig {
+                    rpc_url: server.base_url(),
+                    auth: AuthConfig::None,
+                },
+            ),
+            ..chain_config(Polygon).unwrap()
+        };
+        let chain_timeout = polygon_config.timeout_duration();
         let config = ForeignChainsConfig {
-            polygon: Some(ForeignChainConfig {
-                timeout_sec: NonZeroU64::new(chain_timeout.as_secs()).unwrap(),
-                max_retries: NonZeroU64::MIN,
-                expected_network_fingerprint: None,
-                providers: NonEmptyBTreeMap::new(
-                    provider_name.clone(),
-                    ForeignChainProviderConfig {
-                        rpc_url: server.base_url(),
-                        auth: AuthConfig::None,
-                    },
-                ),
-            }),
+            polygon: Some(polygon_config),
             ..Default::default()
         };
         let polygon = ForeignChainInspectors::build(&config)

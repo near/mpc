@@ -3893,12 +3893,10 @@ dependencies = [
  "foreign-chain-inspector",
  "foreign-chain-rpc-interfaces",
  "http",
- "httpmock",
  "jsonrpsee",
  "mpc-node-config",
  "near-mpc-contract-interface",
  "rstest",
- "tokio",
  "url",
 ]
 
