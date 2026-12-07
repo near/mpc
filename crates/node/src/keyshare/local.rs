@@ -54,7 +54,7 @@ impl PermanentKeyStorageBackend for LocalPermanentKeyStorageBackend {
         let keyfile_tmp = keyfile.with_added_extension("tmp");
         tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
             // Written next to `key` and renamed in, so that the keys directory only ever holds
-            // complete keysets and the next store overwrites what an interrupted one leaves
+            // complete keysets and the next store replaces what an interrupted one leaves
             durable_fs::write_file_durably(&keyfile_tmp, &encrypted)
                 .context("Failed to write PermanentKeyshareData file")?;
             durable_fs::rename_durably(&keyfile_tmp, &keyfile_for_epoch)
