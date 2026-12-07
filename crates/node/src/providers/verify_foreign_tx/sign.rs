@@ -27,10 +27,10 @@ use crate::metrics;
 use crate::primitives::ParticipantId;
 use crate::providers::ecdsa::triple;
 use crate::providers::verify_foreign_tx::MeasuredFanOut;
-use crate::types::{SignatureRequest, VerifyForeignTxRequest};
+use crate::types::{SignatureId, SignatureRequest, VerifyForeignTxId, VerifyForeignTxRequest};
 use crate::{
     network::NetworkTaskChannel, primitives::UniqueId,
-    providers::verify_foreign_tx::VerifyForeignTxProvider, types::SignatureId,
+    providers::verify_foreign_tx::VerifyForeignTxProvider,
 };
 use near_mpc_bounded_collections::BoundedVec;
 use near_mpc_contract_interface::types::{self as dtos, ECDSA_PAYLOAD_SIZE_BYTES};
@@ -57,7 +57,7 @@ fn build_signature_request(
         payload_hash.into();
 
     Ok(SignatureRequest {
-        id: request.id,
+        id: SignatureId::from(request.id.yield_receipt_id()),
         receipt_id: request.receipt_id,
         payload: Payload::Ecdsa(payload_bytes),
         tweak: Tweak::new([0u8; 32]),
@@ -86,7 +86,7 @@ async fn await_with_slow_hook<F: Future>(
 impl VerifyForeignTxProvider {
     pub(crate) async fn make_verify_foreign_tx_leader(
         &self,
-        id: SignatureId,
+        id: VerifyForeignTxId,
     ) -> anyhow::Result<((dtos::ForeignTxSignPayload, Signature), VerifyingKey)> {
         let foreign_tx_request = self.verify_foreign_tx_request_store.get(id).await?;
         let requested_chain = foreign_tx_request.request.chain();
@@ -141,7 +141,7 @@ impl VerifyForeignTxProvider {
         .await;
         let channel = self.ecdsa_signature_provider.new_channel_for_task(
             VerifyForeignTxTaskId::VerifyForeignTx {
-                id,
+                id: id.yield_receipt_id(),
                 paired_triple_id,
             },
             triple::participants_from_triples(&triples.0, &triples.1),
@@ -161,7 +161,7 @@ impl VerifyForeignTxProvider {
     pub(super) async fn make_verify_foreign_tx_follower(
         &self,
         channel: NetworkTaskChannel,
-        id: SignatureId,
+        id: VerifyForeignTxId,
         paired_triple_id: UniqueId,
     ) -> anyhow::Result<()> {
         let sign_request = self.verified_follower_sign_request(id).await?;
@@ -176,7 +176,7 @@ impl VerifyForeignTxProvider {
 
     async fn verified_follower_sign_request(
         &self,
-        id: SignatureId,
+        id: VerifyForeignTxId,
     ) -> anyhow::Result<SignatureRequest> {
         metrics::MPC_NUM_PASSIVE_SIGN_REQUESTS_RECEIVED.inc();
         let foreign_tx_request = time::timeout(
@@ -807,7 +807,7 @@ mod tests {
         expected_payload_hash: Option<dtos::Hash256>,
     ) -> VerifyForeignTxRequest {
         VerifyForeignTxRequest {
-            id: near_indexer_primitives::CryptoHash([1u8; 32]),
+            id: near_indexer_primitives::CryptoHash([1u8; 32]).into(),
             receipt_id: near_indexer_primitives::CryptoHash([2u8; 32]),
             request: bitcoin_request(),
             payload_version: dtos::ForeignTxPayloadVersion::V1,

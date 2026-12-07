@@ -113,7 +113,7 @@ impl<RequestType: Request, ChainRespondArgsType> Debug
                     )
                 })
                 .unwrap_or("?".to_string()),
-            &format!("{:?}", self.request.get_id())[0..6],
+            &self.request.get_id().to_string()[0..6],
             format!("{:?}", self.request.get_receipt_id()),
             attempts,
             leader.map(|x| x.to_string()).unwrap_or("?".to_string()),
@@ -143,7 +143,7 @@ impl<RequestType: Request, ChainRespondArgsType: ChainRespondArgs>
             },
             self.block_height,
             "?",
-            &format!("{:?}", self.request.get_id())[0..6],
+            &self.request.get_id().to_string()[0..6],
             format!("{:?}", self.request.get_receipt_id()),
             self.computation_progress.lock().unwrap().attempts,
         )
@@ -273,7 +273,7 @@ mod tests {
         for i in indices {
             completed.add_completed_request(CompletedRequest {
                 request: CKDRequest {
-                    id: CryptoHash(rng.r#gen()),
+                    id: CryptoHash(rng.r#gen()).into(),
                     receipt_id: CryptoHash(rng.r#gen()),
                     app_public_key: near_mpc_contract_interface::types::CKDAppPublicKey::AppPublicKey("bls12381g1:6KtVVcAAGacrjNGePN8bp3KV6fYGrw1rFsyc7cVJCqR16Zc2ZFg3HX3hSZxSfv1oH6".parse().unwrap()),
                     app_id: [1u8; 32].into(),
@@ -319,7 +319,7 @@ mod tests {
         for i in indices {
             completed.add_completed_request(CompletedRequest {
                 request: SignatureRequest {
-                    id: CryptoHash(rng.r#gen()),
+                    id: CryptoHash(rng.r#gen()).into(),
                     receipt_id: CryptoHash(rng.r#gen()),
                     payload: Payload::from_legacy_ecdsa([0; 32]),
                     tweak: Tweak::new([0; 32]),

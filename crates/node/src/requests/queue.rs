@@ -321,11 +321,12 @@ impl<RequestType: Request, ChainRespondArgsType: ChainRespondArgs>
     /// This will be a different pseudorandom order for each request.
     fn leader_selection_order(
         participants: &[ParticipantId],
-        request_id: CryptoHash,
+        request_id: RequestId,
     ) -> Vec<ParticipantId> {
+        let yield_receipt_id = request_id.yield_receipt_id();
         let mut leader_selection_hashes = participants
             .iter()
-            .map(|p| (Self::leader_selection_hash(p, request_id), *p))
+            .map(|p| (Self::leader_selection_hash(p, yield_receipt_id), *p))
             .collect::<Vec<_>>();
         leader_selection_hashes.sort();
         leader_selection_hashes
@@ -899,7 +900,7 @@ mod tests {
         MAX_LATENCY_BEFORE_EXPECTING_TRANSACTION_TO_FINALIZE, REQUEST_EXPIRATION_BLOCKS,
     };
     use crate::tests;
-    use crate::types::{RequestsUpdate, SignatureRequest};
+    use crate::types::{Request, RequestId, RequestsUpdate, SignatureId, SignatureRequest};
     use chain_gateway::event_subscriber::recent_blocks_tracker::RecentBlocksTracker;
     use chain_gateway::event_subscriber::recent_blocks_tracker::test_utils::{
         TestBlock, TestBlockMaker,
@@ -927,7 +928,7 @@ mod tests {
             .collect::<Vec<_>>();
         loop {
             let request = SignatureRequest {
-                id: CryptoHash(rng.r#gen()),
+                id: CryptoHash(rng.r#gen()).into(),
                 // All other fields are irrelevant for the test.
                 receipt_id: CryptoHash([0; 32]),
                 payload: Payload::from_legacy_ecdsa([0; 32]),
@@ -938,7 +939,7 @@ mod tests {
             let leader_selection_order =
                 QueuedRequest::<SignatureRequest, TestRequestRespondArgs>::leader_selection_order(
                     participants,
-                    request.id,
+                    request.get_id(),
                 );
             if leader_selection_order.starts_with(&desired_leader_order) {
                 return request;
@@ -1006,7 +1007,7 @@ mod tests {
         head: Arc<TestBlock>,
         fork: Option<Arc<TestBlock>>,
         requests_to_submit: Vec<TestRequest>,
-        responses_to_submit: Vec<CryptoHash>,
+        responses_to_submit: Vec<RequestId>,
         rng: rand::rngs::StdRng,
         /// Test-side counterpart to the shared tracker that mpc_client owns in production.
         /// Each `update*` adds a block to it; the resulting [`BlockStatusHandle`] ends up
@@ -1086,8 +1087,8 @@ mod tests {
             request
         }
 
-        fn add_indexed_respond_tx(&mut self, hash: CryptoHash) {
-            self.responses_to_submit.push(hash);
+        fn add_indexed_respond_tx(&mut self, signature_id: SignatureId) {
+            self.responses_to_submit.push(signature_id.into());
         }
 
         /// Highest block height across all known heads. Each new block (canonical or fork)
@@ -1368,8 +1369,11 @@ mod tests {
         let to_attempt4 = pending_requests.get_requests_to_attempt();
         assert_eq!(to_attempt4.len(), 2);
         assert!(set_equals(
-            &to_attempt4.iter().map(|a| a.request.id).collect::<Vec<_>>(),
-            &[req3.id, req5.id]
+            &to_attempt4
+                .iter()
+                .map(|a| a.request.get_id())
+                .collect::<Vec<_>>(),
+            &[req3.get_id(), req5.get_id()]
         ));
     }
 
@@ -1405,8 +1409,11 @@ mod tests {
         let to_attempt1 = pending_requests.get_requests_to_attempt();
         assert_eq!(to_attempt1.len(), 2);
         assert!(set_equals(
-            &to_attempt1.iter().map(|a| a.request.id).collect::<Vec<_>>(),
-            &[req1.id, req2.id]
+            &to_attempt1
+                .iter()
+                .map(|a| a.request.get_id())
+                .collect::<Vec<_>>(),
+            &[req1.get_id(), req2.get_id()]
         ));
 
         drop(to_attempt1);
@@ -1429,8 +1436,11 @@ mod tests {
         let to_attempt3 = pending_requests.get_requests_to_attempt();
         assert_eq!(to_attempt3.len(), 3);
         assert!(set_equals(
-            &to_attempt3.iter().map(|a| a.request.id).collect::<Vec<_>>(),
-            &[req1.id, req2.id, req4.id]
+            &to_attempt3
+                .iter()
+                .map(|a| a.request.get_id())
+                .collect::<Vec<_>>(),
+            &[req1.get_id(), req2.get_id(), req4.get_id()]
         ));
 
         // Node 0 actually manages to complete req1 and req4 somehow. Node 1 should not retry
@@ -1613,7 +1623,7 @@ mod tests {
             attempts_made += pending_requests.get_requests_to_attempt().len() as u64;
             setup.advance_clock(CHECK_EACH_REQUEST_INTERVAL);
         }
-        let still_queued = pending_requests.requests.contains_key(&req.id);
+        let still_queued = pending_requests.requests.contains_key(&req.get_id());
 
         // Then
         assert_eq!(attempts_made, MAX_ATTEMPTS_PER_REQUEST_AS_FAILOVER_LEADER);
@@ -1706,7 +1716,7 @@ mod tests {
         let req1 = setup.add_request_leader();
         let block_height = setup.update(&mut pending_requests);
         assert!(
-            pending_requests.requests.contains_key(&req1.id),
+            pending_requests.requests.contains_key(&req1.get_id()),
             "request should be in the queue"
         );
 
@@ -1718,7 +1728,7 @@ mod tests {
         let to_attempt = pending_requests.get_requests_to_attempt();
         assert_eq!(to_attempt.len(), 0);
         assert!(
-            !pending_requests.requests.contains_key(&req1.id),
+            !pending_requests.requests.contains_key(&req1.get_id()),
             "expired request should be removed from the queue"
         );
     }
@@ -1745,7 +1755,7 @@ mod tests {
         // Then
         assert!(pending_requests.get_requests_to_attempt().is_empty());
         assert!(
-            pending_requests.requests.contains_key(&req.id),
+            pending_requests.requests.contains_key(&req.get_id()),
             "request must not be dropped as timed out while our own indexer is behind"
         );
     }
@@ -1772,7 +1782,7 @@ mod tests {
 
         // Then
         assert!(pending_requests.get_requests_to_attempt().is_empty());
-        assert!(!pending_requests.requests.contains_key(&req.id));
+        assert!(!pending_requests.requests.contains_key(&req.get_id()));
     }
 
     struct TestRefiner {
@@ -1834,7 +1844,7 @@ mod tests {
 
         // Then
         assert_eq!(to_attempt.len(), 0);
-        assert!(pending_requests.requests.contains_key(&req.id));
+        assert!(pending_requests.requests.contains_key(&req.get_id()));
 
         // When
         *allowed.lock().unwrap() = setup.participant_ids.iter().copied().collect();
