@@ -3,7 +3,7 @@ use elliptic_curve::{Field as _, Group as _};
 use near_mpc_contract_interface::types::ProtocolContractState;
 use near_mpc_contract_interface::types::{
     EDDSA_PAYLOAD_SIZE_UPPER_BOUND_BYTES, EvmExtractor, EvmFinality, EvmRpcRequest, EvmTxId,
-    ForeignChainRpcRequest, ForeignTxPayloadVersion, VerifyForeignTransactionRequestArgs,
+    ForeignChainRpcRequest, ForeignTxPayloadVersion, VerifyForeignTransactionRequest,
 };
 use std::{
     assert_matches,
@@ -18,8 +18,7 @@ use crate::db::SecretDB;
 use crate::indexer::IndexerAPI;
 use crate::indexer::fake::FakeIndexerManager;
 use crate::indexer::handler::{
-    CKDArgs, CKDRequestFromChain, SignArgs, SignatureRequestFromChain,
-    VerifyForeignTxRequestFromChain,
+    CKDRequestFromChain, SignatureRequestFromChain, VerifyForeignTxRequestFromChain,
 };
 use crate::keyshare::{KeyStorageConfig, Keyshare};
 use crate::metrics::{
@@ -310,16 +309,8 @@ pub async fn request_signature_and_await_response(
         }
         Protocol::ConfidentialKeyDerivation => unreachable!(),
     };
-    let request = SignatureRequestFromChain {
-        signature_id: CryptoHash(rng.r#gen()),
-        receipt_id: CryptoHash(rng.r#gen()),
-        predecessor_id: user.parse().unwrap(),
-        request: SignArgs {
-            domain_id: domain.id,
-            path: "m/44'/60'/0'/0/0".to_string(),
-            payload,
-        },
-    };
+    let request =
+        SignatureRequestFromChain::with_random_ids(rng, user.parse().unwrap(), domain.id, payload);
     tracing::info!(
         "Sending signature request from user {}, payload {:?}",
         user,
@@ -416,15 +407,7 @@ async fn do_request_ckd_and_await_response(
         Curve::Bls12381,
         "`request_ckd_and_await_response` must be called with a compatible domain",
     );
-    let request = CKDRequestFromChain {
-        ckd_id: CryptoHash(rng.r#gen()),
-        receipt_id: CryptoHash(rng.r#gen()),
-        request: CKDArgs {
-            app_public_key,
-            domain_id: domain.id,
-            app_id: [1u8; 32].into(),
-        },
-    };
+    let request = CKDRequestFromChain::with_random_ids(rng, domain.id, app_public_key);
     tracing::info!(
         "Sending ckd request from user {}, app_id {:?}, app_public_key {:?}",
         user,
@@ -501,7 +484,7 @@ pub async fn request_verify_foreign_tx_and_await_response(
     let request = VerifyForeignTxRequestFromChain {
         verify_foreign_tx_id: CryptoHash(rng.r#gen()),
         receipt_id: CryptoHash(rng.r#gen()),
-        request: VerifyForeignTransactionRequestArgs {
+        request: VerifyForeignTransactionRequest {
             request: ForeignChainRpcRequest::Ethereum(EvmRpcRequest {
                 tx_id: EvmTxId(tx_id),
                 extractors: [EvmExtractor::BlockHash].into(),

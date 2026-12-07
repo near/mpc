@@ -1,15 +1,14 @@
 mod chain_block_update;
+mod parse_contract_call;
 
 pub use chain_block_update::{
-    CKDArgs, CKDRequestFromChain, ChainBlockUpdate, SignArgs, SignatureRequestFromChain,
+    CKDRequestFromChain, ChainBlockUpdate, SignatureRequestFromChain,
     VerifyForeignTxRequestFromChain,
 };
 
 use crate::indexer::stats::IndexerStats;
 use crate::metrics;
 use crate::types::CKDId;
-use crate::types::SignatureId;
-use crate::types::VerifyForeignTxId;
 use anyhow::Context;
 use chain_gateway::account_id_compat;
 use chain_gateway::event_subscriber::block_events::BlockContext;
@@ -25,28 +24,8 @@ use near_mpc_contract_interface::method_names::{
     RETURN_SIGNATURE_AND_CLEAN_STATE_ON_SUCCESS,
     RETURN_VERIFY_FOREIGN_TX_AND_CLEAN_STATE_ON_SUCCESS, SIGN, VERIFY_FOREIGN_TRANSACTION,
 };
-use near_mpc_contract_interface::types::CKDRequestArgs;
-use near_mpc_contract_interface::types::VerifyForeignTransactionRequestArgs;
-use near_mpc_crypto_types::ckd::CKDRequest;
-use near_mpc_crypto_types::sign::SignRequestArgs;
-use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use tokio::sync::{Mutex, mpsc};
-
-#[derive(Debug, Serialize, Deserialize, Clone)]
-struct UnvalidatedSignArgs {
-    request: SignRequestArgs,
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone)]
-struct UnvalidatedCKDArgs {
-    request: CKDRequestArgs,
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone)]
-struct UnvalidatedVerifyForeignTxArgs {
-    request: VerifyForeignTransactionRequestArgs,
-}
 
 #[cfg(feature = "network-hardship-simulation")]
 pub(crate) async fn listen_blocks(
@@ -120,35 +99,40 @@ async fn handle_message(
             {
                 match method_name.as_str() {
                     SIGN => {
-                        if let Some((signature_id, sign_args)) =
-                            try_get_sign_args(&receipt, next_receipt_id, args, method_name)
-                            && let Some(predecessor_id) =
-                                try_convert_predecessor_id(&receipt, method_name)
+                        if let Some((signature_id, signature_request)) =
+                            parse_contract_call::parse_sign_call(
+                                &receipt,
+                                next_receipt_id,
+                                args,
+                                method_name,
+                            )
                         {
                             signature_requests.push(SignatureRequestFromChain {
                                 signature_id,
                                 receipt_id: receipt.receipt_id,
-                                request: sign_args,
-                                predecessor_id,
+                                request: signature_request,
                             });
                             metrics::MPC_NUM_SIGN_REQUESTS_INDEXED.inc();
                         }
                     }
                     REQUEST_APP_PRIVATE_KEY => {
-                        if let Some((ckd_id, ckd_args)) =
-                            try_get_ckd_args(&receipt, next_receipt_id, args, method_name)
-                        {
+                        if let Some((ckd_id, ckd_request)) = parse_contract_call::parse_ckd_call(
+                            &receipt,
+                            next_receipt_id,
+                            args,
+                            method_name,
+                        ) {
                             ckd_requests.push(CKDRequestFromChain {
                                 ckd_id,
                                 receipt_id: receipt.receipt_id,
-                                request: ckd_args,
+                                request: ckd_request,
                             });
                             metrics::MPC_NUM_CKD_REQUESTS_INDEXED.inc();
                         }
                     }
                     VERIFY_FOREIGN_TRANSACTION => {
-                        if let Some((verify_foreign_tx_id, verify_foreign_tx_args)) =
-                            try_get_verify_foreign_tx_args(
+                        if let Some((verify_foreign_tx_id, verify_foreign_tx_request)) =
+                            parse_contract_call::parse_verify_foreign_tx_call(
                                 &receipt,
                                 next_receipt_id,
                                 args,
@@ -158,7 +142,7 @@ async fn handle_message(
                             verify_foreign_tx_requests.push(VerifyForeignTxRequestFromChain {
                                 verify_foreign_tx_id,
                                 receipt_id: receipt.receipt_id,
-                                request: verify_foreign_tx_args,
+                                request: verify_foreign_tx_request,
                             });
                             metrics::MPC_NUM_VERIFY_FOREIGN_TX_REQUESTS_INDEXED.inc();
                         }
@@ -281,115 +265,6 @@ fn try_extract_next_receipt_id(
         return None;
     };
     Some(next_receipt_id)
-}
-
-fn try_get_sign_args(
-    receipt: &ReceiptView,
-    next_receipt_id: CryptoHash,
-    args: &FunctionArgs,
-    expected_name: &String,
-) -> Option<(SignatureId, SignArgs)> {
-    let sign_args = match serde_json::from_slice::<'_, UnvalidatedSignArgs>(args) {
-        Ok(parsed) => parsed,
-        Err(err) => {
-            tracing::warn!(target: "mpc", %err, "failed to parse `{}` arguments", expected_name);
-            return None;
-        }
-    };
-
-    let request = sign_args.request;
-    tracing::info!(
-        target: "mpc",
-        receipt_id = %receipt.receipt_id,
-        next_receipt_id = %next_receipt_id,
-        caller_id = receipt.predecessor_id.to_string(),
-        request = ?request,
-        "indexed new `{}` function call", expected_name
-    );
-    Some((
-        next_receipt_id,
-        SignArgs {
-            payload: request.payload,
-            path: request.path,
-            domain_id: request.domain_id,
-        },
-    ))
-}
-
-fn try_get_ckd_args(
-    receipt: &ReceiptView,
-    next_receipt_id: CryptoHash,
-    args: &FunctionArgs,
-    expected_name: &String,
-) -> Option<(CKDId, CKDArgs)> {
-    let ckd_args = match serde_json::from_slice::<'_, UnvalidatedCKDArgs>(args) {
-        Ok(parsed) => parsed,
-        Err(err) => {
-            tracing::warn!(target: "mpc", %err, "failed to parse `{}` arguments", expected_name);
-            return None;
-        }
-    };
-
-    let predecessor_id = try_convert_predecessor_id(receipt, expected_name)?;
-
-    let ckd_request = CKDRequest::new(
-        ckd_args.request.app_public_key,
-        ckd_args.request.domain_id,
-        &predecessor_id,
-        &ckd_args.request.derivation_path,
-    );
-
-    tracing::info!(
-        target: "mpc",
-        receipt_id = %receipt.receipt_id,
-        next_receipt_id = %next_receipt_id,
-        caller_id = receipt.predecessor_id.to_string(),
-        request = ?ckd_request,
-        "indexed new `{}` function call", expected_name
-    );
-    Some((
-        next_receipt_id,
-        CKDArgs {
-            app_public_key: ckd_request.app_public_key,
-            app_id: ckd_request.app_id,
-            domain_id: ckd_request.domain_id,
-        },
-    ))
-}
-
-fn try_get_verify_foreign_tx_args(
-    receipt: &ReceiptView,
-    next_receipt_id: CryptoHash,
-    args: &FunctionArgs,
-    expected_name: &str,
-) -> Option<(VerifyForeignTxId, VerifyForeignTransactionRequestArgs)> {
-    let verify_foreign_tx_args = match serde_json::from_slice::<'_, UnvalidatedVerifyForeignTxArgs>(
-        args,
-    ) {
-        Ok(parsed) => parsed,
-        Err(err) => {
-            tracing::warn!(target: "mpc", %err, "failed to parse `{}` arguments", expected_name);
-            return None;
-        }
-    };
-
-    tracing::info!(
-        target: "mpc",
-        receipt_id = %receipt.receipt_id,
-        next_receipt_id = %next_receipt_id,
-        caller_id = receipt.predecessor_id.to_string(),
-        request = ?verify_foreign_tx_args.request,
-        "indexed new `{}` function call", expected_name
-    );
-    Some((
-        next_receipt_id,
-        VerifyForeignTransactionRequestArgs {
-            request: verify_foreign_tx_args.request.request,
-            domain_id: verify_foreign_tx_args.request.domain_id,
-            payload_version: verify_foreign_tx_args.request.payload_version,
-            expected_payload_hash: verify_foreign_tx_args.request.expected_payload_hash,
-        },
-    ))
 }
 
 fn try_get_request_completion(receipt: &ReceiptView, mpc_contract_id: &AccountId) -> Option<CKDId> {
