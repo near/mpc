@@ -175,47 +175,28 @@ pub async fn make_set_keyshares_request(
 #[cfg(test)]
 #[expect(non_snake_case)]
 mod tests {
+    use super::*;
+    use crate::keyshare::test_utils::KeysetBuilder;
     use rand::{SeedableRng as _, rngs::StdRng};
     use rstest::rstest;
 
-    use crate::{
-        config::AesKey256,
-        keyshare::{Keyshare, test_utils::KeysetBuilder},
-        migration_service::web::serialization,
-    };
-
     #[rstest]
-    #[case::of_another_public_key(|mut keyshares: Vec<Keyshare>| {
-        keyshares[0].data = keyshares[1].data.clone();
-        keyshares
-    })]
-    #[case::of_only_some_domains(|mut keyshares: Vec<Keyshare>| {
-        keyshares.truncate(1);
-        keyshares
-    })]
-    #[case::of_one_domain_twice(|mut keyshares: Vec<Keyshare>| {
-        keyshares[1] = keyshares[0].clone();
-        keyshares
-    })]
+    #[case::of_another_public_key(|sent: &mut Vec<Keyshare>| sent[0].data = sent[1].data.clone())]
+    #[case::of_only_some_domains(|sent: &mut Vec<Keyshare>| sent.truncate(1))]
+    #[case::of_one_domain_twice(|sent: &mut Vec<Keyshare>| sent[1] = sent[0].clone())]
     fn decrypt_and_check_keyshares__should_reject_keyshares_that_do_not_match_the_keyset(
-        #[case] served: fn(Vec<Keyshare>) -> Vec<Keyshare>,
+        #[case] tamper: fn(&mut Vec<Keyshare>),
     ) {
         // Given
         let mut rng = StdRng::seed_from_u64(42);
-        let backup_encryption_key = AesKey256::from([1; 32]);
+        let backup_key = AesKey256::from([1; 32]);
         let requested = KeysetBuilder::new_populated(5, 2, &mut rng);
-        let response_body = serialization::serialize_and_encrypt_keyshares(
-            &served(requested.keyshares().to_vec()),
-            &backup_encryption_key,
-        )
-        .unwrap();
+        let mut sent = requested.keyshares().to_vec();
+        tamper(&mut sent);
+        let body = serialization::serialize_and_encrypt_keyshares(&sent, &backup_key).unwrap();
 
         // When
-        let result = super::decrypt_and_check_keyshares(
-            response_body.as_bytes(),
-            &requested.keyset(),
-            &backup_encryption_key,
-        );
+        let result = decrypt_and_check_keyshares(body.as_bytes(), &requested.keyset(), &backup_key);
 
         // Then
         result.unwrap_err();

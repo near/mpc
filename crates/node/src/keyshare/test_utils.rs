@@ -43,10 +43,8 @@ pub async fn store_without_pruning(
 ) {
     for keyset in keysets {
         let data = serde_json::to_vec(keyset).unwrap();
-        backend
-            .store(&data, keyset.storage_identifier())
-            .await
-            .unwrap();
+        let identifier = keyset.storage_identifier();
+        backend.store(&data, identifier).await.unwrap();
     }
 }
 

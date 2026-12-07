@@ -343,12 +343,8 @@ impl KeyshareStorage {
         keyshares: &[Keyshare],
         keyset: &Keyset,
     ) -> anyhow::Result<()> {
-        anyhow::ensure!(
-            keyshares.len() == keyset.domains.len(),
-            "Got {} keyshares for a keyset of {} domains",
-            keyshares.len(),
-            keyset.domains.len()
-        );
+        let (got, expected) = (keyshares.len(), keyset.domains.len());
+        anyhow::ensure!(got == expected, "Got {got} keyshares, expected {expected}");
         for key in &keyset.domains {
             keyshares
                 .iter()
@@ -1333,18 +1329,12 @@ pub mod tests {
     async fn update_permanent_keyshares__should_not_store_a_keyshare_of_another_public_key() {
         // Given
         let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
-        let (epoch_id, domain_id, attempt_id) = (1, 0, 1);
-        let held = test_utils::generate_dummy_keyshare(epoch_id, domain_id, attempt_id, &mut rng);
-        let same_id_other_key =
-            test_utils::generate_dummy_keyshare(epoch_id, domain_id, attempt_id, &mut rng);
+        let epoch_id = 1;
+        let [held, same_id_other_key] =
+            std::array::from_fn(|_| test_utils::generate_dummy_keyshare(epoch_id, 0, 1, &mut rng));
         let (mut storage, _tempdir) = super::generate_key_storage().await;
-        storage
-            .start_generating_key(&[], held.key_id)
-            .await
-            .unwrap()
-            .commit_keyshare(held)
-            .await
-            .unwrap();
+        let pending = storage.start_generating_key(&[], held.key_id).await;
+        pending.unwrap().commit_keyshare(held).await.unwrap();
         let keyset = KeysetBuilder::from_keyshares(epoch_id, &[same_id_other_key]).keyset();
 
         // When

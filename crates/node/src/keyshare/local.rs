@@ -107,7 +107,7 @@ mod tests {
     use crate::keyshare::test_utils;
     use mpc_primitives::EpochId;
     use rstest::rstest;
-    use std::collections::BTreeSet;
+    use std::{collections::BTreeSet, path::Path};
 
     const OLDER: StorageIdentifier = StorageIdentifier::new(EpochId::new(1), 1);
     const LATEST: StorageIdentifier = StorageIdentifier::new(EpochId::new(2), 1);
@@ -125,15 +125,20 @@ mod tests {
     }
 
     #[rstest]
-    #[case::key_link_temp_file("key.tmp".to_owned())]
-    #[case::keyset_file(format!("permanent_keys/{LATEST}"))]
+    #[case::stale_file(|_: &Path, to: &Path| std::fs::write(to, b"stale").unwrap())]
+    #[case::link_to_a_keyset(|from: &Path, to: &Path| std::fs::hard_link(from, to).unwrap())]
     #[tokio::test]
-    async fn store__should_replace_a_file_left_by_an_interrupted_store(#[case] leftover: String) {
+    async fn store__should_replace_a_leftover_of_an_interrupted_store_without_writing_through_it(
+        #[case] leave: fn(&Path, &Path),
+        #[values("key.tmp".to_owned(), format!("permanent_keys/{LATEST}"))] leftover: String,
+    ) {
         // Given
         let dir = tempfile::tempdir().unwrap();
         let storage = test_utils::open_test_permanent_backend(dir.path()).await;
         storage.store(b"123", OLDER).await.unwrap();
-        std::fs::write(dir.path().join(leftover), b"stale").unwrap();
+        let older_file = dir.path().join(format!("permanent_keys/{OLDER}"));
+        let older_keyset = std::fs::read(&older_file).unwrap();
+        leave(&older_file, &dir.path().join(leftover));
 
         // When
         storage.store(b"456", LATEST).await.unwrap();
@@ -145,22 +150,6 @@ mod tests {
             [OLDER, LATEST]
         );
         assert!(!std::fs::exists(dir.path().join("key.tmp")).unwrap());
-    }
-
-    #[tokio::test]
-    async fn store__should_not_write_through_a_key_link_left_by_an_interrupted_store() {
-        // Given
-        let dir = tempfile::tempdir().unwrap();
-        let storage = test_utils::open_test_permanent_backend(dir.path()).await;
-        storage.store(b"123", OLDER).await.unwrap();
-        let older_file = dir.path().join(format!("permanent_keys/{OLDER}"));
-        let older_keyset = std::fs::read(&older_file).unwrap();
-        std::fs::hard_link(&older_file, dir.path().join("key.tmp")).unwrap();
-
-        // When
-        storage.store(b"456", LATEST).await.unwrap();
-
-        // Then
         assert_eq!(std::fs::read(&older_file).unwrap(), older_keyset);
     }
 
