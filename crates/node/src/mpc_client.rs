@@ -257,13 +257,13 @@ impl MpcClient {
     ) {
         let mut tasks = AutoAbortTaskCollection::new();
         let mut pending_signatures =
-            PendingRequests::<SignatureRequest, contract_args::SignatureRespondArgs>::new(
+            PendingRequests::<SignatureRequest, contract_args::SignatureRespondArgs, _>::new(
                 Clock::real(),
                 self.network_client.all_participant_ids(),
                 self.network_client.my_participant_id(),
                 self.network_client.clone(),
             );
-        let mut pending_ckds = PendingRequests::<CKDRequest, contract_args::CKDRespondArgs>::new(
+        let mut pending_ckds = PendingRequests::<CKDRequest, contract_args::CKDRespondArgs, _>::new(
             Clock::real(),
             self.network_client.all_participant_ids(),
             self.network_client.my_participant_id(),
@@ -273,6 +273,7 @@ impl MpcClient {
         let mut pending_verify_foreign_txs = PendingRequests::<
             VerifyForeignTxRequest,
             contract_args::VerifyForeignTransactionRespondArgs,
+            _,
         >::new(
             Clock::real(),
             self.network_client.all_participant_ids(),

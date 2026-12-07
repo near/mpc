@@ -1,6 +1,8 @@
 use crate::metrics;
+use crate::network::liveness::ReadFirstHandIndexerHeights;
 use crate::primitives::ParticipantId;
-use std::collections::HashMap;
+use near_contract_transport::BlockHeight;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::AtomicU64;
 
 /// Tracks the block height of the indexer of each participant.
@@ -32,15 +34,16 @@ impl IndexerHeightTracker {
             tracing::error!("Could not submit indexer height metric: {}", e);
         }
     }
+}
 
-    pub fn get_heights(&self) -> HashMap<ParticipantId, u64> {
+impl ReadFirstHandIndexerHeights for IndexerHeightTracker {
+    fn read_first_hand_indexer_heights(&self) -> BTreeMap<ParticipantId, BlockHeight> {
         self.heights
             .iter()
-            .map(|(participant, height)| {
-                (
-                    *participant,
-                    height.load(std::sync::atomic::Ordering::Relaxed),
-                )
+            .filter_map(|(participant, height)| {
+                let height = height.load(std::sync::atomic::Ordering::Relaxed);
+                // A height of 0 means participant did not yet report an indexer height
+                (height > 0).then_some((*participant, BlockHeight::new(height)))
             })
             .collect()
     }
@@ -55,8 +58,29 @@ impl Drop for IndexerHeightTracker {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::IndexerHeightTracker;
+    use crate::metrics;
+    use crate::network::liveness::ReadFirstHandIndexerHeights;
+    use crate::primitives::ParticipantId;
+    use near_contract_transport::BlockHeight;
     use serial_test::serial;
+    use std::collections::BTreeMap;
+
+    #[test]
+    #[serial(peers_indexer_heights)]
+    #[expect(non_snake_case)]
+    fn read_first_hand_indexer_heights__should_leave_out_participants_without_a_reported_height() {
+        // Given
+        let [reported, not_reported] = [0, 1].map(ParticipantId::from_raw);
+        let tracker = IndexerHeightTracker::new(&[reported, not_reported]);
+        tracker.set_height(reported, 100);
+
+        // When
+        let heights = tracker.read_first_hand_indexer_heights();
+
+        // Then
+        assert_eq!(heights, BTreeMap::from([(reported, BlockHeight::new(100))]));
+    }
 
     #[test]
     #[serial(peers_indexer_heights)]

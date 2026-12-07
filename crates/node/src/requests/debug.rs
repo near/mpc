@@ -3,6 +3,7 @@ use super::queue::{
     RefineEligibleLeaders,
 };
 use crate::indexer::types::ChainRespondArgs;
+use crate::network::liveness::{ReadAllAliveParticipants, ReadFirstHandIndexerHeights};
 use crate::primitives::ParticipantId;
 use crate::types::Request;
 use near_contract_transport::{BlockCount, BlockHeight};
@@ -177,11 +178,12 @@ impl<RequestType: Request, ChainRespondArgsType: ChainRespondArgs>
     }
 }
 
-impl<RequestType, ChainRespondArgsType, Refiner> Debug
-    for PendingRequests<RequestType, ChainRespondArgsType, Refiner>
+impl<RequestType, ChainRespondArgsType, AliveParticipantReader, Refiner> Debug
+    for PendingRequests<RequestType, ChainRespondArgsType, AliveParticipantReader, Refiner>
 where
     RequestType: Request + Clone,
     ChainRespondArgsType: ChainRespondArgs,
+    AliveParticipantReader: ReadAllAliveParticipants + ReadFirstHandIndexerHeights,
     Refiner: RefineEligibleLeaders<RequestType>,
 {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -191,8 +193,8 @@ where
             reference_height,
             ..
         } = self.eligible_leaders_and_heights();
-        let online_participants = self.network_api.alive_participants();
-        let indexer_heights = self.network_api.indexer_heights();
+        let online_participants = self.network_api.read_alive_participants();
+        let indexer_heights = self.network_api.read_first_hand_indexer_heights();
 
         for request in self.requests.values() {
             let request_eligible_leaders = self
@@ -234,7 +236,10 @@ where
                 } else {
                     " "
                 },
-                indexer_heights.get(participant).copied().unwrap_or(0),
+                indexer_heights
+                    .get(participant)
+                    .copied()
+                    .unwrap_or(BlockHeight::new(0)),
             )?;
         }
 
