@@ -107,7 +107,7 @@ pub enum EcdsaTaskId {
         count: u32,
     } = 2,
     // Discriminants 3 and 4 are retired and must not be reused.
-    OnlinePresignSignature {
+    Signature {
         id: SignatureId,
         paired_triple_id: UniqueId,
     } = 5,
@@ -276,7 +276,7 @@ mod tests {
                     count: 64,
                 }
                 .into(),
-                EcdsaTaskId::OnlinePresignSignature {
+                EcdsaTaskId::Signature {
                     id: hash(1),
                     paired_triple_id: uid(2),
                 }

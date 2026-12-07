@@ -463,7 +463,6 @@ pub(crate) const ROBUST_ECDSA_PROTOCOL_SCHEME_LABEL: &str = "robust_ecdsa";
 pub(crate) const CKD_PROTOCOL_SCHEME_LABEL: &str = "ckd";
 
 pub(crate) const MAKE_SIGNATURE_TASK_LABEL: &str = "make_signature";
-pub(crate) const MAKE_ONLINE_PRESIGN_SIGNATURE_TASK_LABEL: &str = "make_online_presign_signature";
 pub(crate) const TRIPLE_GENERATION_TASK_LABEL: &str = "triple_generation";
 pub(crate) const KEY_GENERATION_TASK_LABEL: &str = "key_generation";
 pub(crate) const KEY_RESHARING_TASK_LABEL: &str = "key_resharing";
@@ -484,9 +483,7 @@ impl MpcTaskId {
                     EcdsaTaskId::KeyGeneration { .. } => KEY_GENERATION_TASK_LABEL,
                     EcdsaTaskId::KeyResharing { .. } => KEY_RESHARING_TASK_LABEL,
                     EcdsaTaskId::ManyTriples { .. } => TRIPLE_GENERATION_TASK_LABEL,
-                    EcdsaTaskId::OnlinePresignSignature { .. } => {
-                        MAKE_ONLINE_PRESIGN_SIGNATURE_TASK_LABEL
-                    }
+                    EcdsaTaskId::Signature { .. } => MAKE_SIGNATURE_TASK_LABEL,
                 },
             ),
             MpcTaskId::EddsaTaskId(task) => (
