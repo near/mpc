@@ -7058,9 +7058,9 @@ dependencies = [
 
 [[package]]
 name = "near-kit"
-version = "0.33.1"
+version = "0.34.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b4847594b307f2c2ea0d69ba6108eddb24dce57845436f10c687f7a97ba6aafd"
+checksum = "7380787ae63b5ed6306ba1e58bb37c7894df3ad2761fce4f6b408bcdde8b8f14"
 dependencies = [
  "base64 0.23.1",
  "borsh",
@@ -7076,9 +7076,9 @@ dependencies = [
 
 [[package]]
 name = "near-kit-primitives"
-version = "0.33.1"
+version = "0.34.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5e12b198c30908d510b7c29dc854b81dea2f9b46dc62949fae52ddc210b48f4f"
+checksum = "31fe0a6014c8d89c1d9a6e4bd3cfa7e32dd27e8f0276fed355c9650faf8c5dff"
 dependencies = [
  "base64 0.23.1",
  "borsh",
