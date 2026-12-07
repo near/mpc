@@ -337,6 +337,16 @@ mod tests {
             .store(&permanent_keyshare)
             .await
             .expect_err("Storing an older epoch should fail");
+        // Cannot store newer epoch with fewer domains
+        let keys = vec![Keyshare {
+            key_id: test_utils::make_key_id(2, 0, 8),
+            data: key_1_alternate.data.clone(),
+        }];
+        let permanent_keyshare = KeysetBuilder::from_keyshares(2, &keys).permanent_key_data();
+        let _ = storage
+            .store(&permanent_keyshare)
+            .await
+            .expect_err("Storing fewer domains for a newer epoch should fail");
 
         // Can store newer epoch than current.
         let keys = vec![
