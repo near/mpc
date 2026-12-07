@@ -117,7 +117,6 @@ deny = [
     "foreign-chain-config-tester",
     "mpc-contract",
     "mpc-devnet",
-    "mpc-node",
     "mpc-node-config",
     "near-parameters",
     "test-utils",
