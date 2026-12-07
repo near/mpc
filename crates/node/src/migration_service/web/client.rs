@@ -123,18 +123,8 @@ fn decrypt_and_check_keyshares(
 ) -> anyhow::Result<Vec<Keyshare>> {
     let keyshares =
         serialization::decrypt_and_deserialize_keyshares(response_body, backup_encryption_key)?;
-    KeyshareStorage::verify_existing_keyshares_are_subset_of_expected_keys(
-        &keyshares,
-        keyset.epoch_id,
-        &keyset.domains,
-    )
-    .context("the node returned keyshares that do not match the requested keyset")?;
-    anyhow::ensure!(
-        keyshares.len() == keyset.domains.len(),
-        "the node returned {} keyshares for a keyset of {} domains",
-        keyshares.len(),
-        keyset.domains.len()
-    );
+    KeyshareStorage::verify_keyshares_match_keyset(&keyshares, keyset)
+        .context("the node returned keyshares that do not match the requested keyset")?;
     Ok(keyshares)
 }
 
@@ -201,6 +191,10 @@ mod tests {
     })]
     #[case::of_only_some_domains(|mut keyshares: Vec<Keyshare>| {
         keyshares.truncate(1);
+        keyshares
+    })]
+    #[case::of_one_domain_twice(|mut keyshares: Vec<Keyshare>| {
+        keyshares[1] = keyshares[0].clone();
         keyshares
     })]
     fn decrypt_and_check_keyshares__should_reject_keyshares_that_do_not_match_the_keyset(

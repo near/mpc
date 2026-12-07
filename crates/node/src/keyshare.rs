@@ -309,7 +309,7 @@ impl KeyshareStorage {
 
     /// Helper function to verify that each existing keyshare matches a corresponding entry
     /// in the expected keyset by `domain_id` (order-independent).
-    pub(crate) fn verify_existing_keyshares_are_subset_of_expected_keys<'a>(
+    fn verify_existing_keyshares_are_subset_of_expected_keys<'a>(
         existing_keyshares: impl IntoIterator<Item = &'a Keyshare>,
         epoch_id: EpochId,
         expected_keys: &[KeyForDomain],
@@ -321,14 +321,40 @@ impl KeyshareStorage {
                 .find(|k| k.domain_id == domain_id)
                 .ok_or_else(|| {
                     anyhow::anyhow!(
-                        "Keyshare for epoch {:?} has domain {:?} not found in expected keyset",
+                        "Existing permanent keyshare for epoch {:?} has domain {:?} not found in expected keyset",
                         epoch_id,
                         domain_id
                     )
                 })?;
             existing_keyshare
                 .check_consistency(epoch_id, domain)
-                .with_context(|| format!("Keyshare epoch {:?} domain {:?}", epoch_id, domain_id))?;
+                .with_context(|| {
+                    format!(
+                        "Existing permanent keyshare epoch {:?} domain {:?}",
+                        epoch_id, domain_id
+                    )
+                })?;
+        }
+        Ok(())
+    }
+
+    /// Checks that the keyshares are those of the [`Keyset`], one for each of its keys.
+    pub(crate) fn verify_keyshares_match_keyset(
+        keyshares: &[Keyshare],
+        keyset: &Keyset,
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            keyshares.len() == keyset.domains.len(),
+            "Got {} keyshares for a keyset of {} domains",
+            keyshares.len(),
+            keyset.domains.len()
+        );
+        for key in &keyset.domains {
+            keyshares
+                .iter()
+                .find(|keyshare| keyshare.key_id.domain_id == key.domain_id)
+                .with_context(|| format!("No keyshare for domain {:?}", key.domain_id))?
+                .check_consistency(keyset.epoch_id, key)?;
         }
         Ok(())
     }
@@ -382,15 +408,8 @@ impl KeyshareStorage {
         backup: Vec<Keyshare>,
         contract_keyset: &Keyset,
     ) -> anyhow::Result<()> {
-        // Ensure that the backup is a perfect match for the contract keyset
-        Self::verify_existing_keyshares_are_subset_of_expected_keys(
-            &backup,
-            contract_keyset.epoch_id,
-            &contract_keyset.domains,
-        )?;
-        if backup.len() != contract_keyset.domains.len() {
-            anyhow::bail!("backup keyshares is not an exact match for the contract keyset")
-        }
+        Self::verify_keyshares_match_keyset(&backup, contract_keyset)
+            .context("backup keyshares is not an exact match for the contract keyset")?;
 
         // We load all keys we have stored in permanent or temporary storage and only draw from
         // backup in case we are missing shares.
