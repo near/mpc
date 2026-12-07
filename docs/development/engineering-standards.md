@@ -469,4 +469,4 @@ cargo-deny catches only some of these crates. It reports crates with a RustSec "
 
 When a change moves or narrows a dependency on such a crate, for example from `[dependencies]` to `[dev-dependencies]`, check whether the change can remove it instead.
 
-`deny.toml` bans `serde_yaml` and lists the crates that still depend on it as `wrappers`. Shorten that list when a crate stops using it; don't add to it.
+`deny.toml` bans `serde_yaml` and lists the crates that still depend on it as `wrappers`. Shorten that list when a crate stops using it, and don't add workspace crates to it. A third-party crate, such as one from nearcore, may be added when an upgrade makes it depend on `serde_yaml`.
