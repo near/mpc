@@ -519,7 +519,7 @@ pub mod tests {
     use rand::SeedableRng as _;
 
     use super::KeyshareStorage;
-    use crate::keyshare::permanent::{PermanentKeyStorageBackend, PermanentKeyshareData};
+    use crate::keyshare::permanent::PermanentKeyshareData;
     use crate::keyshare::test_utils;
     use crate::keyshare::{Keyshare, test_utils::KeysetBuilder};
 
@@ -1298,16 +1298,11 @@ pub mod tests {
             .iter()
             .map(KeysetBuilder::permanent_key_data)
             .collect();
-        let identifiers: Vec<String> = stored
+        let identifiers: Vec<_> = stored
             .iter()
-            .map(|keyset| keyset.storage_identifier().to_string())
+            .map(PermanentKeyshareData::storage_identifier)
             .collect();
-        for (keyset, identifier) in stored.iter().zip(&identifiers) {
-            backend
-                .store(&serde_json::to_vec(keyset).unwrap(), identifier)
-                .await
-                .unwrap();
-        }
+        test_utils::store_without_pruning(&backend, &stored).await;
         let mut storage = storage_config.create().await.unwrap();
 
         // When
@@ -1318,7 +1313,7 @@ pub mod tests {
 
         // Then
         assert_eq!(
-            test_utils::list_permanent_key_files(&storage_config.home_dir),
+            test_utils::list_permanent_keysets(&storage_config.home_dir),
             identifiers[1..]
         );
     }
