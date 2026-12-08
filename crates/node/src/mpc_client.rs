@@ -21,7 +21,7 @@ use crate::storage::{
 use crate::tracking::{self, AutoAbortTaskCollection};
 use crate::trait_extensions::convert_to_contract_dto::IntoContractInterfaceType;
 use crate::types::SignatureRequest;
-use crate::types::{CKDRequest, RequestsUpdate, VerifyForeignTxRequest};
+use crate::types::{CKDRequest, RequestId, RequestsUpdate, VerifyForeignTxRequest};
 use crate::web::{DebugRequest, DebugRequestKind};
 use chain_gateway::event_subscriber::recent_blocks_tracker::{AddBlockResult, RecentBlocksTracker};
 use mpc_node_config::ConfigFile;
@@ -306,7 +306,7 @@ impl MpcClient {
                         &block_update.block,
                         block_status.clone(),
                         block_update.signature_requests,
-                        block_update.completed_signatures,
+                        block_update.completed_signatures.into_iter().map(RequestId::from).collect(),
                     );
 
                     // TODO(#3031): add batch request and unify stores
@@ -321,7 +321,7 @@ impl MpcClient {
                         &block_update.block,
                         block_status.clone(),
                         block_update.ckd_requests,
-                        block_update.completed_ckds
+                        block_update.completed_ckds.into_iter().map(RequestId::from).collect(),
                     );
                     for request in &ckd_requests.requests {
                         self.ckd_request_store.add(request);
@@ -333,7 +333,7 @@ impl MpcClient {
                         &block_update.block,
                         block_status,
                         block_update.verify_foreign_tx_requests,
-                        block_update.completed_verify_foreign_txs
+                        block_update.completed_verify_foreign_txs.into_iter().map(RequestId::from).collect(),
                     );
 
                     for request in &verify_foreign_tx_requests.requests {

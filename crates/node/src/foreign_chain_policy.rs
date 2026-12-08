@@ -418,7 +418,7 @@ mod tests {
 
     fn bitcoin_verify_foreign_tx_request() -> VerifyForeignTxRequest {
         VerifyForeignTxRequest {
-            id: near_indexer_primitives::CryptoHash([1; 32]),
+            id: near_indexer_primitives::CryptoHash([1; 32]).into(),
             receipt_id: near_indexer_primitives::CryptoHash([2; 32]),
             request: dtos::ForeignChainRpcRequest::Bitcoin(dtos::BitcoinRpcRequest {
                 tx_id: dtos::BitcoinTxId([3; 32]),

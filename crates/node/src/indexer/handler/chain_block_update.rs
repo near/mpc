@@ -56,7 +56,7 @@ mod test_utils {
             payload: dtos::Payload,
         ) -> Self {
             Self {
-                signature_id: CryptoHash(rng.r#gen()),
+                signature_id: CryptoHash(rng.r#gen()).into(),
                 receipt_id: CryptoHash(rng.r#gen()),
                 request: dtos::SignatureRequest::new(
                     domain_id,
@@ -75,7 +75,7 @@ mod test_utils {
             app_public_key: dtos::CKDAppPublicKey,
         ) -> Self {
             Self {
-                ckd_id: CryptoHash(rng.r#gen()),
+                ckd_id: CryptoHash(rng.r#gen()).into(),
                 receipt_id: CryptoHash(rng.r#gen()),
                 request: dtos::CKDRequest {
                     app_public_key,
