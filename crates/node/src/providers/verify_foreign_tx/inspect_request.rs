@@ -123,29 +123,10 @@ fn require_extracted<V>(verdict: Verdict<V>) -> anyhow::Result<Vec<V>> {
 #[expect(non_snake_case)]
 mod tests {
     use super::*;
+    use mpc_node_config::ForeignChainsConfig;
     use rstest::rstest;
     use std::collections::BTreeSet;
     use std::num::NonZeroUsize;
-
-    fn no_inspectors() -> ForeignChainInspectors<HttpClient> {
-        ForeignChainInspectors {
-            bitcoin: None,
-            ethereum: None,
-            abstract_chain: None,
-            bnb: None,
-            starknet: None,
-            base: None,
-            arbitrum: None,
-            hyper_evm: None,
-            polygon: None,
-            avalanche: None,
-            adi: None,
-            aptos: None,
-            sui: None,
-            solana: None,
-            fogo: None,
-        }
-    }
 
     fn evm_request() -> dtos::EvmRpcRequest {
         dtos::EvmRpcRequest {
@@ -205,7 +186,7 @@ mod tests {
         #[case] chain: &str,
     ) {
         // Given
-        let inspectors = no_inspectors();
+        let inspectors = ForeignChainInspectors::build(&ForeignChainsConfig::default()).unwrap();
         let quorum = RpcQuorum {
             required: NonZeroUsize::MIN,
             whitelisted: BTreeSet::new(),
