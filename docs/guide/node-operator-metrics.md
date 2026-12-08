@@ -167,11 +167,11 @@ provider once, whitelisted or not, and waits at most 5 seconds, with no retries.
 | `unreachable` | connection failure, HTTP 5xx, 408 or 429, or rate limiting | Usually clears on its own. |
 | `rejected` | refused, for example over a wrong, expired or not enabled API key | Fix the provider. |
 | `malformed` | an answer the node cannot use | Fix or replace the provider. |
-| `timed_out` | Aptos and Sui only, when `timeout_sec` is below 5 and the client gives up first | Treat it like `unreachable`. |
+| `timed_out` | no answer within `timeout_sec`, possible only when it is below 5 | Treat it like `unreachable`. |
 
-An error alone does not fail the request while the whitelisted providers that
-agree still reach the quorum. A dropped check always does. On most chains it
-means a slow provider.
+An error or a dropped check does not fail the request if agreeing whitelisted
+providers reach the quorum. A dropped check still makes the request wait the
+full 5 seconds, and usually means a slow provider.
 
 A transaction that is not final, lacks confirmations, failed or does not exist
 gives `outcome="answered"`, not an error.
@@ -180,7 +180,7 @@ Two more failures show only in logs:
 
 | Level | Message | What to do |
 | --- | --- | --- |
-| WARN | `fan-out: fewer whitelisted providers reached the verdict than the quorum requires` | Check this chain's errors. |
+| WARN | `fan-out: fewer whitelisted providers reached the verdict than the quorum requires` | Check this chain's errors and dropped checks. |
 | ERROR | `fan-out: inspectors returned mismatching verdicts` | Fix or replace the wrong provider. The line lists providers by config name, split by agreement with the first answer, so it can be on either list. |
 
 Reading the numbers:
@@ -260,10 +260,12 @@ increase(mpc_foreign_chain_provider_errors_total{kind=~"rejected|malformed"}[5m]
 # The 15m hold rides out a short burst.
 increase(mpc_foreign_chain_provider_errors_total{kind=~"unreachable|timed_out"}[5m]) > 0  for 15m
 
-# Page: a provider returned nothing within the node's 5s limit, so the request
-# failed, whatever the other providers answered. A node restart during a
-# request also counts one. See During traffic for what to do.
-increase(mpc_foreign_chain_provider_dropped_seconds_count[5m]) > 0  for 5m
+# Warn: a provider did not respond within the node's 5s limit. Requests succeed
+# if other agreeing whitelisted providers reach the quorum, but each request on
+# that provider's chain still waits the full 5s. A node restart during a request
+# also counts as a dropped check. The 15m hold rides out restarts and short
+# bursts. See During traffic for what to do.
+increase(mpc_foreign_chain_provider_dropped_seconds_count[5m]) > 0  for 15m
 
 # Warn: no backup for over a day. Only meaningful once backups are being taken
 # against this node. Both backup gauges read 0 after a node restart until the

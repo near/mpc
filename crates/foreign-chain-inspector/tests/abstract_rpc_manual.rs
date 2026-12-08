@@ -1,3 +1,5 @@
+pub mod common;
+
 use foreign_chain_inspector::Verdict;
 use foreign_chain_inspector::{
     EthereumFinality, ForeignChainInspector, NetworkFingerprintInspector,
@@ -32,6 +34,7 @@ async fn inspector_extracts_block_hash_against_live_rpc_provider() {
             rpc_url: ABSTRACT_RPC_URL.to_string(),
             auth: mpc_node_config::AuthConfig::None,
         },
+        common::RPC_REQUEST_TIMEOUT,
     )
     .unwrap();
     let inspector = AbstractInspector::new(http_client);
@@ -73,6 +76,7 @@ async fn network_fingerprint_matches_the_shipped_config_value_against_live_rpc_p
             rpc_url: ABSTRACT_RPC_URL.to_string(),
             auth: mpc_node_config::AuthConfig::None,
         },
+        common::RPC_REQUEST_TIMEOUT,
     )
     .unwrap();
     let inspector = AbstractInspector::new(http_client);
