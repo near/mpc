@@ -22,6 +22,25 @@ use node_types::http_server::StaticWebData;
 /// Timeout around a whole collateral fetch, which makes several requests.
 const PCS_TIMEOUT: Duration = Duration::from_secs(30);
 
+pub struct Report {
+    /// Parsed from the quote itself, so the platform's own numbers survive even
+    /// when no collateral verifies.
+    pub td_report: TDReport10,
+    /// What the node's own boot-time collateral says, which can lag by days.
+    pub served: TcbVerdict,
+    /// Verdicts against collateral fetched from Intel just now: only the set
+    /// asked for, if one was; otherwise `standard`, what the contract decides
+    /// today, then every set Intel publishes between it and `early`, then
+    /// `early`, the newest set.
+    pub intel: Vec<IntelVerdict>,
+}
+
+pub struct IntelVerdict {
+    /// The set the collateral was fetched for.
+    pub set: TcbEvaluationDataSet,
+    pub verdict: TcbVerdict,
+}
+
 #[expect(clippy::large_enum_variant)]
 #[derive(Debug)]
 pub enum TcbVerdict {
@@ -56,25 +75,6 @@ impl TcbVerdict {
     }
 }
 
-pub struct Report {
-    /// Parsed from the quote itself, so the platform's own numbers survive even
-    /// when no collateral verifies.
-    pub td_report: TDReport10,
-    /// What the node's own boot-time collateral says, which can lag by days.
-    pub served: TcbVerdict,
-    /// Verdicts against collateral fetched from Intel just now: only the set
-    /// asked for, if one was; otherwise `standard`, what the contract decides
-    /// today, then every set Intel publishes between it and `early`, then
-    /// `early`, the newest set.
-    pub intel: Vec<IntelVerdict>,
-}
-
-pub struct IntelVerdict {
-    /// The set the collateral was fetched for.
-    pub set: TcbEvaluationDataSet,
-    pub verdict: TcbVerdict,
-}
-
 #[derive(Debug, PartialEq, Eq)]
 pub struct UpcomingDemotion {
     pub cleared: u32,
@@ -82,6 +82,16 @@ pub struct UpcomingDemotion {
 }
 
 impl Report {
+    /// Whether the set the exit code follows reads `UpToDate`: `requested`, as
+    /// passed to [`run`], or else `standard`. `false` when no row holds that set.
+    pub fn is_up_to_date_against(&self, requested: Option<TcbEvaluationDataSet>) -> bool {
+        let deciding = requested.unwrap_or(TcbEvaluationDataSet::Standard);
+        self.intel
+            .iter()
+            .find(|row| row.set == deciding)
+            .is_some_and(|row| row.verdict.is_up_to_date())
+    }
+
     /// The TCB recovery sets only when the platform clears the `standard` set
     /// but not one that Intel publishes ahead of it and has yet to promote,
     /// naming the lowest such set. `None` in all other cases.
@@ -135,34 +145,45 @@ pub async fn run(
     let served = dcap_conversions::collateral_into_dcap(dstack.collateral.clone());
     // An unreachable PCS must not cost the operator the served row, which needs
     // no network at all.
-    let verdict_for = async |set: TcbEvaluationDataSet| IntelVerdict {
-        set,
-        verdict: match fetch_from_intel(quote, set).await {
+    let intel = intel_verdicts(requested, async |set| {
+        match fetch_from_intel(quote, set).await {
             Ok(collateral) => evaluate(quote, &report, &collateral, now),
             Err(err) => TcbVerdict::Rejected(format!("{err:#}")),
-        },
-    };
-
-    let intel = match requested {
-        Some(set) => vec![verdict_for(set).await],
-        None => {
-            let standard = verdict_for(TcbEvaluationDataSet::Standard).await;
-            let early = verdict_for(TcbEvaluationDataSet::Early).await;
-            let between = sets_between(&standard.verdict, &early.verdict);
-            let mut intel = vec![standard];
-            for number in between {
-                intel.push(verdict_for(TcbEvaluationDataSet::Number(number)).await);
-            }
-            intel.push(early);
-            intel
         }
-    };
+    })
+    .await;
 
     Ok(Report {
         td_report: report,
         served: evaluate(quote, &report, &served, now),
         intel,
     })
+}
+
+/// Intel's verdicts in the order [`Report::intel`] lists them, `verdict_for`
+/// judging the quote against one set.
+async fn intel_verdicts(
+    requested: Option<TcbEvaluationDataSet>,
+    verdict_for: impl AsyncFn(TcbEvaluationDataSet) -> TcbVerdict,
+) -> Vec<IntelVerdict> {
+    let row = async |set| IntelVerdict {
+        set,
+        verdict: verdict_for(set).await,
+    };
+    match requested {
+        Some(set) => vec![row(set).await],
+        None => {
+            let standard = row(TcbEvaluationDataSet::Standard).await;
+            let early = row(TcbEvaluationDataSet::Early).await;
+            let between = sets_between(&standard.verdict, &early.verdict);
+            let mut intel = vec![standard];
+            for number in between {
+                intel.push(row(TcbEvaluationDataSet::Number(number)).await);
+            }
+            intel.push(early);
+            intel
+        }
+    }
 }
 
 /// The sets Intel publishes between `standard` and `early`. `early` is the
@@ -498,6 +519,47 @@ mod tests {
     }
 
     #[rstest]
+    #[case::standard_decides_by_default(
+        None,
+        vec![standard(TcbStatus::UpToDate), between(TcbStatus::OutOfDate), early(TcbStatus::OutOfDate)],
+        true
+    )]
+    #[case::demoted_standard_fails_by_default(
+        None,
+        vec![standard(TcbStatus::OutOfDate), early(TcbStatus::UpToDate)],
+        false
+    )]
+    #[case::requested_number_decides(
+        Some(TcbEvaluationDataSet::Number(BETWEEN_SET)),
+        vec![standard(TcbStatus::UpToDate), between(TcbStatus::OutOfDate)],
+        false
+    )]
+    #[case::requested_early_decides(
+        Some(TcbEvaluationDataSet::Early),
+        vec![standard(TcbStatus::OutOfDate), early(TcbStatus::UpToDate)],
+        true
+    )]
+    #[case::requested_set_missing(
+        Some(TcbEvaluationDataSet::Number(BETWEEN_SET)),
+        vec![standard(TcbStatus::UpToDate)],
+        false
+    )]
+    fn is_up_to_date_against__should_follow_the_requested_set_or_else_standard(
+        #[case] requested: Option<TcbEvaluationDataSet>,
+        #[case] intel: Vec<IntelVerdict>,
+        #[case] expected: bool,
+    ) {
+        // Given
+        let report = report(intel);
+
+        // When
+        let up_to_date = report.is_up_to_date_against(requested);
+
+        // Then
+        assert_eq!(up_to_date, expected);
+    }
+
+    #[rstest]
     #[case::one_set_between(
         verdict(TcbStatus::UpToDate, STANDARD_SET),
         verdict(TcbStatus::OutOfDate, EARLY_SET),
@@ -530,6 +592,40 @@ mod tests {
 
         // Then
         assert_eq!(between, expected);
+    }
+
+    async fn fake_intel(set: TcbEvaluationDataSet) -> TcbVerdict {
+        match set {
+            TcbEvaluationDataSet::Standard => verdict(TcbStatus::UpToDate, STANDARD_SET),
+            TcbEvaluationDataSet::Early => verdict(TcbStatus::OutOfDate, EARLY_SET),
+            TcbEvaluationDataSet::Number(number) => verdict(TcbStatus::OutOfDate, number),
+        }
+    }
+
+    #[rstest]
+    #[case::every_set_from_standard_to_early(
+        None,
+        vec![
+            TcbEvaluationDataSet::Standard,
+            TcbEvaluationDataSet::Number(BETWEEN_SET),
+            TcbEvaluationDataSet::Early,
+        ]
+    )]
+    #[case::only_the_requested_set(
+        Some(TcbEvaluationDataSet::Number(BETWEEN_SET)),
+        vec![TcbEvaluationDataSet::Number(BETWEEN_SET)]
+    )]
+    #[tokio::test]
+    async fn intel_verdicts__should_list_the_requested_set_or_else_every_set_from_standard_to_early(
+        #[case] requested: Option<TcbEvaluationDataSet>,
+        #[case] expected: Vec<TcbEvaluationDataSet>,
+    ) {
+        // When
+        let intel = intel_verdicts(requested, fake_intel).await;
+
+        // Then
+        let sets: Vec<_> = intel.iter().map(|row| row.set).collect();
+        assert_eq!(sets, expected);
     }
 
     #[rstest]
@@ -743,20 +839,34 @@ mod tests {
     }
 
     /// Guards that a set number still reaches Intel, which is the only way to
-    /// fetch the sets between `standard` and `early`.
+    /// fetch the sets between `standard` and `early`: were it ignored, `early`
+    /// would come back as `standard`, and were it sent as `update=early`,
+    /// `standard` would come back as `early`.
     #[tokio::test]
     #[cfg(feature = "external-services-tests")]
     async fn fetch_from_intel__should_serve_the_set_asked_for_by_number() {
         // Given
         let (quote, _) = served();
-        let standard =
-            must_be_set_number(fetch_from_intel(&quote, TcbEvaluationDataSet::Standard).await);
+        let (standard, early) = tokio::join!(
+            fetch_from_intel(&quote, TcbEvaluationDataSet::Standard),
+            fetch_from_intel(&quote, TcbEvaluationDataSet::Early),
+        );
+        let (standard, early) = (must_be_set_number(standard), must_be_set_number(early));
 
         // When
-        let numbered = fetch_from_intel(&quote, TcbEvaluationDataSet::Number(standard)).await;
+        let (by_standard_number, by_early_number) = tokio::join!(
+            fetch_from_intel(&quote, TcbEvaluationDataSet::Number(standard)),
+            fetch_from_intel(&quote, TcbEvaluationDataSet::Number(early)),
+        );
 
         // Then
-        assert_eq!(must_be_set_number(numbered), standard);
+        assert_eq!(
+            (
+                must_be_set_number(by_standard_number),
+                must_be_set_number(by_early_number)
+            ),
+            (standard, early)
+        );
     }
 
     #[test]

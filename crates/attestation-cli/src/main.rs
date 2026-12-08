@@ -2,7 +2,6 @@ use anyhow::{Context, bail};
 use attestation_cli::cli::{Cli, Command};
 use attestation_cli::{data, output, tcb_status, verify};
 use clap::Parser;
-use dcap_qvl::collateral::TcbEvaluationDataSet;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -30,17 +29,9 @@ async fn main() -> anyhow::Result<()> {
             let report =
                 tcb_status::run(&static_data, args.as_of, args.evaluation_data_set).await?;
             output::print_tcb_status(&report);
-            let deciding = args
-                .evaluation_data_set
-                .unwrap_or(TcbEvaluationDataSet::Standard);
-            let up_to_date = report
-                .intel
-                .iter()
-                .find(|row| row.set == deciding)
-                .is_some_and(|row| row.verdict.is_up_to_date());
             // The verdict and what to do about it are already printed; this
             // sets the exit code, at the cost of a second line on stderr.
-            if up_to_date {
+            if report.is_up_to_date_against(args.evaluation_data_set) {
                 Ok(())
             } else {
                 bail!("platform TCB check failed")
