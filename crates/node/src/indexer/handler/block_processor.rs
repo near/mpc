@@ -11,7 +11,7 @@ use crate::{
     types::{CKDId, SignatureId, VerifyForeignTxId},
 };
 use anyhow::Context;
-use chain_gateway::{account_id_compat, event_subscriber::block_events::BlockContext};
+use chain_gateway::event_subscriber::block_events::BlockContext;
 use near_account_id::AccountId;
 use near_contract_transport::BlockHeight;
 use near_indexer_primitives::{
@@ -216,28 +216,6 @@ fn try_extract_function_call_args(receipt: &ReceiptView) -> Option<(&FunctionArg
     tracing::debug!(target: "mpc", "found `{}` function call", method_name);
 
     Some((args, method_name))
-}
-
-pub(super) fn try_convert_predecessor_id(
-    receipt: &ReceiptView,
-    method_name: &str,
-) -> Option<AccountId> {
-    match account_id_compat::from_near_internal(&receipt.predecessor_id) {
-        Ok(account_id) => Some(account_id),
-        Err(err) => {
-            tracing::error!(
-                target: "mpc",
-                %err,
-                receipt_id = %receipt.receipt_id,
-                predecessor_id = %receipt.predecessor_id,
-                "skipping `{method_name}`: predecessor is not a valid account ID for this \
-                 workspace's `near-account-id`",
-            );
-            chain_gateway::event_subscriber::metrics::MPC_INDEXER_NUM_UNCONVERTIBLE_PREDECESSOR_IDS
-                .inc();
-            None
-        }
-    }
 }
 
 /// If the executor for `execution_outcome` matches `expected_executor_id`,
