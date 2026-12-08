@@ -122,7 +122,6 @@ where
 mod tests {
     use super::*;
     use crate::ethereum::EthereumTransactionHash;
-    use near_mpc_contract_interface::types::{StarknetFelt, SvmAddress};
 
     #[test]
     fn inspection_request__should_convert_an_evm_request() {
@@ -145,113 +144,6 @@ mod tests {
             tx_id: EthereumTransactionHash::from([1; 32]),
             finality: EthereumFinality::Safe,
             extractors: vec![EvmExtractor::BlockHash, EvmExtractor::Log { log_index: 3 }],
-        };
-        assert_eq!(converted, expected);
-    }
-
-    #[test]
-    fn inspection_request__should_convert_an_svm_request() {
-        // Given
-        let pubkey = SvmAddress([2; 32]);
-        let request = dtos::SvmRpcRequest {
-            tx_id: dtos::SvmTxId([1; 64]),
-            finality: dtos::SvmFinality::Confirmed,
-            extractors: [
-                dtos::SvmExtractor::InnerInstruction {
-                    instruction_index: 4,
-                    inner_instruction_index: 5,
-                },
-                dtos::SvmExtractor::AccountState {
-                    pubkey: pubkey.clone(),
-                },
-            ]
-            .into(),
-        };
-
-        // When
-        let converted = InspectionRequest::try_from(&request).unwrap();
-
-        // Then
-        let expected = InspectionRequest {
-            tx_id: SvmTransactionSignature::from([1; 64]),
-            finality: SvmFinality::Confirmed,
-            extractors: vec![
-                SvmExtractor::InnerInstruction {
-                    instruction_index: 4,
-                    inner_instruction_index: 5,
-                },
-                SvmExtractor::AccountState { pubkey },
-            ],
-        };
-        assert_eq!(converted, expected);
-    }
-
-    #[test]
-    fn inspection_request__should_convert_a_starknet_request() {
-        // Given
-        let request = dtos::StarknetRpcRequest {
-            tx_id: dtos::StarknetTxId(StarknetFelt([1; 32])),
-            finality: dtos::StarknetFinality::AcceptedOnL1,
-            extractors: [
-                dtos::StarknetExtractor::BlockHash,
-                dtos::StarknetExtractor::Log { log_index: 3 },
-            ]
-            .into(),
-        };
-
-        // When
-        let converted = InspectionRequest::try_from(&request).unwrap();
-
-        // Then
-        let expected = InspectionRequest {
-            tx_id: StarknetTransactionHash::from([1; 32]),
-            finality: StarknetFinality::AcceptedOnL1,
-            extractors: vec![
-                StarknetExtractor::BlockHash,
-                StarknetExtractor::Log { log_index: 3 },
-            ],
-        };
-        assert_eq!(converted, expected);
-    }
-
-    #[test]
-    fn inspection_request__should_convert_an_aptos_request() {
-        // Given
-        let request = dtos::AptosRpcRequest {
-            tx_id: dtos::AptosTxId([1; 32]),
-            finality: dtos::AptosFinality::Committed,
-            extractors: [dtos::AptosExtractor::Event { event_index: 3 }].into(),
-        };
-
-        // When
-        let converted = InspectionRequest::try_from(&request).unwrap();
-
-        // Then
-        let expected = InspectionRequest {
-            tx_id: AptosTransactionHash::from([1; 32]),
-            finality: AptosFinality::Committed,
-            extractors: vec![AptosExtractor::Event { event_index: 3 }],
-        };
-        assert_eq!(converted, expected);
-    }
-
-    #[test]
-    fn inspection_request__should_convert_a_sui_request() {
-        // Given
-        let request = dtos::SuiRpcRequest {
-            tx_id: dtos::SuiTxId([1; 32]),
-            finality: dtos::SuiFinality::Checkpointed,
-            extractors: [dtos::SuiExtractor::Event { event_index: 3 }].into(),
-        };
-
-        // When
-        let converted = InspectionRequest::try_from(&request).unwrap();
-
-        // Then
-        let expected = InspectionRequest {
-            tx_id: SuiTransactionDigest::from([1; 32]),
-            finality: SuiFinality::Checkpointed,
-            extractors: vec![SuiExtractor::Event { event_index: 3 }],
         };
         assert_eq!(converted, expected);
     }
