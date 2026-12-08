@@ -118,3 +118,108 @@ fn require_extracted<V>(verdict: Verdict<V>) -> anyhow::Result<Vec<V>> {
         .into_extracted()
         .map_err(|failing| anyhow::anyhow!("the transaction failed verification: {failing}"))
 }
+
+#[cfg(test)]
+#[expect(non_snake_case)]
+mod tests {
+    use super::*;
+    use rstest::rstest;
+    use std::collections::BTreeSet;
+    use std::num::NonZeroUsize;
+
+    fn no_inspectors() -> ForeignChainInspectors<HttpClient> {
+        ForeignChainInspectors {
+            bitcoin: None,
+            ethereum: None,
+            abstract_chain: None,
+            bnb: None,
+            starknet: None,
+            base: None,
+            arbitrum: None,
+            hyper_evm: None,
+            polygon: None,
+            avalanche: None,
+            adi: None,
+            aptos: None,
+            sui: None,
+            solana: None,
+            fogo: None,
+        }
+    }
+
+    fn evm_request() -> dtos::EvmRpcRequest {
+        dtos::EvmRpcRequest {
+            tx_id: dtos::EvmTxId([0; 32]),
+            extractors: [].into(),
+            finality: dtos::EvmFinality::Finalized,
+        }
+    }
+
+    fn svm_request() -> dtos::SvmRpcRequest {
+        dtos::SvmRpcRequest {
+            tx_id: dtos::SvmTxId([0; 64]),
+            finality: dtos::SvmFinality::Finalized,
+            extractors: [].into(),
+        }
+    }
+
+    #[rstest]
+    #[case::ethereum(dtos::ForeignChainRpcRequest::Ethereum(evm_request()), "Ethereum")]
+    #[case::abstract_chain(dtos::ForeignChainRpcRequest::Abstract(evm_request()), "abstract")]
+    #[case::bnb(dtos::ForeignChainRpcRequest::Bnb(evm_request()), "BNB")]
+    #[case::base(dtos::ForeignChainRpcRequest::Base(evm_request()), "Base")]
+    #[case::arbitrum(dtos::ForeignChainRpcRequest::Arbitrum(evm_request()), "Arbitrum")]
+    #[case::hyper_evm(dtos::ForeignChainRpcRequest::HyperEvm(evm_request()), "HyperEVM")]
+    #[case::polygon(dtos::ForeignChainRpcRequest::Polygon(evm_request()), "Polygon")]
+    #[case::avalanche(dtos::ForeignChainRpcRequest::Avalanche(evm_request()), "Avalanche")]
+    #[case::adi(dtos::ForeignChainRpcRequest::Adi(evm_request()), "ADI")]
+    #[case::solana(dtos::ForeignChainRpcRequest::Solana(svm_request()), "Solana")]
+    #[case::fogo(dtos::ForeignChainRpcRequest::Fogo(svm_request()), "Fogo")]
+    #[case::starknet(
+        dtos::ForeignChainRpcRequest::Starknet(dtos::StarknetRpcRequest {
+            tx_id: dtos::StarknetTxId(dtos::StarknetFelt([0; 32])),
+            finality: dtos::StarknetFinality::AcceptedOnL1,
+            extractors: [].into(),
+        }),
+        "Starknet"
+    )]
+    #[case::aptos(
+        dtos::ForeignChainRpcRequest::Aptos(dtos::AptosRpcRequest {
+            tx_id: dtos::AptosTxId([0; 32]),
+            finality: dtos::AptosFinality::Committed,
+            extractors: [].into(),
+        }),
+        "Aptos"
+    )]
+    #[case::sui(
+        dtos::ForeignChainRpcRequest::Sui(dtos::SuiRpcRequest {
+            tx_id: dtos::SuiTxId([0; 32]),
+            finality: dtos::SuiFinality::Checkpointed,
+            extractors: [].into(),
+        }),
+        "Sui"
+    )]
+    #[tokio::test]
+    async fn inspect_request__should_name_the_chain_when_it_has_no_inspector(
+        #[case] request: dtos::ForeignChainRpcRequest,
+        #[case] chain: &str,
+    ) {
+        // Given
+        let inspectors = no_inspectors();
+        let quorum = RpcQuorum {
+            required: NonZeroUsize::MIN,
+            whitelisted: BTreeSet::new(),
+        };
+
+        // When
+        let error = inspect_request(&inspectors, &quorum, &request)
+            .await
+            .unwrap_err();
+
+        // Then
+        assert_eq!(
+            error.to_string(),
+            format!("no inspector configured for {chain}")
+        );
+    }
+}
