@@ -194,13 +194,13 @@ impl SignatureProvider for EcdsaSignatureProvider {
                         .instrument(self.run_triple_generation_follower(channel, start, count))
                         .await?;
                 }
-                EcdsaTaskId::OnlinePresignSignature {
+                EcdsaTaskId::Signature {
                     id,
                     paired_triple_id,
                 } => {
                     ECDSA_TASK_MONITORS
                         .make_signature_follower
-                        .instrument(self.make_online_presign_signature_follower(
+                        .instrument(self.make_signature_follower(
                             channel,
                             id.into(),
                             paired_triple_id,
