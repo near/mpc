@@ -288,8 +288,8 @@ mod tests {
     use rstest::rstest;
     use std::collections::BTreeSet;
 
-    fn id(epoch_id: u64, num_domains: usize) -> StorageIdentifier {
-        StorageIdentifier::new(EpochId::new(epoch_id), num_domains)
+    fn id(name: &str) -> StorageIdentifier {
+        StorageIdentifier::parse(name).unwrap()
     }
 
     #[tokio::test]
@@ -385,7 +385,10 @@ mod tests {
             "public_key": AffinePoint::GENERATOR,
         });
         backend
-            .store(&serde_json::to_vec(&legacy_keyshare).unwrap(), id(1, 1))
+            .store(
+                &serde_json::to_vec(&legacy_keyshare).unwrap(),
+                id("epoch_1_with_1_domains"),
+            )
             .await
             .unwrap();
 
@@ -397,10 +400,19 @@ mod tests {
     }
 
     #[rstest]
-    #[case::next_epoch(&[(0, 1), (1, 1)], &[id(0, 1), id(1, 1)])]
-    #[case::two_epochs_later(&[(0, 1), (1, 1), (2, 1)], &[id(1, 1), id(2, 1)])]
-    #[case::added_domain(&[(0, 1), (0, 2)], &[id(0, 2)])]
-    #[case::added_domain_after_an_epoch_change(&[(0, 1), (1, 1), (1, 2)], &[id(0, 1), id(1, 2)])]
+    #[case::next_epoch(
+        &[(0, 1), (1, 1)],
+        &[id("epoch_0_with_1_domains"), id("epoch_1_with_1_domains")],
+    )]
+    #[case::two_epochs_later(
+        &[(0, 1), (1, 1), (2, 1)],
+        &[id("epoch_1_with_1_domains"), id("epoch_2_with_1_domains")],
+    )]
+    #[case::added_domain(&[(0, 1), (0, 2)], &[id("epoch_0_with_2_domains")])]
+    #[case::added_domain_after_an_epoch_change(
+        &[(0, 1), (1, 1), (1, 2)],
+        &[id("epoch_0_with_1_domains"), id("epoch_1_with_2_domains")],
+    )]
     #[tokio::test]
     async fn store__should_keep_only_the_latest_keyset_and_the_newest_of_an_earlier_epoch(
         #[case] epochs_and_domains: &[(u64, u64)],
@@ -455,8 +467,18 @@ mod tests {
 
     /// The backend makes the last keyset it stores the stored one, whatever its epoch.
     #[rstest]
-    #[case::older_than_the_previous_epoch(&[0, 1, 2], &[id(1, 1), id(2, 1)])]
-    #[case::not_newer_than_the_stored_one(&[0, 1, 3, 2], &[id(1, 1), id(2, 1), id(3, 1)])]
+    #[case::older_than_the_previous_epoch(
+        &[0, 1, 2],
+        &[id("epoch_1_with_1_domains"), id("epoch_2_with_1_domains")],
+    )]
+    #[case::not_newer_than_the_stored_one(
+        &[0, 1, 3, 2],
+        &[
+            id("epoch_1_with_1_domains"),
+            id("epoch_2_with_1_domains"),
+            id("epoch_3_with_1_domains"),
+        ],
+    )]
     #[tokio::test]
     async fn prune__should_delete_only_older_keysets_except_the_newest_of_an_earlier_epoch(
         #[case] epochs_in_storing_order: &[u64],
@@ -500,36 +522,67 @@ mod tests {
         // Then
         assert_eq!(
             test_utils::list_permanent_keysets(temp.path()),
-            [id(0, 1), id(1, 1), id(2, 1)]
+            [
+                id("epoch_0_with_1_domains"),
+                id("epoch_1_with_1_domains"),
+                id("epoch_2_with_1_domains"),
+            ]
         );
     }
 
     #[rstest]
-    #[case::nothing_next_to_only_the_previous_epoch(id(1, 1), &[id(0, 1), id(1, 1)], &[])]
+    #[case::nothing_next_to_only_the_previous_epoch(
+        id("epoch_1_with_1_domains"),
+        &[id("epoch_0_with_1_domains"), id("epoch_1_with_1_domains")],
+        &[],
+    )]
     #[case::the_epochs_before_the_previous_one(
-        id(3, 1),
-        &[id(0, 1), id(1, 1), id(2, 1), id(3, 1)],
-        &[id(0, 1), id(1, 1)],
+        id("epoch_3_with_1_domains"),
+        &[
+            id("epoch_0_with_1_domains"),
+            id("epoch_1_with_1_domains"),
+            id("epoch_2_with_1_domains"),
+            id("epoch_3_with_1_domains"),
+        ],
+        &[id("epoch_0_with_1_domains"), id("epoch_1_with_1_domains")],
     )]
     #[case::the_epochs_before_the_previous_one_across_a_skipped_epoch(
-        id(3, 1),
-        &[id(0, 1), id(1, 1), id(3, 1)],
-        &[id(0, 1)],
+        id("epoch_3_with_1_domains"),
+        &[
+            id("epoch_0_with_1_domains"),
+            id("epoch_1_with_1_domains"),
+            id("epoch_3_with_1_domains"),
+        ],
+        &[id("epoch_0_with_1_domains")],
     )]
     #[case::the_older_keysets_of_the_previous_epoch(
-        id(2, 1),
-        &[id(1, 1), id(1, 2), id(2, 1)],
-        &[id(1, 1)],
+        id("epoch_2_with_1_domains"),
+        &[
+            id("epoch_1_with_1_domains"),
+            id("epoch_1_with_2_domains"),
+            id("epoch_2_with_1_domains"),
+        ],
+        &[id("epoch_1_with_1_domains")],
     )]
     #[case::the_older_keysets_of_the_current_epoch(
-        id(1, 2),
-        &[id(0, 1), id(1, 1), id(1, 2)],
-        &[id(1, 1)],
+        id("epoch_1_with_2_domains"),
+        &[
+            id("epoch_0_with_1_domains"),
+            id("epoch_1_with_1_domains"),
+            id("epoch_1_with_2_domains"),
+        ],
+        &[id("epoch_1_with_1_domains")],
     )]
     #[case::not_newer_keysets(
-        id(2, 1),
-        &[id(0, 1), id(1, 1), id(2, 1), id(2, 2), id(3, 1)],
-        &[id(0, 1)],
+        id("epoch_2_with_1_domains"),
+        &[
+            id("epoch_0_with_1_domains"),
+            id("epoch_1_with_1_domains"),
+            id("epoch_2_with_1_domains"),
+            id("epoch_2_with_2_domains"),
+            id("epoch_3_with_1_domains"),
+        ],
+        &[id("epoch_0_with_1_domains")],
     )]
     fn identifiers_to_delete__should_return_only_older_keysets_except_the_newest_of_an_earlier_epoch(
         #[case] current: StorageIdentifier,
@@ -548,7 +601,10 @@ mod tests {
     }
 
     #[rstest]
-    #[case::the_written_form("epoch_2_with_3_domains", Some(id(2, 3)))]
+    #[case::the_written_form(
+        "epoch_2_with_3_domains",
+        Some(StorageIdentifier::new(EpochId::new(2), 3))
+    )]
     #[case::a_leading_zero("epoch_02_with_3_domains", None)]
     #[case::a_plus_sign("epoch_+2_with_3_domains", None)]
     #[case::an_extension("epoch_2_with_3_domains.bak", None)]
