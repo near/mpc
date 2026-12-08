@@ -56,6 +56,16 @@ This function contains an `.unwrap()`, but we can still guarantee that
 this function will never ever panic. Therefore it's not violating
 the "Don't panic" principle.
 
+When you do call `.expect()`, its message should say what is expected, not what failed. The panic already shows that the call failed, and for a `Result` it also prints the error, so the message helps most when it names the assumption that turned out to be wrong. This is the style the standard library [recommends](https://doc.rust-lang.org/std/error/index.html#common-message-styles), and the word "should" makes it easy to follow:
+
+```rust
+// Don't
+let next = id.checked_add(1).expect("participant id overflow");
+
+// Do
+let next = id.checked_add(1).expect("participant id should be smaller than u32::MAX");
+```
+
 ## Maintain Local Reasonability
 It's often tempting to write code that has implicit sequential dependencies.
 In these scenarios, the correctness of one expression depends on
