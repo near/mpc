@@ -2,7 +2,6 @@ use crate::sign::NotSet;
 use borsh::{BorshDeserialize, BorshSerialize};
 use near_mpc_bounded_collections::BoundedVecOutOfBounds;
 pub use near_mpc_contract_interface::method_names::VERIFY_FOREIGN_TRANSACTION as VERIFY_FOREIGN_TRANSACTION_METHOD_NAME;
-use std::fmt;
 
 pub mod abstract_chain;
 pub mod adi;
@@ -49,8 +48,8 @@ pub enum VerifyForeignChainError {
     FailedToComputeMsgHash,
     #[error(
         "the response payload hash {} does not match the expected hash {}",
-        HexHash(got),
-        HexHash(expected)
+        hex::encode(got.0),
+        hex::encode(expected.0)
     )]
     IncorrectPayloadSigned { got: Hash256, expected: Hash256 },
     #[error("the signature scheme does not match the public key")]
@@ -59,22 +58,10 @@ pub enum VerifyForeignChainError {
     SignatureVerificationFailed,
 }
 
-struct HexHash<'a>(&'a Hash256);
-
-impl fmt::Display for HexHash<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for byte in self.0.0 {
-            write!(f, "{byte:02x}")?;
-        }
-        Ok(())
-    }
-}
-
 impl ForeignChainSignatureVerifier {
     pub fn verify_signature(
         self,
         response: &VerifyForeignTransactionResponse,
-        // TODO(#2232): don't use interface API types for public keys
         public_key: &PublicKey,
     ) -> Result<(), VerifyForeignChainError> {
         let expected_payload_hash =
@@ -118,10 +105,6 @@ fn verify_signed_payload_hash(
                 expected_payload_hash.as_slice(),
                 ed25519_public_key,
             )
-        }
-        // TODO(#2234): improve types so these errors can't happen
-        (PublicKey::Bls12381(_bls12381_g2_public_key), _) => {
-            return Err(VerifyForeignChainError::UnexpectedSignatureScheme);
         }
         _ => return Err(VerifyForeignChainError::UnexpectedSignatureScheme),
     };

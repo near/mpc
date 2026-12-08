@@ -7189,7 +7189,6 @@ dependencies = [
  "near-mpc-bounded-collections",
  "near-mpc-contract-interface",
  "near-mpc-signature-verifier",
- "near-sdk",
  "rstest",
  "serde_json",
  "sha2 0.10.9",
