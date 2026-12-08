@@ -52,7 +52,7 @@ pub enum VerifyForeignChainError {
         hex::encode(expected.0)
     )]
     IncorrectPayloadSigned { got: Hash256, expected: Hash256 },
-    #[error("the signature scheme does not match the public key")]
+    #[error("the signature and the public key must both be secp256k1")]
     UnexpectedSignatureScheme,
     #[error("the signature does not verify under the public key")]
     SignatureVerificationFailed,
@@ -90,26 +90,19 @@ fn verify_signed_payload_hash(
         });
     }
 
-    let verification_result = match (public_key, signature) {
-        (
-            PublicKey::Secp256k1(secp256k1_public_key),
-            SignatureResponse::Secp256k1(k256_signature),
-        ) => near_mpc_signature_verifier::verify_ecdsa_signature(
-            k256_signature,
-            &expected_payload_hash,
-            secp256k1_public_key,
-        ),
-        (PublicKey::Ed25519(ed25519_public_key), SignatureResponse::Ed25519 { signature }) => {
-            near_mpc_signature_verifier::verify_eddsa_signature(
-                signature,
-                expected_payload_hash.as_slice(),
-                ed25519_public_key,
-            )
-        }
-        _ => return Err(VerifyForeignChainError::UnexpectedSignatureScheme),
+    // The contract accepts foreign transaction responses only from secp256k1 domains.
+    let (PublicKey::Secp256k1(secp256k1_public_key), SignatureResponse::Secp256k1(k256_signature)) =
+        (public_key, signature)
+    else {
+        return Err(VerifyForeignChainError::UnexpectedSignatureScheme);
     };
 
-    verification_result.map_err(|_| VerifyForeignChainError::SignatureVerificationFailed)
+    near_mpc_signature_verifier::verify_ecdsa_signature(
+        k256_signature,
+        &expected_payload_hash,
+        secp256k1_public_key,
+    )
+    .map_err(|_| VerifyForeignChainError::SignatureVerificationFailed)
 }
 
 pub const DEFAULT_PAYLOAD_VERSION: ForeignTxPayloadVersion = ForeignTxPayloadVersion::V1;
@@ -202,7 +195,7 @@ impl std::error::Error for BuildRequestError {}
 #[expect(non_snake_case)]
 mod tests {
     use super::*;
-    use crate::foreign_chain::test_fixtures::{self, Scheme};
+    use crate::foreign_chain::test_fixtures;
     use near_mpc_contract_interface::types::EvmTxId;
     use rstest::rstest;
 
@@ -213,32 +206,31 @@ mod tests {
         }
     }
 
-    fn signed_v1_response(scheme: Scheme) -> VerifyForeignTransactionResponse {
+    fn signed_v1_response() -> VerifyForeignTransactionResponse {
         let verifier = v1_verifier();
         let payload_hash =
             expected_payload_hash(verifier.request, verifier.expected_extracted_values).unwrap();
         VerifyForeignTransactionResponse {
-            signature: test_fixtures::sign(scheme, &payload_hash),
+            signature: test_fixtures::sign(&payload_hash),
             payload_hash,
         }
     }
 
     #[rstest]
-    #[case::domain_key(test_fixtures::domain_public_key, Ok(()))]
+    #[case::domain_key(test_fixtures::domain_public_key(), Ok(()))]
     #[case::other_key(
-        test_fixtures::other_public_key,
+        test_fixtures::other_public_key(),
         Err(VerifyForeignChainError::SignatureVerificationFailed)
     )]
     fn verify_signature__should_accept_only_a_v1_response_signed_with_the_domain_key(
-        #[case] public_key: fn(Scheme) -> PublicKey,
+        #[case] public_key: PublicKey,
         #[case] expected: Result<(), VerifyForeignChainError>,
-        #[values(Scheme::Ed25519, Scheme::Secp256k1)] scheme: Scheme,
     ) {
         // Given
-        let response = signed_v1_response(scheme);
+        let response = signed_v1_response();
 
         // When
-        let result = v1_verifier().verify_signature(&response, &public_key(scheme));
+        let result = v1_verifier().verify_signature(&response, &public_key);
 
         // Then
         assert_eq!(result, expected);
@@ -247,8 +239,7 @@ mod tests {
     #[test]
     fn verify_signature__should_reject_a_response_with_another_payload_hash() {
         // Given
-        let scheme = Scheme::Ed25519;
-        let signed_response = signed_v1_response(scheme);
+        let signed_response = signed_v1_response();
         let expected_payload_hash = signed_response.payload_hash.clone();
         let response = VerifyForeignTransactionResponse {
             payload_hash: Hash256([0; 32]),
@@ -256,8 +247,7 @@ mod tests {
         };
 
         // When
-        let result =
-            v1_verifier().verify_signature(&response, &test_fixtures::domain_public_key(scheme));
+        let result = v1_verifier().verify_signature(&response, &test_fixtures::domain_public_key());
 
         // Then
         assert_eq!(
@@ -270,18 +260,30 @@ mod tests {
     }
 
     #[rstest]
-    #[case::ed25519_signature_for_secp256k1_key(Scheme::Ed25519, Scheme::Secp256k1)]
-    #[case::secp256k1_signature_for_ed25519_key(Scheme::Secp256k1, Scheme::Ed25519)]
-    fn verify_signature__should_reject_a_signature_of_another_scheme(
-        #[case] signature_scheme: Scheme,
-        #[case] key_scheme: Scheme,
+    #[case::ed25519_signature_for_secp256k1_key(
+        test_fixtures::ed25519_signature(),
+        test_fixtures::domain_public_key()
+    )]
+    #[case::secp256k1_signature_for_ed25519_key(
+        signed_v1_response().signature,
+        test_fixtures::ed25519_public_key()
+    )]
+    #[case::ed25519_signature_for_ed25519_key(
+        test_fixtures::ed25519_signature(),
+        test_fixtures::ed25519_public_key()
+    )]
+    fn verify_signature__should_reject_a_signature_or_key_that_is_not_secp256k1(
+        #[case] signature: SignatureResponse,
+        #[case] public_key: PublicKey,
     ) {
         // Given
-        let response = signed_v1_response(signature_scheme);
+        let response = VerifyForeignTransactionResponse {
+            signature,
+            ..signed_v1_response()
+        };
 
         // When
-        let result = v1_verifier()
-            .verify_signature(&response, &test_fixtures::domain_public_key(key_scheme));
+        let result = v1_verifier().verify_signature(&response, &public_key);
 
         // Then
         assert_eq!(

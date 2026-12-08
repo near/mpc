@@ -27,12 +27,8 @@ sha2 = { workspace = true, optional = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]
-ed25519-dalek = { workspace = true }
 k256 = { workspace = true, features = ["ecdsa"] }
-near-mpc-contract-interface = { workspace = true, features = [
-    "ed25519-dalek",
-    "k256",
-] }
+near-mpc-contract-interface = { workspace = true, features = ["k256"] }
 rstest = { workspace = true }
 test-utils = { workspace = true }
 
