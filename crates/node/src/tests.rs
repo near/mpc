@@ -482,7 +482,7 @@ pub async fn request_verify_foreign_tx_and_await_response(
         "`request_verify_foreign_tx_and_await_response` must be called with a compatible domain",
     );
     let request = VerifyForeignTxRequestFromChain {
-        verify_foreign_tx_id: CryptoHash(rng.r#gen()),
+        verify_foreign_tx_id: CryptoHash(rng.r#gen()).into(),
         receipt_id: CryptoHash(rng.r#gen()),
         request: VerifyForeignTransactionRequest {
             request: ForeignChainRpcRequest::Ethereum(EvmRpcRequest {

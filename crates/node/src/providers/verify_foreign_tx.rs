@@ -237,7 +237,7 @@ impl VerifyForeignTxProvider {
                 id,
                 paired_triple_id,
             }) => {
-                self.make_verify_foreign_tx_follower(channel, id, paired_triple_id)
+                self.make_verify_foreign_tx_follower(channel, id.into(), paired_triple_id)
                     .await?;
             }
             _ => anyhow::bail!(

@@ -68,6 +68,7 @@ impl SignatureProvider for EddsaSignatureProvider {
     type KeygenOutput = KeygenOutput;
     type Signature = Signature;
     type TaskId = EddsaTaskId;
+    type RequestId = SignatureId;
 
     async fn make_signature(
         &self,
@@ -117,7 +118,7 @@ impl SignatureProvider for EddsaSignatureProvider {
                 EddsaTaskId::Signature { id } => {
                     EDDSA_TASK_MONITORS
                         .make_signature_follower
-                        .instrument(self.make_signature_follower(channel, id))
+                        .instrument(self.make_signature_follower(channel, id.into()))
                         .await?;
                 }
             },
