@@ -8,7 +8,7 @@ pub use chain_block_update::{
 
 use crate::indexer::stats::IndexerStats;
 use crate::metrics;
-use crate::types::CKDId;
+use crate::types::{CKDId, SignatureId, VerifyForeignTxId};
 use anyhow::Context;
 use chain_gateway::account_id_compat;
 use chain_gateway::event_subscriber::block_events::BlockContext;
@@ -24,6 +24,7 @@ use near_mpc_contract_interface::method_names::{
     RETURN_SIGNATURE_AND_CLEAN_STATE_ON_SUCCESS,
     RETURN_VERIFY_FOREIGN_TX_AND_CLEAN_STATE_ON_SUCCESS, SIGN, VERIFY_FOREIGN_TRANSACTION,
 };
+use std::fmt;
 use std::sync::Arc;
 use tokio::sync::{Mutex, mpsc};
 
@@ -107,6 +108,12 @@ async fn handle_message(
                                 method_name,
                             )
                         {
+                            log_indexed_call(
+                                &receipt,
+                                next_receipt_id,
+                                method_name,
+                                &signature_request,
+                            );
                             signature_requests.push(SignatureRequestFromChain {
                                 signature_id,
                                 receipt_id: receipt.receipt_id,
@@ -122,6 +129,7 @@ async fn handle_message(
                             args,
                             method_name,
                         ) {
+                            log_indexed_call(&receipt, next_receipt_id, method_name, &ckd_request);
                             ckd_requests.push(CKDRequestFromChain {
                                 ckd_id,
                                 receipt_id: receipt.receipt_id,
@@ -133,12 +141,17 @@ async fn handle_message(
                     VERIFY_FOREIGN_TRANSACTION => {
                         if let Some((verify_foreign_tx_id, verify_foreign_tx_request)) =
                             parse_contract_call::parse_verify_foreign_tx_call(
-                                &receipt,
                                 next_receipt_id,
                                 args,
                                 method_name,
                             )
                         {
+                            log_indexed_call(
+                                &receipt,
+                                next_receipt_id,
+                                method_name,
+                                &verify_foreign_tx_request,
+                            );
                             verify_foreign_tx_requests.push(VerifyForeignTxRequestFromChain {
                                 verify_foreign_tx_id,
                                 receipt_id: receipt.receipt_id,
@@ -151,20 +164,20 @@ async fn handle_message(
                 }
             }
 
-            if let Some(request_id) = try_get_request_completion(&receipt, mpc_contract_id)
+            if let Some(receipt_id) = try_get_request_completion(&receipt, mpc_contract_id)
                 && let Some((_, method_name)) = try_extract_function_call_args(&receipt)
             {
                 match method_name.as_str() {
                     RETURN_SIGNATURE_AND_CLEAN_STATE_ON_SUCCESS => {
-                        completed_signatures.push(request_id);
+                        completed_signatures.push(SignatureId::from(receipt_id));
                         metrics::MPC_NUM_SIGN_RESPONSES_INDEXED.inc();
                     }
                     RETURN_CK_AND_CLEAN_STATE_ON_SUCCESS => {
-                        completed_ckds.push(request_id);
+                        completed_ckds.push(CKDId::from(receipt_id));
                         metrics::MPC_NUM_CKD_RESPONSES_INDEXED.inc();
                     }
                     RETURN_VERIFY_FOREIGN_TX_AND_CLEAN_STATE_ON_SUCCESS => {
-                        completed_verify_foreign_txs.push(request_id);
+                        completed_verify_foreign_txs.push(VerifyForeignTxId::from(receipt_id));
                         metrics::MPC_NUM_VERIFY_FOREIGN_TX_RESPONSES_INDEXED.inc();
                     }
                     FAIL_ON_TIMEOUT => {
@@ -209,6 +222,22 @@ async fn handle_message(
     stats_lock.last_processed_block_height = block_height;
     drop(stats_lock);
     Ok(())
+}
+
+fn log_indexed_call(
+    receipt: &ReceiptView,
+    next_receipt_id: CryptoHash,
+    method_name: &str,
+    request: &impl fmt::Debug,
+) {
+    tracing::info!(
+        target: "mpc",
+        receipt_id = %receipt.receipt_id,
+        next_receipt_id = %next_receipt_id,
+        caller_id = receipt.predecessor_id.to_string(),
+        request = ?request,
+        "indexed new `{}` function call", method_name
+    );
 }
 
 fn try_extract_function_call_args(receipt: &ReceiptView) -> Option<(&FunctionArgs, &String)> {
@@ -267,7 +296,10 @@ fn try_extract_next_receipt_id(
     Some(next_receipt_id)
 }
 
-fn try_get_request_completion(receipt: &ReceiptView, mpc_contract_id: &AccountId) -> Option<CKDId> {
+fn try_get_request_completion(
+    receipt: &ReceiptView,
+    mpc_contract_id: &AccountId,
+) -> Option<CryptoHash> {
     if receipt.receiver_id.as_str() != mpc_contract_id.as_str() {
         None
     } else {

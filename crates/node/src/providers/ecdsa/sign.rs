@@ -33,7 +33,7 @@ impl EcdsaSignatureProvider {
             .await;
         let channel = self.new_channel_for_task(
             EcdsaTaskId::Signature {
-                id,
+                id: id.yield_receipt_id(),
                 paired_triple_id,
             },
             triple::participants_from_triples(&triples.0, &triples.1),

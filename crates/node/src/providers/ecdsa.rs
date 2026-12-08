@@ -137,6 +137,7 @@ impl SignatureProvider for EcdsaSignatureProvider {
     type KeygenOutput = KeygenOutput;
     type Signature = Signature;
     type TaskId = EcdsaTaskId;
+    type RequestId = SignatureId;
 
     async fn make_signature(
         &self,
@@ -199,7 +200,11 @@ impl SignatureProvider for EcdsaSignatureProvider {
                 } => {
                     ECDSA_TASK_MONITORS
                         .make_signature_follower
-                        .instrument(self.make_signature_follower(channel, id, paired_triple_id))
+                        .instrument(self.make_signature_follower(
+                            channel,
+                            id.into(),
+                            paired_triple_id,
+                        ))
                         .await?;
                 }
             },

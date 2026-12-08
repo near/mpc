@@ -39,6 +39,12 @@ Domain-separated SHA-256 hashing:
 - `hash(value)` -- serializes via MessagePack then hashes with a domain label
 - `domain_separate_hash` -- for additional domain separation in DKG and echo broadcast
 
+### `session_id.rs`
+
+`SessionId` -- typed identifier that binds the hashes of a protocol to its session:
+- the DKG builds it from the nonces that the participants broadcast
+- `SessionId::derive` hashes a protocol prefix with the master public key, the domain id, the participants and the threshold of a domain
+
 ### `random.rs`
 
 Randomness generation utilities used alongside the commitment scheme.
