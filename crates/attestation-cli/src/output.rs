@@ -1,10 +1,15 @@
+use std::iter;
+
 use attestation::attestation::VerificationError;
 use node_types::http_server::StaticWebData;
 use time::OffsetDateTime;
 
-use dcap_qvl::{SvnComponent, TcbStatus, policy::PckIdentity, quote::TDReport10};
+use dcap_qvl::{
+    SvnComponent, TcbStatus, collateral::TcbEvaluationDataSet, policy::PckIdentity,
+    quote::TDReport10,
+};
 
-use crate::tcb_status::{self, EarlyDemotion, Report, TcbVerdict};
+use crate::tcb_status::{self, IntelVerdict, Report, TcbVerdict, UpcomingDemotion};
 use crate::verify::VerificationResult;
 
 const UPDATE_TDX_MODULE: &str = "update the TDX module (SEAM loader)";
@@ -111,31 +116,36 @@ pub fn print_tcb_status(report: &Report) {
     // The PCK numbers come from the certificate a successful verification read,
     // not from the collateral, so every row carries identical values and
     // whichever verified will do. The verdicts themselves do differ, which is
-    // the point of showing three rows.
-    let pck = match (&report.served, &report.standard, &report.early) {
-        (TcbVerdict::Verified { claims, .. }, _, _)
-        | (_, Some(TcbVerdict::Verified { claims, .. }), _)
-        | (_, _, Some(TcbVerdict::Verified { claims, .. })) => Some(&claims.platform.pck),
-        _ => None,
-    };
+    // the point of showing several rows.
+    let pck = iter::once(&report.served)
+        .chain(report.intel.iter().map(|row| &row.verdict))
+        .find_map(|verdict| match verdict {
+            TcbVerdict::Verified { claims, .. } => Some(&claims.platform.pck),
+            TcbVerdict::Rejected(_) => None,
+        });
     print_platform(&report.td_report, pck);
 
     let (module, _) = tcb_status::tdx_module(&report.td_report.tee_tcb_svn);
     let module = module.as_deref().unwrap_or("unnamed");
     print_verdict("served by the node", &report.served, module);
-    if let Some(standard) = &report.standard {
-        print_verdict("Intel `standard`", standard, module);
-    }
-    if let Some(early) = &report.early {
-        print_verdict("Intel `early`", early, module);
+    for IntelVerdict { set, verdict } in &report.intel {
+        print_verdict(&intel_label(*set), verdict, module);
     }
 
-    if let Some(EarlyDemotion { cleared, demoted }) = report.early_demotion() {
+    if let Some(UpcomingDemotion { cleared, demoted }) = report.upcoming_demotion() {
         println!();
         println!(
             "This platform clears TCB recovery set {cleared} but not set {demoted}, which Intel \
              publishes and has yet to promote."
         );
+    }
+}
+
+fn intel_label(set: TcbEvaluationDataSet) -> String {
+    match set {
+        TcbEvaluationDataSet::Standard => "Intel `standard`".to_owned(),
+        TcbEvaluationDataSet::Early => "Intel `early`".to_owned(),
+        TcbEvaluationDataSet::Number(number) => format!("Intel set {number}"),
     }
 }
 
@@ -209,8 +219,8 @@ fn describe(component: SvnComponent, module: &str) -> (String, &'static str) {
     }
 }
 
-/// `pck` is absent when neither collateral verified, which leaves only the half
-/// of the platform the quote describes on its own.
+/// `pck` is absent when no collateral verified, which leaves only the half of
+/// the platform the quote describes on its own.
 fn print_platform(report: &TDReport10, pck: Option<&PckIdentity>) {
     let (module, module_svn) = tcb_status::tdx_module(&report.tee_tcb_svn);
 
@@ -236,7 +246,7 @@ fn print_platform(report: &TDReport10, pck: Option<&PckIdentity>) {
         }
         None => {
             println!("FMSPC, SGX components and PCESVN come from the PCK certificate,");
-            println!("which neither evaluation could read.");
+            println!("which no evaluation could read.");
         }
     }
 }
@@ -269,5 +279,20 @@ mod tests {
         // Then
         assert_eq!(label, expected_label);
         assert_eq!(remedy, expected_remedy);
+    }
+
+    #[rstest]
+    #[case::standard(TcbEvaluationDataSet::Standard, "Intel `standard`")]
+    #[case::early(TcbEvaluationDataSet::Early, "Intel `early`")]
+    #[case::number(TcbEvaluationDataSet::Number(21), "Intel set 21")]
+    fn intel_label__should_name_the_set_the_collateral_was_fetched_for(
+        #[case] set: TcbEvaluationDataSet,
+        #[case] expected: &str,
+    ) {
+        // When
+        let label = intel_label(set);
+
+        // Then
+        assert_eq!(label, expected);
     }
 }

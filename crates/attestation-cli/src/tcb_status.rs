@@ -3,11 +3,11 @@
 //! Every verdict comes from [`dcap_qvl`], the same verification the contract
 //! runs; this module only chooses which collateral it runs against.
 
+use std::ops::Range;
 use std::time::Duration;
 
 use anyhow::{Context as _, bail};
 use attestation::attestation::DstackAttestation;
-use clap::ValueEnum;
 use dcap_qvl::{
     QuoteCollateralV3, SvnShortfall, TcbStatus,
     collateral::{CollateralClient, INTEL_PCS_URL, TcbEvaluationDataSet},
@@ -21,12 +21,6 @@ use node_types::http_server::StaticWebData;
 
 /// Timeout around a whole collateral fetch, which makes several requests.
 const PCS_TIMEOUT: Duration = Duration::from_secs(30);
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
-pub enum EvaluationDataSet {
-    Standard,
-    Early,
-}
 
 #[expect(clippy::large_enum_variant)]
 #[derive(Debug)]
@@ -68,31 +62,47 @@ pub struct Report {
     pub td_report: TDReport10,
     /// What the node's own boot-time collateral says, which can lag by days.
     pub served: TcbVerdict,
-    /// What the contract decides today, against collateral fetched just now.
-    pub standard: Option<TcbVerdict>,
-    /// What it will decide once Intel promotes the set it publishes early.
-    pub early: Option<TcbVerdict>,
+    /// Verdicts against collateral fetched from Intel just now: only the set
+    /// asked for, if one was; otherwise `standard`, what the contract decides
+    /// today, then every set Intel publishes between it and `early`, then
+    /// `early`, the newest set.
+    pub intel: Vec<IntelVerdict>,
+}
+
+pub struct IntelVerdict {
+    /// The set the collateral was fetched for.
+    pub set: TcbEvaluationDataSet,
+    pub verdict: TcbVerdict,
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub struct EarlyDemotion {
+pub struct UpcomingDemotion {
     pub cleared: u32,
     pub demoted: u32,
 }
 
 impl Report {
-    /// The TCB recovery sets only when the platform clears the standard set but
-    /// not the early one, the set Intel publishes and has yet to promote. `None`
-    /// in all other cases.
-    pub fn early_demotion(&self) -> Option<EarlyDemotion> {
-        let (Some((TcbStatus::UpToDate, cleared)), Some((early, demoted))) = (
-            self.standard.as_ref()?.status_and_set(),
-            self.early.as_ref()?.status_and_set(),
-        ) else {
+    /// The TCB recovery sets only when the platform clears the `standard` set
+    /// but not one that Intel publishes ahead of it and has yet to promote,
+    /// naming the lowest such set. `None` in all other cases.
+    pub fn upcoming_demotion(&self) -> Option<UpcomingDemotion> {
+        let (TcbStatus::UpToDate, cleared) = self
+            .intel
+            .iter()
+            .find(|row| row.set == TcbEvaluationDataSet::Standard)?
+            .verdict
+            .status_and_set()?
+        else {
             return None;
         };
-        (early != TcbStatus::UpToDate && demoted > cleared)
-            .then_some(EarlyDemotion { cleared, demoted })
+        let demoted = self
+            .intel
+            .iter()
+            .filter_map(|row| row.verdict.status_and_set())
+            .filter(|&(status, set)| status != TcbStatus::UpToDate && set > cleared)
+            .map(|(_, set)| set)
+            .min()?;
+        Some(UpcomingDemotion { cleared, demoted })
     }
 }
 
@@ -103,7 +113,7 @@ impl Report {
 pub async fn run(
     static_data: &StaticWebData,
     as_of: Option<u64>,
-    requested: Option<EvaluationDataSet>,
+    requested: Option<TcbEvaluationDataSet>,
 ) -> anyhow::Result<Report> {
     let dstack = dstack_attestation(static_data)?;
     let quote = &dstack.quote.0;
@@ -125,37 +135,54 @@ pub async fn run(
     let served = dcap_conversions::collateral_into_dcap(dstack.collateral.clone());
     // An unreachable PCS must not cost the operator the served row, which needs
     // no network at all.
-    let verdict_for = async |set: EvaluationDataSet| {
-        if requested.is_some_and(|requested_set| requested_set != set) {
-            return None;
-        }
-        Some(match fetch_from_intel(quote, set).await {
+    let verdict_for = async |set: TcbEvaluationDataSet| IntelVerdict {
+        set,
+        verdict: match fetch_from_intel(quote, set).await {
             Ok(collateral) => evaluate(quote, &report, &collateral, now),
             Err(err) => TcbVerdict::Rejected(format!("{err:#}")),
-        })
+        },
     };
 
-    let standard = verdict_for(EvaluationDataSet::Standard).await;
-    let early = verdict_for(EvaluationDataSet::Early).await;
+    let intel = match requested {
+        Some(set) => vec![verdict_for(set).await],
+        None => {
+            let standard = verdict_for(TcbEvaluationDataSet::Standard).await;
+            let early = verdict_for(TcbEvaluationDataSet::Early).await;
+            let between = sets_between(&standard.verdict, &early.verdict);
+            let mut intel = vec![standard];
+            for number in between {
+                intel.push(verdict_for(TcbEvaluationDataSet::Number(number)).await);
+            }
+            intel.push(early);
+            intel
+        }
+    };
 
     Ok(Report {
         td_report: report,
         served: evaluate(quote, &report, &served, now),
-        standard,
-        early,
+        intel,
     })
+}
+
+/// The sets Intel publishes between `standard` and `early`. `early` is the
+/// newest set, not necessarily the next one Intel promotes, so a set between
+/// the two can demote the platform sooner, and only a fetch by number reaches
+/// it. Empty unless both verdicts name their set.
+fn sets_between(standard: &TcbVerdict, early: &TcbVerdict) -> Range<u32> {
+    match (standard.status_and_set(), early.status_and_set()) {
+        (Some((_, standard)), Some((_, early))) => standard.saturating_add(1)..early,
+        _ => Range::default(),
+    }
 }
 
 async fn fetch_from_intel(
     quote: &[u8],
-    evaluation_data_set: EvaluationDataSet,
+    evaluation_data_set: TcbEvaluationDataSet,
 ) -> anyhow::Result<QuoteCollateralV3> {
     let client = CollateralClient::with_default_http(INTEL_PCS_URL)
         .context("building the Intel PCS client")?
-        .with_evaluation_data_set(match evaluation_data_set {
-            EvaluationDataSet::Standard => TcbEvaluationDataSet::Standard,
-            EvaluationDataSet::Early => TcbEvaluationDataSet::Early,
-        });
+        .with_evaluation_data_set(evaluation_data_set);
     tokio::time::timeout(PCS_TIMEOUT, client.fetch(quote))
         .await
         .with_context(|| format!("Intel's PCS did not respond within {PCS_TIMEOUT:?}"))?
@@ -291,6 +318,7 @@ mod tests {
     use test_utils::attestation::{TEST_PUBLIC_DATA_STRING, VALID_ATTESTATION_TIMESTAMP};
 
     const STANDARD_SET: u32 = 20;
+    const BETWEEN_SET: u32 = 21;
     const EARLY_SET: u32 = 22;
 
     fn td_report(quote: &[u8]) -> TDReport10 {
@@ -367,50 +395,141 @@ mod tests {
         TcbVerdict::Rejected("Intel's PCS did not respond".to_owned())
     }
 
-    fn report(standard: Option<TcbVerdict>, early: Option<TcbVerdict>) -> Report {
+    fn row(set: TcbEvaluationDataSet, verdict: TcbVerdict) -> IntelVerdict {
+        IntelVerdict { set, verdict }
+    }
+
+    fn standard(status: TcbStatus) -> IntelVerdict {
+        row(
+            TcbEvaluationDataSet::Standard,
+            verdict(status, STANDARD_SET),
+        )
+    }
+
+    fn between(status: TcbStatus) -> IntelVerdict {
+        row(
+            TcbEvaluationDataSet::Number(BETWEEN_SET),
+            verdict(status, BETWEEN_SET),
+        )
+    }
+
+    fn early(status: TcbStatus) -> IntelVerdict {
+        row(TcbEvaluationDataSet::Early, verdict(status, EARLY_SET))
+    }
+
+    fn report(intel: Vec<IntelVerdict>) -> Report {
         let (quote, _) = served();
         Report {
             td_report: td_report(&quote),
             served: TcbVerdict::Rejected("not under test".to_owned()),
-            standard,
-            early,
+            intel,
         }
     }
 
-    const DEMOTED_BY_EARLY: Option<EarlyDemotion> = Some(EarlyDemotion {
-        cleared: STANDARD_SET,
-        demoted: EARLY_SET,
-    });
+    fn demoted_by(set: u32) -> Option<UpcomingDemotion> {
+        Some(UpcomingDemotion {
+            cleared: STANDARD_SET,
+            demoted: set,
+        })
+    }
 
     #[rstest]
-    #[case(TcbStatus::UpToDate, TcbStatus::OutOfDate, EARLY_SET, DEMOTED_BY_EARLY)]
-    #[case(
-        TcbStatus::UpToDate,
-        TcbStatus::SWHardeningNeeded,
-        EARLY_SET,
-        DEMOTED_BY_EARLY
+    #[case::early_alone_demotes(
+        vec![standard(TcbStatus::UpToDate), between(TcbStatus::UpToDate), early(TcbStatus::OutOfDate)],
+        demoted_by(EARLY_SET)
     )]
-    #[case(TcbStatus::UpToDate, TcbStatus::UpToDate, EARLY_SET, None)]
-    #[case(TcbStatus::OutOfDate, TcbStatus::OutOfDate, EARLY_SET, None)]
-    #[case(TcbStatus::OutOfDate, TcbStatus::UpToDate, EARLY_SET, None)]
-    #[case(TcbStatus::UpToDate, TcbStatus::OutOfDate, STANDARD_SET, None)]
-    fn early_demotion__should_report_the_two_sets_only_when_the_early_one_alone_demotes(
-        #[case] standard: TcbStatus,
-        #[case] early: TcbStatus,
-        #[case] early_set: u32,
-        #[case] expected: Option<EarlyDemotion>,
+    #[case::the_set_between_demotes_first(
+        vec![standard(TcbStatus::UpToDate), between(TcbStatus::OutOfDate), early(TcbStatus::OutOfDate)],
+        demoted_by(BETWEEN_SET)
+    )]
+    #[case::software_hardening_demotes_too(
+        vec![standard(TcbStatus::UpToDate), between(TcbStatus::SWHardeningNeeded), early(TcbStatus::UpToDate)],
+        demoted_by(BETWEEN_SET)
+    )]
+    #[case::no_set_between(
+        vec![standard(TcbStatus::UpToDate), early(TcbStatus::OutOfDate)],
+        demoted_by(EARLY_SET)
+    )]
+    #[case::set_between_not_verified(
+        vec![
+            standard(TcbStatus::UpToDate),
+            row(TcbEvaluationDataSet::Number(BETWEEN_SET), rejected()),
+            early(TcbStatus::OutOfDate),
+        ],
+        demoted_by(EARLY_SET)
+    )]
+    #[case::nothing_ahead_demotes(
+        vec![standard(TcbStatus::UpToDate), between(TcbStatus::UpToDate), early(TcbStatus::UpToDate)],
+        None
+    )]
+    #[case::standard_already_demotes(
+        vec![standard(TcbStatus::OutOfDate), between(TcbStatus::UpToDate), early(TcbStatus::OutOfDate)],
+        None
+    )]
+    #[case::early_already_promoted(
+        vec![
+            standard(TcbStatus::UpToDate),
+            row(TcbEvaluationDataSet::Early, verdict(TcbStatus::OutOfDate, STANDARD_SET)),
+        ],
+        None
+    )]
+    #[case::standard_not_verified(
+        vec![row(TcbEvaluationDataSet::Standard, rejected()), early(TcbStatus::OutOfDate)],
+        None
+    )]
+    #[case::early_not_verified(
+        vec![standard(TcbStatus::UpToDate), row(TcbEvaluationDataSet::Early, rejected())],
+        None
+    )]
+    #[case::only_standard_asked_for(vec![standard(TcbStatus::UpToDate)], None)]
+    #[case::only_early_asked_for(vec![early(TcbStatus::OutOfDate)], None)]
+    fn upcoming_demotion__should_name_the_lowest_set_ahead_of_an_up_to_date_standard_that_demotes(
+        #[case] intel: Vec<IntelVerdict>,
+        #[case] expected: Option<UpcomingDemotion>,
     ) {
         // Given
-        let report = report(
-            Some(verdict(standard, STANDARD_SET)),
-            Some(verdict(early, early_set)),
-        );
+        let report = report(intel);
 
         // When
-        let demotion = report.early_demotion();
+        let demotion = report.upcoming_demotion();
 
         // Then
         assert_eq!(demotion, expected);
+    }
+
+    #[rstest]
+    #[case::one_set_between(
+        verdict(TcbStatus::UpToDate, STANDARD_SET),
+        verdict(TcbStatus::OutOfDate, EARLY_SET),
+        vec![BETWEEN_SET]
+    )]
+    #[case::two_sets_between(
+        verdict(TcbStatus::UpToDate, 20),
+        verdict(TcbStatus::OutOfDate, 23),
+        vec![21, 22]
+    )]
+    #[case::adjacent_sets(
+        verdict(TcbStatus::UpToDate, STANDARD_SET),
+        verdict(TcbStatus::OutOfDate, BETWEEN_SET),
+        vec![]
+    )]
+    #[case::early_already_promoted(
+        verdict(TcbStatus::UpToDate, STANDARD_SET),
+        verdict(TcbStatus::UpToDate, STANDARD_SET),
+        vec![]
+    )]
+    #[case::standard_not_verified(rejected(), verdict(TcbStatus::OutOfDate, EARLY_SET), vec![])]
+    #[case::early_not_verified(verdict(TcbStatus::UpToDate, STANDARD_SET), rejected(), vec![])]
+    fn sets_between__should_span_the_sets_strictly_between_standard_and_early(
+        #[case] standard: TcbVerdict,
+        #[case] early: TcbVerdict,
+        #[case] expected: Vec<u32>,
+    ) {
+        // When
+        let between: Vec<u32> = sets_between(&standard, &early).collect();
+
+        // Then
+        assert_eq!(between, expected);
     }
 
     #[rstest]
@@ -427,25 +546,6 @@ mod tests {
 
         // Then
         assert_eq!(up_to_date, expected);
-    }
-
-    #[rstest]
-    #[case(Some(verdict(TcbStatus::UpToDate, STANDARD_SET)), Some(rejected()))]
-    #[case(Some(rejected()), Some(verdict(TcbStatus::OutOfDate, EARLY_SET)))]
-    #[case(Some(verdict(TcbStatus::UpToDate, STANDARD_SET)), None)]
-    #[case(None, Some(verdict(TcbStatus::OutOfDate, EARLY_SET)))]
-    fn early_demotion__should_be_absent_when_a_set_was_not_fetched(
-        #[case] standard: Option<TcbVerdict>,
-        #[case] early: Option<TcbVerdict>,
-    ) {
-        // Given
-        let report = report(standard, early);
-
-        // When
-        let demotion = report.early_demotion();
-
-        // Then
-        assert_eq!(demotion, None);
     }
 
     #[test]
@@ -612,6 +712,13 @@ mod tests {
         assert!(err.to_string().contains("TDX_01"), "{err:#}");
     }
 
+    #[cfg(feature = "external-services-tests")]
+    fn must_be_set_number(collateral: anyhow::Result<QuoteCollateralV3>) -> u32 {
+        parse_tcb_info(&collateral.expect("Intel serves the set"))
+            .expect("TCB info parses")
+            .tcb_evaluation_data_number
+    }
+
     /// Guards that the `update` parameter still reaches Intel: were it ignored
     /// or renamed, both fetches would return the same set. Fails if Intel ever
     /// promotes the early set before publishing the next one.
@@ -623,21 +730,33 @@ mod tests {
 
         // When
         let (standard, early) = tokio::join!(
-            fetch_from_intel(&quote, EvaluationDataSet::Standard),
-            fetch_from_intel(&quote, EvaluationDataSet::Early),
+            fetch_from_intel(&quote, TcbEvaluationDataSet::Standard),
+            fetch_from_intel(&quote, TcbEvaluationDataSet::Early),
         );
 
         // Then
-        let set_number = |collateral: anyhow::Result<QuoteCollateralV3>| {
-            parse_tcb_info(&collateral.expect("Intel serves the set"))
-                .expect("TCB info parses")
-                .tcb_evaluation_data_number
-        };
-        let (standard, early) = (set_number(standard), set_number(early));
+        let (standard, early) = (must_be_set_number(standard), must_be_set_number(early));
         assert!(
             early > standard,
             "early set {early} is not ahead of {standard}"
         );
+    }
+
+    /// Guards that a set number still reaches Intel, which is the only way to
+    /// fetch the sets between `standard` and `early`.
+    #[tokio::test]
+    #[cfg(feature = "external-services-tests")]
+    async fn fetch_from_intel__should_serve_the_set_asked_for_by_number() {
+        // Given
+        let (quote, _) = served();
+        let standard =
+            must_be_set_number(fetch_from_intel(&quote, TcbEvaluationDataSet::Standard).await);
+
+        // When
+        let numbered = fetch_from_intel(&quote, TcbEvaluationDataSet::Number(standard)).await;
+
+        // Then
+        assert_eq!(must_be_set_number(numbered), standard);
     }
 
     #[test]
