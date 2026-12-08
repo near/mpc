@@ -123,6 +123,7 @@ fn require_extracted<V>(verdict: Verdict<V>) -> anyhow::Result<Vec<V>> {
 #[expect(non_snake_case)]
 mod tests {
     use super::*;
+    use crate::providers::verify_foreign_tx;
     use mpc_node_config::ForeignChainsConfig;
     use rstest::rstest;
     use std::collections::BTreeSet;
@@ -145,23 +146,68 @@ mod tests {
     }
 
     #[rstest]
-    #[case::ethereum(dtos::ForeignChainRpcRequest::Ethereum(evm_request()), "Ethereum")]
-    #[case::abstract_chain(dtos::ForeignChainRpcRequest::Abstract(evm_request()), "abstract")]
-    #[case::bnb(dtos::ForeignChainRpcRequest::Bnb(evm_request()), "BNB")]
-    #[case::base(dtos::ForeignChainRpcRequest::Base(evm_request()), "Base")]
-    #[case::arbitrum(dtos::ForeignChainRpcRequest::Arbitrum(evm_request()), "Arbitrum")]
-    #[case::hyper_evm(dtos::ForeignChainRpcRequest::HyperEvm(evm_request()), "HyperEVM")]
-    #[case::polygon(dtos::ForeignChainRpcRequest::Polygon(evm_request()), "Polygon")]
-    #[case::avalanche(dtos::ForeignChainRpcRequest::Avalanche(evm_request()), "Avalanche")]
-    #[case::adi(dtos::ForeignChainRpcRequest::Adi(evm_request()), "ADI")]
-    #[case::solana(dtos::ForeignChainRpcRequest::Solana(svm_request()), "Solana")]
-    #[case::fogo(dtos::ForeignChainRpcRequest::Fogo(svm_request()), "Fogo")]
+    #[case::ethereum(
+        dtos::ForeignChainRpcRequest::Ethereum(evm_request()),
+        |config: &mut ForeignChainsConfig| config.ethereum = None,
+        "Ethereum"
+    )]
+    #[case::abstract_chain(
+        dtos::ForeignChainRpcRequest::Abstract(evm_request()),
+        |config: &mut ForeignChainsConfig| config.abstract_chain = None,
+        "abstract"
+    )]
+    #[case::bnb(
+        dtos::ForeignChainRpcRequest::Bnb(evm_request()),
+        |config: &mut ForeignChainsConfig| config.bnb = None,
+        "BNB"
+    )]
+    #[case::base(
+        dtos::ForeignChainRpcRequest::Base(evm_request()),
+        |config: &mut ForeignChainsConfig| config.base = None,
+        "Base"
+    )]
+    #[case::arbitrum(
+        dtos::ForeignChainRpcRequest::Arbitrum(evm_request()),
+        |config: &mut ForeignChainsConfig| config.arbitrum = None,
+        "Arbitrum"
+    )]
+    #[case::hyper_evm(
+        dtos::ForeignChainRpcRequest::HyperEvm(evm_request()),
+        |config: &mut ForeignChainsConfig| config.hyper_evm = None,
+        "HyperEVM"
+    )]
+    #[case::polygon(
+        dtos::ForeignChainRpcRequest::Polygon(evm_request()),
+        |config: &mut ForeignChainsConfig| config.polygon = None,
+        "Polygon"
+    )]
+    #[case::avalanche(
+        dtos::ForeignChainRpcRequest::Avalanche(evm_request()),
+        |config: &mut ForeignChainsConfig| config.avalanche = None,
+        "Avalanche"
+    )]
+    #[case::adi(
+        dtos::ForeignChainRpcRequest::Adi(evm_request()),
+        |config: &mut ForeignChainsConfig| config.adi = None,
+        "ADI"
+    )]
+    #[case::solana(
+        dtos::ForeignChainRpcRequest::Solana(svm_request()),
+        |config: &mut ForeignChainsConfig| config.solana = None,
+        "Solana"
+    )]
+    #[case::fogo(
+        dtos::ForeignChainRpcRequest::Fogo(svm_request()),
+        |config: &mut ForeignChainsConfig| config.fogo = None,
+        "Fogo"
+    )]
     #[case::starknet(
         dtos::ForeignChainRpcRequest::Starknet(dtos::StarknetRpcRequest {
             tx_id: dtos::StarknetTxId(dtos::StarknetFelt([0; 32])),
             finality: dtos::StarknetFinality::AcceptedOnL1,
             extractors: [].into(),
         }),
+        |config: &mut ForeignChainsConfig| config.starknet = None,
         "Starknet"
     )]
     #[case::aptos(
@@ -170,6 +216,7 @@ mod tests {
             finality: dtos::AptosFinality::Committed,
             extractors: [].into(),
         }),
+        |config: &mut ForeignChainsConfig| config.aptos = None,
         "Aptos"
     )]
     #[case::sui(
@@ -178,15 +225,19 @@ mod tests {
             finality: dtos::SuiFinality::Checkpointed,
             extractors: [].into(),
         }),
+        |config: &mut ForeignChainsConfig| config.sui = None,
         "Sui"
     )]
     #[tokio::test]
-    async fn inspect_request__should_name_the_chain_when_it_has_no_inspector(
+    async fn inspect_request__should_name_the_chain_when_only_its_inspector_is_missing(
         #[case] request: dtos::ForeignChainRpcRequest,
+        #[case] remove_inspector: fn(&mut ForeignChainsConfig),
         #[case] chain: &str,
     ) {
         // Given
-        let inspectors = ForeignChainInspectors::build(&ForeignChainsConfig::default()).unwrap();
+        let mut config = verify_foreign_tx::tests::every_chain_config();
+        remove_inspector(&mut config);
+        let inspectors = ForeignChainInspectors::build(&config).unwrap();
         let quorum = RpcQuorum {
             required: NonZeroUsize::MIN,
             whitelisted: BTreeSet::new(),

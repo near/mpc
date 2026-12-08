@@ -296,6 +296,28 @@ mod tests {
         })
     }
 
+    pub(crate) fn every_chain_config() -> ForeignChainsConfig {
+        ForeignChainsConfig {
+            bitcoin: chain_config(Bitcoin),
+            ethereum: chain_config(Ethereum),
+            abstract_chain: chain_config(Abstract),
+            starknet: chain_config(Starknet),
+            bnb: chain_config(Bnb),
+            base: chain_config(Base),
+            arbitrum: chain_config(Arbitrum),
+            hyper_evm: chain_config(HyperEvm),
+            polygon: chain_config(Polygon),
+            aptos: chain_config(Aptos),
+            sui: chain_config(Sui),
+            avalanche: chain_config(Avalanche),
+            adi: chain_config(Adi),
+            solana: chain_config(Solana),
+            fogo: chain_config(Fogo),
+            rpc_preset: None,
+            credentials: Default::default(),
+        }
+    }
+
     fn published_inspection_series() -> BTreeSet<(String, String)> {
         crate::metrics::MPC_FOREIGN_CHAIN_PROVIDER_INSPECTION_SECONDS
             .collect()
@@ -319,25 +341,7 @@ mod tests {
     async fn foreign_chain_inspectors_build__should_wire_provider_metrics_for_every_configured_chain()
      {
         // Given
-        let config = ForeignChainsConfig {
-            bitcoin: chain_config(Bitcoin),
-            ethereum: chain_config(Ethereum),
-            abstract_chain: chain_config(Abstract),
-            starknet: chain_config(Starknet),
-            bnb: chain_config(Bnb),
-            base: chain_config(Base),
-            arbitrum: chain_config(Arbitrum),
-            hyper_evm: chain_config(HyperEvm),
-            polygon: chain_config(Polygon),
-            aptos: chain_config(Aptos),
-            sui: chain_config(Sui),
-            avalanche: chain_config(Avalanche),
-            adi: chain_config(Adi),
-            solana: chain_config(Solana),
-            fogo: chain_config(Fogo),
-            rpc_preset: None,
-            credentials: Default::default(),
-        };
+        let config = every_chain_config();
 
         // When
         ForeignChainInspectors::build(&config).unwrap();
