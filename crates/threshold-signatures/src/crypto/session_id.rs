@@ -8,6 +8,7 @@ use super::{
 use crate::{ReconstructionThreshold, errors::ProtocolError, participants::ParticipantList};
 
 /// Identifier that binds the hashes of a protocol to its session.
+/// TODO(#5547): unify with the session ids of triple generation and KOS15.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionId(HashOutput);
 

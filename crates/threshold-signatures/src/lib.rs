@@ -216,9 +216,15 @@ mod test {
     use elliptic_curve::{Field, Group};
     use frost_core::{VerifyingKey, keys::SigningShare};
     use rand::SeedableRng;
+    use rmp_serde::config::BytesMode;
+    use rstest::rstest;
 
-    use crate::confidential_key_derivation::{ElementG2, KeygenOutput, Scalar};
-    use crate::test_utils::MockCryptoRng;
+    use crate::confidential_key_derivation::{BLS12381SHA256, ElementG2, KeygenOutput, Scalar};
+    use crate::ecdsa::Secp256K1Sha256;
+    use crate::frost::eddsa::Ed25519Sha512;
+    use crate::participants::Participant;
+    use crate::test_utils::{self, GenOutput, MockCryptoRng};
+    use crate::{Ciphersuite, dkg};
 
     fn bls_keygen_output(private_share: Scalar, public_key: Scalar) -> KeygenOutput {
         KeygenOutput {
@@ -272,5 +278,53 @@ mod test {
 
         // Then
         assert!(!is_equal);
+    }
+
+    #[rstest]
+    #[case::one_node(&[0])]
+    #[case::two_nodes(&[0, 2])]
+    #[case::all_nodes(&[0, 1, 2, 3])]
+    fn keygen__should_produce_the_same_keys_when_some_nodes_use_normal_rmp_serde_bytes_mode<C>(
+        #[case] normal_bytes_mode_nodes: &[usize],
+        #[values(
+            test_utils::run_keygen::<Secp256K1Sha256, _>,
+            test_utils::run_keygen::<Ed25519Sha512, _>,
+            test_utils::run_keygen::<BLS12381SHA256, _>
+        )]
+        run_default_keygen: fn(&[Participant], usize, &mut MockCryptoRng) -> GenOutput<C>,
+    ) where
+        C: Ciphersuite,
+        crate::Scalar<C>: super::ConstantTimeEq,
+    {
+        // Given
+        let participants = test_utils::generate_participants(4);
+        let normal_bytes_mode_nodes: Vec<Participant> = normal_bytes_mode_nodes
+            .iter()
+            .map(|&i| participants[i])
+            .collect();
+        let threshold = 3;
+        let expected = run_default_keygen(
+            &participants,
+            threshold,
+            &mut MockCryptoRng::seed_from_u64(42),
+        );
+        let (protocols, _) = test_utils::build_buffer_test(
+            &participants,
+            &mut MockCryptoRng::seed_from_u64(42),
+            |comms, participant_list, me, rng| {
+                let comms = if normal_bytes_mode_nodes.contains(&me) {
+                    comms.clone().with_bytes_mode(BytesMode::Normal)
+                } else {
+                    comms.clone()
+                };
+                dkg::do_keygen::<C>(comms.shared_channel(), participant_list, me, threshold, rng)
+            },
+        );
+
+        // When
+        let keys = test_utils::run_protocol(protocols).unwrap();
+
+        // Then
+        assert_eq!(keys, expected);
     }
 }
