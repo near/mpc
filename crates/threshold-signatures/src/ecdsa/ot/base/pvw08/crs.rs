@@ -1,6 +1,9 @@
 use k256::{
     Secp256k1,
-    elliptic_curve::hash2curve::{ExpandMsgXmd, GroupDigest},
+    elliptic_curve::{
+        Group as _,
+        hash2curve::{ExpandMsgXmd, GroupDigest},
+    },
 };
 use sha2::Sha256;
 use subtle::{Choice, ConditionallySelectable};
@@ -40,7 +43,7 @@ impl Crs {
                 NEAR_PVW08_CRS_DOMAIN,
                 &[sid.as_ref(), &sender, &receiver, &[index]],
             )?;
-            if point == ProjectivePoint::IDENTITY {
+            if point.is_identity().into() {
                 return Err(ProtocolError::IdentityElement);
             }
             Ok(point)
@@ -64,8 +67,8 @@ impl Crs {
 
 /// Hashes the concatenation of `msg` with the RFC 9380 suite
 /// `secp256k1_XMD:SHA-256_SSWU_RO_`.
-fn hash_to_curve(domain: &[u8], msg: &[&[u8]]) -> Result<ProjectivePoint, ProtocolError> {
-    Secp256k1::hash_from_bytes::<ExpandMsgXmd<Sha256>>(msg, &[domain])
+fn hash_to_curve(dst: &[u8], msg: &[&[u8]]) -> Result<ProjectivePoint, ProtocolError> {
+    Secp256k1::hash_from_bytes::<ExpandMsgXmd<Sha256>>(msg, &[dst])
         .map_err(|_| ProtocolError::HashingError)
 }
 
@@ -99,28 +102,31 @@ mod test {
     #[test]
     fn hash_to_curve__should_match_rfc9380_test_vector() {
         // Given
-        let domain = b"QUUX-V01-CS02-with-secp256k1_XMD:SHA-256_SSWU_RO_";
+        let dst = b"QUUX-V01-CS02-with-secp256k1_XMD:SHA-256_SSWU_RO_";
 
         // When
-        let point = hash_to_curve(domain, &[b""]).unwrap();
+        let point = hash_to_curve(dst, &[b""]).unwrap();
 
         // Then
         let encoded = point.to_affine().to_encoded_point(false);
+        let (x, y) = (encoded.x().unwrap(), encoded.y().unwrap());
         assert_eq!(
-            hex::encode(encoded.as_bytes()),
-            "04c1cae290e291aee617ebaef1be6d73861479c48b841eaba9b7b5852ddfeb1346\
-             64fa678e07ae116126f08b022a94af6de15985c996c3a91b64c406a960e51067"
+            [hex::encode(x), hex::encode(y)],
+            [
+                "c1cae290e291aee617ebaef1be6d73861479c48b841eaba9b7b5852ddfeb1346",
+                "64fa678e07ae116126f08b022a94af6de15985c996c3a91b64c406a960e51067",
+            ]
         );
     }
 
     #[test]
     fn hash_to_curve__should_concatenate_message_parts() {
         // Given
-        let domain = b"domain";
+        let dst = b"dst";
 
         // When
-        let split = hash_to_curve(domain, &[b"ab", b"c"]).unwrap();
-        let joined = hash_to_curve(domain, &[b"abc"]).unwrap();
+        let split = hash_to_curve(dst, &[b"ab", b"c"]).unwrap();
+        let joined = hash_to_curve(dst, &[b"abc"]).unwrap();
 
         // Then
         assert_eq!(split, joined);
