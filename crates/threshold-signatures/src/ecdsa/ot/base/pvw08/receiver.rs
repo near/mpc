@@ -1,29 +1,26 @@
 use rand_core::CryptoRngCore;
 use serde::{Deserialize, Serialize};
-use subtle::Choice;
 use zeroize::ZeroizeOnDrop;
 
 use super::crs::Crs;
-use crate::ecdsa::{CoefficientCommitment, Scalar, Secp256K1Sha256};
+use crate::{
+    crypto::constants::SECURITY_PARAMETER,
+    ecdsa::{CoefficientCommitment, Scalar, Secp256K1Sha256, ot::bits::BitVector},
+};
 
-/// The receiver's choice bits and secret exponents for a batch of transfers.
+/// The receiver's choice bits and secret exponents for a batch of
+/// `SECURITY_PARAMETER` transfers.
 #[derive(ZeroizeOnDrop)]
 pub struct ReceiverSecrets {
-    /// One bit per transfer, each 0 or 1.
-    choices: Vec<u8>,
+    choices: BitVector,
     exponents: Vec<Scalar>,
 }
 
 impl ReceiverSecrets {
     /// Takes one choice bit per transfer and samples an exponent for each.
-    pub fn new(choices: impl IntoIterator<Item = Choice>, rng: &mut impl CryptoRngCore) -> Self {
-        let choices: Vec<u8> = choices
-            .into_iter()
-            .map(|choice| choice.unwrap_u8())
-            .collect();
+    pub fn new(choices: BitVector, rng: &mut impl CryptoRngCore) -> Self {
         // A zero exponent would yield the identity, which the sender rejects.
-        let exponents = choices
-            .iter()
+        let exponents = (0..SECURITY_PARAMETER)
             .map(|_| frost_core::random_nonzero::<Secp256K1Sha256, _>(rng))
             .collect();
         Self { choices, exponents }
@@ -33,10 +30,10 @@ impl ReceiverSecrets {
     /// branch of `crs`, raised to the transfer's exponent.
     pub fn public_keys(&self, crs: &Crs) -> Vec<ReceiverPublicKey> {
         self.choices
-            .iter()
+            .bits()
             .zip(&self.exponents)
-            .map(|(&choice, &exponent)| {
-                let (g, h) = crs.branch(Choice::from(choice));
+            .map(|(choice, &exponent)| {
+                let (g, h) = crs.branch(choice);
                 ReceiverPublicKey {
                     p: CoefficientCommitment::new(g * exponent),
                     q: CoefficientCommitment::new(h * exponent),
@@ -67,25 +64,22 @@ mod test {
         Crs::derive(&sid, Participant::from(0u32), Participant::from(1u32)).unwrap()
     }
 
-    fn random_secrets(batch_size: usize, rng: &mut impl CryptoRngCore) -> ReceiverSecrets {
-        let mut bits = vec![0u8; batch_size];
-        rng.fill_bytes(&mut bits);
-        let choices = bits.iter().map(|bit| Choice::from(bit & 1));
-        ReceiverSecrets::new(choices, rng)
+    fn random_secrets(rng: &mut impl CryptoRngCore) -> ReceiverSecrets {
+        ReceiverSecrets::new(BitVector::random(rng), rng)
     }
 
     #[test]
     fn new__should_keep_the_choices_and_sample_one_exponent_per_transfer() {
         // Given
         let mut rng = MockCryptoRng::seed_from_u64(42);
-        let choices = [0u8, 1, 1, 0];
+        let choices = BitVector::random(&mut rng);
 
         // When
-        let secrets = ReceiverSecrets::new(choices.map(Choice::from), &mut rng);
+        let secrets = ReceiverSecrets::new(choices, &mut rng);
 
         // Then
         assert_eq!(secrets.choices, choices);
-        assert_eq!(secrets.exponents.len(), choices.len());
+        assert_eq!(secrets.exponents.len(), SECURITY_PARAMETER);
     }
 
     #[test]
@@ -93,17 +87,18 @@ mod test {
         // Given
         let mut rng = MockCryptoRng::seed_from_u64(42);
         let (crs, trapdoor) = Crs::messy_with_trapdoor(&mut rng);
-        let secrets = random_secrets(100, &mut rng);
+        let secrets = random_secrets(&mut rng);
 
         // When
         let public_keys = secrets.public_keys(&crs);
 
         // Then
-        assert_eq!(public_keys.len(), secrets.choices.len());
-        for (public_key, &choice) in public_keys.iter().zip(&secrets.choices) {
+        assert_eq!(public_keys.len(), SECURITY_PARAMETER);
+        for (public_key, choice) in public_keys.iter().zip(secrets.choices.bits()) {
+            let chosen = bool::from(choice);
             let decryptable =
                 trapdoor.decryptable_branches(&public_key.p.value(), &public_key.q.value());
-            assert_eq!(decryptable, [choice == 0, choice == 1]);
+            assert_eq!(decryptable, [!chosen, chosen]);
         }
     }
 
@@ -112,7 +107,7 @@ mod test {
         // Given
         let mut rng = MockCryptoRng::seed_from_u64(42);
         let crs = hashed_crs();
-        let public_keys = random_secrets(10, &mut rng).public_keys(&crs);
+        let public_keys = random_secrets(&mut rng).public_keys(&crs);
 
         // When
         let bytes = rmp_serde::to_vec(&public_keys).unwrap();
@@ -130,12 +125,13 @@ mod test {
         // Given
         let mut rng = MockCryptoRng::seed_from_u64(42);
         let crs = hashed_crs();
-        let secrets = random_secrets(2, &mut rng);
+        let secrets = random_secrets(&mut rng);
 
         // When
         let public_keys = secrets.public_keys(&crs);
 
         // Then
-        insta::assert_json_snapshot!(public_keys);
+        let first_keys: Vec<_> = public_keys.iter().take(2).collect();
+        insta::assert_json_snapshot!(first_keys);
     }
 }
