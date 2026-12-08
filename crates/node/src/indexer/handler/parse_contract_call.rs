@@ -2,6 +2,8 @@
 //! contract calls received from the indexer into the contract's request types.
 
 use crate::types::{CKDId, SignatureId, VerifyForeignTxId};
+use chain_gateway::account_id_compat;
+use near_account_id::AccountId;
 use near_indexer_primitives::{CryptoHash, types::FunctionArgs, views::ReceiptView};
 use near_mpc_contract_interface as dtos;
 use serde::de::DeserializeOwned;
@@ -15,7 +17,7 @@ pub(super) fn parse_sign_call(
     let dtos_sign_args: dtos::call_args::SignArgs = deserialize_call_args(args, expected_name)?;
 
     let request = dtos_sign_args.request;
-    let predecessor_id = super::try_convert_predecessor_id(receipt, expected_name)?;
+    let predecessor_id = try_convert_predecessor_id(receipt, expected_name)?;
     Some((
         SignatureId::from(next_receipt_id),
         dtos::types::SignatureRequest::new(
@@ -36,7 +38,7 @@ pub(super) fn parse_ckd_call(
     let dtos_ckd_args: dtos::call_args::RequestAppPrivateKeyArgs =
         deserialize_call_args(args, expected_name)?;
 
-    let predecessor_id = super::try_convert_predecessor_id(receipt, expected_name)?;
+    let predecessor_id = try_convert_predecessor_id(receipt, expected_name)?;
 
     let ckd_request = dtos::types::CKDRequest::new(
         dtos_ckd_args.request.app_public_key,
@@ -79,4 +81,23 @@ fn deserialize_call_args<CallArgs: DeserializeOwned>(
             tracing::warn!(target: "mpc", %err, "failed to parse `{}` arguments", expected_name);
         })
         .ok()
+}
+
+fn try_convert_predecessor_id(receipt: &ReceiptView, method_name: &str) -> Option<AccountId> {
+    match account_id_compat::from_near_internal(&receipt.predecessor_id) {
+        Ok(account_id) => Some(account_id),
+        Err(err) => {
+            tracing::error!(
+                target: "mpc",
+                %err,
+                receipt_id = %receipt.receipt_id,
+                predecessor_id = %receipt.predecessor_id,
+                "skipping `{method_name}`: predecessor is not a valid account ID for this \
+                 workspace's `near-account-id`",
+            );
+            chain_gateway::event_subscriber::metrics::MPC_INDEXER_NUM_UNCONVERTIBLE_PREDECESSOR_IDS
+                .inc();
+            None
+        }
+    }
 }
