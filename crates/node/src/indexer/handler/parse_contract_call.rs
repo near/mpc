@@ -1,6 +1,7 @@
 //! The functions in this file work on the application boundary: they parse the arguments of
 //! contract calls received from the indexer into the contract's request types.
 
+use super::block_processor;
 use crate::types::{CKDId, SignatureId, VerifyForeignTxId};
 use near_indexer_primitives::{CryptoHash, types::FunctionArgs, views::ReceiptView};
 use near_mpc_contract_interface as dtos;
@@ -15,7 +16,7 @@ pub(super) fn parse_sign_call(
     let dtos_sign_args: dtos::call_args::SignArgs = deserialize_call_args(args, expected_name)?;
 
     let request = dtos_sign_args.request;
-    let predecessor_id = super::try_convert_predecessor_id(receipt, expected_name)?;
+    let predecessor_id = block_processor::try_convert_predecessor_id(receipt, expected_name)?;
     Some((
         SignatureId::from(next_receipt_id),
         dtos::types::SignatureRequest::new(
@@ -36,7 +37,7 @@ pub(super) fn parse_ckd_call(
     let dtos_ckd_args: dtos::call_args::RequestAppPrivateKeyArgs =
         deserialize_call_args(args, expected_name)?;
 
-    let predecessor_id = super::try_convert_predecessor_id(receipt, expected_name)?;
+    let predecessor_id = block_processor::try_convert_predecessor_id(receipt, expected_name)?;
 
     let ckd_request = dtos::types::CKDRequest::new(
         dtos_ckd_args.request.app_public_key,
