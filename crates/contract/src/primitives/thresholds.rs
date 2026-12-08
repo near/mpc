@@ -187,7 +187,15 @@ impl GovernanceThresholdParameters {
             .checked_sub(n_old)
             .expect("n_old counts a subset of the proposal's participants");
         if n_new > 0 {
-            if new_max_id.checked_sub(new_min_id).map(u64::from) != n_new.checked_sub(1) {
+            let count = u64::from(
+                new_max_id
+                    .checked_sub(new_min_id)
+                    .expect("max_id should be at least min_id"),
+            )
+            .checked_add(1)
+            .expect("ID span + 1 should fit in u64");
+
+            if count != n_new {
                 return Err(InvalidCandidateSet::NewParticipantIdsNotContiguous.into());
             }
             if new_min_id != self.participants().next_id().get() {

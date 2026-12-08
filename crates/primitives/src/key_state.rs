@@ -37,7 +37,11 @@ impl EpochId {
     }
 
     pub const fn next(&self) -> Self {
-        EpochId(self.0.checked_add(1).expect("epoch id overflow"))
+        EpochId(
+            self.0
+                .checked_add(1)
+                .expect("epoch id should be smaller than u64::MAX"),
+        )
     }
 
     pub fn get(&self) -> u64 {
@@ -78,7 +82,11 @@ impl AttemptId {
     }
 
     pub fn next(&self) -> Self {
-        AttemptId(self.0.checked_add(1).expect("attempt id overflow"))
+        AttemptId(
+            self.0
+                .checked_add(1)
+                .expect("attempt id should be smaller than u64::MAX"),
+        )
     }
 
     pub fn get(&self) -> u64 {

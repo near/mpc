@@ -36,6 +36,10 @@ impl ParticipantId {
     }
 
     pub fn next(self) -> Self {
-        Self(self.0.checked_add(1).expect("participant id overflow"))
+        Self(
+            self.0
+                .checked_add(1)
+                .expect("participant id should be smaller than u32::MAX"),
+        )
     }
 }
