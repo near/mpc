@@ -184,7 +184,7 @@ near-crypto-public = { version = "0.38.1", package = "near-crypto" }
 near-gas = "0.3.6"
 near-jsonrpc-client = "0.23.0"
 near-jsonrpc-primitives = "0.38.1"
-near-kit = { version = "0.33.1", default-features = false, features = ["rpc"] }
+near-kit = { version = "0.34.1", default-features = false, features = ["rpc"] }
 near-primitives = "0.38.1"
 near-sandbox = "0.4.0"
 near-sdk = { version = "5.30.1", features = ["unstable"] }
@@ -260,16 +260,16 @@ zeroize = { version = "1.8.2", features = ["zeroize_derive"] }
 zstd = "0.14.0"
 
 # NEAR CORE DEPENDENCIES:
-near-async = { git = "https://github.com/near/nearcore", tag = "2.15.0-rc.1" }
-near-client = { git = "https://github.com/near/nearcore", tag = "2.15.0-rc.1" }
-near-config-utils = { git = "https://github.com/near/nearcore", tag = "2.15.0-rc.1" }
-near-crypto = { git = "https://github.com/near/nearcore", tag = "2.15.0-rc.1" }
-near-indexer = { git = "https://github.com/near/nearcore", tag = "2.15.0-rc.1" }
-near-indexer-primitives = { git = "https://github.com/near/nearcore", tag = "2.15.0-rc.1" }
-near-o11y = { git = "https://github.com/near/nearcore", tag = "2.15.0-rc.1" }
-near-store = { git = "https://github.com/near/nearcore", tag = "2.15.0-rc.1" }
-near-time = { git = "https://github.com/near/nearcore", tag = "2.15.0-rc.1" }
-nearcore = { git = "https://github.com/near/nearcore", tag = "2.15.0-rc.1", default-features = false }
+near-async = { git = "https://github.com/near/nearcore", tag = "2.15.0" }
+near-client = { git = "https://github.com/near/nearcore", tag = "2.15.0" }
+near-config-utils = { git = "https://github.com/near/nearcore", tag = "2.15.0" }
+near-crypto = { git = "https://github.com/near/nearcore", tag = "2.15.0" }
+near-indexer = { git = "https://github.com/near/nearcore", tag = "2.15.0" }
+near-indexer-primitives = { git = "https://github.com/near/nearcore", tag = "2.15.0" }
+near-o11y = { git = "https://github.com/near/nearcore", tag = "2.15.0" }
+near-store = { git = "https://github.com/near/nearcore", tag = "2.15.0" }
+near-time = { git = "https://github.com/near/nearcore", tag = "2.15.0" }
+nearcore = { git = "https://github.com/near/nearcore", tag = "2.15.0", default-features = false }
 
 ## Outdated dependencies we cannot upgrade ##
 # This version needs to be exactly the same as in `near_sdk::schemars`
