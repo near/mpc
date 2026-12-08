@@ -12,7 +12,7 @@ use tokio::net::TcpStream;
 
 use crate::{
     config::AesKey256,
-    keyshare::Keyshare,
+    keyshare::{Keyshare, KeyshareStorage},
     migration_service::web::{authentication, serialization},
 };
 
@@ -109,11 +109,22 @@ pub async fn make_keyshare_get_request(
         .inspect_err(|err| tracing::error!(?err, "failed to read body"))?
         .to_bytes();
 
-    let keyshares: Vec<Keyshare> =
-        serialization::decrypt_and_deserialize_keyshares(&body_bytes, backup_encryption_key)?;
+    let keyshares = decrypt_and_check_keyshares(&body_bytes, keyset, backup_encryption_key)?;
 
     tracing::debug!("Received keyshares: {:?}", keyshares);
 
+    Ok(keyshares)
+}
+
+fn decrypt_and_check_keyshares(
+    response_body: &[u8],
+    keyset: &Keyset,
+    backup_encryption_key: &AesKey256,
+) -> anyhow::Result<Vec<Keyshare>> {
+    let keyshares =
+        serialization::decrypt_and_deserialize_keyshares(response_body, backup_encryption_key)?;
+    KeyshareStorage::verify_keyshares_match_keyset(&keyshares, keyset)
+        .context("the node returned keyshares that do not match the requested keyset")?;
     Ok(keyshares)
 }
 
@@ -159,4 +170,35 @@ pub async fn make_set_keyshares_request(
     tracing::info!("Server response: {}", body_str);
 
     Ok(())
+}
+
+#[cfg(test)]
+#[expect(non_snake_case)]
+mod tests {
+    use super::*;
+    use crate::keyshare::test_utils::KeysetBuilder;
+    use rand::{SeedableRng as _, rngs::StdRng};
+    use rstest::rstest;
+
+    #[rstest]
+    #[case::of_another_public_key(|sent: &mut Vec<Keyshare>| sent[0].data = sent[1].data.clone())]
+    #[case::of_only_some_domains(|sent: &mut Vec<Keyshare>| sent.truncate(1))]
+    #[case::of_one_domain_twice(|sent: &mut Vec<Keyshare>| sent[1] = sent[0].clone())]
+    fn decrypt_and_check_keyshares__should_reject_keyshares_that_do_not_match_the_keyset(
+        #[case] tamper: fn(&mut Vec<Keyshare>),
+    ) {
+        // Given
+        let mut rng = StdRng::seed_from_u64(42);
+        let backup_key = AesKey256::from([1; 32]);
+        let requested = KeysetBuilder::new_populated(5, 2, &mut rng);
+        let mut sent = requested.keyshares().to_vec();
+        tamper(&mut sent);
+        let body = serialization::serialize_and_encrypt_keyshares(&sent, &backup_key).unwrap();
+
+        // When
+        let result = decrypt_and_check_keyshares(body.as_bytes(), &requested.keyset(), &backup_key);
+
+        // Then
+        result.unwrap_err();
+    }
 }

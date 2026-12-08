@@ -1,12 +1,11 @@
-use super::permanent::PermanentKeyStorageBackend;
+use super::permanent::{PermanentKeyStorageBackend, StorageIdentifier};
 use crate::config::AesKey128;
 use crate::db;
 use crate::durable_fs;
 use crate::home_paths;
 use aes_gcm::{Aes128Gcm, KeyInit};
 use anyhow::Context;
-use std::path::PathBuf;
-use tokio::io::AsyncWriteExt;
+use std::{collections::BTreeSet, path::PathBuf};
 
 /// Stores the permanent keyshare in a local encrypted file.
 pub struct LocalPermanentKeyStorageBackend {
@@ -27,7 +26,6 @@ impl LocalPermanentKeyStorageBackend {
     }
 }
 
-#[async_trait::async_trait]
 impl PermanentKeyStorageBackend for LocalPermanentKeyStorageBackend {
     async fn load(&self) -> anyhow::Result<Option<Vec<u8>>> {
         let keyfile = home_paths::permanent_key_link(&self.home_dir);
@@ -42,31 +40,24 @@ impl PermanentKeyStorageBackend for LocalPermanentKeyStorageBackend {
         Ok(Some(decrypted))
     }
 
-    async fn store(&self, data: &[u8], identifier: &str) -> anyhow::Result<()> {
+    async fn store(&self, data: &[u8], identifier: StorageIdentifier) -> anyhow::Result<()> {
         let cipher = Aes128Gcm::new(self.encryption_key.as_bytes().into());
         let encrypted = db::encrypt(&cipher, data);
         // Write the new permanent keyshare to a separate file, and then point `key` at it, so
         // that `key` always holds either the old or the new keyshare.
-        let keyfile_for_epoch = self.permanent_key_dir.join(identifier);
-        let mut file = tokio::fs::File::create_new(&keyfile_for_epoch)
-            .await
-            .context("Failed to create PermanentKeyshareData file")?;
-        file.write_all(&encrypted)
-            .await
-            .context("Failed to write PermanentKeyshareData file")?;
-        file.sync_all()
-            .await
-            .context("Failed to sync PermanentKeyshareData file")?;
-        drop(file);
+        let keyfile_for_epoch = self.permanent_key_dir.join(identifier.to_string());
 
         // Replace `key` with a rename, never deleting it first: `load` treats a missing `key`
         // as no keyshare.
         let keyfile = home_paths::permanent_key_link(&self.home_dir);
         let keyfile_tmp = keyfile.with_added_extension("tmp");
         tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
-            durable_fs::sync_parent_dir(&keyfile_for_epoch)
-                .context("Failed to sync the permanent keys directory")?;
-            std::fs::remove_file(&keyfile_tmp).ok(); // left behind by an interrupted store
+            // Written next to `key` and renamed in, so that the keys directory only ever holds
+            // complete keysets and the next store replaces what an interrupted one leaves
+            durable_fs::write_file_durably(&keyfile_tmp, &encrypted)
+                .context("Failed to write PermanentKeyshareData file")?;
+            durable_fs::rename_durably(&keyfile_tmp, &keyfile_for_epoch)
+                .context("Failed to rename PermanentKeyshareData file")?;
             std::fs::hard_link(&keyfile_for_epoch, &keyfile_tmp)
                 .context("Failed to link PermanentKeyshareData file")?;
             durable_fs::rename_durably(&keyfile_tmp, &keyfile)
@@ -74,30 +65,32 @@ impl PermanentKeyStorageBackend for LocalPermanentKeyStorageBackend {
             Ok(())
         })
         .await
-        .context("key link task failed")??;
+        .context("keyshare store task failed")??;
         Ok(())
     }
 
-    async fn list(&self) -> anyhow::Result<Vec<String>> {
+    async fn list(&self) -> anyhow::Result<BTreeSet<StorageIdentifier>> {
         let context = "Failed to list the permanent keys directory";
         let mut entries = tokio::fs::read_dir(&self.permanent_key_dir)
             .await
             .context(context)?;
-        let mut identifiers = Vec::new();
+        let mut identifiers = BTreeSet::new();
         while let Some(entry) = entries.next_entry().await.context(context)? {
-            identifiers.extend(entry.file_name().into_string().ok());
+            let name = entry.file_name();
+            identifiers.extend(name.to_str().and_then(StorageIdentifier::parse));
         }
         Ok(identifiers)
     }
 
     /// `key` is a hard link, so it keeps its data even if its file here is removed.
-    async fn delete(&self, identifiers: Vec<String>) -> anyhow::Result<()> {
+    async fn delete(&self, identifiers: BTreeSet<StorageIdentifier>) -> anyhow::Result<()> {
         let permanent_key_dir = self.permanent_key_dir.clone();
         tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
             for identifier in identifiers {
-                let path = permanent_key_dir.join(identifier);
+                let path = permanent_key_dir.join(identifier.to_string());
                 std::fs::remove_file(&path)
                     .with_context(|| format!("Failed to remove {path:?}"))?;
+                tracing::info!(%identifier, "deleted permanent keyshares");
             }
             durable_fs::sync_dir(&permanent_key_dir)
                 .context("Failed to sync the permanent keys directory")
@@ -110,79 +103,93 @@ impl PermanentKeyStorageBackend for LocalPermanentKeyStorageBackend {
 #[cfg(test)]
 #[expect(non_snake_case)]
 mod tests {
-    use crate::keyshare::permanent::PermanentKeyStorageBackend;
+    use crate::keyshare::permanent::{PermanentKeyStorageBackend, StorageIdentifier};
     use crate::keyshare::test_utils;
+    use mpc_primitives::EpochId;
     use rstest::rstest;
+    use std::{collections::BTreeSet, path::Path};
+
+    const OLDER: StorageIdentifier = StorageIdentifier::new(EpochId::new(1), 1);
+    const LATEST: StorageIdentifier = StorageIdentifier::new(EpochId::new(2), 1);
 
     #[tokio::test]
     async fn test_local_keyshare_storage_backend() {
         let dir = tempfile::tempdir().unwrap();
         let storage = test_utils::open_test_permanent_backend(dir.path()).await;
         assert!(storage.load().await.unwrap().is_none());
-        storage.store(b"123", "id1").await.unwrap();
+        storage.store(b"123", OLDER).await.unwrap();
         assert_eq!(storage.load().await.unwrap().unwrap(), b"123");
-        storage.store(b"456", "id2").await.unwrap();
+        storage.store(b"456", LATEST).await.unwrap();
         assert_eq!(storage.load().await.unwrap().unwrap(), b"456");
-        assert!(std::fs::exists(dir.path().join("permanent_keys/id1")).unwrap());
-    }
-
-    #[tokio::test]
-    async fn store__should_replace_key_link_even_with_stale_temp_link() {
-        // Given
-        let dir = tempfile::tempdir().unwrap();
-        let storage = test_utils::open_test_permanent_backend(dir.path()).await;
-        storage.store(b"123", "id1").await.unwrap();
-        std::fs::write(dir.path().join("key.tmp"), b"stale").unwrap();
-
-        // When
-        storage.store(b"456", "id2").await.unwrap();
-
-        // Then
-        assert_eq!(storage.load().await.unwrap().unwrap(), b"456");
-        assert!(!std::fs::exists(dir.path().join("key.tmp")).unwrap());
-    }
-
-    #[tokio::test]
-    async fn list__should_return_the_stored_identifiers() {
-        // Given
-        let dir = tempfile::tempdir().unwrap();
-        let storage = test_utils::open_test_permanent_backend(dir.path()).await;
-        let stored = ["id1", "id2"];
-        for identifier in stored {
-            storage.store(b"123", identifier).await.unwrap();
-        }
-
-        // When
-        let mut identifiers = storage.list().await.unwrap();
-
-        // Then
-        identifiers.sort();
-        assert_eq!(identifiers, stored);
+        assert!(std::fs::exists(dir.path().join(format!("permanent_keys/{OLDER}"))).unwrap());
     }
 
     #[rstest]
-    #[case::an_older_one(&["id1"], &["id2"])]
-    #[case::the_latest(&["id2"], &["id1"])]
+    #[case::stale_file(|_: &Path, to: &Path| std::fs::write(to, b"stale").unwrap())]
+    #[case::link_to_a_keyset(|from: &Path, to: &Path| std::fs::hard_link(from, to).unwrap())]
     #[tokio::test]
-    async fn delete__should_remove_only_the_given_files_and_keep_the_latest_data(
-        #[case] identifiers: &[&str],
-        #[case] expected_files: &[&str],
+    async fn store__should_replace_a_leftover_of_an_interrupted_store_without_writing_through_it(
+        #[case] leave: fn(&Path, &Path),
+        #[values("key.tmp".to_owned(), format!("permanent_keys/{LATEST}"))] leftover: String,
     ) {
         // Given
         let dir = tempfile::tempdir().unwrap();
         let storage = test_utils::open_test_permanent_backend(dir.path()).await;
-        storage.store(b"123", "id1").await.unwrap();
-        storage.store(b"456", "id2").await.unwrap();
-        let identifiers: Vec<String> = identifiers.iter().map(ToString::to_string).collect();
+        storage.store(b"123", OLDER).await.unwrap();
+        let older_file = dir.path().join(format!("permanent_keys/{OLDER}"));
+        let older_keyset = std::fs::read(&older_file).unwrap();
+        leave(&older_file, &dir.path().join(leftover));
 
         // When
-        storage.delete(identifiers).await.unwrap();
+        storage.store(b"456", LATEST).await.unwrap();
 
         // Then
+        assert_eq!(storage.load().await.unwrap().unwrap(), b"456");
         assert_eq!(
-            test_utils::list_permanent_key_files(dir.path()),
-            expected_files
+            test_utils::list_permanent_keysets(dir.path()),
+            [OLDER, LATEST]
         );
+        assert!(!std::fs::exists(dir.path().join("key.tmp")).unwrap());
+        assert_eq!(std::fs::read(&older_file).unwrap(), older_keyset);
+    }
+
+    #[tokio::test]
+    async fn list__should_return_only_the_stored_identifiers() {
+        // Given
+        let dir = tempfile::tempdir().unwrap();
+        let storage = test_utils::open_test_permanent_backend(dir.path()).await;
+        let stored = [OLDER, LATEST];
+        for identifier in stored {
+            storage.store(b"123", identifier).await.unwrap();
+        }
+        std::fs::write(dir.path().join(format!("permanent_keys/{OLDER}.bak")), b"").unwrap();
+
+        // When
+        let identifiers = storage.list().await.unwrap();
+
+        // Then
+        assert_eq!(identifiers, BTreeSet::from(stored));
+    }
+
+    #[rstest]
+    #[case::an_older_one(OLDER, LATEST)]
+    #[case::the_latest(LATEST, OLDER)]
+    #[tokio::test]
+    async fn delete__should_remove_only_the_given_files_and_keep_the_latest_data(
+        #[case] deleted: StorageIdentifier,
+        #[case] kept: StorageIdentifier,
+    ) {
+        // Given
+        let dir = tempfile::tempdir().unwrap();
+        let storage = test_utils::open_test_permanent_backend(dir.path()).await;
+        storage.store(b"123", OLDER).await.unwrap();
+        storage.store(b"456", LATEST).await.unwrap();
+
+        // When
+        storage.delete(BTreeSet::from([deleted])).await.unwrap();
+
+        // Then
+        assert_eq!(test_utils::list_permanent_keysets(dir.path()), [kept]);
         assert_eq!(storage.load().await.unwrap().unwrap(), b"456");
     }
 }

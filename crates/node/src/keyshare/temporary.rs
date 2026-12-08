@@ -149,6 +149,8 @@ impl PendingKeyshareStorageHandle {
 
         let mut file = tokio::fs::File::create_new(&self.path).await?;
         file.write_all(&encrypted).await?;
+        // Only the flush reports a failed write: the sync waits for it, but drops its error
+        file.flush().await?;
         file.sync_all().await?;
         sync_parent_dir_async(self.path).await?;
         Ok(())

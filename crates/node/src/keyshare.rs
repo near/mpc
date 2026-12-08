@@ -99,7 +99,7 @@ impl Keyshare {
 /// will promote the keys into permanent storage if needed.
 pub struct KeyshareStorage {
     temporary: TemporaryKeyStorage,
-    permanent: PermanentKeyStorage,
+    permanent: PermanentKeyStorage<local::LocalPermanentKeyStorageBackend>,
 }
 
 enum LoadedKeyset {
@@ -245,12 +245,9 @@ impl KeyshareStorage {
                 continue;
             }
 
-            let key_id = KeyEventId::new(keyset.epoch_id, domain.domain_id, domain.attempt);
             let keyshare = self
-                .temporary
-                .load_keyshare(key_id)
-                .await?
-                .ok_or_else(|| anyhow::anyhow!("Missing temporary keyshare {:?}", key_id))?;
+                .load_keyshare_from_temporary(keyset.epoch_id, domain)
+                .await?;
 
             keyshares.push(keyshare);
             has_temporary = true;
@@ -341,6 +338,23 @@ impl KeyshareStorage {
         Ok(())
     }
 
+    /// Checks that the keyshares are those of the [`Keyset`], one for each of its keys.
+    pub(crate) fn verify_keyshares_match_keyset(
+        keyshares: &[Keyshare],
+        keyset: &Keyset,
+    ) -> anyhow::Result<()> {
+        let (got, expected) = (keyshares.len(), keyset.domains.len());
+        anyhow::ensure!(got == expected, "Got {got} keyshares, expected {expected}");
+        for key in &keyset.domains {
+            keyshares
+                .iter()
+                .find(|keyshare| keyshare.key_id.domain_id == key.domain_id)
+                .with_context(|| format!("No keyshare for domain {:?}", key.domain_id))?
+                .check_consistency(keyset.epoch_id, key)?;
+        }
+        Ok(())
+    }
+
     /// Loads a keyshare from temporary storage and verifies that it is consistent with the given
     /// key's key ID and public key.
     async fn load_keyshare_from_temporary(
@@ -390,15 +404,8 @@ impl KeyshareStorage {
         backup: Vec<Keyshare>,
         contract_keyset: &Keyset,
     ) -> anyhow::Result<()> {
-        // Ensure that the backup is a perfect match for the contract keyset
-        Self::verify_existing_keyshares_are_subset_of_expected_keys(
-            &backup,
-            contract_keyset.epoch_id,
-            &contract_keyset.domains,
-        )?;
-        if backup.len() != contract_keyset.domains.len() {
-            anyhow::bail!("backup keyshares is not an exact match for the contract keyset")
-        }
+        Self::verify_keyshares_match_keyset(&backup, contract_keyset)
+            .context("backup keyshares is not an exact match for the contract keyset")?;
 
         // We load all keys we have stored in permanent or temporary storage and only draw from
         // backup in case we are missing shares.
@@ -476,7 +483,7 @@ impl KeyStorageConfig {
             self.local_encryption_key.clone(),
         )
         .await?;
-        let permanent = PermanentKeyStorage::new(Box::new(backend)).await?;
+        let permanent = PermanentKeyStorage::new(backend).await?;
         let temporary =
             TemporaryKeyStorage::new(self.home_dir.clone(), self.local_encryption_key.clone())?;
         Ok(KeyshareStorage {
@@ -519,7 +526,7 @@ pub mod tests {
     use rand::SeedableRng as _;
 
     use super::KeyshareStorage;
-    use crate::keyshare::permanent::{PermanentKeyStorageBackend, PermanentKeyshareData};
+    use crate::keyshare::permanent::PermanentKeyshareData;
     use crate::keyshare::test_utils;
     use crate::keyshare::{Keyshare, test_utils::KeysetBuilder};
 
@@ -1298,16 +1305,11 @@ pub mod tests {
             .iter()
             .map(KeysetBuilder::permanent_key_data)
             .collect();
-        let identifiers: Vec<String> = stored
+        let identifiers: Vec<_> = stored
             .iter()
-            .map(|keyset| keyset.storage_identifier().to_string())
+            .map(PermanentKeyshareData::storage_identifier)
             .collect();
-        for (keyset, identifier) in stored.iter().zip(&identifiers) {
-            backend
-                .store(&serde_json::to_vec(keyset).unwrap(), identifier)
-                .await
-                .unwrap();
-        }
+        test_utils::store_without_pruning(&backend, &stored).await;
         let mut storage = storage_config.create().await.unwrap();
 
         // When
@@ -1318,8 +1320,28 @@ pub mod tests {
 
         // Then
         assert_eq!(
-            test_utils::list_permanent_key_files(&storage_config.home_dir),
+            test_utils::list_permanent_keysets(&storage_config.home_dir),
             identifiers[1..]
         );
+    }
+
+    #[tokio::test]
+    async fn update_permanent_keyshares__should_not_store_a_keyshare_of_another_public_key() {
+        // Given
+        let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
+        let epoch_id = 1;
+        let [held, same_id_other_key] =
+            std::array::from_fn(|_| test_utils::generate_dummy_keyshare(epoch_id, 0, 1, &mut rng));
+        let (mut storage, _tempdir) = super::generate_key_storage().await;
+        let pending = storage.start_generating_key(&[], held.key_id).await;
+        pending.unwrap().commit_keyshare(held).await.unwrap();
+        let keyset = KeysetBuilder::from_keyshares(epoch_id, &[same_id_other_key]).keyset();
+
+        // When
+        let result = storage.update_permanent_keyshares(&keyset).await;
+
+        // Then
+        result.unwrap_err();
+        assert_eq!(storage.permanent.load().await.unwrap(), None);
     }
 }
