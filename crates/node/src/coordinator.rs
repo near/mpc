@@ -24,6 +24,7 @@ use crate::providers::eddsa::EddsaSignatureProvider;
 use crate::providers::robust_ecdsa::RobustEcdsaSignatureProvider;
 use crate::providers::verify_foreign_tx::VerifyForeignTxProvider;
 use crate::providers::{DomainKeyshare, EcdsaSignatureProvider};
+use crate::requests::eligible_leaders::EligibleLeaderReader;
 use crate::runtime::{self, AsyncDroppableRuntime};
 use crate::storage::SignRequestStorage;
 use crate::storage::{CKDRequestStorage, VerifyForeignTransactionRequestStorage};
@@ -734,11 +735,27 @@ where
                         }
                     };
 
+                let signing_thresholds = running_state
+                    .domains
+                    .iter()
+                    .map(|domain| {
+                        let signing_threshold = domain
+                            .protocol
+                            .required_active_signers(domain.reconstruction_threshold);
+                        (domain.id, signing_threshold)
+                    })
+                    .collect();
+                let eligible_leader_reader = EligibleLeaderReader::new(
+                    network_client.all_participant_ids(),
+                    network_client.clone(),
+                    supporters_by_foreign_chain.clone(),
+                    signing_thresholds,
+                );
+
                 let verify_foreign_tx_provider = Arc::new(VerifyForeignTxProvider::new(
                     config_file.clone().into(),
                     supporters_by_foreign_chain,
                     foreign_chain_whitelist_receiver,
-                    foreign_tx_required_active_signers,
                     verify_foreign_tx_request_store.clone(),
                     ecdsa_signature_provider.clone(),
                 )?);
@@ -746,6 +763,7 @@ where
                 let mpc_client = Arc::new(MpcClient::new(
                     config_file.into(),
                     network_client,
+                    eligible_leader_reader,
                     sign_request_store,
                     ckd_request_store,
                     verify_foreign_tx_request_store,

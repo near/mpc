@@ -12,6 +12,7 @@ use crate::providers::eddsa::EddsaSignatureProvider;
 use crate::providers::robust_ecdsa::RobustEcdsaSignatureProvider;
 use crate::providers::verify_foreign_tx::VerifyForeignTxProvider;
 use crate::providers::{EcdsaSignatureProvider, SignatureProvider};
+use crate::requests::eligible_leaders::EligibleLeaderReader;
 use crate::requests::queue::{
     CHECK_EACH_REQUEST_INTERVAL, PendingRequests, REQUEST_EXPIRATION_BLOCKS,
 };
@@ -51,6 +52,7 @@ const TEE_CONTRACT_VERIFICATION_INVOCATION_INTERVAL_DURATION: Duration =
 pub struct MpcClient {
     config: Arc<ConfigFile>,
     network_client: Arc<MeshNetworkClient>,
+    eligible_leader_reader: EligibleLeaderReader<Arc<MeshNetworkClient>>,
     sign_request_store: Arc<SignRequestStorage>,
     ckd_request_store: Arc<CKDRequestStorage>,
     verify_foreign_tx_request_store: Arc<VerifyForeignTransactionRequestStorage>,
@@ -112,6 +114,7 @@ impl MpcClient {
     pub fn new(
         config: Arc<ConfigFile>,
         network_client: Arc<MeshNetworkClient>,
+        eligible_leader_reader: EligibleLeaderReader<Arc<MeshNetworkClient>>,
         sign_request_store: Arc<SignRequestStorage>,
         ckd_request_store: Arc<CKDRequestStorage>,
         verify_foreign_tx_request_store: Arc<VerifyForeignTransactionRequestStorage>,
@@ -126,6 +129,7 @@ impl MpcClient {
         Self {
             config,
             network_client,
+            eligible_leader_reader,
             sign_request_store,
             ckd_request_store,
             verify_foreign_tx_request_store,
@@ -257,32 +261,33 @@ impl MpcClient {
     ) {
         let mut tasks = AutoAbortTaskCollection::new();
         let mut pending_signatures =
-            PendingRequests::<SignatureRequest, contract_args::SignatureRespondArgs, _>::new(
+            PendingRequests::<SignatureRequest, contract_args::SignatureRespondArgs, _, _>::new(
                 Clock::real(),
                 self.network_client.all_participant_ids(),
                 self.network_client.my_participant_id(),
+                self.eligible_leader_reader.clone(),
                 self.network_client.clone(),
             );
-        let mut pending_ckds = PendingRequests::<CKDRequest, contract_args::CKDRespondArgs, _>::new(
-            Clock::real(),
-            self.network_client.all_participant_ids(),
-            self.network_client.my_participant_id(),
-            self.network_client.clone(),
-        );
+        let mut pending_ckds =
+            PendingRequests::<CKDRequest, contract_args::CKDRespondArgs, _, _>::new(
+                Clock::real(),
+                self.network_client.all_participant_ids(),
+                self.network_client.my_participant_id(),
+                self.eligible_leader_reader.clone(),
+                self.network_client.clone(),
+            );
 
         let mut pending_verify_foreign_txs = PendingRequests::<
             VerifyForeignTxRequest,
             contract_args::VerifyForeignTransactionRespondArgs,
             _,
+            _,
         >::new(
             Clock::real(),
             self.network_client.all_participant_ids(),
             self.network_client.my_participant_id(),
+            self.eligible_leader_reader.clone(),
             self.network_client.clone(),
-        )
-        .with_eligible_leaders_refiner(
-            self.verify_foreign_tx_provider
-                .new_eligible_leaders_refiner(),
         );
 
         let mut recent_blocks = RecentBlocksTracker::new(REQUEST_EXPIRATION_BLOCKS);
