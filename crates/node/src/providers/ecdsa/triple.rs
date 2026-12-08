@@ -418,7 +418,7 @@ mod tests {
             paired_triple_id,
             num_participants,
             reconstruction_threshold,
-            &metrics::MPC_NUM_BAD_PEER_ONLINE_PRESIGN_REQUESTS,
+            &metrics::MPC_NUM_BAD_PEER_SIGNATURE_REQUESTS,
             DomainId(0),
         );
 

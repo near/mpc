@@ -148,12 +148,7 @@ impl VerifyForeignTxProvider {
         )?;
         let (signature, public_key) = self
             .ecdsa_signature_provider
-            .make_online_presign_signature_leader_given_parameters(
-                sign_request,
-                keyshare,
-                triples,
-                channel,
-            )
+            .make_signature_leader_given_parameters(sign_request, keyshare, triples, channel)
             .await?;
         Ok(((response_payload, signature), public_key))
     }
@@ -166,11 +161,7 @@ impl VerifyForeignTxProvider {
     ) -> anyhow::Result<()> {
         let sign_request = self.verified_follower_sign_request(id).await?;
         self.ecdsa_signature_provider
-            .make_online_presign_signature_follower_given_request(
-                channel,
-                paired_triple_id,
-                sign_request,
-            )
+            .make_signature_follower_given_request(channel, paired_triple_id, sign_request)
             .await
     }
 

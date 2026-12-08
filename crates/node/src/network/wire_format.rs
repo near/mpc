@@ -107,7 +107,7 @@ pub enum EcdsaTaskId {
         count: u32,
     } = 2,
     // Discriminants 3 and 4 are retired and must not be reused.
-    OnlinePresignSignature {
+    Signature {
         id: CryptoHash,
         paired_triple_id: UniqueId,
     } = 5,
@@ -276,7 +276,7 @@ mod tests {
                     count: 64,
                 }
                 .into(),
-                EcdsaTaskId::OnlinePresignSignature {
+                EcdsaTaskId::Signature {
                     id: hash(1),
                     paired_triple_id: uid(2),
                 }
@@ -321,7 +321,7 @@ mod tests {
 
     #[rstest]
     #[case::ecdsa_presignature([0, 3])]
-    #[case::ecdsa_signature([0, 4])]
+    #[case::ecdsa_signature_with_presignature([0, 4])]
     #[case::verify_foreign_tx_with_presignature([4, 0])]
     fn mpc_task_id__should_not_decode_retired_discriminant(#[case] retired_prefix: [u8; 2]) {
         // When
