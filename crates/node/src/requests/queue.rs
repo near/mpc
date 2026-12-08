@@ -1,5 +1,6 @@
 use super::debug::{CompletedRequest, CompletedRequests};
 use crate::indexer::types::ChainRespondArgs;
+use crate::network::liveness::{ReadAllAliveParticipants, ReadFirstHandIndexerHeights};
 use crate::primitives::ParticipantId;
 use crate::requests::metrics;
 use crate::types::{self, Request, RequestId, RequestsUpdate};
@@ -13,15 +14,6 @@ use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, Weak};
 use time::ext::InstantExt as _;
-
-/// Thin API that the queue needs from the network.
-pub trait NetworkAPIForRequests: Send + Sync + 'static {
-    /// Returns the participants that are currently connected to us.
-    fn alive_participants(&self) -> HashSet<ParticipantId>;
-    /// Returns the height of each indexer, including us. This must return all
-    /// participants, even those who are never connected.
-    fn indexer_heights(&self) -> HashMap<ParticipantId, u64>;
-}
 
 /// The minimum time that must elapse before we'll consider each request for another attempt.
 pub const CHECK_EACH_REQUEST_INTERVAL: Duration = Duration::seconds(1);
@@ -91,7 +83,12 @@ impl<RequestType> RefineEligibleLeaders<RequestType> for NoRefinement {
 ///    the queue will adapt to the new state and attempt to find new leaders for the requests.
 ///  - If a request is too old so that it would have timed out on chain, it will be
 ///    discarded.
-pub struct PendingRequests<RequestType, ChainRespondArgsType, Refiner = NoRefinement> {
+pub struct PendingRequests<
+    RequestType,
+    ChainRespondArgsType,
+    AliveParticipantReader,
+    Refiner = NoRefinement,
+> {
     pub(super) clock: near_time::Clock,
 
     /// All participants in the network, regardless of whether they are online.
@@ -103,7 +100,7 @@ pub struct PendingRequests<RequestType, ChainRespondArgsType, Refiner = NoRefine
     pub(super) requests: HashMap<RequestId, QueuedRequest<RequestType, ChainRespondArgsType>>,
 
     /// Provides information about connectivity and indexer heights.
-    pub(super) network_api: Arc<dyn NetworkAPIForRequests>,
+    pub(super) network_api: AliveParticipantReader,
 
     /// Recently completed requests, for debugging purposes only.
     pub(super) recently_completed_requests: CompletedRequests<RequestType, ChainRespondArgsType>,
@@ -572,14 +569,14 @@ fn majority_height(heights: impl IntoIterator<Item = BlockHeight>) -> Option<Blo
     heights.get(heights.len() / 2).copied()
 }
 
-impl<RequestType: Request, ChainRespondArgsType: ChainRespondArgs>
-    PendingRequests<RequestType, ChainRespondArgsType>
+impl<RequestType: Request, ChainRespondArgsType: ChainRespondArgs, AliveParticipantReader>
+    PendingRequests<RequestType, ChainRespondArgsType, AliveParticipantReader>
 {
     pub fn new(
         clock: near_time::Clock,
         all_participants: Vec<ParticipantId>,
         my_participant_id: ParticipantId,
-        network_api: Arc<dyn NetworkAPIForRequests>,
+        network_api: AliveParticipantReader,
     ) -> Self {
         Self {
             clock,
@@ -593,18 +590,19 @@ impl<RequestType: Request, ChainRespondArgsType: ChainRespondArgs>
     }
 }
 
-impl<RequestType, ChainRespondArgsType, Refiner>
-    PendingRequests<RequestType, ChainRespondArgsType, Refiner>
+impl<RequestType, ChainRespondArgsType, AliveParticipantReader, Refiner>
+    PendingRequests<RequestType, ChainRespondArgsType, AliveParticipantReader, Refiner>
 where
     RequestType: Request + Clone,
     ChainRespondArgsType: ChainRespondArgs,
+    AliveParticipantReader: ReadAllAliveParticipants + ReadFirstHandIndexerHeights,
     Refiner: RefineEligibleLeaders<RequestType>,
 {
     /// Replaces the per-request [`RefineEligibleLeaders`] hook.
     pub fn with_eligible_leaders_refiner<NewRefiner>(
         self,
         refiner: NewRefiner,
-    ) -> PendingRequests<RequestType, ChainRespondArgsType, NewRefiner>
+    ) -> PendingRequests<RequestType, ChainRespondArgsType, AliveParticipantReader, NewRefiner>
     where
         NewRefiner: RefineEligibleLeaders<RequestType>,
     {
@@ -690,10 +688,13 @@ where
     /// one of the inputs, not a floor, so that nodes with the same view of the heights agree on the
     /// eligible leaders.
     pub(super) fn eligible_leaders_and_heights(&self) -> EligibleLeadersAndHeights {
-        let indexer_heights = self.network_api.indexer_heights();
-        let alive_participants = self.network_api.alive_participants();
+        let indexer_heights = self.network_api.read_first_hand_indexer_heights();
+        let alive_participants = self.network_api.read_alive_participants();
         let height_of = |participant: &ParticipantId| {
-            BlockHeight::new(indexer_heights.get(participant).copied().unwrap_or(0))
+            indexer_heights
+                .get(participant)
+                .copied()
+                .unwrap_or(BlockHeight::new(0))
         };
         let my_indexer_height = height_of(&self.my_participant_id);
         let reference_height = majority_height(alive_participants.iter().map(height_of))
@@ -891,7 +892,8 @@ where
 #[cfg(test)]
 #[expect(non_snake_case)]
 mod tests {
-    use super::{BlockCount, BlockHeight, NetworkAPIForRequests, PendingRequests, QueuedRequest};
+    use super::{BlockCount, BlockHeight, NoRefinement, PendingRequests, QueuedRequest};
+    use crate::network::liveness::testing::MockLivenessReader;
     use crate::primitives::ParticipantId;
     use crate::requests::queue::{
         CHECK_EACH_REQUEST_INTERVAL, LEADER_FAILOVER_INTERVAL,
@@ -910,7 +912,7 @@ mod tests {
     use near_mpc_contract_interface::types::{Payload, Tweak};
     use near_time::{Duration, FakeClock};
     use rstest::rstest;
-    use std::collections::{HashMap, HashSet};
+    use std::collections::HashSet;
     use std::sync::{Arc, Mutex};
     use threshold_signatures::test_utils;
 
@@ -954,55 +956,15 @@ mod tests {
         a == b
     }
 
-    struct TestNetworkAPI {
-        alive: Mutex<HashSet<ParticipantId>>,
-        heights: Mutex<HashMap<ParticipantId, BlockHeight>>,
-    }
-
-    impl NetworkAPIForRequests for TestNetworkAPI {
-        fn alive_participants(&self) -> HashSet<ParticipantId> {
-            self.alive.lock().unwrap().clone()
-        }
-
-        fn indexer_heights(&self) -> HashMap<ParticipantId, u64> {
-            let heights = self.heights.lock().unwrap();
-            heights.iter().map(|(p, h)| (*p, u64::from(*h))).collect()
-        }
-    }
-
-    impl TestNetworkAPI {
-        fn new(participants: &[ParticipantId]) -> Self {
-            Self {
-                alive: Mutex::new(participants.iter().cloned().collect()),
-                heights: Mutex::new(
-                    participants
-                        .iter()
-                        .map(|p| (*p, BlockHeight::from(0)))
-                        .collect(),
-                ),
-            }
-        }
-
-        fn bring_down(&self, participant: ParticipantId) {
-            self.alive.lock().unwrap().remove(&participant);
-        }
-
-        fn bring_up(&self, participant: ParticipantId) {
-            self.alive.lock().unwrap().insert(participant);
-        }
-
-        fn set_height(&self, participant: ParticipantId, height: BlockHeight) {
-            self.heights.lock().unwrap().insert(participant, height);
-        }
-    }
-
     type TestRequest = SignatureRequest;
     type TestRequestRespondArgs = contract_args::SignatureRespondArgs;
+    type TestPendingRequests<Refiner = NoRefinement> =
+        PendingRequests<TestRequest, TestRequestRespondArgs, Arc<MockLivenessReader>, Refiner>;
 
     struct TestSetup {
         clock: FakeClock,
         participant_ids: Vec<ParticipantId>,
-        network_api: Arc<TestNetworkAPI>,
+        network_api: Arc<MockLivenessReader>,
         head: Arc<TestBlock>,
         fork: Option<Arc<TestBlock>>,
         requests_to_submit: Vec<TestRequest>,
@@ -1016,20 +978,26 @@ mod tests {
 
     impl TestSetup {
         const MY_INDEX: usize = 1;
-        fn new() -> (PendingRequests<TestRequest, TestRequestRespondArgs>, Self) {
+        fn new() -> (TestPendingRequests, Self) {
             Self::with_participant_count(4)
         }
 
-        fn with_participant_count(
-            count: usize,
-        ) -> (PendingRequests<TestRequest, TestRequestRespondArgs>, Self) {
+        fn with_participant_count(count: usize) -> (TestPendingRequests, Self) {
             let clock = FakeClock::default();
             let participants =
                 tests::into_participant_ids(&test_utils::generate_participants(count));
             let my_participant_id = participants[Self::MY_INDEX];
-            let network_api = Arc::new(TestNetworkAPI::new(&participants));
+            let connected_participants: Vec<_> = participants
+                .iter()
+                .copied()
+                .filter(|participant| *participant != my_participant_id)
+                .collect();
+            let network_api = Arc::new(MockLivenessReader::new(
+                my_participant_id,
+                &connected_participants,
+            ));
 
-            let pending_requests = PendingRequests::<TestRequest, TestRequestRespondArgs>::new(
+            let pending_requests = PendingRequests::new(
                 clock.clock(),
                 participants.clone(),
                 my_participant_id,
@@ -1106,7 +1074,7 @@ mod tests {
         /// the resulting update to `pending`. Returns the new block height.
         fn update<R: super::RefineEligibleLeaders<TestRequest>>(
             &mut self,
-            pending: &mut PendingRequests<TestRequest, TestRequestRespondArgs, R>,
+            pending: &mut TestPendingRequests<R>,
         ) -> BlockHeight {
             let new_height = self.max_known_height() + 1;
             let new_block = self.head.descendant(new_height);
@@ -1130,7 +1098,7 @@ mod tests {
         /// Like [`update`] but forks the current head, making a new canonical chain.
         fn update_canonical_fork<R: super::RefineEligibleLeaders<TestRequest>>(
             &mut self,
-            pending: &mut PendingRequests<TestRequest, TestRequestRespondArgs, R>,
+            pending: &mut TestPendingRequests<R>,
         ) -> BlockHeight {
             let new_height = self.max_known_height() + 1;
             if self.fork.is_none() {
