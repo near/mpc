@@ -188,7 +188,7 @@ mod tests {
     #[case::an_older_one(OLDER, LATEST)]
     #[case::the_latest(LATEST, OLDER)]
     #[tokio::test]
-    async fn delete__should_remove_only_the_given_files_and_keep_the_latest_data(
+    async fn delete__should_remove_only_the_given_files_and_not_change_what_load_returns(
         #[case] deleted: StorageIdentifier,
         #[case] kept: StorageIdentifier,
     ) {
