@@ -6,6 +6,7 @@ use crate::primitives::{
     ChannelId, ConnectedPeersInfo, IndexerHeightMessage, MpcMessage, MpcStartMessage,
     ParticipantId, UniqueId,
 };
+use crate::protocol_version::NetworkProtocolVersion;
 use borsh::BorshSerialize;
 use mpc_primitives::domain::DomainId;
 use mpc_primitives::{AttemptId, EpochId};
@@ -25,6 +26,13 @@ fn hash(byte: u8) -> CryptoHash {
 
 fn key_event() -> KeyEventId {
     KeyEventId::new(EpochId::new(1), DomainId(2), AttemptId(3))
+}
+
+fn start(task_id: MpcTaskId) -> MpcMessageKind {
+    MpcMessageKind::Start(MpcStartMessage {
+        task_id,
+        participants: vec![ParticipantId::from_raw(5)],
+    })
 }
 
 /// Fixed inputs are chosen so that neighbouring fields encode to visibly distinct bytes.
@@ -146,6 +154,51 @@ fn mpc_task_id__should_not_decode_retired_discriminant(#[case] retired_prefix: [
         error.to_string(),
         format!("Unexpected variant tag: {}", retired_prefix[1])
     );
+}
+
+#[rstest]
+#[case::eddsa_signature_start(
+    start(EddsaTaskId::Signature { id: hash(1) }.into()),
+    NetworkProtocolVersion::Dec2025
+)]
+#[case::ecdsa_signature_start(
+    start(
+        EcdsaTaskId::Signature {
+            id: hash(1),
+            paired_triple_id: uid(2),
+        }
+        .into()
+    ),
+    NetworkProtocolVersion::Sep2026
+)]
+#[case::verify_foreign_tx_start(
+    start(
+        VerifyForeignTxTaskId::VerifyForeignTx {
+            id: hash(1),
+            paired_triple_id: uid(2),
+        }
+        .into()
+    ),
+    NetworkProtocolVersion::Oct2026
+)]
+#[case::computation(MpcMessageKind::Computation(vec![vec![1]]), NetworkProtocolVersion::Dec2025)]
+#[case::abort(MpcMessageKind::Abort("err".to_owned()), NetworkProtocolVersion::Dec2025)]
+#[case::success(MpcMessageKind::Success, NetworkProtocolVersion::Dec2025)]
+fn min_protocol_version__should_follow_the_mpc_message_kind(
+    #[case] kind: MpcMessageKind,
+    #[case] expected: NetworkProtocolVersion,
+) {
+    // Given
+    let packet = Packet::MpcMessage(MpcMessage {
+        channel_id: ChannelId(uid(1)),
+        kind,
+    });
+
+    // When
+    let version = packet.min_protocol_version();
+
+    // Then
+    assert_eq!(version, expected);
 }
 
 #[test]

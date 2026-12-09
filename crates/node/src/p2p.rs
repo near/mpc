@@ -1218,7 +1218,7 @@ mod tests {
         network::{
             conn::{AllNodeConnectivities, ConnectionVersion, NodeConnectivity},
             handshake::{self, DialerData, MIN_EXPECTED_CONNECTION_ID},
-            wire_format::{EcdsaTaskId, MpcTaskId, Packet},
+            wire_format::{EcdsaTaskId, MpcMessageKind, MpcTaskId, Packet, VerifyForeignTxTaskId},
             {MeshNetworkTransportReceiver, MeshNetworkTransportSender},
         },
         p2p::testing::port_seed,
@@ -1233,6 +1233,7 @@ mod tests {
     use futures::FutureExt;
     use mpc_primitives::{AttemptId, EpochId, KeyEventId, domain::DomainId};
     use mpc_tls::tls;
+    use near_indexer_primitives::CryptoHash;
     use rand::{Rng, SeedableRng, rngs::StdRng};
     use rstest::rstest;
     use rustls::ClientConfig;
@@ -1533,11 +1534,34 @@ mod tests {
     }
 
     #[rstest]
-    #[case::older_peer(NetworkProtocolVersion::Sep2026, false)]
-    #[case::current_peer(NetworkProtocolVersion::Oct2026, true)]
-    #[case::newer_peer(NetworkProtocolVersion::Unknown(42), true)]
+    #[case::connected_peers_to_older_peer(
+        connected_peers_info(),
+        NetworkProtocolVersion::Sep2026,
+        false
+    )]
+    #[case::connected_peers_to_oct2026_peer(
+        connected_peers_info(),
+        NetworkProtocolVersion::Oct2026,
+        true
+    )]
+    #[case::connected_peers_to_newer_peer(
+        connected_peers_info(),
+        NetworkProtocolVersion::Unknown(42),
+        true
+    )]
+    #[case::verify_foreign_tx_start_to_older_peer(
+        verify_foreign_tx_start(),
+        NetworkProtocolVersion::Sep2026,
+        false
+    )]
+    #[case::verify_foreign_tx_start_to_oct2026_peer(
+        verify_foreign_tx_start(),
+        NetworkProtocolVersion::Oct2026,
+        true
+    )]
     #[tokio::test]
-    async fn persistent_connection__should_send_connected_peers_only_to_peers_negotiating_oct2026(
+    async fn persistent_connection__should_send_a_packet_only_to_peers_that_can_parse_it(
+        #[case] packet: Packet,
         #[case] peer_version: NetworkProtocolVersion,
         #[case] expected_sent: bool,
     ) {
@@ -1559,21 +1583,39 @@ mod tests {
             _task: tokio::spawn(std::future::pending()).into(),
         };
 
+        let packet_bytes = borsh::to_vec(&packet).unwrap();
+
         // When
-        let result = persistent_connection.send(
-            Packet::ConnectedPeersInfo(ConnectedPeersInfo {
-                peers: BTreeMap::from([(ParticipantId::from_raw(2), 7)]),
-            }),
-            None,
-        );
+        let result = persistent_connection.send(packet, None);
 
         // Then
         assert_eq!(result.is_ok(), expected_sent);
-        let sent = matches!(
-            packets.recv().now_or_never(),
-            Some(Some(Packet::ConnectedPeersInfo(_)))
-        );
-        assert_eq!(sent, expected_sent);
+        let received_bytes = packets
+            .recv()
+            .now_or_never()
+            .flatten()
+            .map(|received| borsh::to_vec(&received).unwrap());
+        assert_eq!(received_bytes, expected_sent.then_some(packet_bytes));
+    }
+
+    fn connected_peers_info() -> Packet {
+        Packet::ConnectedPeersInfo(ConnectedPeersInfo {
+            peers: BTreeMap::from([(ParticipantId::from_raw(2), 7)]),
+        })
+    }
+
+    fn verify_foreign_tx_start() -> Packet {
+        Packet::MpcMessage(MpcMessage {
+            channel_id: ChannelId(UniqueId::new(ParticipantId::from_raw(0), 1, 1)),
+            kind: MpcMessageKind::Start(MpcStartMessage {
+                task_id: VerifyForeignTxTaskId::VerifyForeignTx {
+                    id: CryptoHash([1; 32]),
+                    paired_triple_id: UniqueId::new(ParticipantId::from_raw(0), 1, 2),
+                }
+                .into(),
+                participants: vec![ParticipantId::from_raw(0), ParticipantId::from_raw(1)],
+            }),
+        })
     }
 
     #[tokio::test]
