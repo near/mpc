@@ -285,7 +285,7 @@ mod tests {
         )
     }
 
-    fn chain_config(chain: ForeignChain) -> Option<ForeignChainConfig> {
+    pub(crate) fn chain_config(chain: ForeignChain) -> Option<ForeignChainConfig> {
         let [a, b] = provider_names(chain);
         let (a_name, a_config) = provider(&a);
         let (b_name, b_config) = provider(&b);

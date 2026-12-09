@@ -7,15 +7,17 @@ use threshold_signatures::{ecdsa::Signature, frost_secp256k1::VerifyingKey};
 
 use crate::foreign_chain_policy::SupportersByForeignChain;
 use crate::foreign_chain_rpc_policy::{self, RpcQuorumError};
+use crate::indexer::foreign_chain::ForeignChainWhitelist;
 use crate::metrics;
 use crate::primitives::ParticipantId;
 use crate::providers::ecdsa::triple;
-use crate::providers::verify_foreign_tx::inspect_request;
+use crate::providers::verify_foreign_tx::inspect_request::{self, ExtractValues};
 use crate::types::{SignatureId, SignatureRequest, VerifyForeignTxId, VerifyForeignTxRequest};
 use crate::{
     network::NetworkTaskChannel, primitives::UniqueId,
     providers::verify_foreign_tx::VerifyForeignTxProvider,
 };
+use mpc_node_config::ForeignChainsConfig;
 use near_mpc_bounded_collections::BoundedVec;
 use near_mpc_contract_interface::types::{self as dtos, ECDSA_PAYLOAD_SIZE_BYTES};
 use near_mpc_contract_interface::types::{Payload, Tweak};
@@ -170,21 +172,6 @@ impl VerifyForeignTxProvider {
         build_signature_request(&foreign_tx_request, &response_payload)
     }
 
-    fn rpc_quorum(&self, chain: dtos::ForeignChain) -> Result<RpcQuorum, NoRpcQuorumError> {
-        let (_, local_chain) = self
-            .config
-            .foreign_chains
-            .into_iter()
-            .find(|(configured, _)| *configured == chain)
-            .ok_or(NoRpcQuorumError::NotConfigured { chain })?;
-        let whitelist = self.foreign_chain_whitelist.borrow();
-        let entry = whitelist
-            .get(&chain)
-            .ok_or(NoRpcQuorumError::NotWhitelisted { chain })?;
-        foreign_chain_rpc_policy::rpc_quorum(local_chain, entry)
-            .map_err(|source| NoRpcQuorumError::Unreachable { chain, source })
-    }
-
     // TODO(#2677): Any negative verdict or errors here only makes this node abstain from
     // responding and lets the request time out. We should produce a response for unhappy
     // paths as well.
@@ -199,11 +186,16 @@ impl VerifyForeignTxProvider {
             .inspect_err(|_| {
                 metrics::MPC_NUM_VERIFY_FOREIGN_TX_UNAVAILABLE_CHAIN_REJECTIONS.inc()
             })?;
-        let quorum = self
-            .rpc_quorum(request.chain())
-            .inspect_err(|_| metrics::MPC_NUM_VERIFY_FOREIGN_TX_NO_RPC_QUORUM_REJECTIONS.inc())?;
+        let quorum = rpc_quorum(
+            &self.config.foreign_chains,
+            &self.foreign_chain_whitelist.borrow(),
+            request.chain(),
+        )
+        .inspect_err(|_| metrics::MPC_NUM_VERIFY_FOREIGN_TX_NO_RPC_QUORUM_REJECTIONS.inc())?;
 
-        let values = inspect_request::inspect_request(&self.inspectors, &quorum, request).await?;
+        let values =
+            inspect_request::inspect_request(&self.inspectors, &quorum, request, ExtractValues)
+                .await?;
         let payload = match payload_version {
             dtos::ForeignTxPayloadVersion::V1 => {
                 dtos::ForeignTxSignPayload::V1(dtos::ForeignTxSignPayloadV1 {
@@ -225,8 +217,8 @@ struct ChainNotAvailableError {
     requested: dtos::ForeignChain,
 }
 
-#[derive(Debug, thiserror::Error)]
-enum NoRpcQuorumError {
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum NoRpcQuorumError {
     #[error("{chain:?} is not configured on this node")]
     NotConfigured { chain: dtos::ForeignChain },
     #[error("{chain:?} is not whitelisted")]
@@ -237,6 +229,22 @@ enum NoRpcQuorumError {
         #[source]
         source: RpcQuorumError,
     },
+}
+
+pub(crate) fn rpc_quorum(
+    foreign_chains: &ForeignChainsConfig,
+    whitelist: &ForeignChainWhitelist,
+    chain: dtos::ForeignChain,
+) -> Result<RpcQuorum, NoRpcQuorumError> {
+    let (_, local_chain) = foreign_chains
+        .into_iter()
+        .find(|(configured, _)| *configured == chain)
+        .ok_or(NoRpcQuorumError::NotConfigured { chain })?;
+    let entry = whitelist
+        .get(&chain)
+        .ok_or(NoRpcQuorumError::NotWhitelisted { chain })?;
+    foreign_chain_rpc_policy::rpc_quorum(local_chain, entry)
+        .map_err(|source| NoRpcQuorumError::Unreachable { chain, source })
 }
 
 /// A chain counts as available when the supporters map has an entry for it:
