@@ -129,6 +129,10 @@ impl EcdsaSignatureProvider {
     pub(super) fn my_participant_id(&self) -> ParticipantId {
         self.client.my_participant_id()
     }
+
+    pub(crate) fn network_client(&self) -> &MeshNetworkClient {
+        &self.client
+    }
 }
 
 impl SignatureProvider for EcdsaSignatureProvider {
