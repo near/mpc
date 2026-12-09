@@ -154,9 +154,16 @@ impl ForeignTxSignPayload {
     }
 
     pub fn compute_msg_hash(&self) -> std::io::Result<Hash256> {
-        let mut hasher = sha2::Sha256::new();
-        borsh::BorshSerialize::serialize(self, &mut hasher)?;
-        Ok(Hash256(hasher.finalize().into()))
+        self.compute_msg_hash_with(|bytes| sha2::Sha256::digest(bytes).into())
+    }
+
+    /// Computes the message hash like [`Self::compute_msg_hash`] with a caller supplied SHA256
+    /// function, such as a contract host function. Any other hash function produces a wrong hash.
+    pub fn compute_msg_hash_with(
+        &self,
+        sha256: impl FnOnce(&[u8]) -> [u8; 32],
+    ) -> std::io::Result<Hash256> {
+        Ok(Hash256(sha256(&borsh::to_vec(self)?)))
     }
 }
 
@@ -178,6 +185,33 @@ mod tests {
     use rstest::rstest;
     use serde_json::json;
     use std::collections::BTreeMap;
+
+    fn ethereum_v1_payload() -> ForeignTxSignPayload {
+        ForeignTxSignPayload::V1(ForeignTxSignPayloadV1 {
+            request: ForeignChainRpcRequest::Ethereum(EvmRpcRequest {
+                tx_id: EvmTxId([0xab; 32]),
+                extractors: [EvmExtractor::BlockHash].into(),
+                finality: EvmFinality::Finalized,
+            }),
+            values: vec![ExtractedValue::EvmExtractedValue(
+                EvmExtractedValue::BlockHash(Hash256([0xef; 32])),
+            )],
+        })
+    }
+
+    fn ethereum_v2_payload() -> ForeignTxSignPayload {
+        ForeignTxSignPayload::V2(ForeignTxSignPayloadV2 {
+            request: ForeignChainRpcRequest::Ethereum(EvmRpcRequest {
+                tx_id: EvmTxId([0xab; 32]),
+                extractors: [EvmExtractor::BlockHash].into(),
+                finality: EvmFinality::Finalized,
+            }),
+            expected_values_hash: Hash256([0xef; 32]),
+            request_block_height: BlockHeight::new(7),
+            yield_id: YieldId([0x07; 32]),
+            outcome: ReadRpcOutcome::Negative {},
+        })
+    }
 
     #[test]
     fn foreign_tx_sign_payload_v1_ethereum__should_have_consistent_hash() {
@@ -496,5 +530,27 @@ mod tests {
 
         // Then
         insta::assert_json_snapshot!(hex::encode(hash.0));
+    }
+
+    #[rstest]
+    #[case::v1(ethereum_v1_payload())]
+    #[case::v2(ethereum_v2_payload())]
+    fn compute_msg_hash_with__should_hash_the_borsh_encoding(
+        #[case] payload: ForeignTxSignPayload,
+    ) {
+        // Given
+        let encoding = borsh::to_vec(&payload).unwrap();
+        let mut hashed_bytes = Vec::new();
+
+        // When
+        let hash = payload
+            .compute_msg_hash_with(|bytes| {
+                hashed_bytes = bytes.to_vec();
+                [0x5a; 32]
+            })
+            .unwrap();
+
+        // Then
+        assert_eq!((hash, hashed_bytes), (Hash256([0x5a; 32]), encoding));
     }
 }

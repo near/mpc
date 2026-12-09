@@ -14,7 +14,7 @@ use crate::call_args::{
     AvailableAttestationGrantsArgs, CKDRespondArgs, CleanInvalidAttestationsArgs,
     DerivedPublicKeyArgs, GetAttestationArgs, GetPendingCKDRequestArgs,
     GetPendingSignatureRequestArgs, GetPendingVerifyForeignTxRequestArgs, InitArgs,
-    InitRunningArgs, PrepayAttestationStorageArgs, PublicKeyArgs, ReadRpcArgs,
+    InitRunningArgs, PrepayAttestationStorageArgs, PublicKeyArgs, ReadRpcArgs, ReadRpcRespondArgs,
     RegisterBackupServiceArgs, RegisterForeignChainsConfigArgs, RequestAppPrivateKeyArgs, SignArgs,
     SignatureRespondArgs, StartKeygenArgs, StartNodeMigrationArgs, StartReshareArgs,
     SubmitParticipantInfoArgs, UpdateParticipantUrlArgs, VerifyForeignTransactionArgs,
@@ -39,7 +39,7 @@ use crate::method_names::{
     PREPAY_ATTESTATION_STORAGE, PUBLIC_KEY, READ_RPC, REGISTER_BACKUP_SERVICE,
     REGISTER_FOREIGN_CHAINS_CONFIG, REMOVE_CONTRACT_UPDATE_VOTE,
     REMOVE_NON_PARTICIPANT_CONTRACT_UPDATE_VOTES, REQUEST_APP_PRIVATE_KEY, RESPOND, RESPOND_CKD,
-    RESPOND_VERIFY_FOREIGN_TX, SIGN, START_KEYGEN_INSTANCE, START_NODE_MIGRATION,
+    RESPOND_READ_RPC, RESPOND_VERIFY_FOREIGN_TX, SIGN, START_KEYGEN_INSTANCE, START_NODE_MIGRATION,
     START_RESHARE_INSTANCE, STATE, SUBMIT_CONTRACT_UPDATE, SUBMIT_PARTICIPANT_INFO,
     TEE_VERIFIER_ACCOUNT_ID, TEE_VERIFIER_VOTES, UPDATE_PARTICIPANT_URL,
     VERIFY_FOREIGN_TRANSACTION, VERIFY_TEE, VERSION, VOTE_ADD_DOMAINS, VOTE_ADD_LAUNCHER_HASH,
@@ -56,9 +56,10 @@ use crate::types::{
     GovernanceThresholdParametersVotes, InitConfig, KeyEventId, Keyset, LauncherDockerComposeHash,
     LauncherHashVotes, LauncherImageHash, MeasurementVotes, MigrationInfo, NodeImageHash, NodeInfo,
     ParticipantUrl, ProposalHash, ProposedGovernanceThresholdParameters, ProtocolContractState,
-    PublicKey, ReadRpcRequestArgs, SignRequestArgs, SignatureRequest, SignatureResponse,
-    StoredAttestation, TeeVerifierCodeHash, Update, UpdateHash, VerifyForeignTransactionRequest,
-    VerifyForeignTransactionRequestArgs, VerifyForeignTransactionResponse, YieldIndex,
+    PublicKey, ReadRpcOutcome, ReadRpcRequestArgs, SignRequestArgs, SignatureRequest,
+    SignatureResponse, StoredAttestation, TeeVerifierCodeHash, Update, UpdateHash,
+    VerifyForeignTransactionRequest, VerifyForeignTransactionRequestArgs,
+    VerifyForeignTransactionResponse, YieldId, YieldIndex,
 };
 use near_mpc_bounded_collections::NonEmptyBTreeMap;
 use std::collections::{BTreeMap, BTreeSet};
@@ -263,6 +264,21 @@ impl<C: CallContract> MpcContractHandle<C> {
             args,
             SIGN_GAS,
             NearToken::from_yoctonear(SIGN_DEPOSIT_YOCTONEAR),
+        ))
+        .await
+    }
+
+    pub async fn respond_read_rpc(
+        &self,
+        yield_id: YieldId,
+        outcome: ReadRpcOutcome,
+        signature: SignatureResponse,
+    ) -> Result<C::Output, MpcContractHandleError<C::Error>> {
+        let args = serde_json::to_vec(&ReadRpcRespondArgs::new(yield_id, outcome, signature))?;
+        self.call(FunctionCallArgs::no_deposit(
+            RESPOND_READ_RPC,
+            args,
+            MAX_GAS,
         ))
         .await
     }
@@ -817,10 +833,10 @@ mod tests {
         K256Scalar, K256Signature, KeyEventId, KeyProviderEventDigest, Keyset, LauncherImageHash,
         MockAttestation, MrtdHash, ParticipantId, ParticipantInfo, Participants, Payload,
         ProposedGovernanceThresholdParameters, Protocol, ProviderConfig, ProviderId, PublicKey,
-        ReadRpcRequestArgs, ReconstructionThreshold, Rtmr0Hash, Rtmr1Hash, Rtmr2Hash,
-        SignRequestArgs, SignatureRequest, SignatureResponse, TeeVerifierCodeHash, Update,
-        UpdateHash, VerifyForeignTransactionRequest, VerifyForeignTransactionRequestArgs,
-        VerifyForeignTransactionResponse,
+        ReadRpcOutcome, ReadRpcRequestArgs, ReconstructionThreshold, Rtmr0Hash, Rtmr1Hash,
+        Rtmr2Hash, SignRequestArgs, SignatureRequest, SignatureResponse, TeeVerifierCodeHash,
+        Update, UpdateHash, VerifyForeignTransactionRequest, VerifyForeignTransactionRequestArgs,
+        VerifyForeignTransactionResponse, YieldId,
     };
     use near_contract_transport::{
         CallContract, FunctionCallArgs, NearToken, ObservedState, mock::MockViewContract,
@@ -1040,8 +1056,16 @@ mod tests {
                 foreign_tx_request,
                 VerifyForeignTransactionResponse {
                     payload_hash: Hash256([7u8; 32]),
-                    signature: signature_response,
+                    signature: signature_response.clone(),
                 },
+            )
+            .await
+            .unwrap();
+        handle
+            .respond_read_rpc(
+                YieldId([7u8; 32]),
+                ReadRpcOutcome::Negative {},
+                signature_response,
             )
             .await
             .unwrap();

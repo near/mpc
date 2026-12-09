@@ -4,6 +4,11 @@ use near_mpc_contract_interface::types::{
 use near_sdk::{near, store::LookupMap};
 
 #[cfg(feature = "read-rpc")]
+use near_mpc_contract_interface::types::{
+    ForeignTxSignPayload, ForeignTxSignPayloadV2, ReadRpcOutcome,
+};
+
+#[cfg(feature = "read-rpc")]
 use crate::errors::RequestError;
 use crate::storage_keys::StorageKey;
 
@@ -59,9 +64,25 @@ impl PendingReadRpcRequests {
         self.by_yield_id.remove(yield_id)
     }
 
-    #[cfg(test)]
     pub(crate) fn get(&self, yield_id: &YieldId) -> Option<&PendingReadRpcRequest> {
         self.by_yield_id.get(yield_id)
+    }
+}
+
+#[cfg(feature = "read-rpc")]
+impl PendingReadRpcRequest {
+    pub(crate) fn payload_to_sign(
+        &self,
+        yield_id: YieldId,
+        outcome: ReadRpcOutcome,
+    ) -> ForeignTxSignPayload {
+        ForeignTxSignPayload::V2(ForeignTxSignPayloadV2 {
+            request: self.request.clone(),
+            expected_values_hash: self.expected_values_hash.clone(),
+            request_block_height: self.request_block_height,
+            yield_id,
+            outcome,
+        })
     }
 }
 
