@@ -1,6 +1,7 @@
 use rand_core::CryptoRngCore;
 use serde::{Deserialize, Serialize};
 use subtle::Choice;
+use zeroize::Zeroizing;
 
 use super::{crs::Crs, receiver::ReceiverPublicKey};
 use crate::{
@@ -34,6 +35,7 @@ pub fn encrypt(
         .zip(messages)
         .map(|(public_key, [m0, m1])| {
             let (p, q) = (public_key.p.value(), public_key.q.value());
+            // Step 1.5 of the spec rejects a key with any identity point.
             // The identity pair would send both messages in the clear.
             if p == identity || q == identity {
                 return Err(ProtocolError::IdentityElement);
@@ -41,10 +43,12 @@ pub fn encrypt(
 
             let mut encrypt = |branch: u8, message: &ProjectivePoint| {
                 let (g, h) = crs.branch(Choice::from(branch));
-                let s = Secp256K1ScalarField::random(rng);
-                let t = Secp256K1ScalarField::random(rng);
-                let u = g * s + h * t;
-                let w = p * s + q * t + message;
+                // Whoever learns `s` and `t` can unmask the message.
+                let s = Zeroizing::new(Secp256K1ScalarField::random(rng));
+                let t = Zeroizing::new(Secp256K1ScalarField::random(rng));
+                let u = g * &*s + h * &*t;
+                let mask = Zeroizing::new(p * &*s + q * &*t);
+                let w = &*mask + message;
                 (CoefficientCommitment::new(u), CoefficientCommitment::new(w))
             };
             let (u0, w0) = encrypt(0, m0);
@@ -68,6 +72,7 @@ pub struct SenderCiphertext {
 #[expect(non_snake_case)]
 mod test {
     use rand::SeedableRng;
+    use rstest::rstest;
 
     use super::*;
     use crate::{
@@ -148,17 +153,23 @@ mod test {
         .unwrap();
 
         // Then
-        assert_eq!(ciphertexts.len(), batch_size);
-        for (i, ciphertext) in ciphertexts.iter().enumerate() {
-            let r = receiver_side.exponents[i];
-            let decrypted = [
-                ciphertext.w0.value() - ciphertext.u0.value() * r,
-                ciphertext.w1.value() - ciphertext.u1.value() * r,
-            ];
-            let chosen = usize::from(receiver_side.choices[i]);
-            assert_eq!(decrypted[chosen], messages[i][chosen]);
-            assert_ne!(decrypted[1 - chosen], messages[i][1 - chosen]);
-        }
+        let recovered: Vec<_> = ciphertexts
+            .iter()
+            .zip(&receiver_side.exponents)
+            .zip(&messages)
+            .map(|((ciphertext, r), [m0, m1])| {
+                [
+                    ciphertext.w0.value() - ciphertext.u0.value() * r == *m0,
+                    ciphertext.w1.value() - ciphertext.u1.value() * r == *m1,
+                ]
+            })
+            .collect();
+        let expected: Vec<_> = receiver_side
+            .choices
+            .iter()
+            .map(|&choice| [choice == 0, choice == 1])
+            .collect();
+        assert_eq!(recovered, expected);
     }
 
     #[test]
@@ -184,30 +195,22 @@ mod test {
         );
     }
 
-    #[test]
-    fn encrypt__should_reject_the_identity_as_first_point() {
-        // Given
-        let mut rng = MockCryptoRng::seed_from_u64(42);
-        let crs = crs();
-        let mut public_keys = receiver_keys(&crs, 4, &mut rng).public_keys;
-        let messages = random_messages(4, &mut rng);
-        public_keys[2].p = CoefficientCommitment::new(ProjectivePoint::IDENTITY);
-
-        // When
-        let result = encrypt(&crs, receiver(), &public_keys, &messages, &mut rng);
-
-        // Then
-        assert_eq!(result.err(), Some(ProtocolError::IdentityElement));
+    fn identity() -> CoefficientCommitment {
+        CoefficientCommitment::new(ProjectivePoint::IDENTITY)
     }
 
-    #[test]
-    fn encrypt__should_reject_the_identity_as_second_point() {
+    #[rstest]
+    #[case::first_point(|key: &mut ReceiverPublicKey| key.p = identity())]
+    #[case::second_point(|key: &mut ReceiverPublicKey| key.q = identity())]
+    fn encrypt__should_reject_a_public_key_with_an_identity_point(
+        #[case] set_identity: fn(&mut ReceiverPublicKey),
+    ) {
         // Given
         let mut rng = MockCryptoRng::seed_from_u64(42);
         let crs = crs();
         let mut public_keys = receiver_keys(&crs, 4, &mut rng).public_keys;
         let messages = random_messages(4, &mut rng);
-        public_keys[2].q = CoefficientCommitment::new(ProjectivePoint::IDENTITY);
+        set_identity(&mut public_keys[2]);
 
         // When
         let result = encrypt(&crs, receiver(), &public_keys, &messages, &mut rng);
