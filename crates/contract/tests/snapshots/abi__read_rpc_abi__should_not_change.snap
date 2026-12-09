@@ -1,0 +1,679 @@
+---
+source: crates/contract/tests/abi.rs
+expression: additions
+---
+{
+  "functions": [
+    {
+      "name": "read_rpc",
+      "doc": " Requests a signed [`dtos::ReadRpcResponse`] from the MPC nodes for a foreign chain\n transaction. Without a response, the request times out like\n [`verify_foreign_transaction`](Self::verify_foreign_transaction).\n\n [`dtos::ReadRpcRequestArgs::domain_public_key`] must be the root public key of a foreign\n transaction domain. The contract announces the [`YieldId`] of the request and the domain\n in a [`ReadRpcYieldCreated`] event.",
+      "kind": "call",
+      "modifiers": [
+        "payable"
+      ],
+      "params": {
+        "serialization_type": "json",
+        "args": [
+          {
+            "name": "request",
+            "type_schema": {
+              "$ref": "#/definitions/ReadRpcRequestArgs"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "return_read_rpc_and_clean_state_on_timeout",
+      "doc": " Yield callback of a [`read_rpc`](Self::read_rpc) request. Returns the response to the\n caller. On timeout, removes only the request stored under `yield_id` and fails the\n caller's transaction.",
+      "kind": "call",
+      "modifiers": [
+        "private"
+      ],
+      "params": {
+        "serialization_type": "json",
+        "args": [
+          {
+            "name": "yield_id",
+            "type_schema": {
+              "$ref": "#/definitions/YieldId"
+            }
+          }
+        ]
+      },
+      "callbacks": [
+        {
+          "serialization_type": "json",
+          "type_schema": {
+            "$ref": "#/definitions/ReadRpcResponse"
+          }
+        }
+      ],
+      "result": {
+        "serialization_type": "json",
+        "type_schema": {
+          "$ref": "#/definitions/PromiseOrValueReadRpcResponse"
+        }
+      }
+    }
+  ],
+  "definitions": {
+    "AptosAddress": {
+      "type": "string",
+      "pattern": "^(?:[0-9A-Fa-f]{2})*$"
+    },
+    "AptosEvent": {
+      "type": "object",
+      "required": [
+        "account_address",
+        "data",
+        "sequence_number",
+        "type_tag"
+      ],
+      "properties": {
+        "account_address": {
+          "$ref": "#/definitions/AptosAddress"
+        },
+        "data": {
+          "type": "string"
+        },
+        "sequence_number": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0.0
+        },
+        "type_tag": {
+          "type": "string"
+        }
+      }
+    },
+    "AptosExtractedValue": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "Event"
+          ],
+          "properties": {
+            "Event": {
+              "$ref": "#/definitions/AptosEvent"
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "BitcoinExtractedValue": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "BlockHash"
+          ],
+          "properties": {
+            "BlockHash": {
+              "$ref": "#/definitions/Hash256"
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "BoundedVec_Hash256_Min0_Max4": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/Hash256"
+      },
+      "maxItems": 4,
+      "minItems": 0
+    },
+    "BoundedVec_uint8_Min0_Max128": {
+      "type": "array",
+      "items": {
+        "type": "integer",
+        "format": "uint8",
+        "minimum": 0.0
+      },
+      "maxItems": 128,
+      "minItems": 0
+    },
+    "EvmExtractedValue": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "BlockHash"
+          ],
+          "properties": {
+            "BlockHash": {
+              "$ref": "#/definitions/Hash256"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "Log"
+          ],
+          "properties": {
+            "Log": {
+              "$ref": "#/definitions/EvmLog"
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "EvmLog": {
+      "type": "object",
+      "required": [
+        "address",
+        "block_hash",
+        "block_number",
+        "data",
+        "log_index",
+        "removed",
+        "topics",
+        "transaction_hash",
+        "transaction_index"
+      ],
+      "properties": {
+        "address": {
+          "$ref": "#/definitions/Hash160"
+        },
+        "block_hash": {
+          "$ref": "#/definitions/Hash256"
+        },
+        "block_number": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0.0
+        },
+        "data": {
+          "type": "string"
+        },
+        "log_index": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0.0
+        },
+        "removed": {
+          "type": "boolean"
+        },
+        "topics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Hash256"
+          }
+        },
+        "transaction_hash": {
+          "$ref": "#/definitions/Hash256"
+        },
+        "transaction_index": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0.0
+        }
+      }
+    },
+    "ExtractedValue": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "BitcoinExtractedValue"
+          ],
+          "properties": {
+            "BitcoinExtractedValue": {
+              "$ref": "#/definitions/BitcoinExtractedValue"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "EvmExtractedValue"
+          ],
+          "properties": {
+            "EvmExtractedValue": {
+              "$ref": "#/definitions/EvmExtractedValue"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "StarknetExtractedValue"
+          ],
+          "properties": {
+            "StarknetExtractedValue": {
+              "$ref": "#/definitions/StarknetExtractedValue"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "TonExtractedValue"
+          ],
+          "properties": {
+            "TonExtractedValue": {
+              "$ref": "#/definitions/TonExtractedValue"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "AptosExtractedValue"
+          ],
+          "properties": {
+            "AptosExtractedValue": {
+              "$ref": "#/definitions/AptosExtractedValue"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "SuiExtractedValue"
+          ],
+          "properties": {
+            "SuiExtractedValue": {
+              "$ref": "#/definitions/SuiExtractedValue"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "SvmExtractedValue"
+          ],
+          "properties": {
+            "SvmExtractedValue": {
+              "$ref": "#/definitions/SvmExtractedValue"
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "Hash160": {
+      "type": "string",
+      "pattern": "^(?:[0-9A-Fa-f]{2})*$"
+    },
+    "PromiseOrValueReadRpcResponse": {
+      "description": "Response returned by `read_rpc` for [`ReadRpcRequestArgs`].\n\n[`Self::payload_hash`] is the [`ForeignTxSignPayload::compute_msg_hash`](super::ForeignTxSignPayload::compute_msg_hash) of the signed [`ForeignTxSignPayload::V2`](super::ForeignTxSignPayload::V2).",
+      "type": "object",
+      "required": [
+        "outcome",
+        "payload_hash",
+        "request_block_height",
+        "signature",
+        "yield_id"
+      ],
+      "properties": {
+        "outcome": {
+          "$ref": "#/definitions/ReadRpcOutcome"
+        },
+        "payload_hash": {
+          "$ref": "#/definitions/Hash256"
+        },
+        "request_block_height": {
+          "$ref": "#/definitions/BlockHeight"
+        },
+        "signature": {
+          "$ref": "#/definitions/SignatureResponse"
+        },
+        "yield_id": {
+          "$ref": "#/definitions/YieldId"
+        }
+      }
+    },
+    "ReadRpcOutcome": {
+      "oneOf": [
+        {
+          "description": "The extracted values equal the expected ones.",
+          "type": "object",
+          "required": [
+            "Verified"
+          ],
+          "properties": {
+            "Verified": {
+              "type": "object"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "description": "The transaction does not check out as requested. For example, it failed, was not found or has other values. A later request can get another outcome, because the transaction may still land.",
+          "type": "object",
+          "required": [
+            "Negative"
+          ],
+          "properties": {
+            "Negative": {
+              "type": "object"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "description": "The providers disagreed or too few of them replied. This says nothing about the transaction.",
+          "type": "object",
+          "required": [
+            "Inconclusive"
+          ],
+          "properties": {
+            "Inconclusive": {
+              "type": "object"
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "ReadRpcRequestArgs": {
+      "description": "Arguments of `read_rpc` for a [`ForeignTxSignPayload::V2`](super::ForeignTxSignPayload::V2) signature. Unlike [`VerifyForeignTransactionRequestArgs`], this type takes no expected payload hash. The contract sets the [`YieldId`] and [`BlockHeight`] in the payload. The caller learns them only from [`ReadRpcResponse`].",
+      "type": "object",
+      "required": [
+        "domain_public_key",
+        "expected_values",
+        "request"
+      ],
+      "properties": {
+        "domain_public_key": {
+          "description": "Root public key of a foreign transaction domain.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/PublicKey"
+            }
+          ]
+        },
+        "expected_values": {
+          "description": "One value per extractor, in extractor order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ExtractedValue"
+          }
+        },
+        "request": {
+          "$ref": "#/definitions/ForeignChainRpcRequest"
+        }
+      }
+    },
+    "ReadRpcResponse": {
+      "description": "Response returned by `read_rpc` for [`ReadRpcRequestArgs`].\n\n[`Self::payload_hash`] is the [`ForeignTxSignPayload::compute_msg_hash`](super::ForeignTxSignPayload::compute_msg_hash) of the signed [`ForeignTxSignPayload::V2`](super::ForeignTxSignPayload::V2).",
+      "type": "object",
+      "required": [
+        "outcome",
+        "payload_hash",
+        "request_block_height",
+        "signature",
+        "yield_id"
+      ],
+      "properties": {
+        "outcome": {
+          "$ref": "#/definitions/ReadRpcOutcome"
+        },
+        "payload_hash": {
+          "$ref": "#/definitions/Hash256"
+        },
+        "request_block_height": {
+          "$ref": "#/definitions/BlockHeight"
+        },
+        "signature": {
+          "$ref": "#/definitions/SignatureResponse"
+        },
+        "yield_id": {
+          "$ref": "#/definitions/YieldId"
+        }
+      }
+    },
+    "StarknetExtractedValue": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "BlockHash"
+          ],
+          "properties": {
+            "BlockHash": {
+              "$ref": "#/definitions/StarknetFelt"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "Log"
+          ],
+          "properties": {
+            "Log": {
+              "$ref": "#/definitions/StarknetLog"
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "StarknetLog": {
+      "type": "object",
+      "required": [
+        "block_hash",
+        "block_number",
+        "data",
+        "from_address",
+        "keys"
+      ],
+      "properties": {
+        "block_hash": {
+          "$ref": "#/definitions/StarknetFelt"
+        },
+        "block_number": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0.0
+        },
+        "data": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/StarknetFelt"
+          }
+        },
+        "from_address": {
+          "$ref": "#/definitions/StarknetFelt"
+        },
+        "keys": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/StarknetFelt"
+          }
+        }
+      }
+    },
+    "SuiAddress": {
+      "type": "string",
+      "pattern": "^(?:[0-9A-Fa-f]{2})*$"
+    },
+    "SuiEvent": {
+      "description": "A Sui Move event as observed on-chain.\n\n`type_tag` carries every address in canonical long form (`0x` + 64 lowercase hex), and `bcs` carries the BCS-serialized event contents. Both are provider-independent, unlike the API's `parsedJson` rendering, which may vary across node versions.",
+      "type": "object",
+      "required": [
+        "bcs",
+        "package_id",
+        "sender",
+        "transaction_module",
+        "type_tag"
+      ],
+      "properties": {
+        "bcs": {
+          "type": "string",
+          "pattern": "^(?:[0-9A-Fa-f]{2})*$"
+        },
+        "package_id": {
+          "$ref": "#/definitions/SuiAddress"
+        },
+        "sender": {
+          "$ref": "#/definitions/SuiAddress"
+        },
+        "transaction_module": {
+          "type": "string"
+        },
+        "type_tag": {
+          "type": "string"
+        }
+      }
+    },
+    "SuiExtractedValue": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "Event"
+          ],
+          "properties": {
+            "Event": {
+              "$ref": "#/definitions/SuiEvent"
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "SvmAccount": {
+      "type": "object",
+      "required": [
+        "data",
+        "owner"
+      ],
+      "properties": {
+        "data": {
+          "type": "string",
+          "pattern": "^(?:[0-9A-Fa-f]{2})*$"
+        },
+        "owner": {
+          "$ref": "#/definitions/SvmAddress"
+        }
+      }
+    },
+    "SvmExtractedValue": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "InnerInstruction"
+          ],
+          "properties": {
+            "InnerInstruction": {
+              "$ref": "#/definitions/SvmInnerInstruction"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "AccountState"
+          ],
+          "properties": {
+            "AccountState": {
+              "$ref": "#/definitions/SvmAccount"
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "SvmInnerInstruction": {
+      "type": "object",
+      "required": [
+        "accounts",
+        "data",
+        "program_id"
+      ],
+      "properties": {
+        "accounts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/SvmAddress"
+          }
+        },
+        "data": {
+          "type": "string",
+          "pattern": "^(?:[0-9A-Fa-f]{2})*$"
+        },
+        "program_id": {
+          "$ref": "#/definitions/SvmAddress"
+        }
+      }
+    },
+    "TonCellBody": {
+      "description": "The data section of a TON message-body cell.\n\nA TON cell carries up to [`TON_CELL_MAX_DATA_BITS`] *bits*, which need not be a whole number of bytes, so we store the bits packed big-endian into bytes ([`TonCellData`], the final byte's unused low bits zeroed) alongside the exact significant bit count. The bit length is kept explicit so two cells that share trailing bytes but differ in bit length (e.g. 1015 vs 1023 bits) do not collide under [`ForeignTxSignPayload::compute_msg_hash`](crate::types::ForeignTxSignPayload::compute_msg_hash).",
+      "type": "object",
+      "required": [
+        "bit_length",
+        "bytes"
+      ],
+      "properties": {
+        "bit_length": {
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 0.0
+        },
+        "bytes": {
+          "$ref": "#/definitions/BoundedVec_uint8_Min0_Max128"
+        }
+      }
+    },
+    "TonExtractedValue": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "Log"
+          ],
+          "properties": {
+            "Log": {
+              "$ref": "#/definitions/TonLog"
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "TonLog": {
+      "description": "A TON outbound log message as observed on-chain. The message body is a [`TonCellBody`], which is well-formed by construction.",
+      "type": "object",
+      "required": [
+        "body",
+        "body_refs",
+        "from_address"
+      ],
+      "properties": {
+        "body": {
+          "$ref": "#/definitions/TonCellBody"
+        },
+        "body_refs": {
+          "$ref": "#/definitions/BoundedVec_Hash256_Min0_Max4"
+        },
+        "from_address": {
+          "$ref": "#/definitions/TonAddress"
+        }
+      }
+    },
+    "YieldId": {
+      "description": "Identifies the yield created for one `read_rpc` call. Because the contract picks the id, a signature over it answers only that call.",
+      "type": "string",
+      "pattern": "^(?:[0-9A-Fa-f]{2})*$"
+    }
+  }
+}

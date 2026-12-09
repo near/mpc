@@ -64,6 +64,8 @@ bench-contract-methods = []
 # length of a fan-out queue). Distinct from `bench-contract-methods` because these are
 # behavioral hooks, not gas-measurement hooks.
 sandbox-test-methods = []
+# The `read_rpc` request method. Off in the release build until every node supports it.
+read-rpc = []
 dev-utils = ["rand", "threshold-signatures", "near-mpc-contract-interface/blstrs"]
 abi = [
     "borsh/unstable__schema",
@@ -126,6 +128,7 @@ futures = { workspace = true }
 historic-contracts = { workspace = true }
 insta = { workspace = true }
 mpc-contract = { workspace = true, features = [
+    "read-rpc",
     "sandbox-test-methods",
     "test-utils",
 ] }

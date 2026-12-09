@@ -3,7 +3,12 @@ use near_mpc_contract_interface::types::{
 };
 use near_sdk::{near, store::LookupMap};
 
+#[cfg(feature = "read-rpc")]
+use crate::errors::RequestError;
 use crate::storage_keys::StorageKey;
+
+#[cfg(feature = "read-rpc")]
+const YIELD_ID_PREFIX: &[u8] = b"read_rpc";
 
 #[near(serializers=[borsh])]
 #[derive(Debug)]
@@ -17,6 +22,7 @@ pub(crate) struct PendingReadRpcRequests {
 
 #[near(serializers=[borsh])]
 #[derive(Debug)]
+#[cfg_attr(test, derive(PartialEq, Eq))]
 pub(crate) struct PendingReadRpcRequest {
     pub(crate) request: ForeignChainRpcRequest,
     pub(crate) domain_id: DomainId,
@@ -34,11 +40,55 @@ impl Default for PendingReadRpcRequests {
     }
 }
 
-#[cfg(all(test, feature = "__abi-generate", not(target_arch = "wasm32")))]
+#[cfg(feature = "read-rpc")]
+impl PendingReadRpcRequests {
+    pub(crate) fn take_next_yield_id(&mut self) -> YieldId {
+        let counter = self.next_yield_counter;
+        self.next_yield_counter = counter.checked_add(1).unwrap_or_else(|| {
+            near_sdk::env::panic_str(&RequestError::YieldCounterOverflow.to_string())
+        });
+        let preimage = [YIELD_ID_PREFIX, &counter.to_le_bytes()].concat();
+        YieldId(near_sdk::env::sha256_array(&preimage))
+    }
+
+    pub(crate) fn insert(&mut self, yield_id: YieldId, request: PendingReadRpcRequest) {
+        self.by_yield_id.insert(yield_id, request);
+    }
+
+    pub(crate) fn remove(&mut self, yield_id: &YieldId) -> Option<PendingReadRpcRequest> {
+        self.by_yield_id.remove(yield_id)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn get(&self, yield_id: &YieldId) -> Option<&PendingReadRpcRequest> {
+        self.by_yield_id.get(yield_id)
+    }
+}
+
+#[cfg(all(
+    test,
+    any(feature = "read-rpc", feature = "__abi-generate"),
+    not(target_arch = "wasm32")
+))]
 #[expect(non_snake_case)]
 mod tests {
     use super::*;
 
+    #[cfg(feature = "read-rpc")]
+    #[test]
+    fn take_next_yield_id__should_never_repeat() {
+        // Given
+        let mut requests = PendingReadRpcRequests::default();
+
+        // When
+        let yield_ids: std::collections::BTreeSet<YieldId> =
+            (0..100).map(|_| requests.take_next_yield_id()).collect();
+
+        // Then
+        assert_eq!(yield_ids.len(), 100);
+    }
+
+    #[cfg(feature = "__abi-generate")]
     #[test]
     fn pending_read_rpc_request_borsh_schema__should_not_change() {
         let schema = borsh::schema::BorshSchemaContainer::for_type::<PendingReadRpcRequest>();
