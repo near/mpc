@@ -1,0 +1,43 @@
+---
+source: crates/near-mpc-contract-interface/src/types/foreign_chain/request.rs
+expression: json
+---
+{
+  "request_args": {
+    "request": {
+      "Ethereum": {
+        "tx_id": "abababababababababababababababababababababababababababababababab",
+        "extractors": [
+          "BlockHash"
+        ],
+        "finality": "Finalized"
+      }
+    },
+    "domain_public_key": "ed25519:US517G5965aydkZ46HS38QLi7UQiSojurfbQfKCELFx",
+    "expected_values": [
+      {
+        "EvmExtractedValue": {
+          "BlockHash": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef"
+        }
+      }
+    ]
+  },
+  "response": {
+    "payload_hash": "1111111111111111111111111111111111111111111111111111111111111111",
+    "signature": {
+      "scheme": "Secp256k1",
+      "big_r": {
+        "affine_point": "222222222222222222222222222222222222222222222222222222222222222222"
+      },
+      "s": {
+        "scalar": "3333333333333333333333333333333333333333333333333333333333333333"
+      },
+      "recovery_id": 0
+    },
+    "request_block_height": 1234,
+    "yield_id": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+    "outcome": {
+      "Negative": {}
+    }
+  }
+}

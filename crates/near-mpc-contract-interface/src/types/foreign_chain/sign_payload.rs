@@ -1,5 +1,7 @@
 use borsh::{BorshDeserialize, BorshSerialize};
+use near_block_primitives::BlockHeight;
 use serde::{Deserialize, Serialize};
+use serde_with::{hex::Hex, serde_as};
 use sha2::Digest;
 
 use super::{ExtractedValue, ForeignChainRpcRequest, ForeignTxPayloadVersion, Hash256};
@@ -7,8 +9,9 @@ use super::{ExtractedValue, ForeignChainRpcRequest, ForeignTxPayloadVersion, Has
 /// Canonical payload for foreign-chain transaction verification signatures.
 ///
 /// This enum is Borsh-serialized and SHA-256 hashed to produce the 32-byte
-/// `msg_hash` that the MPC network signs. Callers select the payload version
-/// via [`VerifyForeignTransactionRequestArgs::payload_version`](super::VerifyForeignTransactionRequestArgs::payload_version).
+/// `msg_hash` that the MPC network signs. Callers select [`Self::V1`] with
+/// [`VerifyForeignTransactionRequestArgs`](super::VerifyForeignTransactionRequestArgs) and
+/// [`Self::V2`] with [`ReadRpcRequestArgs`](super::ReadRpcRequestArgs).
 ///
 /// IMPORTANT: Never reorder existing enum variants or struct fields, as this
 /// would change the Borsh encoding and break signature verification.
@@ -31,6 +34,7 @@ use super::{ExtractedValue, ForeignChainRpcRequest, ForeignTxPayloadVersion, Has
 )]
 pub enum ForeignTxSignPayload {
     V1(ForeignTxSignPayloadV1),
+    V2(ForeignTxSignPayloadV2),
 }
 
 #[derive(
@@ -54,6 +58,89 @@ pub struct ForeignTxSignPayloadV1 {
     pub request: ForeignChainRpcRequest,
     pub values: Vec<ExtractedValue>,
 }
+
+#[derive(
+    Debug,
+    Clone,
+    Eq,
+    PartialEq,
+    Ord,
+    PartialOrd,
+    Hash,
+    Serialize,
+    Deserialize,
+    BorshSerialize,
+    BorshDeserialize,
+)]
+#[cfg_attr(
+    all(feature = "abi", not(target_arch = "wasm32")),
+    derive(schemars::JsonSchema, borsh::BorshSchema)
+)]
+pub struct ForeignTxSignPayloadV2 {
+    pub request: ForeignChainRpcRequest,
+    /// See [`hash_expected_values`](super::hash_expected_values).
+    pub expected_values_hash: Hash256,
+    /// Height of the NEAR block that executed the `read_rpc` receipt.
+    pub request_block_height: BlockHeight,
+    pub yield_id: YieldId,
+    pub outcome: ReadRpcOutcome,
+}
+
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    Eq,
+    PartialEq,
+    Ord,
+    PartialOrd,
+    Hash,
+    Serialize,
+    Deserialize,
+    BorshSerialize,
+    BorshDeserialize,
+)]
+#[cfg_attr(
+    all(feature = "abi", not(target_arch = "wasm32")),
+    derive(schemars::JsonSchema, borsh::BorshSchema)
+)]
+pub enum ReadRpcOutcome {
+    /// The extracted values equal the expected ones.
+    Verified {},
+    /// The transaction does not check out as requested. For example, it failed,
+    /// was not found or has other values. A later request can get another
+    /// outcome, because the transaction may still land.
+    Negative {},
+    /// The providers disagreed or too few of them replied. This says nothing
+    /// about the transaction.
+    Inconclusive {},
+}
+
+/// Identifies the yield created for one `read_rpc` call.
+/// Because the contract picks the id, a signature over it answers only that call.
+#[serde_as]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    Eq,
+    PartialEq,
+    Ord,
+    PartialOrd,
+    Hash,
+    Serialize,
+    Deserialize,
+    BorshSerialize,
+    BorshDeserialize,
+    derive_more::Into,
+    derive_more::From,
+    derive_more::AsRef,
+)]
+#[cfg_attr(
+    all(feature = "abi", not(target_arch = "wasm32")),
+    derive(schemars::JsonSchema, borsh::BorshSchema)
+)]
+pub struct YieldId(#[serde_as(as = "Hex")] pub [u8; 32]);
 
 impl ForeignTxSignPayload {
     pub fn new(
@@ -86,8 +173,11 @@ mod tests {
         SuiExtractedValue, SuiExtractor, SuiFinality, SuiRpcRequest, SuiTxId, SvmAccount,
         SvmAddress, SvmExtractedValue, SvmExtractor, SvmFinality, SvmInnerInstruction,
         SvmRpcRequest, SvmTxId, TonAddress, TonCellBody, TonExtractedValue, TonExtractor,
-        TonFinality, TonLog, TonRpcRequest, TonTxId,
+        TonFinality, TonLog, TonRpcRequest, TonTxId, hash_expected_values,
     };
+    use rstest::rstest;
+    use serde_json::json;
+    use std::collections::BTreeMap;
 
     #[test]
     fn foreign_tx_sign_payload_v1_ethereum__should_have_consistent_hash() {
@@ -252,6 +342,72 @@ mod tests {
 
         // Then
         assert_ne!(hash_a, hash_b);
+    }
+
+    #[test]
+    fn foreign_tx_sign_payload_v2__should_have_consistent_hashes() {
+        // Given
+        let request = ForeignChainRpcRequest::Ethereum(EvmRpcRequest {
+            tx_id: EvmTxId([0xab; 32]),
+            extractors: [EvmExtractor::BlockHash].into(),
+            finality: EvmFinality::Finalized,
+        });
+        let expected_values_hash = hash_expected_values(&[ExtractedValue::EvmExtractedValue(
+            EvmExtractedValue::BlockHash(Hash256([0xef; 32])),
+        )])
+        .unwrap();
+        let outcomes = [
+            ("verified", ReadRpcOutcome::Verified {}),
+            ("negative", ReadRpcOutcome::Negative {}),
+            ("inconclusive", ReadRpcOutcome::Inconclusive {}),
+        ];
+
+        // When
+        let hashes: BTreeMap<_, _> = outcomes
+            .into_iter()
+            .map(|(name, outcome)| {
+                let payload = ForeignTxSignPayload::V2(ForeignTxSignPayloadV2 {
+                    request: request.clone(),
+                    expected_values_hash: expected_values_hash.clone(),
+                    request_block_height: BlockHeight::new(0x0102_0304_0506_0708),
+                    yield_id: YieldId([0xcd; 32]),
+                    outcome,
+                });
+                (name, hex::encode(payload.compute_msg_hash().unwrap().0))
+            })
+            .collect();
+
+        // Then
+        insta::assert_json_snapshot!(hashes);
+    }
+
+    #[test]
+    fn yield_id__should_round_trip_through_json_as_hex() {
+        // Given
+        let yield_id = YieldId([0xcd; 32]);
+
+        // When
+        let json = serde_json::to_value(yield_id).unwrap();
+        let parsed: YieldId = serde_json::from_value(json.clone()).unwrap();
+
+        // Then
+        assert_eq!(json, json!("cd".repeat(32)));
+        assert_eq!(parsed, yield_id);
+    }
+
+    #[rstest]
+    #[case::verified(ReadRpcOutcome::Verified {}, json!({"Verified": {}}))]
+    #[case::negative(ReadRpcOutcome::Negative {}, json!({"Negative": {}}))]
+    #[case::inconclusive(ReadRpcOutcome::Inconclusive {}, json!({"Inconclusive": {}}))]
+    fn read_rpc_outcome__should_serialize_every_arm_as_an_object(
+        #[case] outcome: ReadRpcOutcome,
+        #[case] expected: serde_json::Value,
+    ) {
+        // When
+        let json = serde_json::to_value(outcome).unwrap();
+
+        // Then
+        assert_eq!(json, expected);
     }
 
     #[test]
