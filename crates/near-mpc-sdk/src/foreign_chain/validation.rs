@@ -1,9 +1,15 @@
-//! Validation of foreign-chain RPC whitelist proposals, shared by the contract
-//! and off-chain tooling so both sides enforce the same rules.
+//! Validates foreign chain RPC whitelist proposals and `read_rpc` requests.
+//! The contract and off chain tooling share these checks.
 
 use near_mpc_bounded_collections::NonEmptyBTreeMap;
 use near_mpc_contract_interface::types::{
     self as dtos, AuthScheme, ChainRouting, ProviderConfig, ProviderId,
+};
+
+mod read_rpc_request;
+
+pub use read_rpc_request::{
+    ReadRpcRequestValidationError, ValidatedReadRpcRequest, validate_read_rpc_request,
 };
 
 /// Reasons a [`dtos::ChainEntry`] proposal fails [`validate_chain_entry`].
