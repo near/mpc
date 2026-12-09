@@ -1,7 +1,8 @@
+mod inspect_request;
 mod provider_call_metrics;
 mod sign;
 
-pub(crate) use sign::FOREIGN_CHAIN_INSPECTION_TIMEOUT;
+pub(crate) use inspect_request::FOREIGN_CHAIN_INSPECTION_TIMEOUT;
 
 use crate::foreign_chain_policy::{ForeignChainLeadersRefiner, SupportersByForeignChain};
 use crate::indexer::foreign_chain::ForeignChainWhitelist;
