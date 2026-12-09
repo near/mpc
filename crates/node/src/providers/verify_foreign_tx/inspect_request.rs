@@ -1,4 +1,4 @@
-use anyhow::{Context, bail};
+use anyhow::Context;
 use foreign_chain_inspector::Verdict;
 use foreign_chain_inspector::abstract_chain::inspector::AbstractExtractor;
 use foreign_chain_inspector::adi::inspector::AdiExtractor;
@@ -342,7 +342,7 @@ pub(crate) async fn inspect_request(
             extracted_values.into_iter().map(Into::into).collect()
         }
         dtos::ForeignChainRpcRequest::Ton(_request) => {
-            bail!("ForeignChainRpcRequest::Ton is unsupported")
+            anyhow::bail!("ForeignChainRpcRequest::Ton is unsupported")
         }
         dtos::ForeignChainRpcRequest::Aptos(request) => {
             let inspector = inspectors
@@ -402,7 +402,7 @@ pub(crate) async fn inspect_request(
 
             extracted_values.into_iter().map(Into::into).collect()
         }
-        _ => bail!("unsupported foreign chain request"),
+        _ => anyhow::bail!("unsupported foreign chain request"),
     };
     Ok(values)
 }
