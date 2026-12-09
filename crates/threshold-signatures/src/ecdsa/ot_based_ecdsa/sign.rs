@@ -1,4 +1,5 @@
 use elliptic_curve::scalar::IsHigh;
+use frost_core::serialization::SerializableScalar;
 use subtle::ConditionallySelectable;
 
 use crate::ecdsa::ot_based_ecdsa::nonce_generation::{self, NonceGenerationOutput, SignArguments};
@@ -126,7 +127,11 @@ fn do_sign_participant(
     // Send si
     // Spec 3.4
     let wait0 = chan.next_waitpoint();
-    chan.send_private(wait0, coordinator, &s_i)?;
+    chan.send_private(
+        wait0,
+        coordinator,
+        &SerializableScalar::<Secp256K1Sha256>(s_i),
+    )?;
 
     Ok(None)
 }
@@ -148,7 +153,11 @@ async fn do_sign_coordinator(
     // Receive sj
     // Spec 3.5
     let mut s = s_i;
-    for (_, s_j) in helpers::recv_from_others::<Scalar>(chan, wait0, participants, me).await? {
+    for (_, SerializableScalar(s_j)) in helpers::recv_from_others::<
+        SerializableScalar<Secp256K1Sha256>,
+    >(chan, wait0, participants, me)
+    .await?
+    {
         // Spec 3.6
         s += s_j;
     }

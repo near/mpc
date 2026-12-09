@@ -336,8 +336,8 @@ async fn do_generation_many(
             let mut a_i_j_v = vec![];
             let mut b_i_j_v = vec![];
             for (e, f) in e_v.iter().zip(f_v.iter()) {
-                let a_i_j = e.eval_at_participant(p)?.0;
-                let b_i_j = f.eval_at_participant(p)?.0;
+                let a_i_j = e.eval_at_participant(p)?;
+                let b_i_j = f.eval_at_participant(p)?;
                 a_i_j_v.push(a_i_j);
                 b_i_j_v.push(b_i_j);
             }
@@ -638,7 +638,7 @@ async fn do_generation_many(
     for p in participants.others(me) {
         let mut c_i_j_v = Vec::new();
         for l in &mut l_v {
-            let c_i_j = l.eval_at_participant(p)?.0;
+            let c_i_j = l.eval_at_participant(p)?;
             c_i_j_v.push(c_i_j);
         }
         chan.send_private(wait6, p, &c_i_j_v)?;
