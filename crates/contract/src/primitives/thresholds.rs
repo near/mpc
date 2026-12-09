@@ -157,7 +157,9 @@ impl GovernanceThresholdParameters {
                         }
                         .into());
                     }
-                    n_old += 1;
+                    n_old = n_old
+                        .checked_add(1)
+                        .expect("n_old counts a subset of the proposal's participants");
                 }
                 None => {
                     if let Some(existing_account) = old_by_id.get(new_id) {
@@ -185,13 +187,21 @@ impl GovernanceThresholdParameters {
             .checked_sub(n_old)
             .expect("n_old counts a subset of the proposal's participants");
         if n_new > 0 {
-            if n_new - 1 != (new_max_id - new_min_id) as u64 {
+            let count = u64::from(
+                new_max_id
+                    .checked_sub(new_min_id)
+                    .expect("max_id should be at least min_id"),
+            )
+            .checked_add(1)
+            .expect("ID span + 1 should fit in u64");
+
+            if count != n_new {
                 return Err(InvalidCandidateSet::NewParticipantIdsNotContiguous.into());
             }
             if new_min_id != self.participants().next_id().get() {
                 return Err(InvalidCandidateSet::NewParticipantIdsNotContiguous.into());
             }
-            if new_max_id + 1 != proposal.participants().next_id().get() {
+            if new_max_id.checked_add(1) != Some(proposal.participants().next_id().get()) {
                 return Err(InvalidCandidateSet::NewParticipantIdsTooHigh.into());
             }
         }
