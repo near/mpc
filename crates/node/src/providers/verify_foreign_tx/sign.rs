@@ -213,7 +213,7 @@ impl VerifyForeignTxProvider {
 #[error(
     "requested chain {requested:?} is not in the list of available foreign chains on the MPC contract"
 )]
-struct ChainNotAvailableError {
+pub(crate) struct ChainNotAvailableError {
     requested: dtos::ForeignChain,
 }
 
@@ -250,7 +250,7 @@ pub(crate) fn rpc_quorum(
 /// A chain counts as available when the supporters map has an entry for it:
 /// the chain is available on the contract and a signing quorum of current
 /// participants supports it.
-fn ensure_chain_is_available(
+pub(crate) fn ensure_chain_is_available(
     supporters_by_foreign_chain: &SupportersByForeignChain,
     foreign_chain: dtos::ForeignChain,
 ) -> Result<(), ChainNotAvailableError> {

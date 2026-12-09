@@ -49,7 +49,7 @@ pub(crate) fn try_get_read_rpc_request(
         .map_err(ReadRpcCallError::InvalidArgs)
         .and_then(|args| {
             find_yield_created_event(&outcome.logs).map(|event| ReadRpcRequestFromChain {
-                read_rpc_id: VerifyForeignTxId::from(next_receipt_id),
+                read_rpc_id: next_receipt_id,
                 receipt_id: receipt.receipt_id,
                 yield_id: event.yield_id,
                 domain_id: event.domain_id,
