@@ -35,6 +35,7 @@ pub struct Report {
     pub intel: Vec<IntelVerdict>,
 }
 
+#[derive(Debug, PartialEq, Eq)]
 pub struct IntelVerdict {
     /// The set the collateral was fetched for.
     pub set: TcbEvaluationDataSet,
@@ -42,7 +43,7 @@ pub struct IntelVerdict {
 }
 
 #[expect(clippy::large_enum_variant)]
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum TcbVerdict {
     /// DCAP's verdict and the TCB info it was reached against. The platform's
     /// own SVNs are in [`QuoteClaims`], under `platform.pck` and `report`.
@@ -173,6 +174,9 @@ async fn intel_verdicts(
     match requested {
         Some(set) => vec![row(set).await],
         None => {
+            // One set at a time rather than joined: each fetch already makes
+            // several requests to Intel's PCS, and with only a few sets, joining
+            // would save little for the extra load and risk of being throttled.
             let standard = row(TcbEvaluationDataSet::Standard).await;
             let early = row(TcbEvaluationDataSet::Early).await;
             let between = sets_between(&standard.verdict, &early.verdict);
@@ -605,27 +609,22 @@ mod tests {
     #[rstest]
     #[case::every_set_from_standard_to_early(
         None,
-        vec![
-            TcbEvaluationDataSet::Standard,
-            TcbEvaluationDataSet::Number(BETWEEN_SET),
-            TcbEvaluationDataSet::Early,
-        ]
+        vec![standard(TcbStatus::UpToDate), between(TcbStatus::OutOfDate), early(TcbStatus::OutOfDate)]
     )]
     #[case::only_the_requested_set(
         Some(TcbEvaluationDataSet::Number(BETWEEN_SET)),
-        vec![TcbEvaluationDataSet::Number(BETWEEN_SET)]
+        vec![between(TcbStatus::OutOfDate)]
     )]
     #[tokio::test]
     async fn intel_verdicts__should_list_the_requested_set_or_else_every_set_from_standard_to_early(
         #[case] requested: Option<TcbEvaluationDataSet>,
-        #[case] expected: Vec<TcbEvaluationDataSet>,
+        #[case] expected: Vec<IntelVerdict>,
     ) {
         // When
         let intel = intel_verdicts(requested, fake_intel).await;
 
         // Then
-        let sets: Vec<_> = intel.iter().map(|row| row.set).collect();
-        assert_eq!(sets, expected);
+        assert_eq!(intel, expected);
     }
 
     #[rstest]

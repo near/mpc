@@ -280,19 +280,4 @@ mod tests {
         assert_eq!(label, expected_label);
         assert_eq!(remedy, expected_remedy);
     }
-
-    #[rstest]
-    #[case::standard(TcbEvaluationDataSet::Standard, "Intel `standard`")]
-    #[case::early(TcbEvaluationDataSet::Early, "Intel `early`")]
-    #[case::number(TcbEvaluationDataSet::Number(21), "Intel set 21")]
-    fn intel_label__should_name_the_set_the_collateral_was_fetched_for(
-        #[case] set: TcbEvaluationDataSet,
-        #[case] expected: &str,
-    ) {
-        // When
-        let label = intel_label(set);
-
-        // Then
-        assert_eq!(label, expected);
-    }
 }

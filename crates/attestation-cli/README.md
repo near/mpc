@@ -192,7 +192,7 @@ The node's quote is evaluated against its own boot-time collateral and against e
 | Collateral source | What it tells you |
 |-------------------|-------------------|
 | served by the node | What the node's own boot-time collateral says. `/public_data` serves the attestation built at CVM boot, so this can lag reality by days. |
-| Intel `standard` | What the contract will decide the next time the node re-attests. Omitting the `update` parameter is what selects the `standard` tier, and it is what the node does too. The fetch goes straight to Intel rather than through the node's PCCS, so the two can differ in cache freshness. |
+| Intel `standard` | What the contract will decide the next time the node re-attests. The fetch sends `update=standard`, as the node does, but goes straight to Intel rather than through the node's PCCS, so the two can differ in cache freshness. |
 | Intel set `N` | What the contract will decide once Intel promotes set `N`, one of the sets it publishes between `standard` and `early`, fetched by number with `tcbEvaluationDataNumber=<N>`. `early` is the newest set, not necessarily the next to be promoted, so a set between can demote the platform sooner and for a smaller update. There is one such row per set, and none when `early` is only one set ahead. |
 | Intel `early` | What the contract will decide once Intel promotes the set it already publishes under `update=early`. A platform demoted here, or in a row between, is still accepted today, which is the point: it is the only advance warning of a TCB recovery. |
 
