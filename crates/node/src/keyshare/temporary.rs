@@ -16,6 +16,7 @@ use zeroize::Zeroizing;
 /// we are sure to have persisted them in temporary key storage.
 pub struct TemporaryKeyStorage {
     storage_dir: PathBuf,
+    /// Holds the key schedule. It is as secret as the key.
     cipher: Aes128Gcm,
 }
 
@@ -129,6 +130,7 @@ impl TemporaryKeyStorage {
 pub struct PendingKeyshareStorageHandle {
     pub path: PathBuf,
     key_id: KeyEventId,
+    /// Holds the key schedule. It is as secret as the key.
     cipher: Aes128Gcm,
 }
 

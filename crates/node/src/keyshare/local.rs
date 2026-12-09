@@ -12,6 +12,7 @@ use tokio::io::AsyncWriteExt;
 pub struct LocalPermanentKeyStorageBackend {
     home_dir: PathBuf,
     permanent_key_dir: PathBuf,
+    /// Holds the key schedule. It is as secret as the key.
     cipher: Aes128Gcm,
 }
 
