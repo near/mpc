@@ -1,6 +1,6 @@
 use near_mpc_contract_interface::types::{self as dtos, ECDSA_PAYLOAD_SIZE_BYTES, Payload, Tweak};
 
-use crate::types::{ReadRpcRequest, SignatureRequest};
+use crate::types::{ReadRpcRequest, SignatureId, SignatureRequest};
 
 /// Builds the message a `read_rpc` computation signs for `outcome`. Every signer builds it from
 /// its own indexed `request`, so a computation fixes only the outcome.
@@ -17,7 +17,7 @@ pub(crate) fn build_read_rpc_sign_request(
     });
     let msg_hash: [u8; ECDSA_PAYLOAD_SIZE_BYTES] = payload.compute_msg_hash()?.into();
     Ok(SignatureRequest {
-        id: request.id,
+        id: SignatureId::from(request.id),
         receipt_id: request.receipt_id,
         payload: Payload::Ecdsa(msg_hash.into()),
         tweak: Tweak::new([0u8; 32]),
@@ -58,7 +58,7 @@ mod tests {
 
         // Then
         let expected = SignatureRequest {
-            id: request.id,
+            id: SignatureId::from(request.id),
             receipt_id: request.receipt_id,
             payload: Payload::Ecdsa(expected_hash.into()),
             tweak: Tweak::new([0u8; 32]),
