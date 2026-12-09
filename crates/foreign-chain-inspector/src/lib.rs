@@ -27,6 +27,7 @@ pub mod contract_interface_conversions;
 pub mod ethereum;
 pub mod evm;
 pub mod hyperevm;
+pub mod inspection_request;
 #[cfg(any(test, feature = "test-utils"))]
 pub mod mock;
 pub mod polygon;
