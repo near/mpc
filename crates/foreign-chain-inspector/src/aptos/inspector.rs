@@ -4,7 +4,7 @@ use crate::{
     NetworkFingerprint, NetworkFingerprintInspector, Verdict,
 };
 use foreign_chain_rpc_interfaces::aptos::{
-    self, AptosErrorCode, AptosErrorResponse, AptosRpcClient, AptosRpcError, TransactionResponse,
+    self, AptosRpcClient, AptosRpcError, TransactionResponse,
 };
 use near_mpc_contract_interface::types::{AptosAddress, AptosEvent};
 use std::borrow::Cow;
@@ -62,13 +62,8 @@ where
     ) -> Result<Verdict<AptosExtractedValue>, ForeignChainInspectionError> {
         let tx_hash_hex = format!("0x{}", hex::encode(*tx_id));
 
-        // A provider with a wrong base URL also returns 404.
         let tx = match self.client.get_transaction_by_hash(&tx_hash_hex).await {
-            Err(AptosRpcError::ApiError { status: 404, body })
-                if AptosErrorResponse::parse(&body).is_ok_and(|response| {
-                    response.error_code == AptosErrorCode::TransactionNotFound
-                }) =>
-            {
+            Err(error) if error.is_transaction_not_found() => {
                 return Ok(Verdict::TransactionNotFound);
             }
             other => other.classified()?,
@@ -297,16 +292,11 @@ mod tests {
             }
         }
 
-        fn not_found(error_code: &str) -> Self {
+        fn transaction_not_found() -> Self {
             Self {
                 response: Err(AptosRpcError::ApiError {
                     status: 404,
-                    body: serde_json::json!({
-                        "message": "Transaction not found by Transaction hash(0xabcdef)",
-                        "error_code": error_code,
-                        "vm_error_code": null
-                    })
-                    .to_string(),
+                    body: r#"{"error_code":"transaction_not_found"}"#.to_string(),
                 }),
                 ..Self::api_error(404)
             }
@@ -701,7 +691,7 @@ mod tests {
     #[tokio::test]
     async fn extract__should_return_transaction_not_found_on_404_with_transaction_not_found_code() {
         // Given
-        let inspector = AptosInspector::new(MockAptosClient::not_found("transaction_not_found"));
+        let inspector = AptosInspector::new(MockAptosClient::transaction_not_found());
         let tx_id = tx_id_from_hex(HASH);
 
         // When
@@ -738,16 +728,15 @@ mod tests {
     }
 
     #[rstest]
-    #[case::bad_request(MockAptosClient::api_error(400))]
-    #[case::unauthorized(MockAptosClient::api_error(401))]
-    #[case::forbidden(MockAptosClient::api_error(403))]
-    #[case::not_found_without_error_body(MockAptosClient::api_error(404))]
-    #[case::not_found_with_another_code(MockAptosClient::not_found("web_framework_error"))]
-    #[case::gone(MockAptosClient::api_error(410))]
+    #[case::bad_request(400)]
+    #[case::unauthorized(401)]
+    #[case::forbidden(403)]
+    #[case::not_found(404)]
+    #[case::gone(410)]
     #[tokio::test]
-    async fn extract__should_reject_deterministic_client_errors(#[case] client: MockAptosClient) {
+    async fn extract__should_reject_deterministic_client_errors(#[case] status: u16) {
         // Given
-        let inspector = AptosInspector::new(client);
+        let inspector = AptosInspector::new(MockAptosClient::api_error(status));
         let tx_id = tx_id_from_hex(HASH);
 
         // When

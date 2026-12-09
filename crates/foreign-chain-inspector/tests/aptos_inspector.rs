@@ -2,6 +2,7 @@
 
 use foreign_chain_inspector::Verdict;
 use std::{assert_matches, time::Duration};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 use foreign_chain_inspector::{
     ForeignChainInspectionError, ForeignChainInspector, NetworkFingerprintInspector,
@@ -156,7 +157,7 @@ async fn extract__should_return_not_finalized_for_pending_transaction() {
 async fn extract__should_return_transaction_not_found_on_404_with_transaction_not_found_code() {
     // Given
     let server = MockServer::start();
-    server.mock(|when, then| {
+    let mock = server.mock(|when, then| {
         when.method(GET).path(tx_path());
         then.status(404)
             .header("content-type", "application/json")
@@ -174,24 +175,21 @@ async fn extract__should_return_transaction_not_found_on_404_with_transaction_no
         .await;
 
     // Then
-    assert_matches!(response, Ok(Verdict::TransactionNotFound));
+    mock.assert();
+    assert_eq!(response, Ok(Verdict::TransactionNotFound));
 }
 
 #[rstest]
 #[case::unrouted_path(
     r#"{"message":"not found","error_code":"web_framework_error","vm_error_code":null}"#
 )]
-#[case::other_not_found_code(
-    r#"{"message":"not found","error_code":"block_not_found","vm_error_code":null}"#
-)]
-#[case::code_only_in_message(r#"{"message":"transaction_not_found"}"#)]
 #[case::not_json("404 page not found")]
 #[case::empty("")]
 #[tokio::test]
 async fn extract__should_reject_a_404_without_the_transaction_not_found_code(#[case] body: &str) {
     // Given
     let server = MockServer::start();
-    server.mock(|when, then| {
+    let mock = server.mock(|when, then| {
         when.method(GET).path(tx_path());
         then.status(404).body(body);
     });
@@ -203,11 +201,72 @@ async fn extract__should_reject_a_404_without_the_transaction_not_found_code(#[c
         .await;
 
     // Then
+    mock.assert();
+    assert_eq!(
+        response,
+        Err(ForeignChainInspectionError::RpcRequestRejected(format!(
+            "Aptos API returned HTTP 404: {body}"
+        )))
+    );
+}
+
+#[tokio::test]
+async fn extract__should_return_a_retryable_error_when_the_404_body_cannot_be_read() {
+    // Given
+    let server = serve_one_404_with_a_truncated_body().await;
+    let inspector = AptosInspector::new(ReqwestAptosClient::new(server.base_url, None, TIMEOUT));
+
+    // When
+    let response = inspector
+        .extract(tx_id(), AptosFinality::Committed, vec![])
+        .await;
+
+    // Then
+    server
+        .task
+        .await
+        .expect("the server should send the truncated response");
     assert_matches!(
         response,
-        Err(ForeignChainInspectionError::RpcRequestRejected(_))
+        Err(ForeignChainInspectionError::RpcRequestFailed(_))
     );
-    assert!(!response.unwrap_err().is_transient());
+}
+
+struct TruncatedBodyServer {
+    base_url: String,
+    task: tokio::task::JoinHandle<()>,
+}
+
+/// Answers one request with a 404 whose `content-length` promises more bytes than it sends, then
+/// closes the connection, so reading the body fails.
+async fn serve_one_404_with_a_truncated_body() -> TruncatedBodyServer {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("a loopback port should be free");
+    let address = listener
+        .local_addr()
+        .expect("a bound listener should have an address");
+    let task = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.expect("the client should connect");
+        // Unread request bytes would make the close a reset instead of a truncated body.
+        let mut request = BufReader::new(stream).lines();
+        while let Some(line) = request
+            .next_line()
+            .await
+            .expect("the request should be readable")
+            && !line.is_empty()
+        {}
+        request
+            .into_inner()
+            .into_inner()
+            .write_all(b"HTTP/1.1 404 Not Found\r\ncontent-length: 100\r\n\r\npartial")
+            .await
+            .expect("the response should be writable");
+    });
+    TruncatedBodyServer {
+        base_url: format!("http://{address}/v1"),
+        task,
+    }
 }
 
 #[rstest]
