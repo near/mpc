@@ -65,6 +65,7 @@ pub fn spawn_real_indexer(
     tls_public_key: VerifyingKey,
     tx_logger: impl LogTransaction,
     shutdown_token: CancellationToken,
+    actor_system: ActorSystem,
 ) -> IndexerAPI<impl TransactionSender> {
     let (contract_state_sender_oneshot, contract_state_receiver_oneshot) = oneshot::channel();
     let (migration_info_sender_oneshot, migration_info_receiver_oneshot) = oneshot::channel();
@@ -126,7 +127,7 @@ pub fn spawn_real_indexer(
             let near_node = Indexer::start_near_node(
                 &near_indexer_config,
                 near_config.clone(),
-                ActorSystem::new(),
+                actor_system,
             )
             .await
             .expect("near node has started");

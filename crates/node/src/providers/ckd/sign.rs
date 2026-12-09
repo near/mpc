@@ -50,9 +50,12 @@ impl CKDProvider {
             )
             .context("Could not choose active participants for a ckd")?;
 
-        let channel = self
-            .client
-            .new_channel_for_task(CKDTaskId::Ckd { id }, participants)?;
+        let channel = self.client.new_channel_for_task(
+            CKDTaskId::Ckd {
+                id: id.yield_receipt_id(),
+            },
+            participants,
+        )?;
 
         let keygen_output = keyshare.keygen_output;
         let public_key = keygen_output.public_key;
