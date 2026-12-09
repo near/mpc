@@ -1,12 +1,16 @@
 //! Mock JSON-RPC servers for foreign chain e2e tests.
 //!
 //! Uses [`httpmock`] to set up lightweight mock servers that mimic Bitcoin, EVM,
-//! and Starknet JSON-RPC endpoints, returning hardcoded responses for the methods
+//! Starknet and SVM JSON-RPC endpoints, returning hardcoded responses for the methods
 //! the MPC nodes call during `verify_foreign_transaction`.
 
+use std::iter;
+
+use base64::Engine as _;
 use httpmock::When;
 use httpmock::prelude::*;
 use httpmock::{HttpMockRequest, HttpMockResponse};
+use near_mpc_contract_interface::types::{SvmAccount, SvmAddress, SvmInnerInstruction};
 
 /// Client credentials a mock server requires, mirroring the node's
 /// [`AuthConfig`](mpc_node_config::AuthConfig) kinds.
@@ -81,6 +85,24 @@ pub const MOCK_TX_ID: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 pub const MOCK_STARKNET_BLOCK_NUMBER: u64 = 6_868_546;
 pub const MOCK_BLOCK_HEIGHT: u64 = 800_000;
 pub const MOCK_BITCOIN_CONFIRMATIONS: u64 = 10;
+const MOCK_SVM_SLOT: u64 = 300_000_000;
+pub const MOCK_SVM_ACCOUNT_PUBKEY: SvmAddress = SvmAddress([0xcc; 32]);
+const MOCK_SVM_PROGRAM_ID: SvmAddress = SvmAddress([0xdd; 32]);
+
+pub fn mock_svm_inner_instruction() -> SvmInnerInstruction {
+    SvmInnerInstruction {
+        program_id: MOCK_SVM_PROGRAM_ID,
+        accounts: vec![MOCK_SVM_ACCOUNT_PUBKEY],
+        data: vec![0xee; 8],
+    }
+}
+
+pub fn mock_svm_account() -> SvmAccount {
+    SvmAccount {
+        owner: MOCK_SVM_PROGRAM_ID,
+        data: vec![0xff; 8],
+    }
+}
 
 fn jsonrpc_error(id: serde_json::Value, method: &str) -> HttpMockResponse {
     let response_body = serde_json::json!({
@@ -272,6 +294,90 @@ pub fn setup_starknet_mock(server: &MockServer, auth: MockAuthExpectation) -> us
         .id();
     register_unauthorized_catch_all(server, &auth);
     mock_id
+}
+
+pub fn setup_svm_mock(server: &MockServer, auth: MockAuthExpectation) -> usize {
+    let mock_id = server
+        .mock(|when, then| {
+            auth.apply(when.method(POST));
+            then.respond_with(move |req: &HttpMockRequest| {
+                let body: serde_json::Value =
+                    serde_json::from_slice(req.body().as_ref()).expect("valid json-rpc request");
+                let id = body["id"].clone();
+                let method = body["method"].as_str().expect("method field");
+
+                let result = match method {
+                    "getTransaction" => {
+                        let signature = body["params"][0].as_str().expect("signature param");
+                        svm_transaction_result(signature)
+                    }
+                    "getAccountInfo" => {
+                        let pubkey = body["params"][0].as_str().expect("pubkey param");
+                        svm_account_info_result(pubkey)
+                    }
+                    other => return jsonrpc_error(id, other),
+                };
+
+                let response_body = serde_json::json!({
+                    "jsonrpc": "2.0",
+                    "result": result,
+                    "id": id,
+                });
+
+                HttpMockResponse::builder()
+                    .status(200)
+                    .header("content-type", "application/json")
+                    .body(serde_json::to_string(&response_body).unwrap())
+                    .build()
+            });
+        })
+        .id();
+    register_unauthorized_catch_all(server, &auth);
+    mock_id
+}
+
+fn svm_transaction_result(signature: &str) -> serde_json::Value {
+    let instruction = mock_svm_inner_instruction();
+    let account_keys: Vec<String> = iter::once(&instruction.program_id)
+        .chain(&instruction.accounts)
+        .map(|address| bs58::encode(address.0).into_string())
+        .collect();
+    let account_indices: Vec<usize> = (1..account_keys.len()).collect();
+    serde_json::json!({
+        "slot": MOCK_SVM_SLOT,
+        "transaction": {
+            "signatures": [signature],
+            "message": { "accountKeys": account_keys },
+        },
+        "meta": {
+            "err": null,
+            "innerInstructions": [{
+                "index": 0,
+                "instructions": [{
+                    "programIdIndex": 0,
+                    "accounts": account_indices,
+                    "data": bs58::encode(&instruction.data).into_string(),
+                }],
+            }],
+        },
+    })
+}
+
+fn svm_account_info_result(pubkey: &str) -> serde_json::Value {
+    let value = (pubkey == bs58::encode(MOCK_SVM_ACCOUNT_PUBKEY.0).into_string()).then(|| {
+        let account = mock_svm_account();
+        serde_json::json!({
+            "owner": bs58::encode(account.owner.0).into_string(),
+            "data": [
+                base64::engine::general_purpose::STANDARD.encode(&account.data),
+                "base64",
+            ],
+        })
+    });
+    serde_json::json!({
+        "context": { "slot": MOCK_SVM_SLOT },
+        "value": value,
+    })
 }
 
 fn starknet_receipt_result() -> serde_json::Value {
