@@ -49,7 +49,7 @@ impl ReceiverSecrets {
 /// The receiver's message for one transfer. Deserialization rejects the
 /// identity.
 #[derive(Serialize, Deserialize)]
-#[cfg_attr(test, derive(Debug, PartialEq))]
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 pub struct ReceiverPublicKey {
     p: CoefficientCommitment,
     q: CoefficientCommitment,
