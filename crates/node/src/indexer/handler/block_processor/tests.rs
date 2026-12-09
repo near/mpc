@@ -154,7 +154,7 @@ fn try_index_request__should_report_read_rpc_with_its_yield_id_and_domain() {
     assert_eq!(
         indexed,
         Some(IndexedRequest::ReadRpc(ReadRpcRequestFromChain {
-            read_rpc_id: VerifyForeignTxId::from(NEXT_RECEIPT_ID),
+            read_rpc_id: NEXT_RECEIPT_ID,
             receipt_id: RECEIPT_ID,
             yield_id: YIELD_ID,
             domain_id: READ_RPC_DOMAIN_ID,

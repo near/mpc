@@ -1,8 +1,7 @@
+pub(crate) mod read_rpc;
+
 mod inspect_request;
 mod provider_call_metrics;
-// TODO(#5424): remove #[cfg(test)] once the open requests store calls find_node_outcome.
-#[cfg(test)]
-mod read_rpc;
 mod sign;
 
 pub(crate) use inspect_request::FOREIGN_CHAIN_INSPECTION_TIMEOUT;
@@ -36,6 +35,7 @@ use mpc_node_config::{
 };
 use near_mpc_contract_interface::types::{ForeignChain, ProviderId};
 use provider_call_metrics::ProviderCallMetrics;
+use read_rpc::OpenReadRpcRequests;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::watch;
@@ -204,6 +204,7 @@ pub struct VerifyForeignTxProvider {
     /// of the running domains; `None` when there is no ForeignTx domain.
     foreign_tx_required_active_signers: Option<u64>,
     verify_foreign_tx_request_store: Arc<VerifyForeignTransactionRequestStorage>,
+    open_read_rpc_requests: OpenReadRpcRequests,
     ecdsa_signature_provider: Arc<EcdsaSignatureProvider>,
 }
 
@@ -224,6 +225,7 @@ impl VerifyForeignTxProvider {
             foreign_chain_whitelist,
             foreign_tx_required_active_signers,
             verify_foreign_tx_request_store,
+            open_read_rpc_requests: OpenReadRpcRequests::new(),
             ecdsa_signature_provider,
         })
     }

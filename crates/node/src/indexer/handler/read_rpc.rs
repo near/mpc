@@ -1,4 +1,4 @@
-use crate::types::VerifyForeignTxId;
+use crate::types::ReadRpcId;
 use mpc_primitives::domain::DomainId;
 use near_account_id::AccountId;
 use near_indexer_primitives::CryptoHash;
@@ -19,7 +19,7 @@ use near_mpc_contract_interface::types::YieldId;
 #[cfg_attr(test, derive(PartialEq, Eq))]
 pub struct ReadRpcRequestFromChain {
     /// Receipt id of the yield callback.
-    pub read_rpc_id: VerifyForeignTxId,
+    pub read_rpc_id: ReadRpcId,
     pub receipt_id: CryptoHash,
     pub yield_id: YieldId,
     pub domain_id: DomainId,
@@ -49,7 +49,7 @@ pub(crate) fn try_get_read_rpc_request(
         .map_err(ReadRpcCallError::InvalidArgs)
         .and_then(|args| {
             find_yield_created_event(&outcome.logs).map(|event| ReadRpcRequestFromChain {
-                read_rpc_id: VerifyForeignTxId::from(next_receipt_id),
+                read_rpc_id: next_receipt_id,
                 receipt_id: receipt.receipt_id,
                 yield_id: event.yield_id,
                 domain_id: event.domain_id,

@@ -18,6 +18,10 @@ use crate::indexer::handler::{
     CKDRequestFromChain, SignatureRequestFromChain, VerifyForeignTxRequestFromChain,
 };
 
+mod read_rpc;
+
+pub use read_rpc::{ReadRpcId, ReadRpcRequest};
+
 pub(crate) struct RequestsUpdate<T> {
     pub(crate) requests: Vec<T>,
     pub(crate) completed_requests: Vec<RequestId>,

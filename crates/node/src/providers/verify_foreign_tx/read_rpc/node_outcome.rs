@@ -10,7 +10,7 @@ use crate::indexer::foreign_chain::ForeignChainWhitelist;
 use crate::providers::verify_foreign_tx::inspect_request::{
     self, InspectInFanOut, InspectWithFanOut, NoInspector,
 };
-use crate::providers::verify_foreign_tx::sign::{self, NoRpcQuorumError};
+use crate::providers::verify_foreign_tx::sign::{self, ChainNotAvailableError, NoRpcQuorumError};
 use crate::providers::verify_foreign_tx::{
     FOREIGN_CHAIN_INSPECTION_TIMEOUT, ForeignChainInspectors, MeasuredFanOut,
 };
@@ -25,6 +25,8 @@ pub(crate) enum NodeOutcome {
 /// The node must abstain from every computation for the request. It must never lead one.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum CannotInspect {
+    #[error(transparent)]
+    ChainNotAvailable(#[from] ChainNotAvailableError),
     #[error(transparent)]
     NoRpcQuorum(#[from] NoRpcQuorumError),
     #[error(transparent)]
@@ -96,6 +98,16 @@ where
     Value: TryFrom<dtos::ExtractedValue, Error = ConversionError>,
 {
     values.iter().cloned().map(Value::try_from).collect()
+}
+
+impl NodeOutcome {
+    pub(crate) fn conclusive(self) -> Option<ConclusiveOutcome> {
+        match self {
+            Self::Verified => Some(ConclusiveOutcome::Verified),
+            Self::Negative => Some(ConclusiveOutcome::Negative),
+            Self::Inconclusive => None,
+        }
+    }
 }
 
 impl From<Result<ConclusiveOutcome, Inconclusive>> for NodeOutcome {
