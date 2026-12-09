@@ -239,15 +239,17 @@ impl<B: PermanentKeyStorageBackend> PermanentKeyStorage<B> {
     }
 }
 
-/// Returns the identifiers in `stored` of the keysets older than `current`, except the newest one
-/// of an earlier epoch.
+/// Returns the identifiers in `stored` of the keysets that `current` replaces, except the newest
+/// one of an earlier epoch.
 ///
 /// Never returns a newer keyset, so that no keyset is lost when `current` is not the latest one.
 fn identifiers_to_delete(
     current: StorageIdentifier,
     stored: &BTreeSet<StorageIdentifier>,
 ) -> BTreeSet<StorageIdentifier> {
-    let older = stored.range(..current);
+    let older = stored
+        .iter()
+        .filter(|id| current.replaces(**id) == Replacement::Replaces);
     let previous = older.clone().rfind(|id| id.epoch_id < current.epoch_id);
     older.filter(|id| Some(*id) != previous).copied().collect()
 }
@@ -535,11 +537,11 @@ mod tests {
         &[id("epoch_0_with_1_domains")],
     )]
     #[case::the_older_keysets_of_the_previous_epoch(
-        id("epoch_2_with_1_domains"),
+        id("epoch_2_with_2_domains"),
         &[
             id("epoch_1_with_1_domains"),
             id("epoch_1_with_2_domains"),
-            id("epoch_2_with_1_domains"),
+            id("epoch_2_with_2_domains"),
         ],
         &[id("epoch_1_with_1_domains")],
     )]
