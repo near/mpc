@@ -16,7 +16,7 @@ pub struct LocalPermanentKeyStorageBackend {
 }
 
 impl LocalPermanentKeyStorageBackend {
-    pub async fn new(home_dir: PathBuf, key: AesKey128) -> anyhow::Result<Self> {
+    pub async fn new(home_dir: PathBuf, key: &AesKey128) -> anyhow::Result<Self> {
         let permanent_key_dir = home_paths::permanent_keys_dir(&home_dir);
         tokio::fs::create_dir_all(&permanent_key_dir).await?;
         Ok(Self {

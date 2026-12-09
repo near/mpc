@@ -20,7 +20,7 @@ pub struct TemporaryKeyStorage {
 }
 
 impl TemporaryKeyStorage {
-    pub fn new(home_dir: PathBuf, local_encryption_key: AesKey128) -> anyhow::Result<Self> {
+    pub fn new(home_dir: PathBuf, local_encryption_key: &AesKey128) -> anyhow::Result<Self> {
         let storage_dir = home_dir.join("temporary_keys");
         std::fs::create_dir_all(&storage_dir)?;
         durable_fs::sync_parent_dir(&storage_dir)?;
@@ -172,7 +172,7 @@ mod tests {
     async fn test_temporary_key_storage() {
         let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
         let (cfg, _tempdir) = keyshare::generate_key_storage_config();
-        let storage = TemporaryKeyStorage::new(cfg.home_dir, cfg.local_encryption_key).unwrap();
+        let storage = TemporaryKeyStorage::new(cfg.home_dir, &cfg.local_encryption_key).unwrap();
 
         let key1 = test_utils::generate_dummy_keyshare(1, 2, 1, &mut rng);
         let key2 = test_utils::generate_dummy_keyshare(1, 2, 2, &mut rng);
