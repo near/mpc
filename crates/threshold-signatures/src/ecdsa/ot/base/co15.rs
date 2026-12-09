@@ -41,13 +41,13 @@ fn hash(
     );
     hasher.update(p_bytes.as_slice());
 
-    let digest = Zeroizing::new(<[u8; 32]>::from(hasher.finalize()));
-    let bytes =
-        Zeroizing::new(*digest.first_chunk::<SEC_PARAM_8>().expect(
-            "the hash output is 256 bits, so it is possible to take the first 128 bits out",
-        ));
+    let mut digest = Zeroizing::new([0u8; 32]);
+    hasher.finalize_into((&mut *digest).into());
+    let bytes = digest
+        .first_chunk::<SEC_PARAM_8>()
+        .expect("the hash output is 256 bits, so it is possible to take the first 128 bits out");
 
-    Ok(BitVector::from_bytes(&bytes))
+    Ok(BitVector::from_bytes(bytes))
 }
 
 pub type BatchRandomOTOutputSender = (SquareBitMatrix, SquareBitMatrix);
@@ -114,13 +114,13 @@ pub async fn batch_random_ot_sender(
 /// Generates the random values needed in `batch_random_ot_receiver`
 pub fn batch_random_ot_receiver_random_helper(
     rng: &mut impl CryptoRngCore,
-) -> (BitVector, [Scalar; SEC_PARAM_64 * 64]) {
-    let random_delta = BitVector::random(rng);
-    let mut random_x = [Scalar::ZERO; SEC_PARAM_64 * 64];
-    for random_x_i in random_x.iter_mut().take(SEC_PARAM_64 * 64) {
-        *random_x_i = Secp256K1ScalarField::random(rng);
+    delta: &mut BitVector,
+    x: &mut [Scalar; SEC_PARAM_64 * 64],
+) {
+    *delta = BitVector::random(rng);
+    for x_i in x.iter_mut() {
+        *x_i = Secp256K1ScalarField::random(rng);
     }
-    (random_delta, random_x)
 }
 
 pub async fn batch_random_ot_receiver(

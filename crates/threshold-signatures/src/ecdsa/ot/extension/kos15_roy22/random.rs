@@ -30,11 +30,12 @@ fn hash_to_scalar(i: usize, v: &BitVector) -> Scalar {
     hasher.update(i64.to_le_bytes());
     let v_bytes = Zeroizing::new(v.bytes());
     hasher.update(v_bytes.as_slice());
-    let seed = Zeroizing::new(<[u8; 32]>::from(hasher.finalize()));
+    let mut seed = Zeroizing::new([0u8; 32]);
+    hasher.finalize_into((&mut *seed).into());
 
     let mut data = Zeroizing::new([0u8; 64]);
     TranscriptRng::new(&seed).fill_bytes(data.as_mut_slice());
-    <Scalar as Reduce<U512>>::reduce_bytes(&(*data).into())
+    <Scalar as Reduce<U512>>::reduce_bytes((&*data).into())
 }
 
 fn adjust_size(size: usize) -> usize {
@@ -120,10 +121,11 @@ impl FromIterator<(Choice, Scalar)> for RandomOTExtensionReceiverOut {
 }
 
 /// Generates the random values needed in `random_ot_extension_sender`
-pub fn random_ot_extension_sender_helper(rng: &mut impl CryptoRngCore) -> [u8; 32] {
-    let mut transcript_seed = [0u8; 32];
-    rng.fill_bytes(&mut transcript_seed);
-    transcript_seed
+pub fn random_ot_extension_sender_helper(
+    rng: &mut impl CryptoRngCore,
+    transcript_seed: &mut [u8; 32],
+) {
+    rng.fill_bytes(transcript_seed);
 }
 
 pub async fn random_ot_extension_sender(
@@ -322,7 +324,8 @@ mod test {
         let sid_s = sid.clone();
         let sid_r = sid;
 
-        let seed_s = random_ot_extension_sender_helper(rng);
+        let mut seed_s = [0u8; 32];
+        random_ot_extension_sender_helper(rng, &mut seed_s);
         let seed_r = random_ot_extension_receiver_helper(batch_size, rng)?;
 
         test_utils::run_two_party_protocol(

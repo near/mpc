@@ -1,7 +1,8 @@
+use k256::Scalar;
 use rand::SeedableRng;
 
 use super::base::co15::BatchRandomOTOutputSender;
-use super::bits::{BitVector, SquareBitMatrix};
+use super::bits::{BitVector, SEC_PARAM_64, SquareBitMatrix};
 
 use crate::test_utils::MockCryptoRng;
 
@@ -28,7 +29,11 @@ pub fn run_batch_random_ot()
             async move { super::base::co15::batch_random_ot_sender(chan, &y).await }
         }),
         &mut internal::make_protocol(comms_r.clone(), {
-            let (delta, x) = super::base::co15::batch_random_ot_receiver_random_helper(&mut rng);
+            let mut delta = BitVector::zero();
+            let mut x = [Scalar::ZERO; SEC_PARAM_64 * 64];
+            super::base::co15::batch_random_ot_receiver_random_helper(
+                &mut rng, &mut delta, &mut x,
+            );
             let chan = comms_r.private_channel(r, s);
             async move {
                 let k = super::base::co15::batch_random_ot_receiver(chan, &delta, &x).await?;

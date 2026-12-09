@@ -18,12 +18,12 @@ use futures::Future;
 use rand_core::CryptoRngCore;
 use std::pin::Pin;
 use std::sync::Arc;
-use zeroize::ZeroizeOnDrop;
+use zeroize::{ZeroizeOnDrop, Zeroizing};
 
 use super::mta;
 use std::collections::VecDeque;
 
-#[derive(derive_more::Constructor, ZeroizeOnDrop)]
+#[derive(ZeroizeOnDrop)]
 struct MultiplicationSenderRandomPackage {
     delta: BitVector,
     x: [Scalar; SEC_PARAM_64 * 64],
@@ -34,13 +34,21 @@ struct MultiplicationSenderRandomPackage {
 
 impl MultiplicationSenderRandomPackage {
     fn generate_random_package(rng: &mut impl CryptoRngCore) -> Box<Self> {
-        let (delta, x) = co15::batch_random_ot_receiver_random_helper(rng);
-        let seed = random::random_ot_extension_sender_helper(rng);
+        // The helpers write the secrets into the box.
+        let mut package = Box::new(Self {
+            delta: BitVector::zero(),
+            x: [Scalar::ZERO; SEC_PARAM_64 * 64],
+            seed: [0u8; 32],
+            delta0: Vec::new(),
+            delta1: Vec::new(),
+        });
+        co15::batch_random_ot_receiver_random_helper(rng, &mut package.delta, &mut package.x);
+        random::random_ot_extension_sender_helper(rng, &mut package.seed);
         // this is the `batch_size` from `multiplication_sender`
         let batch_size = BITS + SECURITY_PARAMETER;
-        let delta0 = triples::mta::mta_sender_random_helper(batch_size, rng);
-        let delta1 = triples::mta::mta_sender_random_helper(batch_size, rng);
-        Box::new(Self::new(delta, x, seed, delta0, delta1))
+        package.delta0 = triples::mta::mta_sender_random_helper(batch_size, rng);
+        package.delta1 = triples::mta::mta_sender_random_helper(batch_size, rng);
+        package
     }
 }
 
@@ -94,7 +102,7 @@ async fn multiplication_sender(
     Ok(gamma0? + gamma1?)
 }
 
-#[derive(derive_more::Constructor, ZeroizeOnDrop)]
+#[derive(ZeroizeOnDrop)]
 struct MultiplicationReceiverRandomPackage {
     y: Scalar,
     b: ChoiceVector,
@@ -104,13 +112,21 @@ struct MultiplicationReceiverRandomPackage {
 
 impl MultiplicationReceiverRandomPackage {
     fn generate_random_package(rng: &mut impl CryptoRngCore) -> Result<Box<Self>, ProtocolError> {
-        let y = co15::batch_random_ot_sender_helper(rng);
+        // `y` waits in a wiped buffer until the box exists.
+        let y = Zeroizing::new(co15::batch_random_ot_sender_helper(rng));
         // This value must coincide with params.batch_size in `multiplication_receiver`
         let batch_size = 2 * (BITS + SECURITY_PARAMETER);
         let b = random::random_ot_extension_receiver_helper(batch_size, rng)?;
-        let seed0 = triples::mta::mta_receiver_random_helper(rng);
-        let seed1 = triples::mta::mta_receiver_random_helper(rng);
-        Ok(Box::new(Self::new(y, b, seed0, seed1)))
+        let mut package = Box::new(Self {
+            y: Scalar::ZERO,
+            b,
+            seed0: [0u8; 32],
+            seed1: [0u8; 32],
+        });
+        package.y = *y;
+        triples::mta::mta_receiver_random_helper(rng, &mut package.seed0);
+        triples::mta::mta_receiver_random_helper(rng, &mut package.seed1);
+        Ok(package)
     }
 }
 
