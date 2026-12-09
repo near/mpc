@@ -4,11 +4,8 @@ use std::num::NonZeroU64;
 use crate::common;
 
 use anyhow::Context;
-use e2e_tests::cluster::chain_entry_matching;
-use e2e_tests::foreign_chain_mock::{
-    MOCK_BLOCK_HASH, MockAuthExpectation, MockServerExt, setup_bitcoin_mock, setup_evm_mock,
-    setup_starknet_mock,
-};
+use e2e_tests::cluster;
+use e2e_tests::foreign_chain_mock::{self, MOCK_BLOCK_HASH, MockAuthExpectation, MockServerExt};
 use e2e_tests::https_proxy::HttpsProxy;
 use httpmock::prelude::*;
 use mpc_node_config::{
@@ -142,33 +139,33 @@ async fn must_setup_foreign_tx_cluster() -> ForeignTxTestEnv {
     let adi_server = MockServer::start();
     let ethereum_server = MockServer::start();
 
-    let bitcoin_mock_id = setup_bitcoin_mock(
+    let bitcoin_mock_id = foreign_chain_mock::setup_bitcoin_mock(
         &bitcoin_server,
         MockAuthExpectation::ApiKeyInPath {
             key: PATH_AUTH_API_KEY.to_string(),
         },
     );
-    let base_mock_id = setup_evm_mock(
+    let base_mock_id = foreign_chain_mock::setup_evm_mock(
         &base_server,
         MockAuthExpectation::Header {
             name: HEADER_AUTH_NAME.to_string(),
             value: format!("{HEADER_AUTH_SCHEME} {HEADER_AUTH_TOKEN}"),
         },
     );
-    let bnb_mock_id = setup_evm_mock(
+    let bnb_mock_id = foreign_chain_mock::setup_evm_mock(
         &bnb_server,
         MockAuthExpectation::QueryParam {
             name: QUERY_AUTH_PARAM.to_string(),
             value: QUERY_AUTH_TOKEN.to_string(),
         },
     );
-    setup_evm_mock(&abstract_server, MockAuthExpectation::None);
-    setup_starknet_mock(&starknet_server, MockAuthExpectation::None);
-    setup_evm_mock(&arbitrum_server, MockAuthExpectation::None);
-    setup_evm_mock(&hyper_evm_server, MockAuthExpectation::None);
-    setup_evm_mock(&avalanche_server, MockAuthExpectation::None);
-    setup_evm_mock(&adi_server, MockAuthExpectation::None);
-    setup_evm_mock(&ethereum_server, MockAuthExpectation::None);
+    foreign_chain_mock::setup_evm_mock(&abstract_server, MockAuthExpectation::None);
+    foreign_chain_mock::setup_starknet_mock(&starknet_server, MockAuthExpectation::None);
+    foreign_chain_mock::setup_evm_mock(&arbitrum_server, MockAuthExpectation::None);
+    foreign_chain_mock::setup_evm_mock(&hyper_evm_server, MockAuthExpectation::None);
+    foreign_chain_mock::setup_evm_mock(&avalanche_server, MockAuthExpectation::None);
+    foreign_chain_mock::setup_evm_mock(&adi_server, MockAuthExpectation::None);
+    foreign_chain_mock::setup_evm_mock(&ethereum_server, MockAuthExpectation::None);
 
     let ethereum_https_proxy = HttpsProxy::start(*ethereum_server.address())
         .await
@@ -179,7 +176,7 @@ async fn must_setup_foreign_tx_cluster() -> ForeignTxTestEnv {
     let polygon_mocks: Vec<MockServerExt> = (0..3)
         .map(|_| {
             let server = MockServer::start();
-            let mock_id = setup_evm_mock(&server, MockAuthExpectation::None);
+            let mock_id = foreign_chain_mock::setup_evm_mock(&server, MockAuthExpectation::None);
             MockServerExt::new(server, mock_id)
         })
         .collect();
@@ -222,8 +219,8 @@ async fn must_setup_foreign_tx_cluster() -> ForeignTxTestEnv {
 
     // Quorum 1: the mocks share one host, so host matching leaves one conforming provider per chain.
     let whitelist: BTreeMap<_, _> = fc_config
-        .iter_chains()
-        .map(|(chain, config)| (chain, chain_entry_matching(config, 1)))
+        .into_iter()
+        .map(|(chain, config)| (chain, cluster::chain_entry_matching(config, 1)))
         .collect();
     let expected_chains: std::collections::BTreeSet<ForeignChain> =
         whitelist.keys().copied().collect();

@@ -2,9 +2,7 @@
 
 pub mod common;
 
-use crate::common::{
-    FixedResponseRpcClient, SequentialResponseMockClientBuilder, mock_client_from_fixed_response,
-};
+use crate::common::{FixedResponseRpcClient, SequentialResponseMockClientBuilder};
 use foreign_chain_inspector::Verdict;
 
 use foreign_chain_inspector::{
@@ -14,8 +12,6 @@ use foreign_chain_inspector::{
         inspector::{StarknetExtractor, StarknetFinality, StarknetInspector},
     },
 };
-use foreign_chain_rpc_factory::build_http_client;
-use mpc_node_config::{AuthConfig, ForeignChainProviderConfig};
 
 use foreign_chain_rpc_interfaces::starknet::{
     GetBlockWithTxHashesResponse, GetTransactionReceiptResponse, H256, StarknetEvent,
@@ -114,7 +110,7 @@ async fn extract__should_return_not_finalized_when_finality_is_insufficient() {
         StarknetFinalityStatus::AcceptedOnL2,
         StarknetExecutionStatus::Succeeded,
     );
-    let mock_client = mock_client_from_fixed_response(receipt);
+    let mock_client = common::mock_client_from_fixed_response(receipt);
     let inspector = StarknetInspector::new(mock_client);
 
     // when
@@ -139,7 +135,7 @@ async fn extract__should_return_not_finalized_for_received_finality() {
         StarknetFinalityStatus::Received,
         StarknetExecutionStatus::Succeeded,
     );
-    let mock_client = mock_client_from_fixed_response(receipt);
+    let mock_client = common::mock_client_from_fixed_response(receipt);
     let inspector = StarknetInspector::new(mock_client);
 
     // when
@@ -408,11 +404,7 @@ async fn extract__should_return_block_hash_via_http_rpc_client() {
     setup_starknet_rpc_mock(&server);
 
     let tx_id = StarknetTransactionHash::from([9; 32]);
-    let client = build_http_client(&ForeignChainProviderConfig {
-        rpc_url: server.url("/"),
-        auth: AuthConfig::None,
-    })
-    .unwrap();
+    let client = common::http_client_for(&server);
     let inspector = StarknetInspector::new(client);
 
     // when
@@ -564,11 +556,7 @@ async fn extract__should_return_event_log_for_specific_index_via_http_rpc_client
     setup_starknet_rpc_mock(&server);
 
     let tx_id = StarknetTransactionHash::from([9; 32]);
-    let client = build_http_client(&ForeignChainProviderConfig {
-        rpc_url: server.url("/"),
-        auth: AuthConfig::None,
-    })
-    .unwrap();
+    let client = common::http_client_for(&server);
     let inspector = StarknetInspector::new(client);
 
     // when
@@ -604,7 +592,7 @@ const PADDED_UPPERCASE_MAINNET_CHAIN_ID: &str = "0x00534E5F4D41494E";
 #[tokio::test]
 async fn network_fingerprint__should_return_the_canonical_chain_id() {
     // Given
-    let inspector = StarknetInspector::new(mock_client_from_fixed_response(
+    let inspector = StarknetInspector::new(common::mock_client_from_fixed_response(
         PADDED_UPPERCASE_MAINNET_CHAIN_ID,
     ));
 

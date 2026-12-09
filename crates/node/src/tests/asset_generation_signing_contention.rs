@@ -20,10 +20,10 @@
 //!     empty and so triple generation runs flat out.
 //!
 //! The generation knobs are the literal mainnet values (triple concurrency 2,
-//! the 2^14 triple buffer). What recreates the saturation cheaply is capping each
-//! node's MPC runtime at a few threads (`CORES_PER_NODE`), so that the
-//! post-resharing triple refill contends with signing. The steady scenario uses a
-//! tiny triple buffer so generation idles instead.
+//! batch size 64, the 2^14 triple buffer). What recreates the saturation cheaply
+//! is capping each node's MPC runtime at a few threads (`CORES_PER_NODE`), so
+//! that the post-resharing triple refill contends with signing. The steady
+//! scenario uses a tiny triple buffer so generation idles instead.
 //!
 //! The fix runs asset generation on a separate, lower-OS-priority tokio runtime
 //! ([`ConfigFile::separate_asset_generation_runtime`], on by default) so the OS
@@ -53,17 +53,17 @@
 use crate::indexer::participants::ContractState;
 use crate::p2p::testing::{NodeTestPorts, port_seed};
 use crate::tests::{
-    DEFAULT_BLOCK_TIME, DEFAULT_MAX_PROTOCOL_WAIT_TIME, IntegrationTestSetup,
-    request_signature_and_await_response,
+    self, DEFAULT_BLOCK_TIME, DEFAULT_MAX_PROTOCOL_WAIT_TIME, IntegrationTestSetup,
 };
 use crate::tracking::AutoAbortTask;
-use average::{Estimate, Max, Mean, Quantile};
 use mpc_node_config::{TripleBatchSize, TripleConfig};
 use mpc_primitives::domain::DomainId;
 use near_mpc_contract_interface::types::{
     DomainConfig, DomainPurpose, Protocol, ReconstructionThreshold,
 };
 use near_time::Clock;
+use rand::{SeedableRng, rngs::StdRng};
+use statrs::statistics::{Data, Max, OrderStatistics, Statistics};
 use std::time::Duration;
 
 const NUM_PARTICIPANTS: usize = 4;
@@ -84,6 +84,8 @@ const REFILL_TRIPLES_TO_BUFFER: usize = 16_384;
 const STEADY_TRIPLES_TO_BUFFER: usize = 128;
 /// Mainnet triple concurrency.
 const REFILL_TRIPLE_CONCURRENCY: usize = 2;
+/// Mainnet triple batch size when #1175 was observed, pinned so a new default doesn't change the load.
+const TRIPLE_BATCH_SIZE: usize = 64;
 /// Steady state only tops off as signing consumes triples; one triple batch at a
 /// time keeps the small buffer full without itself loading the runtime.
 const STEADY_TRIPLE_CONCURRENCY: usize = 1;
@@ -100,7 +102,7 @@ const MEASURED_SIGNATURES: usize = 8;
 const PER_SIGNATURE_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Summary statistics over a batch of signing attempts. Latency stats are computed
-/// with the `average` crate (as in the threshold-signatures benches); timeouts are
+/// with the `statrs` crate (as in the threshold-signatures benches); timeouts are
 /// counted separately since they have no finite latency.
 struct LatencyReport {
     label: &'static str,
@@ -135,24 +137,15 @@ impl LatencyReport {
             };
         }
 
-        let mut mean = Mean::new();
-        let mut p50 = Quantile::new(0.5);
-        let mut p90 = Quantile::new(0.9);
-        let mut max = Max::new();
-        for &seconds in &latencies {
-            mean.add(seconds);
-            p50.add(seconds);
-            p90.add(seconds);
-            max.add(seconds);
-        }
+        let mut latencies = Data::new(latencies);
         Self {
             label,
             n_ok,
             timeouts,
-            mean: Duration::from_secs_f64(mean.mean()),
-            p50: Duration::from_secs_f64(p50.quantile()),
-            p90: Duration::from_secs_f64(p90.quantile()),
-            max: Duration::from_secs_f64(max.max()),
+            mean: Duration::from_secs_f64(latencies.iter().mean()),
+            p50: Duration::from_secs_f64(latencies.percentile(50)),
+            p90: Duration::from_secs_f64(latencies.percentile(90)),
+            max: Duration::from_secs_f64(latencies.max()),
         }
     }
 
@@ -173,6 +166,7 @@ async fn measure_signing_latency(
     buffers_empty: bool,
     case: u16,
     separate_asset_runtime: bool,
+    rng: &mut (impl rand::CryptoRng + rand::RngCore),
 ) -> LatencyReport {
     let label = if buffers_empty {
         "post-resharing"
@@ -190,6 +184,7 @@ async fn measure_signing_latency(
         TXN_DELAY_BLOCKS,
         port_seed::ASSET_GENERATION_SIGNING_CONTENTION_TEST.with_case(case),
         DEFAULT_BLOCK_TIME,
+        rng,
     );
 
     let ecdsa_domain = DomainConfig {
@@ -218,7 +213,7 @@ async fn measure_signing_latency(
             },
             parallel_triple_generation_stagger_time_sec: TRIPLE_STAGGER_SEC,
             timeout_sec: 120,
-            batch_size: TripleBatchSize::default(),
+            batch_size: TripleBatchSize::new(TRIPLE_BATCH_SIZE).unwrap(),
         };
     }
 
@@ -246,22 +241,24 @@ async fn measure_signing_latency(
     // Warm up so triples are flowing before we start measuring. (User names
     // must be valid NEAR account IDs: lowercase alphanumeric.)
     for i in 0..WARMUP_SIGNATURES {
-        let _ = request_signature_and_await_response(
+        let _ = tests::request_signature_and_await_response(
             &mut setup.indexer,
             &format!("warmup{i}"),
             &ecdsa_domain,
             PER_SIGNATURE_TIMEOUT,
+            rng,
         )
         .await;
     }
 
     let mut attempts = Vec::with_capacity(MEASURED_SIGNATURES);
     for i in 0..MEASURED_SIGNATURES {
-        let latency = request_signature_and_await_response(
+        let latency = tests::request_signature_and_await_response(
             &mut setup.indexer,
             &format!("user{i}"),
             &ecdsa_domain,
             PER_SIGNATURE_TIMEOUT,
+            rng,
         )
         .await;
         attempts.push(latency);
@@ -277,11 +274,12 @@ async fn signing_latency__should_degrade_under_concurrent_asset_generation() {
     // Given a 4-node cluster with the separate gen runtime DISABLED (the
     // pre-fix behavior — generation shares the signing runtime), signing in
     // steady state (asset buffers already full),
-    let steady = measure_signing_latency(false, 0, false).await;
+    let mut rng = StdRng::seed_from_u64(42);
+    let steady = measure_signing_latency(false, 0, false, &mut rng).await;
 
     // When the same cluster signs just after a resharing (buffers empty, so every
     // node refills toward the mainnet target while signing),
-    let post_resharing = measure_signing_latency(true, 1, false).await;
+    let post_resharing = measure_signing_latency(true, 1, false, &mut rng).await;
 
     steady.print();
     post_resharing.print();
@@ -312,11 +310,12 @@ async fn signing_latency__should_degrade_under_concurrent_asset_generation() {
 async fn signing_latency__should_remain_stable_with_separate_asset_runtime() {
     // Given a 4-node cluster with the separate, lower-priority gen runtime
     // ENABLED (the fix), signing in steady state,
-    let steady = measure_signing_latency(false, 2, true).await;
+    let mut rng = StdRng::seed_from_u64(42);
+    let steady = measure_signing_latency(false, 2, true, &mut rng).await;
 
     // When the same cluster signs just after a resharing (buffers empty, so every
     // node refills toward the mainnet target while signing),
-    let post_resharing = measure_signing_latency(true, 3, true).await;
+    let post_resharing = measure_signing_latency(true, 3, true, &mut rng).await;
 
     steady.print();
     post_resharing.print();

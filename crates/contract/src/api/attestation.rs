@@ -2,12 +2,8 @@
 
 use crate::dto_mapping::{IntoInterfaceType, TryIntoContractType};
 use crate::errors::{Error, InvalidParameters, InvalidState, TeeError};
-use crate::primitives::domain::validate_domains_against_governance;
-use crate::primitives::thresholds::{
-    GovernanceThresholdParameters, ProposedGovernanceThresholdParameters,
-};
 use crate::state::ProtocolContractState;
-use crate::tee::tee_state::{Node, TeeValidationResult};
+use crate::tee::tee_state::{AttestationSubmissionError, Node, TeeValidationResult};
 use crate::tee::verification_context::VerificationContext;
 use crate::{MpcContract, MpcContractExt};
 use mpc_attestation::attestation::{Attestation, DstackAttestation};
@@ -15,7 +11,6 @@ use near_mpc_contract_interface::types::{self as dtos};
 use near_sdk::{
     AccountId, Gas, NearToken, Promise, PromiseError, PromiseOrValue, env, ext_contract, log, near,
 };
-use std::collections::BTreeMap;
 use std::time::Duration;
 use tee_verifier_interface::{
     Collateral, CollateralDates, QuoteBytes, VerificationResultWithCollateralDates, VerifiedReport,
@@ -99,8 +94,12 @@ impl MpcContract {
     /// consumes one attestation-storage grant, prepaid for the node's account by whoever
     /// onboards it; a re-attestation under a key the account already owns consumes none.
     ///
-    /// Fails with [`AttestationSubmissionError::TlsKeyOwnedByOtherAccount`](crate::tee::tee_state::AttestationSubmissionError::TlsKeyOwnedByOtherAccount)
-    /// if the node stored under the TLS key belongs to another account.
+    /// A contract that is not accepting requests resumes once a stored attestation leaves every
+    /// participant with an accepted TEE state.
+    ///
+    /// Fails with [`AttestationSubmissionError::TlsKeyOwnedByOtherAccount`]
+    /// if the node stored under the TLS key belongs to another account, or another participant
+    /// uses the TLS key.
     #[handle_result]
     pub fn submit_participant_info(
         &mut self,
@@ -151,6 +150,7 @@ impl MpcContract {
                 if is_new_node {
                     self.consume_attestation_storage_grant(&account_id);
                 }
+                self.resume_if_all_participants_attested();
 
                 Ok(PromiseOrValue::Value(()))
             }
@@ -172,6 +172,16 @@ impl MpcContract {
     ) -> Result<(), Error> {
         self.tee_state
             .assert_tls_key_claimable(account_id, tls_public_key)?;
+        // TODO(#823): remove once mock attestations are gone. An initial participant has no node
+        // until its first attestation, so until then only the participant set reserves its TLS key.
+        if self
+            .protocol_state
+            .active_participants()
+            .account_with_tls_key(tls_public_key)
+            .is_some_and(|owner| owner != account_id)
+        {
+            return Err(AttestationSubmissionError::TlsKeyOwnedByOtherAccount.into());
+        }
         let is_reattestation = self.tee_state.node_of(account_id, tls_public_key).is_some();
         if !is_reattestation && self.grants_for(account_id) == 0 {
             return Err(InvalidParameters::NoAttestationStorageGrant {
@@ -193,6 +203,26 @@ impl MpcContract {
         } else {
             self.available_attestation_grants
                 .insert(account_id.clone(), remaining);
+        }
+    }
+
+    /// Starts accepting requests if the contract is Running and every participant has a valid
+    /// attestation.
+    fn resume_if_all_participants_attested(&mut self) {
+        if self.accept_requests {
+            return;
+        }
+        let ProtocolContractState::Running(running_state) = &self.protocol_state else {
+            return;
+        };
+        let tee_upgrade_deadline_duration =
+            Duration::from_secs(self.config.tee_upgrade_deadline_duration_seconds);
+        let validation = self
+            .tee_state
+            .reverify_participants(running_state.participants(), tee_upgrade_deadline_duration);
+        if matches!(validation, TeeValidationResult::Full) {
+            self.accept_requests = true;
+            log!("All participants have an accepted Tee status");
         }
     }
 
@@ -245,12 +275,10 @@ impl MpcContract {
         self.tee_state.get_tee_accounts()
     }
 
-    /// Verifies if all current participants have an accepted TEE state.
-    /// Automatically enters a resharing, in case one or more participants do not have an accepted
-    /// TEE state.
-    /// Returns `false` and stops the contract from accepting new signature requests or responses,
-    /// in case the participants running in an accepted TEE State are too few for the
-    /// GovernanceThreshold or for any domain's signing protocol.
+    /// Verifies whether every current participant has an accepted TEE state and returns the
+    /// result. While one does not, the contract stops accepting new signature requests or
+    /// responses. No participant is removed: requests resume once every participant has an
+    /// accepted TEE state again, or once a vote replaces the participant set.
     /// Also retires launcher hashes that no current participant uses (see
     /// [`dtos::Config::launcher_hash_unused_ttl_seconds`]).
     #[handle_result]
@@ -258,80 +286,31 @@ impl MpcContract {
         log!("verify_tee: signer={}", env::signer_account_id());
         // Caller must be a participant (node or operator).
         self.voter_or_panic();
-        let ProtocolContractState::Running(running_state) = &mut self.protocol_state else {
+        let ProtocolContractState::Running(running_state) = &self.protocol_state else {
             return Err(InvalidState::ProtocolStateNotRunning.into());
         };
-        let current_params = running_state.parameters.clone();
+        let participants = running_state.participants();
 
         let tee_upgrade_deadline_duration =
             Duration::from_secs(self.config.tee_upgrade_deadline_duration_seconds);
         let launcher_unused_ttl = Duration::from_secs(self.config.launcher_hash_unused_ttl_seconds);
 
         self.tee_state
-            .remove_unused_launchers(current_params.participants(), launcher_unused_ttl);
+            .remove_unused_launchers(participants, launcher_unused_ttl);
 
-        match self.tee_state.reverify_and_cleanup_participants(
-            current_params.participants(),
-            tee_upgrade_deadline_duration,
-        ) {
+        match self
+            .tee_state
+            .reverify_participants(participants, tee_upgrade_deadline_duration)
+        {
             TeeValidationResult::Full => {
                 self.accept_requests = true;
                 log!("All participants have an accepted Tee status");
                 Ok(true)
             }
-            TeeValidationResult::Partial {
-                participants_with_valid_attestation,
-            } => {
-                let remaining = participants_with_valid_attestation.len();
-                // Defense in depth: the surviving participant set must keep the full
-                // threshold relation intact — the GovernanceThreshold must still sit
-                // within its bounds for the smaller set (in particular it must not
-                // exceed the remaining participant count or the upper cap) and must
-                // remain at least every domain's ReconstructionThreshold (the kickout
-                // keeps the existing per-domain thresholds). Each domain must also keep
-                // the participants its protocol needs to sign. Otherwise we refuse and
-                // wait for manual intervention.
-                if let Err(err) = validate_domains_against_governance(
-                    running_state.domains.domains(),
-                    dtos::ParticipantCount::from_len(remaining),
-                    current_params.threshold(),
-                ) {
-                    log!(
-                        "Kicking out participants with an invalid TEE status would leave too few participants for the GovernanceThreshold or a domain's signing protocol ({:?}); {} participants remain with a valid TEE status. This requires manual intervention. We will not accept new signature requests as a safety precaution.",
-                        err,
-                        remaining,
-                    );
-                    self.accept_requests = false;
-                    return Ok(false);
-                }
-
-                // here, we set it to true, because at this point, we have at least `threshold`
-                // number of participants with an accepted Tee status.
-                self.accept_requests = true;
-
-                // do we want to adjust the threshold?
-                //let n_participants_new = new_participants.len();
-                //let new_threshold = (3 * n_participants_new + 4) / 5; // minimum 60%
-                //let new_threshold = new_threshold.max(2); // but also minimum 2
-                let threshold_parameters = GovernanceThresholdParameters::new(
-                    participants_with_valid_attestation,
-                    current_params.threshold(),
-                )
-                .expect("Require valid threshold parameters"); // this should never happen.
-                current_params.validate_incoming_proposal(&threshold_parameters)?;
-                // This resharing only changes the participant set, so the
-                // per-domain reconstruction-threshold updates map is empty.
-                let proposed_parameters = ProposedGovernanceThresholdParameters::new(
-                    threshold_parameters,
-                    BTreeMap::new(),
-                );
-                let res = running_state.transition_to_resharing_no_checks(&proposed_parameters);
-                self.parameters_votes.clear();
-                if let Some(resharing) = res {
-                    self.protocol_state = ProtocolContractState::Resharing(resharing);
-                }
-
-                Ok(true)
+            TeeValidationResult::Partial { .. } => {
+                self.accept_requests = false;
+                log!("Not accepting requests until all participants have an accepted Tee status");
+                Ok(false)
             }
         }
     }
@@ -353,7 +332,7 @@ impl MpcContract {
         let ProtocolContractState::Running(running_state) = &self.protocol_state else {
             return Err(InvalidState::ProtocolStateNotRunning.into());
         };
-        let participants = running_state.parameters.participants();
+        let participants = running_state.participants();
         let is_in_use = |node: &Node| {
             let Some(participant) = participants.info(&node.owner) else {
                 return false;
@@ -458,6 +437,7 @@ impl MpcContract {
         if is_new_node {
             self.consume_attestation_storage_grant(&account_id);
         }
+        self.resume_if_all_participants_attested();
 
         Ok(())
     }
@@ -474,78 +454,68 @@ impl MpcContract {
 #[expect(non_snake_case)]
 mod tests {
     use super::*;
-    use crate::api::test_utils::{
-        basic_setup, destination_of, init_running_with_domain, initializing_state,
-        prepay_and_attest_all_participants, prepay_and_submit_mock_attestation, resharing_state,
-        running_contract_called_by_participant_via_forwarder, running_state,
-    };
+    use crate::api;
     use crate::config::Config;
     use crate::dto_mapping::IntoContractType;
-    use crate::primitives::key_state::AuthenticatedAccountId;
-    use crate::primitives::test_utils::{
-        bogus_ed25519_public_key, create_node, gen_account_id, gen_participants, node_for,
-    };
-    use crate::primitives::thresholds::GovernanceThreshold;
-    use crate::state::key_event::KeyEvent;
-    use crate::state::resharing::ResharingContractState;
-    use crate::tee::proposal::{NodeImageHash, get_docker_compose_hash};
+    use crate::primitives;
+    use crate::primitives::participants::{ParticipantInfo, Participants};
+    use crate::primitives::thresholds::{GovernanceThreshold, GovernanceThresholdParameters};
+    use crate::tee;
+    use crate::tee::proposal::{self, NodeImageHash};
     use crate::tee::tee_state::{AttestationSubmissionError, Node, TeeState};
-    use crate::tee::test_utils::{
-        NANOS_PER_SECOND, dstack_fixture_node, set_block_secs, whitelist_dstack_measurements,
-    };
+    use crate::tee::test_utils::NANOS_PER_SECOND;
     use dtos::{
         Attestation, Curve, DomainConfig, DomainId, Ed25519PublicKey, MockAttestation, Protocol,
         ReconstructionThreshold,
     };
     use mpc_attestation::attestation::{
         MOCK_EXPIRATION_DURATION_SECONDS, MockAttestation as MpcMockAttestation,
-        ValidatedDstackAttestation, VerifiedAttestation, default_measurements,
+        ValidatedDstackAttestation, VerifiedAttestation,
     };
     use mpc_primitives::hash::LauncherImageHash;
     use near_mpc_contract_interface::types::DomainPurpose;
     use near_sdk::test_utils::VMContextBuilder;
     use near_sdk::testing_env;
-    use rand::SeedableRng;
-    use rand::rngs::OsRng;
+    use rand::{SeedableRng, rngs::StdRng};
     use rstest::rstest;
-    use std::panic;
-    use std::{assert_matches, collections::BTreeSet};
-    use test_utils::attestation::{
-        VALID_ATTESTATION_TIMESTAMP, collateral_dates, image_digest, launcher_compose_digest,
-        launcher_image_hash, mock_expiring_at, mock_tcb_info, verified_report,
-    };
+    use std::assert_matches;
+    use test_utils::attestation::{self, VALID_ATTESTATION_TIMESTAMP};
 
     #[test]
     #[should_panic(expected = "Caller must be the signer account")]
     fn test_submit_participant_info_panics_if_predecessor_differs() {
         // Given
-        let mut contract = running_contract_called_by_participant_via_forwarder();
+        let mut rng = StdRng::seed_from_u64(42);
+        let mut contract =
+            api::test_utils::running_contract_called_by_participant_via_forwarder(&mut rng);
 
         // When, Then
         let _ = contract.submit_participant_info(
             Attestation::Mock(MockAttestation::Valid),
-            bogus_ed25519_public_key(),
+            primitives::test_utils::bogus_ed25519_public_key(&mut rng),
         );
     }
 
     fn verified_verdict() -> VerificationResultWithCollateralDates {
         VerificationResultWithCollateralDates::Verified {
-            report: verified_report(),
-            collateral_dates: collateral_dates(),
+            report: attestation::verified_report(),
+            collateral_dates: attestation::collateral_dates(),
         }
     }
 
     fn must_store_expired_node(contract: &mut MpcContract, node: dtos::NodeInfo) {
-        set_block_secs(0);
+        tee::test_utils::set_block_secs(0);
         contract
             .tee_state
             .verify_and_store_mock(node, MpcMockAttestation::Valid, Duration::MAX)
             .unwrap();
-        set_block_secs(MOCK_EXPIRATION_DURATION_SECONDS + 1);
+        tee::test_utils::set_block_secs(MOCK_EXPIRATION_DURATION_SECONDS + 1);
     }
 
-    fn participant_setup() -> (MpcContract, AccountId, Ed25519PublicKey) {
-        let (_, contract, _) = basic_setup(Curve::Secp256k1, &mut OsRng);
+    fn participant_setup(
+        rng: &mut impl rand_core::CryptoRngCore,
+    ) -> (MpcContract, AccountId, Ed25519PublicKey) {
+        let (_, contract, _) = api::test_utils::basic_setup(Curve::Secp256k1, rng);
         let (participant, _, participant_info) =
             contract.protocol_state.active_participants().participants()[0].clone();
         (contract, participant, participant_info.tls_public_key)
@@ -554,18 +524,27 @@ mod tests {
     #[test]
     fn submit_participant_info__should_accept_an_expired_participant_node_only_from_its_owner() {
         // Given
-        let (mut contract, participant, tls_public_key) = participant_setup();
-        must_store_expired_node(&mut contract, create_node(&participant, &tls_public_key));
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut contract, participant, tls_public_key) = participant_setup(&mut rng);
+        must_store_expired_node(
+            &mut contract,
+            primitives::test_utils::create_node(&participant, &tls_public_key, &mut rng),
+        );
         contract.clean_invalid_attestations(u32::MAX).unwrap();
 
         // When
-        let outsider_result = prepay_and_submit_mock_attestation(
+        let outsider_result = api::test_utils::prepay_and_submit_mock_attestation(
             &mut contract,
-            &gen_account_id(),
+            &primitives::test_utils::gen_account_id(&mut rng),
             tls_public_key.clone(),
+            &mut rng,
         );
-        let owner_result =
-            prepay_and_submit_mock_attestation(&mut contract, &participant, tls_public_key);
+        let owner_result = api::test_utils::prepay_and_submit_mock_attestation(
+            &mut contract,
+            &participant,
+            tls_public_key,
+            &mut rng,
+        );
 
         // Then
         assert_matches!(
@@ -599,24 +578,44 @@ mod tests {
         #[case] is_kept: bool,
     ) {
         // Given
-        let (mut contract, participant, tls_public_key) = participant_setup();
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut contract, participant, tls_public_key) = participant_setup(&mut rng);
         let (node, migrating_account) = match expiring_node {
-            ExpiringNode::CurrentNode => (create_node(&participant, &tls_public_key), None),
-            ExpiringNode::MigrationDestination => (node_for(&participant), Some(participant)),
-            ExpiringNode::LeftoverNode => (node_for(&participant), None),
+            ExpiringNode::CurrentNode => (
+                primitives::test_utils::create_node(&participant, &tls_public_key, &mut rng),
+                None,
+            ),
+            ExpiringNode::MigrationDestination => (
+                primitives::test_utils::node_for(&participant, &mut rng),
+                Some(participant),
+            ),
+            ExpiringNode::LeftoverNode => (
+                primitives::test_utils::node_for(&participant, &mut rng),
+                None,
+            ),
             ExpiringNode::OrphanMigrationDestination => {
-                let non_participant = gen_account_id();
-                (node_for(&non_participant), Some(non_participant))
+                let non_participant = primitives::test_utils::gen_account_id(&mut rng);
+                (
+                    primitives::test_utils::node_for(&non_participant, &mut rng),
+                    Some(non_participant),
+                )
             }
             ExpiringNode::OtherAccountsNodeUnderParticipantTlsKey => {
                 contract.tee_state.nodes.remove(&tls_public_key);
-                (create_node(&gen_account_id(), &tls_public_key), None)
+                (
+                    primitives::test_utils::create_node(
+                        &primitives::test_utils::gen_account_id(&mut rng),
+                        &tls_public_key,
+                        &mut rng,
+                    ),
+                    None,
+                )
             }
         };
         if let Some(account_id) = migrating_account {
             contract
                 .node_migrations
-                .set_destination_node_info(account_id, destination_of(&node));
+                .set_destination_node_info(account_id, api::test_utils::destination_of(&node));
         }
         must_store_expired_node(&mut contract, node.clone());
 
@@ -629,9 +628,12 @@ mod tests {
 
     #[rstest]
     fn clean_invalid_attestations__should_reject_when_not_running(
-        #[values(initializing_state(), resharing_state())] protocol_state: ProtocolContractState,
+        #[values(api::test_utils::initializing_state, api::test_utils::resharing_state)]
+        gen_protocol_state: fn(&mut StdRng) -> ProtocolContractState,
     ) {
         // Given
+        let mut rng = StdRng::seed_from_u64(42);
+        let protocol_state = gen_protocol_state(&mut rng);
         let mut contract = MpcContract::new_from_protocol_state(protocol_state);
 
         // When
@@ -644,8 +646,16 @@ mod tests {
         );
     }
 
-    fn dstack_verification_setup() -> (MpcContract, VerificationContext) {
-        let mut contract = MpcContract::new_from_protocol_state(running_state());
+    fn dstack_verification_setup(rng: &mut impl rand::Rng) -> (MpcContract, VerificationContext) {
+        let mut contract =
+            MpcContract::new_from_protocol_state(api::test_utils::running_state(rng));
+        let context = prepare_dstack_verification(&mut contract);
+        (contract, context)
+    }
+
+    /// Sets a block time at which the dstack fixture is valid, with the contract as caller, and
+    /// readies `contract` to store the fixture's node.
+    fn prepare_dstack_verification(contract: &mut MpcContract) -> VerificationContext {
         let contract_account_id = env::current_account_id();
         let context = VMContextBuilder::new()
             .current_account_id(contract_account_id.clone())
@@ -654,25 +664,23 @@ mod tests {
             .build();
         testing_env!(context);
 
-        whitelist_dstack_measurements(
+        tee::test_utils::whitelist_dstack_measurements(
             &mut contract.tee_state,
-            image_digest(),
-            launcher_image_hash(),
-            Some(launcher_compose_digest()),
+            attestation::image_digest(),
+            attestation::launcher_image_hash(),
+            attestation::measurements(),
+            Some(attestation::launcher_compose_digest()),
         );
 
-        let node = dstack_fixture_node();
+        let node = tee::test_utils::dstack_fixture_node();
         // Storing a new entry consumes a grant, so stand in for the operator's prepayment.
         contract
             .available_attestation_grants
             .insert(node.account_id.clone(), 1);
-        (
-            contract,
-            VerificationContext {
-                node,
-                tcb_info: mock_tcb_info(),
-            },
-        )
+        VerificationContext {
+            node,
+            tcb_info: attestation::mock_tcb_info(),
+        }
     }
 
     /// The deposit must be exactly `fee × grants`, which is what makes a remainder — and so a
@@ -684,7 +692,8 @@ mod tests {
         #[case] offset: i128,
     ) {
         // Given
-        let (_, mut contract, _) = basic_setup(Curve::Edwards25519, &mut OsRng);
+        let mut rng = StdRng::seed_from_u64(42);
+        let (_, mut contract, _) = api::test_utils::basic_setup(Curve::Edwards25519, &mut rng);
         let node: AccountId = "newcomer.near".parse().unwrap();
         let fee = u128::from(contract.config().attestation_storage_fee_millinear);
         let exact = NearToken::from_millinear(fee * 2).as_yoctonear();
@@ -713,7 +722,8 @@ mod tests {
     #[test]
     fn prepay_attestation_storage__should_reject_zero_grants() {
         // Given
-        let (_, mut contract, _) = basic_setup(Curve::Edwards25519, &mut OsRng);
+        let mut rng = StdRng::seed_from_u64(42);
+        let (_, mut contract, _) = api::test_utils::basic_setup(Curve::Edwards25519, &mut rng);
         let node: AccountId = "newcomer.near".parse().unwrap();
         testing_env!(
             VMContextBuilder::new()
@@ -739,7 +749,8 @@ mod tests {
     #[test]
     fn resolve_verification__should_consume_one_grant_when_the_entry_is_new() {
         // Given: the setup prepays one grant for alice.near.
-        let (mut contract, context) = dstack_verification_setup();
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut contract, context) = dstack_verification_setup(&mut rng);
         let account_id = context.node.account_id.clone();
         assert_eq!(contract.available_attestation_grants(account_id.clone()), 1);
 
@@ -762,7 +773,8 @@ mod tests {
     #[test]
     fn resolve_verification__should_store_nothing_when_the_grant_was_spent_before_the_callback() {
         // Given: the grant reserved at submit time is gone by the time the callback runs.
-        let (mut contract, context) = dstack_verification_setup();
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut contract, context) = dstack_verification_setup(&mut rng);
         let account_id = context.node.account_id.clone();
         contract.available_attestation_grants.remove(&account_id);
 
@@ -778,7 +790,8 @@ mod tests {
     #[test]
     fn resolve_verification__should_store_on_verified_verdict() {
         // Given
-        let (mut contract, context) = dstack_verification_setup();
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut contract, context) = dstack_verification_setup(&mut rng);
         let node = context.node.clone();
 
         // When
@@ -794,7 +807,8 @@ mod tests {
     fn resolve_verification__should_return_fail_promise_and_store_nothing_on_verifier_unavailable()
     {
         // Given
-        let (mut contract, context) = dstack_verification_setup();
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut contract, context) = dstack_verification_setup(&mut rng);
 
         // When
         let result = contract.resolve_verification(context, Err(PromiseError::Failed));
@@ -806,34 +820,168 @@ mod tests {
     }
 
     #[test]
+    fn resolve_verification__should_resume_requests_when_the_last_participant_attests() {
+        // Given
+        let mut rng = StdRng::seed_from_u64(42);
+        let fixture_node = tee::test_utils::dstack_fixture_node();
+        let attested_participants = primitives::test_utils::gen_participants(2, &mut rng);
+        let mut participants = attested_participants.clone();
+        participants
+            .insert(
+                fixture_node.account_id,
+                ParticipantInfo {
+                    url: primitives::test_utils::gen_participant_url(2),
+                    tls_public_key: fixture_node.tls_public_key,
+                },
+            )
+            .unwrap();
+        let mut contract = freshly_initialized_contract(&participants, 2);
+        contract.tee_state =
+            TeeState::with_mocked_participant_attestations(&attested_participants, &mut rng);
+        let context = prepare_dstack_verification(&mut contract);
+
+        // When
+        let result = contract.resolve_verification(context, Ok(verified_verdict()));
+
+        // Then
+        // assert_matches! requires Debug, which PromiseOrValue doesn't implement
+        assert!(matches!(result, PromiseOrValue::Value(())));
+        assert!(contract.accept_requests);
+    }
+
+    /// A contract fresh from [`MpcContract::init`]: no participant has attested yet.
+    fn freshly_initialized_contract(
+        participants: &Participants,
+        governance_threshold: u64,
+    ) -> MpcContract {
+        let parameters = GovernanceThresholdParameters::new(
+            participants.clone(),
+            GovernanceThreshold::new(governance_threshold),
+        )
+        .unwrap();
+        MpcContract::init(
+            (&parameters).into_dto_type(),
+            primitives::test_utils::bogus_tee_verifier_account_id(),
+            primitives::test_utils::bogus_genesis_hash(),
+            None,
+        )
+        .unwrap()
+    }
+
+    #[rstest]
+    #[case::last_participant_attests(3, true)]
+    #[case::one_participant_unattested(2, false)]
+    fn submit_participant_info__should_resume_requests_only_once_every_participant_attested(
+        #[case] num_attesting: usize,
+        #[case] expected_accept_requests: bool,
+    ) {
+        // Given
+        let mut rng = StdRng::seed_from_u64(42);
+        let participants = primitives::test_utils::gen_participants(3, &mut rng);
+        let mut contract = freshly_initialized_contract(&participants, 2);
+
+        // When
+        for (account_id, _, info) in participants.participants().iter().take(num_attesting) {
+            api::test_utils::prepay_and_submit_mock_attestation(
+                &mut contract,
+                account_id,
+                info.tls_public_key.clone(),
+                &mut rng,
+            )
+            .unwrap();
+        }
+
+        // Then
+        assert_eq!(contract.accept_requests, expected_accept_requests);
+    }
+
+    #[test]
+    fn submit_participant_info__should_reject_an_unattested_participants_tls_key_from_another_account()
+     {
+        // Given
+        let mut rng = StdRng::seed_from_u64(42);
+        let participants = primitives::test_utils::gen_participants(3, &mut rng);
+        let mut contract = freshly_initialized_contract(&participants, 2);
+        let (_, _, participant_info) = &participants.participants()[0];
+
+        // When
+        let result = api::test_utils::prepay_and_submit_mock_attestation(
+            &mut contract,
+            &primitives::test_utils::gen_account_id(&mut rng),
+            participant_info.tls_public_key.clone(),
+            &mut rng,
+        );
+
+        // Then
+        assert_matches!(
+            result,
+            Err(Error::AttestationSubmission(
+                AttestationSubmissionError::TlsKeyOwnedByOtherAccount
+            ))
+        );
+    }
+
+    #[test]
+    fn verify_tee__should_resume_requests_once_every_participant_attested() {
+        // Given
+        let mut rng = StdRng::seed_from_u64(42);
+        let participants = primitives::test_utils::gen_participants(3, &mut rng);
+        let mut contract = freshly_initialized_contract(&participants, 2);
+        contract.tee_state =
+            TeeState::with_mocked_participant_attestations(&participants, &mut rng);
+        let (first_account_id, _, _) = &participants.participants()[0];
+        testing_env!(
+            VMContextBuilder::new()
+                .signer_account_id(first_account_id.clone())
+                .predecessor_account_id(first_account_id.clone())
+                .build()
+        );
+
+        // When
+        let result = contract.verify_tee();
+
+        // Then
+        assert_matches!(result, Ok(true));
+        assert!(contract.accept_requests);
+    }
+
+    #[test]
     #[should_panic(expected = "Caller must be an attested participant")]
     fn test_attested_but_not_participant_panics() {
         // Given
-        let (mut contract, _, _) = participant_setup();
-        let outsider = gen_account_id();
-        prepay_and_submit_mock_attestation(&mut contract, &outsider, bogus_ed25519_public_key())
-            .unwrap();
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut contract, _, _) = participant_setup(&mut rng);
+        let outsider = primitives::test_utils::gen_account_id(&mut rng);
+        api::test_utils::prepay_and_submit_mock_attestation(
+            &mut contract,
+            &outsider,
+            primitives::test_utils::bogus_ed25519_public_key(&mut rng),
+            &mut rng,
+        )
+        .unwrap();
 
         // When, Then
         contract.assert_caller_is_attested_participant_and_protocol_active();
     }
 
     #[rstest]
-    #[case::node_under_another_tls_key(|node| dtos::NodeInfo { tls_public_key: bogus_ed25519_public_key(), ..node })]
-    #[case::node_of_another_account(|node| dtos::NodeInfo { account_id: gen_account_id(), ..node })]
-    #[case::node_with_another_signer_key(|node| dtos::NodeInfo { account_public_key: bogus_ed25519_public_key(), ..node })]
+    #[case::node_under_another_tls_key(|node, rng: &mut StdRng| dtos::NodeInfo { tls_public_key: primitives::test_utils::bogus_ed25519_public_key(rng), ..node })]
+    #[case::node_of_another_account(|node, rng: &mut StdRng| dtos::NodeInfo { account_id: primitives::test_utils::gen_account_id(rng), ..node })]
+    #[case::node_with_another_signer_key(|node, rng: &mut StdRng| dtos::NodeInfo { account_public_key: primitives::test_utils::bogus_ed25519_public_key(rng), ..node })]
     #[should_panic(expected = "Caller must be an attested participant")]
     fn assert_caller_is_attested_participant_and_protocol_active__should_reject_a_participant_not_signing_as_its_node(
-        #[case] stored_node: fn(dtos::NodeInfo) -> dtos::NodeInfo,
+        #[case] stored_node: fn(dtos::NodeInfo, &mut StdRng) -> dtos::NodeInfo,
     ) {
         // Given
-        let (mut contract, account_id, tls_public_key) = participant_setup();
-        let signers_node = create_node(&account_id, &tls_public_key);
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut contract, account_id, tls_public_key) = participant_setup(&mut rng);
+        let signers_node =
+            primitives::test_utils::create_node(&account_id, &tls_public_key, &mut rng);
         contract.tee_state.nodes.remove(&tls_public_key);
         contract
             .tee_state
             .verify_and_store_mock(
-                stored_node(signers_node.clone()),
+                stored_node(signers_node.clone(), &mut rng),
                 MpcMockAttestation::Valid,
                 Duration::MAX,
             )
@@ -850,101 +998,76 @@ mod tests {
         contract.assert_caller_is_attested_participant_and_protocol_active();
     }
 
-    /// Tests that [`MpcContract::verify_tee`] triggers resharing and kicks out a participant
-    /// when their attestation is expired.
-    ///
-    /// Verifies the behavior when:
-    /// 1. [`MpcContract::verify_tee`] returns [`TeeValidationResult::Partial`] (some attestations
-    ///    expired/invalid)
-    /// 2. The remaining participants meet threshold requirements
-    /// 3. The contract transitions to [`ProtocolContractState::Resharing`] state
-    /// 4. The participant with expired attestation is excluded from the new parameters
     #[test]
-    fn test_verify_tee_triggers_resharing_and_kickout_on_expired_attestation() {
+    fn verify_tee__should_stop_requests_without_kicking_out_when_an_attestation_expired() {
         // Given
+        let mut rng = StdRng::seed_from_u64(42);
+        let mut contract = running_contract_with_expired_last_attestation(&mut rng);
+        let state_before = contract.state();
+
+        // When
+        let result = contract.verify_tee();
+
+        // Then
+        assert_matches!(result, Ok(false));
+        assert_eq!(contract.state(), state_before);
+        assert!(!contract.accept_requests);
+    }
+
+    #[test]
+    fn submit_participant_info__should_resume_requests_once_the_expired_participant_attests_again()
+    {
+        // Given
+        let mut rng = StdRng::seed_from_u64(42);
+        let mut contract = running_contract_with_expired_last_attestation(&mut rng);
+        assert_matches!(contract.verify_tee(), Ok(false));
+        let (account_id, _, participant_info) =
+            contract.protocol_state.active_participants().participants()[2].clone();
+
+        // When
+        api::test_utils::prepay_and_submit_mock_attestation(
+            &mut contract,
+            &account_id,
+            participant_info.tls_public_key,
+            &mut rng,
+        )
+        .unwrap();
+
+        // Then
+        assert!(contract.accept_requests);
+    }
+
+    /// A Running contract with three participants, where the last participant's attestation has
+    /// expired at the block time of a `verify_tee` call by the first participant.
+    fn running_contract_with_expired_last_attestation(rng: &mut impl rand::Rng) -> MpcContract {
+        const ATTESTATION_EXPIRY_SECONDS: u64 = 5;
+        const TEE_UPGRADE_DURATION: Duration = Duration::MAX;
+
+        let participants = primitives::test_utils::gen_participants(3, rng);
+        let parameters =
+            GovernanceThresholdParameters::new(participants.clone(), GovernanceThreshold::new(2))
+                .unwrap();
         let domain = DomainConfig {
             id: DomainId::default(),
             protocol: Protocol::CaitSith,
             reconstruction_threshold: ReconstructionThreshold::new(2),
             purpose: DomainPurpose::Sign,
         };
-        let mut contract = running_contract_with_expired_last_attestation(3, 2, domain.clone());
-        let ProtocolContractState::Running(running_state_before) = contract.protocol_state.clone()
-        else {
-            panic!("expected Running state");
-        };
-        let parameters = &running_state_before.parameters;
-        let expected_resharing_key = KeyEvent::new(
-            running_state_before.keyset.epoch_id.next(),
-            domain,
-            GovernanceThresholdParameters::new(
-                parameters.participants().subset(0..2),
-                parameters.threshold(),
-            )
-            .unwrap(),
-        );
-        // A pending parameter vote must not survive the kickout's transition to Resharing.
-        let voter = AuthenticatedAccountId::new(parameters.participants()).unwrap();
-        let pending_proposal =
-            ProposedGovernanceThresholdParameters::new(parameters.clone(), BTreeMap::new());
-        contract.parameters_votes.vote(&pending_proposal, voter);
-        assert!(!contract.parameters_votes.is_empty());
+        let mut contract = api::test_utils::init_running_with_domain(&parameters, domain);
+        api::test_utils::prepay_and_attest_all_participants(&mut contract, rng);
 
-        // When
-        let result = contract.verify_tee();
-
-        // Then
-        assert_matches!(result, Ok(true));
-        assert!(contract.parameters_votes.is_empty());
-        let ProtocolContractState::Resharing(resharing_state) = &contract.protocol_state else {
-            panic!(
-                "expected Resharing state, got {:?}",
-                contract.protocol_state
-            );
-        };
-        assert_eq!(
-            *resharing_state,
-            ResharingContractState {
-                previous_running_state: running_state_before,
-                reshared_keys: Vec::new(),
-                resharing_key: expected_resharing_key,
-                cancellation_requests: BTreeSet::new(),
-                per_domain_thresholds: BTreeMap::new(),
-            }
-        );
-    }
-
-    /// A Running contract with `participant_count` participants and a single `domain`, where
-    /// the last participant's attestation has expired at the block time of a `verify_tee`
-    /// call by the first participant.
-    fn running_contract_with_expired_last_attestation(
-        participant_count: usize,
-        governance_threshold: u64,
-        domain: DomainConfig,
-    ) -> MpcContract {
-        const ATTESTATION_EXPIRY_SECONDS: u64 = 5;
-        const TEE_UPGRADE_DURATION: Duration = Duration::MAX;
-
-        let participants = gen_participants(participant_count);
-        let parameters = GovernanceThresholdParameters::new(
-            participants.clone(),
-            GovernanceThreshold::new(governance_threshold),
-        )
-        .unwrap();
-        let mut contract = init_running_with_domain(&parameters, domain);
-        prepay_and_attest_all_participants(&mut contract);
-
-        // Expire the last participant's attestation so a kickout drops the set to
-        // `participant_count - 1`.
         let participant_list: Vec<_> = participants.participants().to_vec();
-        let (target_account_id, _, target_participant_info) =
-            &participant_list[participant_count - 1];
-        let node = create_node(target_account_id, &target_participant_info.tls_public_key);
+        let (target_account_id, _, target_participant_info) = &participant_list[2];
+        let node = primitives::test_utils::create_node(
+            target_account_id,
+            &target_participant_info.tls_public_key,
+            rng,
+        );
         contract
             .tee_state
             .verify_and_store_mock(
                 node,
-                mock_expiring_at(ATTESTATION_EXPIRY_SECONDS).into_contract_type(),
+                attestation::mock_expiring_at(ATTESTATION_EXPIRY_SECONDS).into_contract_type(),
                 TEE_UPGRADE_DURATION,
             )
             .expect("mock attestation is not yet expired and valid");
@@ -960,65 +1083,30 @@ mod tests {
         contract
     }
 
-    /// Tests that [`MpcContract::verify_tee`] refuses to reshare when a TEE
-    /// kickout would leave fewer participants than the threshold relation requires.
-    /// The contract stays Running and stops accepting requests.
-    #[test]
-    fn verify_tee__should_refuse_kickout_when_remaining_breaks_threshold_relation() {
-        // Given
-        // 5 participants, GovernanceThreshold 5, and one domain whose
-        // reconstruction threshold is 5 (every participant is needed to sign). Dropping
-        // to 4 participants would leave the GovernanceThreshold above the participant
-        // count, breaking the threshold relation.
-        let mut contract = running_contract_with_expired_last_attestation(
-            5,
-            5,
-            DomainConfig {
-                id: DomainId::default(),
-                protocol: Protocol::CaitSith,
-                reconstruction_threshold: ReconstructionThreshold::new(5),
-                purpose: DomainPurpose::Sign,
-            },
-        );
-
-        // When
-        let result = contract.verify_tee();
-
-        // Then
-        // With only 4 surviving participants the GovernanceThreshold of 5 would
-        // exceed the participant count, breaking the threshold relation, so verify_tee
-        // refuses to reshare, stays Running, and stops accepting requests.
-        assert_matches!(result, Ok(false));
-        assert_matches!(contract.protocol_state, ProtocolContractState::Running(_));
-        assert!(!contract.accept_requests);
-    }
-
     #[test]
     fn verify_tee__should_keep_used_launcher_and_drop_unused_one() {
         // Given
+        let mut rng = StdRng::seed_from_u64(42);
         const LAUNCHER_TTL_SECONDS: u64 = 100;
         const ADOPTED_ADDED_AT_SECS: u64 = 1;
         const NEVER_ADOPTED_ADDED_AT_SECS: u64 = ADOPTED_ADDED_AT_SECS + 1;
-        let (mut contract, account_id, tls_public_key) = participant_setup();
+        let (mut contract, account_id, tls_public_key) = participant_setup(&mut rng);
         contract.config.launcher_hash_unused_ttl_seconds = LAUNCHER_TTL_SECONDS;
         let ttl = Duration::from_secs(LAUNCHER_TTL_SECONDS);
         let mpc_hash = NodeImageHash::from([10u8; 32]);
         let adopted = LauncherImageHash::from([1u8; 32]);
         let never_adopted = LauncherImageHash::from([2u8; 32]);
 
-        set_block_secs(ADOPTED_ADDED_AT_SECS);
-        contract
-            .tee_state
-            .allowed_launcher_images
-            .add_or_refresh(adopted, &[mpc_hash], ttl);
+        tee::test_utils::set_block_secs(ADOPTED_ADDED_AT_SECS);
+        tee::test_utils::allow_launcher(&mut contract.tee_state, adopted, mpc_hash, ttl);
         contract
             .tee_state
             .verify_and_store_mock(
-                create_node(&account_id, &tls_public_key),
+                primitives::test_utils::create_node(&account_id, &tls_public_key, &mut rng),
                 MpcMockAttestation::WithConstraints {
                     mpc_docker_image_hash: None,
-                    launcher_docker_compose_hash: Some(get_docker_compose_hash(
-                        &adopted, &mpc_hash,
+                    launcher_docker_compose_hash: Some(proposal::get_docker_compose_hash(
+                        &adopted, &mpc_hash, None,
                     )),
                     expiry_timestamp_seconds: None,
                     expected_measurements: None,
@@ -1026,11 +1114,8 @@ mod tests {
                 Duration::MAX,
             )
             .unwrap();
-        set_block_secs(NEVER_ADOPTED_ADDED_AT_SECS);
-        contract
-            .tee_state
-            .allowed_launcher_images
-            .add_or_refresh(never_adopted, &[mpc_hash], ttl);
+        tee::test_utils::set_block_secs(NEVER_ADOPTED_ADDED_AT_SECS);
+        tee::test_utils::allow_launcher(&mut contract.tee_state, never_adopted, mpc_hash, ttl);
 
         testing_env!(
             VMContextBuilder::new()
@@ -1054,33 +1139,6 @@ mod tests {
         );
     }
 
-    /// Tests that [`MpcContract::verify_tee`] refuses to reshare when a TEE kickout would
-    /// leave a RobustEcdsa domain short of its `2t - 1` signers. With 5 participants,
-    /// GovernanceThreshold 3 and `t = 3`, the 4 survivors still satisfy the
-    /// GovernanceThreshold relation, so only the per-domain bound can refuse the kickout.
-    #[test]
-    fn verify_tee__should_refuse_kickout_when_remaining_cannot_run_robust_ecdsa_domain() {
-        // Given
-        let mut contract = running_contract_with_expired_last_attestation(
-            5,
-            3,
-            DomainConfig {
-                id: DomainId::default(),
-                protocol: Protocol::RobustEcdsa,
-                reconstruction_threshold: ReconstructionThreshold::new(3),
-                purpose: DomainPurpose::Sign,
-            },
-        );
-
-        // When
-        let result = contract.verify_tee();
-
-        // Then
-        assert_matches!(result, Ok(false));
-        assert_matches!(contract.protocol_state, ProtocolContractState::Running(_));
-        assert!(!contract.accept_requests);
-    }
-
     const MAX_HASH: [u8; 32] = [0xff; 32];
 
     /// Charged storage of the largest attestation entry the contract can store, in bytes:
@@ -1098,7 +1156,7 @@ mod tests {
             mpc_image_hash: MAX_HASH.into(),
             launcher_compose_hash: MAX_HASH.into(),
             expiry_timestamp_seconds: u64::MAX,
-            measurements: default_measurements(),
+            measurements: mpc_attestation::attestation::default_measurements(),
         })
     }
 
@@ -1107,16 +1165,19 @@ mod tests {
             mpc_docker_image_hash: Some(MAX_HASH.into()),
             launcher_docker_compose_hash: Some(MAX_HASH.into()),
             expiry_timestamp_seconds: Some(u64::MAX),
-            expected_measurements: Some(default_measurements()),
+            expected_measurements: Some(mpc_attestation::attestation::default_measurements()),
         })
     }
 
     /// Storage the contract pays for one stored attestation entry, measured the way the runtime
     /// charges it. NEAR caps an account id at 64 bytes; both of a node's keys are fixed-size,
     /// so this is the worst case for the given attestation variant.
-    fn measure_stored_entry_bytes(verified_attestation: VerifiedAttestation) -> u64 {
+    fn measure_stored_entry_bytes(
+        verified_attestation: VerifiedAttestation,
+        rng: &mut impl rand::Rng,
+    ) -> u64 {
         testing_env!(VMContextBuilder::new().build());
-        let tls_public_key = bogus_ed25519_public_key();
+        let tls_public_key = primitives::test_utils::bogus_ed25519_public_key(rng);
 
         let mut tee_state = TeeState::default();
         let before = env::storage_usage();
@@ -1125,7 +1186,7 @@ mod tests {
             Node {
                 owner: "a".repeat(64).parse().unwrap(),
                 tls_public_key,
-                signer_public_key: bogus_ed25519_public_key(),
+                signer_public_key: primitives::test_utils::bogus_ed25519_public_key(rng),
                 attestation: verified_attestation,
                 attestation_accepted_at_seconds: u64::MAX,
             },
@@ -1137,7 +1198,7 @@ mod tests {
 
     fn measure_grant_row_bytes() -> u64 {
         let mut rng = rand::rngs::StdRng::from_seed([42u8; 32]);
-        let (_, mut contract, _) = basic_setup(Curve::Edwards25519, &mut rng);
+        let (_, mut contract, _) = api::test_utils::basic_setup(Curve::Edwards25519, &mut rng);
         testing_env!(VMContextBuilder::new().build());
         let account: AccountId = "a".repeat(64).parse().unwrap();
 
@@ -1164,7 +1225,8 @@ mod tests {
         #[case] verified_attestation: VerifiedAttestation,
     ) {
         // Given / When
-        let bytes_stored = measure_stored_entry_bytes(verified_attestation);
+        let mut rng = StdRng::seed_from_u64(42);
+        let bytes_stored = measure_stored_entry_bytes(verified_attestation, &mut rng);
 
         // Then
         assert_eq!(
@@ -1189,9 +1251,12 @@ mod tests {
     #[test]
     fn attestation_storage_fee__should_keep_double_the_floor() {
         // Given
+        let mut rng = StdRng::seed_from_u64(42);
         const BUFFER: u128 = 2;
-        let worst_case_entry_bytes = measure_stored_entry_bytes(worst_case_mock_attestation())
-            .max(measure_stored_entry_bytes(worst_case_dstack_attestation()));
+        let worst_case_entry_bytes =
+            measure_stored_entry_bytes(worst_case_mock_attestation(), &mut rng).max(
+                measure_stored_entry_bytes(worst_case_dstack_attestation(), &mut rng),
+            );
         let floor_bytes = worst_case_entry_bytes + measure_grant_row_bytes();
 
         // When
@@ -1215,7 +1280,8 @@ mod tests {
         #[case] verified_attestation: VerifiedAttestation,
     ) {
         // Given / When
-        let bytes_grown = measure_stored_entry_bytes(verified_attestation);
+        let mut rng = StdRng::seed_from_u64(42);
+        let bytes_grown = measure_stored_entry_bytes(verified_attestation, &mut rng);
         let cost = env::storage_byte_cost().saturating_mul(u128::from(bytes_grown));
 
         // Then

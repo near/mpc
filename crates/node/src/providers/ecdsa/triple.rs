@@ -5,14 +5,13 @@ use crate::db::{DBCol, SecretDB};
 use crate::metrics;
 use crate::metrics::tokio_task_metrics::ECDSA_TASK_MONITORS;
 use crate::network::computation::MpcLeaderCentricComputation;
+use crate::network::liveness::ReadAllAliveParticipants;
 use crate::network::wire_format::EcdsaTaskId;
 use crate::network::{MeshNetworkClient, NetworkTaskChannel};
 use crate::primitives::{ParticipantId, UniqueId};
 use crate::protocol::NamedProtocol;
 use crate::providers::HasParticipants;
-use crate::providers::ecdsa::{
-    CONFIGURABLE_TRIPLE_BATCH_SIZE_MIN_PROTOCOL_VERSION, EcdsaSignatureProvider,
-};
+use crate::providers::ecdsa::EcdsaSignatureProvider;
 use crate::tracking::AutoAbortTaskCollection;
 use mpc_node_config::{TripleBatchSize, TripleConfig};
 use mpc_primitives::ReconstructionThreshold;
@@ -68,7 +67,7 @@ impl TripleStorage {
             reconstruction_threshold.value().to_be_bytes().to_vec(),
             client.my_participant_id(),
             |participants, pair| pair.is_subset_of_active_participants(participants),
-            Arc::new(move || client.all_alive_participant_ids()),
+            Arc::new(move || client.read_alive_participants().into_iter().collect()),
         )?))
     }
 }
@@ -134,7 +133,7 @@ impl EcdsaSignatureProvider {
                     }
                 };
 
-                let batch_size = batch_size_for(&client, &participants, config.batch_size);
+                let batch_size = config.batch_size;
                 let count = u32::from(batch_size);
                 let id_start = triple_store.generate_and_reserve_id_range(count);
                 let task_id = EcdsaTaskId::ManyTriples {
@@ -233,26 +232,6 @@ impl EcdsaSignatureProvider {
         .await?;
 
         Ok(())
-    }
-}
-
-/// The batch size to generate with `participants`: `configured`, unless one of them is older than
-/// [`CONFIGURABLE_TRIPLE_BATCH_SIZE_MIN_PROTOCOL_VERSION`] and so only accepts
-/// [`TripleBatchSize::LEGACY`].
-fn batch_size_for(
-    client: &MeshNetworkClient,
-    participants: &[ParticipantId],
-    configured: TripleBatchSize,
-) -> TripleBatchSize {
-    let supporting =
-        client.participants_supporting(CONFIGURABLE_TRIPLE_BATCH_SIZE_MIN_PROTOCOL_VERSION);
-    if participants
-        .iter()
-        .all(|participant| supporting.contains(participant))
-    {
-        configured
-    } else {
-        TripleBatchSize::LEGACY
     }
 }
 
@@ -386,29 +365,26 @@ pub fn validate_paired_triple_request(
 mod tests {
     use super::{
         ManyTripleGenerationComputation, PairedTriple, ReconstructionThreshold, TripleBatchSize,
-        TripleStorage, batch_size_for, caitsith_triple_thresholds, validate_paired_triple_request,
     };
-    use crate::assets::test_utils::{make_triple, triple_v2_key};
+    use crate::assets;
     use crate::db::{DBCol, SecretDB};
     use crate::metrics;
     use crate::network::computation::MpcLeaderCentricComputation;
-    use crate::network::testing::{
-        current_protocol_versions, new_test_client, new_test_client_with_versions, run_test_clients,
-    };
+    use crate::network::testing;
     use crate::network::wire_format::{EcdsaTaskId, MpcTaskId};
     use crate::network::{MeshNetworkClient, NetworkTaskChannel};
     use crate::primitives::{ParticipantId, UniqueId};
-    use crate::protocol_version::NetworkProtocolVersion;
-    use crate::tests::into_participant_ids;
+    use crate::tests;
     use crate::tracking;
     use futures::{FutureExt, StreamExt, stream};
     use mpc_primitives::domain::{DomainId, Protocol};
     use near_mpc_contract_interface::types::{DomainConfig, DomainPurpose};
+    use rand::{SeedableRng, rngs::StdRng};
     use rstest::rstest;
     use std::collections::{BTreeSet, HashMap};
     use std::sync::Arc;
     use threshold_signatures::ReconstructionThreshold as TSReconstructionThreshold;
-    use threshold_signatures::test_utils::generate_participants;
+    use threshold_signatures::test_utils;
     use tokio::sync::mpsc;
 
     const NUM_PARTICIPANTS: usize = 4;
@@ -437,53 +413,17 @@ mod tests {
         let paired_triple_id = UniqueId::new(ParticipantId::from_raw(owner), 1, 0);
 
         // When
-        let result = validate_paired_triple_request(
+        let result = super::validate_paired_triple_request(
             ParticipantId::from_raw(leader),
             paired_triple_id,
             num_participants,
             reconstruction_threshold,
-            &metrics::MPC_NUM_BAD_PEER_ONLINE_PRESIGN_REQUESTS,
+            &metrics::MPC_NUM_BAD_PEER_SIGNATURE_REQUESTS,
             DomainId(0),
         );
 
         // Then
         assert_eq!(result.is_ok(), accepted, "{result:?}");
-    }
-
-    /// Three participants, the last one still on the version that predates configurable batch
-    /// sizes.
-    fn client_with_one_outdated_peer() -> (Vec<ParticipantId>, Arc<MeshNetworkClient>) {
-        let participants: Vec<_> = (0..3).map(ParticipantId::from_raw).collect();
-        let mut versions = current_protocol_versions(&participants);
-        versions.insert(participants[2], NetworkProtocolVersion::Sep2026);
-        let (client, _) =
-            new_test_client_with_versions(participants.clone(), participants[0], versions);
-        (participants, client)
-    }
-
-    #[test]
-    fn batch_size_for__should_use_the_configured_size_when_every_participant_accepts_it() {
-        // Given
-        let (participants, client) = client_with_one_outdated_peer();
-        let configured = TripleBatchSize::new(8).unwrap();
-
-        // When
-        let batch_size = batch_size_for(&client, &participants[..2], configured);
-
-        // Then
-        assert_eq!(batch_size, configured);
-    }
-
-    #[test]
-    fn batch_size_for__should_use_the_legacy_size_when_a_participant_is_outdated() {
-        // Given
-        let (participants, client) = client_with_one_outdated_peer();
-
-        // When
-        let batch_size = batch_size_for(&client, &participants, TripleBatchSize::new(8).unwrap());
-
-        // Then
-        assert_eq!(batch_size, TripleBatchSize::LEGACY);
     }
 
     fn domain(id: u64, protocol: Protocol, t: u64) -> DomainConfig {
@@ -509,7 +449,7 @@ mod tests {
 
         // When / Then only the distinct CaitSith thresholds remain
         assert_eq!(
-            caitsith_triple_thresholds(&domains),
+            super::caitsith_triple_thresholds(&domains),
             BTreeSet::from([2, 3].map(ReconstructionThreshold::new))
         );
     }
@@ -517,8 +457,8 @@ mod tests {
     #[test_log::test(tokio::test(flavor = "multi_thread"))]
     async fn test_many_triple_generation() {
         tracking::testing::start_root_task_with_periodic_dump(async {
-            let all_triples = run_test_clients(
-                into_participant_ids(&generate_participants(NUM_PARTICIPANTS)),
+            let all_triples = testing::run_test_clients(
+                tests::into_participant_ids(&test_utils::generate_participants(NUM_PARTICIPANTS)),
                 run_triple_gen_client,
             )
             .await
@@ -647,22 +587,6 @@ mod tests {
             .collect())
     }
 
-    fn new_triple_store(
-        db: Arc<SecretDB>,
-        my_participant_id: ParticipantId,
-        reconstruction_threshold: ReconstructionThreshold,
-        participants: Vec<ParticipantId>,
-    ) -> TripleStorage {
-        let client = new_test_client(participants, my_participant_id);
-        TripleStorage::new(
-            near_time::FakeClock::default().clock(),
-            db,
-            client,
-            reconstruction_threshold,
-        )
-        .unwrap()
-    }
-
     /// Snapshot test pinning the on-disk DB key layout for the triple store.
     ///
     /// The exact byte layout is load-bearing: any drift in how
@@ -679,7 +603,7 @@ mod tests {
         let participant = ParticipantId::from_raw(0xAABB_CCDD);
         let id = UniqueId::new(participant, 0x1122_3344_5566_7788, 0xDEAD_BEEF);
 
-        let v2_key = triple_v2_key(t, id);
+        let v2_key = assets::test_utils::triple_v2_key(t, id);
 
         insta::assert_snapshot!(format!("v2_key: {}", hex::encode(&v2_key)));
     }
@@ -688,27 +612,34 @@ mod tests {
     #[expect(non_snake_case)]
     fn triple_storage__should_isolate_per_t_stores() {
         // Given two per-`t` stores backed by the same DB.
+        let mut rng = StdRng::seed_from_u64(42);
         let dir = tempfile::tempdir().unwrap();
-        let db = SecretDB::new(dir.path(), [1; 16]).unwrap();
+        let db = SecretDB::new_for_test(dir.path());
         let me = ParticipantId::from_raw(42);
         let participants = vec![me];
-        let store_a = new_triple_store(
-            db.clone(),
+        let store_a = assets::test_utils::new_triple_store(
+            &db,
             me,
             ReconstructionThreshold::new(3),
-            participants.clone(),
+            &participants,
         );
-        let store_b = new_triple_store(
-            db.clone(),
+        let store_b = assets::test_utils::new_triple_store(
+            &db,
             me,
             ReconstructionThreshold::new(7),
-            participants.clone(),
+            &participants,
         );
 
         let id_a = store_a.generate_and_reserve_id();
-        store_a.add_owned(id_a, make_triple(&participants));
+        store_a.add_owned(
+            id_a,
+            assets::test_utils::make_triple(&participants, &mut rng),
+        );
         let id_b = store_b.generate_and_reserve_id();
-        store_b.add_owned(id_b, make_triple(&participants));
+        store_b.add_owned(
+            id_b,
+            assets::test_utils::make_triple(&participants, &mut rng),
+        );
 
         // When taking from `t = 3`.
         let (taken_id, _) = store_a.take_owned().now_or_never().unwrap();
@@ -723,20 +654,21 @@ mod tests {
     #[expect(non_snake_case)]
     fn triple_storage_add_owned__should_write_to_triple_v2_column() {
         // Given a TripleStorage for `t = 3`.
+        let mut rng = StdRng::seed_from_u64(42);
         let dir = tempfile::tempdir().unwrap();
-        let db = SecretDB::new(dir.path(), [1; 16]).unwrap();
+        let db = SecretDB::new_for_test(dir.path());
         let me = ParticipantId::from_raw(42);
         let participants = vec![me];
         let t = ReconstructionThreshold::new(3);
-        let store = new_triple_store(db.clone(), me, t, participants.clone());
+        let store = assets::test_utils::new_triple_store(&db, me, t, &participants);
         let id = store.generate_and_reserve_id();
 
         // When adding an owned triple.
-        store.add_owned(id, make_triple(&participants));
+        store.add_owned(id, assets::test_utils::make_triple(&participants, &mut rng));
 
         // Then it is persisted under the per-`t` TripleV2 key.
         assert!(
-            db.get(DBCol::TripleV2, &triple_v2_key(t, id))
+            db.get(DBCol::TripleV2, &assets::test_utils::triple_v2_key(t, id))
                 .unwrap()
                 .is_some()
         );
@@ -746,21 +678,22 @@ mod tests {
     #[expect(non_snake_case)]
     fn triple_storage_take_owned__should_delete_from_triple_v2_column() {
         // Given a triple present in the per-`t` TripleV2 column.
+        let mut rng = StdRng::seed_from_u64(42);
         let dir = tempfile::tempdir().unwrap();
-        let db = SecretDB::new(dir.path(), [1; 16]).unwrap();
+        let db = SecretDB::new_for_test(dir.path());
         let me = ParticipantId::from_raw(42);
         let participants = vec![me];
         let t = ReconstructionThreshold::new(3);
-        let store = new_triple_store(db.clone(), me, t, participants.clone());
+        let store = assets::test_utils::new_triple_store(&db, me, t, &participants);
         let id = store.generate_and_reserve_id();
-        store.add_owned(id, make_triple(&participants));
+        store.add_owned(id, assets::test_utils::make_triple(&participants, &mut rng));
 
         // When the triple is consumed.
         let _ = store.take_owned().now_or_never().unwrap();
 
         // Then it is gone from the TripleV2 column.
         assert!(
-            db.get(DBCol::TripleV2, &triple_v2_key(t, id))
+            db.get(DBCol::TripleV2, &assets::test_utils::triple_v2_key(t, id))
                 .unwrap()
                 .is_none()
         );

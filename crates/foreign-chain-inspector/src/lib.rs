@@ -140,12 +140,14 @@ pub trait NetworkFingerprintInspector {
 /// any disagreement returns [`ForeignChainInspectionError::InspectorResponseMismatch`]. Errors
 /// are tolerated as long as the [`RpcQuorum`] is met, so a single unavailable RPC does not take
 /// the whole node out of signing. On the other hand, a provider that answers a different verdict
-/// or different values will cause a mismatch and fail the whole extraction. A hanging one still
-/// stalls the extraction: it waits for every inspector, up to the caller's deadline. When no
-/// inspector reached a verdict, the first error is propagated.
+/// or different values will cause a mismatch and fail the whole extraction. A hanging one only
+/// delays it: at the deadline its call is dropped and the answers that arrived are judged. When no
+/// inspector reached a verdict, the first error is propagated, or
+/// [`ForeignChainInspectionError::Timeout`] when no inspector returned.
 ///
 /// With a recorder set through [`FanOut::measuring`], every provider call is observed once the
-/// provider returns, or by dropping its timer if the future is dropped first.
+/// provider returns. Dropping a started call destroys its timer, and the destructor records that
+/// call as dropped.
 #[derive(Clone)]
 pub struct FanOut<Inspector, Recorder = ()> {
     inspectors: NonEmptyVec<(ProviderId, Inspector)>,
@@ -220,6 +222,7 @@ where
     pub async fn extract_with_quorum(
         &self,
         quorum: &RpcQuorum,
+        timeout: Duration,
         tx_id: Inspector::TransactionId,
         finality: Inspector::Finality,
         extractors: Vec<Inspector::Extractor>,
@@ -236,17 +239,25 @@ where
                 // Started inside the task so the clock excludes scheduling delay. A task aborted
                 // before its first poll makes no call and reports nothing.
                 let timer = recorder.start_timer(&provider);
-                let result = inspector.extract(tx_id, finality, extractors).await;
+                let call = inspector.extract(tx_id, finality, extractors);
+                let Ok(result) = tokio::time::timeout(timeout, call).await else {
+                    tracing::warn!(
+                        %provider,
+                        ?timeout,
+                        "fan-out inspector did not answer before the deadline, its check is dropped",
+                    );
+                    return None;
+                };
                 let failure = result.as_ref().err().and_then(|err| err.provider_failure());
                 recorder.observe(timer, &provider, failure);
-                (provider, result)
+                Some((provider, result))
             });
         }
 
         let mut verdicts: Vec<(ProviderId, Verdict<Inspector::ExtractedValue>)> = Vec::new();
         let mut first_error: Option<ForeignChainInspectionError> = None;
 
-        for (provider, result) in join_set.join_all().await {
+        for (provider, result) in join_set.join_all().await.into_iter().flatten() {
             match result {
                 Ok(verdict) => verdicts.push((provider, verdict)),
                 Err(err) => {
@@ -268,46 +279,52 @@ where
             }
         }
 
-        let Some(verdict) = verdicts.first().map(|(_, verdict)| verdict.clone()) else {
-            return Err(first_error.expect(
-                "inspectors is a `NonEmptyVec`, so with no verdicts at least one error must \
-                 have been recorded",
-            ));
+        let Ok(verdicts) = NonEmptyVec::try_from(verdicts) else {
+            return Err(first_error.unwrap_or(ForeignChainInspectionError::Timeout));
         };
 
-        let (agreeing, disagreeing): (Vec<_>, Vec<_>) = verdicts
-            .into_iter()
-            .partition(|(_, candidate)| *candidate == verdict);
-        if !disagreeing.is_empty() {
-            tracing::error!(
-                ?agreeing,
-                ?disagreeing,
-                "fan-out: inspectors returned mismatching verdicts",
-            );
-            return Err(ForeignChainInspectionError::InspectorResponseMismatch);
-        }
-
-        let whitelisted_agreeing: BTreeSet<&ProviderId> = agreeing
-            .iter()
-            .map(|(provider, _)| provider)
-            .filter(|provider| quorum.whitelisted.contains(provider))
-            .collect();
-        let whitelisted_agreeing = whitelisted_agreeing.len();
-        if whitelisted_agreeing < quorum.required.get() {
-            tracing::warn!(
-                whitelisted_agreeing,
-                required = quorum.required,
-                ?verdict,
-                "fan-out: fewer whitelisted providers reached the verdict than the quorum requires",
-            );
-            return Err(ForeignChainInspectionError::SubQuorum {
-                agreeing: whitelisted_agreeing,
-                required: quorum.required,
-            });
-        }
-
-        Ok(verdict)
+        judge(verdicts, quorum)
     }
+}
+
+fn judge<Value: Clone + PartialEq + std::fmt::Debug>(
+    verdicts: NonEmptyVec<(ProviderId, Verdict<Value>)>,
+    quorum: &RpcQuorum,
+) -> Result<Verdict<Value>, ForeignChainInspectionError> {
+    let verdict = verdicts.first().1.clone();
+
+    let (agreeing, disagreeing): (Vec<_>, Vec<_>) = verdicts
+        .into_iter()
+        .partition(|(_, candidate)| *candidate == verdict);
+    if !disagreeing.is_empty() {
+        tracing::error!(
+            ?agreeing,
+            ?disagreeing,
+            "fan-out: inspectors returned mismatching verdicts",
+        );
+        return Err(ForeignChainInspectionError::InspectorResponseMismatch);
+    }
+
+    let whitelisted_agreeing: BTreeSet<&ProviderId> = agreeing
+        .iter()
+        .map(|(provider, _)| provider)
+        .filter(|provider| quorum.whitelisted.contains(provider))
+        .collect();
+    let whitelisted_agreeing = whitelisted_agreeing.len();
+    if whitelisted_agreeing < quorum.required.get() {
+        tracing::warn!(
+            whitelisted_agreeing,
+            required = quorum.required,
+            ?verdict,
+            "fan-out: fewer whitelisted providers reached the verdict than the quorum requires",
+        );
+        return Err(ForeignChainInspectionError::SubQuorum {
+            agreeing: whitelisted_agreeing,
+            required: quorum.required,
+        });
+    }
+
+    Ok(verdict)
 }
 
 pub trait ChainInspector: NetworkFingerprintInspector + Clone + Send + Sync + 'static {}
@@ -401,7 +418,7 @@ pub enum EthereumFinality {
 
 /// A failure to obtain a [`Verdict`]: the RPC request failed or the transaction's state
 /// has not settled yet.
-#[derive(Error, Debug)]
+#[derive(Error, Debug, PartialEq, Eq)]
 pub enum ForeignChainInspectionError {
     /// Transient provider failure (transport error, timeout, rate limit, 5xx).
     #[error("RPC request failed: {0}")]

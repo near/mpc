@@ -20,23 +20,22 @@ use foreign_chain_inspector::sui::inspector::{SuiExtractor, SuiFinality};
 use foreign_chain_inspector::svm::inspector::{SvmChain, SvmExtractor, SvmFinality, SvmInspector};
 use foreign_chain_inspector::{EthereumFinality, RpcQuorum};
 use threshold_signatures::{ecdsa::Signature, frost_secp256k1::VerifyingKey};
-use tokio_util::time::FutureExt;
 
 use crate::foreign_chain_policy::SupportersByForeignChain;
 use crate::foreign_chain_rpc_policy::{self, RpcQuorumError};
 use crate::metrics;
 use crate::primitives::ParticipantId;
-use crate::providers::ecdsa::triple::participants_from_triples;
+use crate::providers::ecdsa::triple;
 use crate::providers::verify_foreign_tx::MeasuredFanOut;
-use crate::types::{SignatureRequest, VerifyForeignTxRequest};
+use crate::types::{SignatureId, SignatureRequest, VerifyForeignTxId, VerifyForeignTxRequest};
 use crate::{
     network::NetworkTaskChannel, primitives::UniqueId,
-    providers::verify_foreign_tx::VerifyForeignTxProvider, types::SignatureId,
+    providers::verify_foreign_tx::VerifyForeignTxProvider,
 };
 use near_mpc_bounded_collections::BoundedVec;
 use near_mpc_contract_interface::types::{self as dtos, ECDSA_PAYLOAD_SIZE_BYTES};
 use near_mpc_contract_interface::types::{Payload, Tweak};
-use tokio::time::{Duration, timeout};
+use tokio::time::{self, Duration};
 
 pub(crate) const FOREIGN_CHAIN_INSPECTION_TIMEOUT: Duration = Duration::from_secs(5);
 const TRIPLE_TAKE_GRACE_PERIOD: Duration = Duration::from_secs(1);
@@ -58,11 +57,10 @@ fn build_signature_request(
         payload_hash.into();
 
     Ok(SignatureRequest {
-        id: request.id,
+        id: SignatureId::from(request.id.yield_receipt_id()),
         receipt_id: request.receipt_id,
         payload: Payload::Ecdsa(payload_bytes),
         tweak: Tweak::new([0u8; 32]),
-        entropy: request.entropy,
         timestamp_nanosec: request.timestamp_nanosec,
         domain: request.domain_id,
     })
@@ -76,7 +74,7 @@ async fn await_with_slow_hook<F: Future>(
     on_slow: impl FnOnce(),
 ) -> F::Output {
     tokio::pin!(fut);
-    match timeout(grace, &mut fut).await {
+    match time::timeout(grace, &mut fut).await {
         Ok(output) => output,
         Err(_) => {
             on_slow();
@@ -88,7 +86,7 @@ async fn await_with_slow_hook<F: Future>(
 impl VerifyForeignTxProvider {
     pub(crate) async fn make_verify_foreign_tx_leader(
         &self,
-        id: SignatureId,
+        id: VerifyForeignTxId,
     ) -> anyhow::Result<((dtos::ForeignTxSignPayload, Signature), VerifyingKey)> {
         let foreign_tx_request = self.verify_foreign_tx_request_store.get(id).await?;
         let requested_chain = foreign_tx_request.request.chain();
@@ -142,46 +140,37 @@ impl VerifyForeignTxProvider {
         )
         .await;
         let channel = self.ecdsa_signature_provider.new_channel_for_task(
-            VerifyForeignTxTaskId::VerifyForeignTxOnlinePresign {
-                id,
+            VerifyForeignTxTaskId::VerifyForeignTx {
+                id: id.yield_receipt_id(),
                 paired_triple_id,
             },
-            participants_from_triples(&triples.0, &triples.1),
+            triple::participants_from_triples(&triples.0, &triples.1),
         )?;
         let (signature, public_key) = self
             .ecdsa_signature_provider
-            .make_online_presign_signature_leader_given_parameters(
-                sign_request,
-                keyshare,
-                triples,
-                channel,
-            )
+            .make_signature_leader_given_parameters(sign_request, keyshare, triples, channel)
             .await?;
         Ok(((response_payload, signature), public_key))
     }
 
-    pub(super) async fn make_verify_foreign_tx_online_presign_follower(
+    pub(super) async fn make_verify_foreign_tx_follower(
         &self,
         channel: NetworkTaskChannel,
-        id: SignatureId,
+        id: VerifyForeignTxId,
         paired_triple_id: UniqueId,
     ) -> anyhow::Result<()> {
         let sign_request = self.verified_follower_sign_request(id).await?;
         self.ecdsa_signature_provider
-            .make_online_presign_signature_follower_given_request(
-                channel,
-                paired_triple_id,
-                sign_request,
-            )
+            .make_signature_follower_given_request(channel, paired_triple_id, sign_request)
             .await
     }
 
     async fn verified_follower_sign_request(
         &self,
-        id: SignatureId,
+        id: VerifyForeignTxId,
     ) -> anyhow::Result<SignatureRequest> {
         metrics::MPC_NUM_PASSIVE_SIGN_REQUESTS_RECEIVED.inc();
-        let foreign_tx_request = timeout(
+        let foreign_tx_request = time::timeout(
             Duration::from_secs(self.config.signature.timeout_sec),
             self.verify_foreign_tx_request_store.get(id),
         )
@@ -202,7 +191,7 @@ impl VerifyForeignTxProvider {
         let (_, local_chain) = self
             .config
             .foreign_chains
-            .iter_chains()
+            .into_iter()
             .find(|(configured, _)| *configured == chain)
             .ok_or(NoRpcQuorumError::NotConfigured { chain })?;
         let whitelist = self.foreign_chain_whitelist.borrow();
@@ -249,10 +238,14 @@ impl VerifyForeignTxProvider {
                     .collect::<Result<_, _>>()?;
                 let values = require_extracted(
                     inspector
-                        .extract_with_quorum(&quorum, transaction_id, finality, extractors)
-                        .timeout(FOREIGN_CHAIN_INSPECTION_TIMEOUT)
-                        .await
-                        .context("timed out during execution of foreign chain request")??,
+                        .extract_with_quorum(
+                            &quorum,
+                            FOREIGN_CHAIN_INSPECTION_TIMEOUT,
+                            transaction_id,
+                            finality,
+                            extractors,
+                        )
+                        .await?,
                 )?;
                 values.into_iter().map(Into::into).collect()
             }
@@ -290,13 +283,12 @@ impl VerifyForeignTxProvider {
                     inspector
                         .extract_with_quorum(
                             &quorum,
+                            FOREIGN_CHAIN_INSPECTION_TIMEOUT,
                             transaction_id,
                             block_confirmations,
                             extractors,
                         )
-                        .timeout(FOREIGN_CHAIN_INSPECTION_TIMEOUT)
-                        .await
-                        .context("timed out during execution of foreign chain request")??,
+                        .await?,
                 )?;
                 extracted_values.into_iter().map(Into::into).collect()
             }
@@ -317,10 +309,14 @@ impl VerifyForeignTxProvider {
                     .collect::<Result<_, _>>()?;
                 let values = require_extracted(
                     inspector
-                        .extract_with_quorum(&quorum, transaction_id, finality, extractors)
-                        .timeout(FOREIGN_CHAIN_INSPECTION_TIMEOUT)
-                        .await
-                        .context("timed out during execution of foreign chain request")??,
+                        .extract_with_quorum(
+                            &quorum,
+                            FOREIGN_CHAIN_INSPECTION_TIMEOUT,
+                            transaction_id,
+                            finality,
+                            extractors,
+                        )
+                        .await?,
                 )?;
                 values.into_iter().map(Into::into).collect()
             }
@@ -341,10 +337,14 @@ impl VerifyForeignTxProvider {
                     .collect::<Result<_, _>>()?;
                 let values = require_extracted(
                     inspector
-                        .extract_with_quorum(&quorum, transaction_id, finality, extractors)
-                        .timeout(FOREIGN_CHAIN_INSPECTION_TIMEOUT)
-                        .await
-                        .context("timed out during execution of foreign chain request")??,
+                        .extract_with_quorum(
+                            &quorum,
+                            FOREIGN_CHAIN_INSPECTION_TIMEOUT,
+                            transaction_id,
+                            finality,
+                            extractors,
+                        )
+                        .await?,
                 )?;
                 values.into_iter().map(Into::into).collect()
             }
@@ -365,10 +365,14 @@ impl VerifyForeignTxProvider {
                     .collect::<Result<_, _>>()?;
                 let values = require_extracted(
                     inspector
-                        .extract_with_quorum(&quorum, transaction_id, finality, extractors)
-                        .timeout(FOREIGN_CHAIN_INSPECTION_TIMEOUT)
-                        .await
-                        .context("timed out during execution of foreign chain request")??,
+                        .extract_with_quorum(
+                            &quorum,
+                            FOREIGN_CHAIN_INSPECTION_TIMEOUT,
+                            transaction_id,
+                            finality,
+                            extractors,
+                        )
+                        .await?,
                 )?;
                 values.into_iter().map(Into::into).collect()
             }
@@ -389,10 +393,14 @@ impl VerifyForeignTxProvider {
                     .collect::<Result<_, _>>()?;
                 let values = require_extracted(
                     inspector
-                        .extract_with_quorum(&quorum, transaction_id, finality, extractors)
-                        .timeout(FOREIGN_CHAIN_INSPECTION_TIMEOUT)
-                        .await
-                        .context("timed out during execution of foreign chain request")??,
+                        .extract_with_quorum(
+                            &quorum,
+                            FOREIGN_CHAIN_INSPECTION_TIMEOUT,
+                            transaction_id,
+                            finality,
+                            extractors,
+                        )
+                        .await?,
                 )?;
                 values.into_iter().map(Into::into).collect()
             }
@@ -413,10 +421,14 @@ impl VerifyForeignTxProvider {
                     .collect::<Result<_, _>>()?;
                 let values = require_extracted(
                     inspector
-                        .extract_with_quorum(&quorum, transaction_id, finality, extractors)
-                        .timeout(FOREIGN_CHAIN_INSPECTION_TIMEOUT)
-                        .await
-                        .context("timed out during execution of foreign chain request")??,
+                        .extract_with_quorum(
+                            &quorum,
+                            FOREIGN_CHAIN_INSPECTION_TIMEOUT,
+                            transaction_id,
+                            finality,
+                            extractors,
+                        )
+                        .await?,
                 )?;
                 values.into_iter().map(Into::into).collect()
             }
@@ -437,10 +449,14 @@ impl VerifyForeignTxProvider {
                     .collect::<Result<_, _>>()?;
                 let values = require_extracted(
                     inspector
-                        .extract_with_quorum(&quorum, transaction_id, finality, extractors)
-                        .timeout(FOREIGN_CHAIN_INSPECTION_TIMEOUT)
-                        .await
-                        .context("timed out during execution of foreign chain request")??,
+                        .extract_with_quorum(
+                            &quorum,
+                            FOREIGN_CHAIN_INSPECTION_TIMEOUT,
+                            transaction_id,
+                            finality,
+                            extractors,
+                        )
+                        .await?,
                 )?;
                 values.into_iter().map(Into::into).collect()
             }
@@ -461,10 +477,14 @@ impl VerifyForeignTxProvider {
                     .collect::<Result<_, _>>()?;
                 let values = require_extracted(
                     inspector
-                        .extract_with_quorum(&quorum, transaction_id, finality, extractors)
-                        .timeout(FOREIGN_CHAIN_INSPECTION_TIMEOUT)
-                        .await
-                        .context("timed out during execution of foreign chain request")??,
+                        .extract_with_quorum(
+                            &quorum,
+                            FOREIGN_CHAIN_INSPECTION_TIMEOUT,
+                            transaction_id,
+                            finality,
+                            extractors,
+                        )
+                        .await?,
                 )?;
                 values.into_iter().map(Into::into).collect()
             }
@@ -485,10 +505,14 @@ impl VerifyForeignTxProvider {
                     .collect::<Result<_, _>>()?;
                 let values = require_extracted(
                     inspector
-                        .extract_with_quorum(&quorum, transaction_id, finality, extractors)
-                        .timeout(FOREIGN_CHAIN_INSPECTION_TIMEOUT)
-                        .await
-                        .context("timed out during execution of foreign chain request")??,
+                        .extract_with_quorum(
+                            &quorum,
+                            FOREIGN_CHAIN_INSPECTION_TIMEOUT,
+                            transaction_id,
+                            finality,
+                            extractors,
+                        )
+                        .await?,
                 )?;
                 values.into_iter().map(Into::into).collect()
             }
@@ -510,10 +534,14 @@ impl VerifyForeignTxProvider {
 
                 let extracted_values = require_extracted(
                     inspector
-                        .extract_with_quorum(&quorum, transaction_id, finality, extractors)
-                        .timeout(FOREIGN_CHAIN_INSPECTION_TIMEOUT)
-                        .await
-                        .context("timed out during execution of foreign chain request")??,
+                        .extract_with_quorum(
+                            &quorum,
+                            FOREIGN_CHAIN_INSPECTION_TIMEOUT,
+                            transaction_id,
+                            finality,
+                            extractors,
+                        )
+                        .await?,
                 )?;
 
                 extracted_values.into_iter().map(Into::into).collect()
@@ -539,10 +567,14 @@ impl VerifyForeignTxProvider {
 
                 let extracted_values = require_extracted(
                     inspector
-                        .extract_with_quorum(&quorum, tx_id, finality, extractors)
-                        .timeout(FOREIGN_CHAIN_INSPECTION_TIMEOUT)
-                        .await
-                        .context("timed out during execution of foreign chain request")??,
+                        .extract_with_quorum(
+                            &quorum,
+                            FOREIGN_CHAIN_INSPECTION_TIMEOUT,
+                            tx_id,
+                            finality,
+                            extractors,
+                        )
+                        .await?,
                 )?;
 
                 extracted_values.into_iter().map(Into::into).collect()
@@ -565,10 +597,14 @@ impl VerifyForeignTxProvider {
 
                 let extracted_values = require_extracted(
                     inspector
-                        .extract_with_quorum(&quorum, tx_id, finality, extractors)
-                        .timeout(FOREIGN_CHAIN_INSPECTION_TIMEOUT)
-                        .await
-                        .context("timed out during execution of foreign chain request")??,
+                        .extract_with_quorum(
+                            &quorum,
+                            FOREIGN_CHAIN_INSPECTION_TIMEOUT,
+                            tx_id,
+                            finality,
+                            extractors,
+                        )
+                        .await?,
                 )?;
 
                 extracted_values.into_iter().map(Into::into).collect()
@@ -607,10 +643,14 @@ where
 
     let values = require_extracted(
         inspector
-            .extract_with_quorum(quorum, tx_id, finality, extractors)
-            .timeout(FOREIGN_CHAIN_INSPECTION_TIMEOUT)
-            .await
-            .context("timed out during execution of foreign chain request")??,
+            .extract_with_quorum(
+                quorum,
+                FOREIGN_CHAIN_INSPECTION_TIMEOUT,
+                tx_id,
+                finality,
+                extractors,
+            )
+            .await?,
     )?;
 
     Ok(values.into_iter().map(Into::into).collect())
@@ -758,12 +798,11 @@ mod tests {
         expected_payload_hash: Option<dtos::Hash256>,
     ) -> VerifyForeignTxRequest {
         VerifyForeignTxRequest {
-            id: near_indexer_primitives::CryptoHash([1u8; 32]),
+            id: near_indexer_primitives::CryptoHash([1u8; 32]).into(),
             receipt_id: near_indexer_primitives::CryptoHash([2u8; 32]),
             request: bitcoin_request(),
             payload_version: dtos::ForeignTxPayloadVersion::V1,
             expected_payload_hash,
-            entropy: [0u8; 32],
             timestamp_nanosec: 0,
             domain_id: mpc_primitives::domain::DomainId(0),
         }

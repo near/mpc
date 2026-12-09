@@ -1,20 +1,15 @@
-use super::foreign_chain::{
-    ForeignChainWhitelist, monitor_foreign_chain_registrations, monitor_foreign_chain_whitelist,
-};
-use super::handler::listen_blocks;
-use super::migrations::{ContractMigrationInfo, monitor_migrations};
-use super::near_data_wipe::wipe_near_data_if_requested;
-use super::participants::monitor_contract_state;
-use super::stats::indexer_logger;
+use super::foreign_chain::{self, ForeignChainWhitelist};
+use super::handler;
+use super::migrations::{self, ContractMigrationInfo};
+use super::near_data_wipe;
+use super::participants;
+use super::stats;
 use super::{IndexerAPI, IndexerState};
 #[cfg(feature = "network-hardship-simulation")]
-use crate::config::load_listening_blocks_file;
-use crate::home_paths::near_data_dir;
+use crate::config;
+use crate::home_paths;
 use crate::indexer::configs::IndexerConfigExt;
-use crate::indexer::tee::{
-    monitor_allowed_docker_images, monitor_allowed_launcher_compose_hashes,
-    monitor_allowed_os_measurements, monitor_my_attestation,
-};
+use crate::indexer::tee;
 use crate::indexer::tx_sender::{TransactionProcessorHandle, TransactionSender};
 use crate::types::LogTransaction;
 use chain_gateway::ChainGateway;
@@ -36,7 +31,7 @@ use tokio_util::sync::CancellationToken;
 pub async fn check_block_processing(process_blocks_sender: watch::Sender<bool>, home_dir: PathBuf) {
     loop {
         tokio::time::sleep(Duration::from_secs(2)).await;
-        let new_val = match load_listening_blocks_file(&home_dir) {
+        let new_val = match config::load_listening_blocks_file(&home_dir) {
             Ok(new_val) => {
                 tracing::info!("flag file found, setting to {}", new_val);
                 new_val
@@ -70,6 +65,7 @@ pub fn spawn_real_indexer(
     tls_public_key: VerifyingKey,
     tx_logger: impl LogTransaction,
     shutdown_token: CancellationToken,
+    actor_system: ActorSystem,
 ) -> IndexerAPI<impl TransactionSender> {
     let (contract_state_sender_oneshot, contract_state_receiver_oneshot) = oneshot::channel();
     let (migration_info_sender_oneshot, migration_info_receiver_oneshot) = oneshot::channel();
@@ -115,9 +111,9 @@ pub fn spawn_real_indexer(
             // the next restart.
             let hot_store_path = match near_config.config.store.path.as_deref() {
                 Some(path) => home_dir.join(path),
-                None => near_data_dir(&home_dir),
+                None => home_paths::near_data_dir(&home_dir),
             };
-            wipe_near_data_if_requested(
+            near_data_wipe::wipe_near_data_if_requested(
                 &home_dir,
                 &hot_store_path,
                 mpc_indexer_config.wipe_near_data_token,
@@ -131,7 +127,7 @@ pub fn spawn_real_indexer(
             let near_node = Indexer::start_near_node(
                 &near_indexer_config,
                 near_config.clone(),
-                ActorSystem::new(),
+                actor_system,
             )
             .await
             .expect("near node has started");
@@ -141,10 +137,13 @@ pub fn spawn_real_indexer(
 
             let indexer_state = Arc::new(IndexerState::new(
                 gateway,
-                near_node.client,
-                near_node.rpc_handler,
                 mpc_indexer_config.mpc_contract_id.clone(),
             ));
+
+            indexer_state
+                .ensure_chain_matches_contract(mpc_indexer_config.genesis_hash)
+                .await
+                .expect("the node must follow its contract's chain");
 
             tracing::info!("Indexer waiting for node to finish syncing before streaming blocks.");
 
@@ -152,7 +151,7 @@ pub fn spawn_real_indexer(
             // at genesis, below the block tail it can never reach. Raced against
             // shutdown so a SIGTERM during state sync still tears down cleanly.
             if !await_sync_or_shutdown(
-                indexer_state.client.ensure_head_follows_tip(),
+                indexer_state.gateway.ensure_head_follows_tip(),
                 &shutdown_token,
             )
             .await
@@ -186,31 +185,31 @@ pub fn spawn_real_indexer(
                 process_blocks_receiver
             };
 
-            tokio::spawn(indexer_logger(Arc::clone(&indexer_state)));
+            tokio::spawn(stats::indexer_logger(Arc::clone(&indexer_state)));
 
-            tokio::spawn(monitor_allowed_docker_images(
+            tokio::spawn(tee::monitor_allowed_docker_images(
                 allowed_docker_images_sender,
                 indexer_state.contract.clone(),
             ));
 
-            tokio::spawn(monitor_allowed_launcher_compose_hashes(
+            tokio::spawn(tee::monitor_allowed_launcher_compose_hashes(
                 allowed_launcher_compose_sender,
                 indexer_state.contract.clone(),
             ));
 
-            tokio::spawn(monitor_allowed_os_measurements(
+            tokio::spawn(tee::monitor_allowed_os_measurements(
                 allowed_os_measurements_sender,
                 indexer_state.contract.clone(),
             ));
 
-            tokio::spawn(monitor_my_attestation(
+            tokio::spawn(tee::monitor_my_attestation(
                 my_attestation_sender,
                 indexer_state.contract.clone(),
                 Ed25519PublicKey::from(&tls_public_key),
             ));
 
             let foreign_chain_registrations =
-                monitor_foreign_chain_registrations(indexer_state.contract.clone()).await;
+                foreign_chain::monitor_foreign_chain_registrations(indexer_state.contract.clone()).await;
             if foreign_chain_registrations_sender_oneshot
                 .send(foreign_chain_registrations)
                 .is_err()
@@ -221,7 +220,7 @@ pub fn spawn_real_indexer(
             };
 
             let foreign_chain_whitelist_receiver =
-                monitor_foreign_chain_whitelist(
+                foreign_chain::monitor_foreign_chain_whitelist(
                     indexer_state.contract.clone(),
                     probe_whitelist_sender,
                 )
@@ -236,7 +235,7 @@ pub fn spawn_real_indexer(
             };
 
             // Returns once the contract state is available.
-            let contract_state_receiver = monitor_contract_state(
+            let contract_state_receiver = participants::monitor_contract_state(
                 indexer_state.contract.clone(),
                 mpc_indexer_config.port_override,
                 protocol_state_sender,
@@ -252,7 +251,7 @@ pub fn spawn_real_indexer(
                 )
             };
 
-            let my_migration_info_receiver = monitor_migrations(
+            let my_migration_info_receiver = migrations::monitor_migrations(
                 indexer_state.contract.clone(),
                 migration_state_sender,
                 my_near_account_id,
@@ -280,9 +279,8 @@ pub fn spawn_real_indexer(
             // actually return on the SIGTERM path.
             #[cfg(feature = "network-hardship-simulation")]
             let indexer_result = tokio::select! {
-                res = listen_blocks(
+                res = handler::listen_blocks(
                     stream,
-                    mpc_indexer_config.concurrency,
                     Arc::clone(&indexer_state.stats),
                     mpc_indexer_config.mpc_contract_id,
                     block_update_sender,
@@ -296,9 +294,8 @@ pub fn spawn_real_indexer(
 
             #[cfg(not(feature = "network-hardship-simulation"))]
             let indexer_result = tokio::select! {
-                res = listen_blocks(
+                res = handler::listen_blocks(
                     stream,
-                    mpc_indexer_config.concurrency,
                     Arc::clone(&indexer_state.stats),
                     mpc_indexer_config.mpc_contract_id,
                     block_update_sender,
@@ -363,8 +360,7 @@ async fn await_sync_or_shutdown(
 #[cfg(test)]
 #[expect(non_snake_case)]
 mod tests {
-    use super::await_sync_or_shutdown;
-    use std::future::pending;
+    use std::future;
     use tokio_util::sync::CancellationToken;
 
     #[tokio::test]
@@ -373,7 +369,7 @@ mod tests {
         let shutdown = CancellationToken::new();
 
         // When
-        let synced = await_sync_or_shutdown(async {}, &shutdown).await;
+        let synced = super::await_sync_or_shutdown(async {}, &shutdown).await;
 
         // Then
         assert!(synced);
@@ -389,7 +385,7 @@ mod tests {
         tokio::spawn(async move { shutdown_clone.cancel() });
 
         // When
-        let synced = await_sync_or_shutdown(pending::<()>(), &shutdown).await;
+        let synced = super::await_sync_or_shutdown(future::pending::<()>(), &shutdown).await;
 
         // Then
         assert!(!synced);

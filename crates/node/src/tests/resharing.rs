@@ -1,16 +1,19 @@
 use crate::indexer::participants::ContractState;
+use crate::keyshare::permanent::StorageIdentifier;
+use crate::keyshare::test_utils;
 use crate::metrics;
 use crate::p2p::testing::{NodeTestPorts, port_seed};
 use crate::tests::{
-    DEFAULT_MAX_PROTOCOL_WAIT_TIME, DEFAULT_MAX_SIGNATURE_WAIT_TIME, IntegrationTestSetup,
-    request_ckd_and_await_response, request_signature_and_await_response,
+    self, DEFAULT_MAX_PROTOCOL_WAIT_TIME, DEFAULT_MAX_SIGNATURE_WAIT_TIME, IntegrationTestSetup,
 };
 use crate::tracking::AutoAbortTask;
+use mpc_primitives::EpochId;
 use mpc_primitives::domain::{Curve, DomainId};
 use near_mpc_contract_interface::types::{
     DomainConfig, DomainPurpose, Protocol, ReconstructionThreshold,
 };
 use near_time::Clock;
+use rand::{SeedableRng, rngs::StdRng};
 use rstest::rstest;
 use serial_test::serial;
 
@@ -37,6 +40,7 @@ async fn test_key_resharing_simple(
     #[case] protocol: Protocol,
     #[case] governance_threshold: usize,
 ) {
+    let mut rng = StdRng::seed_from_u64(42);
     let num_participants: usize = governance_threshold + 1;
     const TXN_DELAY_BLOCKS: u64 = 1;
     let temp_dir = tempfile::tempdir().unwrap();
@@ -50,6 +54,7 @@ async fn test_key_resharing_simple(
         TXN_DELAY_BLOCKS,
         port_seed::KEY_RESHARING_SIMPLE_TEST.with_case(case),
         DEFAULT_BLOCK_TIME,
+        &mut rng,
     );
 
     // Initialize the contract with one fewer participant.
@@ -88,11 +93,12 @@ async fn test_key_resharing_simple(
     match Curve::from(domain.protocol) {
         Curve::Secp256k1 | Curve::Edwards25519 => {
             assert!(
-                request_signature_and_await_response(
+                tests::request_signature_and_await_response(
                     &mut setup.indexer,
                     "user1",
                     &domain,
-                    DEFAULT_MAX_SIGNATURE_WAIT_TIME
+                    DEFAULT_MAX_SIGNATURE_WAIT_TIME,
+                    &mut rng
                 )
                 .await
                 .is_some()
@@ -100,11 +106,12 @@ async fn test_key_resharing_simple(
         }
         Curve::Bls12381 => {
             assert!(
-                request_ckd_and_await_response(
+                tests::request_ckd_and_await_response(
                     &mut setup.indexer,
                     "user1",
                     &domain,
-                    DEFAULT_MAX_SIGNATURE_WAIT_TIME
+                    DEFAULT_MAX_SIGNATURE_WAIT_TIME,
+                    &mut rng
                 )
                 .await
                 .is_some()
@@ -136,11 +143,12 @@ async fn test_key_resharing_simple(
     match Curve::from(domain.protocol) {
         Curve::Secp256k1 | Curve::Edwards25519 => {
             assert!(
-                request_signature_and_await_response(
+                tests::request_signature_and_await_response(
                     &mut setup.indexer,
                     "user1",
                     &domain,
-                    DEFAULT_MAX_SIGNATURE_WAIT_TIME
+                    DEFAULT_MAX_SIGNATURE_WAIT_TIME,
+                    &mut rng
                 )
                 .await
                 .is_some()
@@ -148,11 +156,12 @@ async fn test_key_resharing_simple(
         }
         Curve::Bls12381 => {
             assert!(
-                request_ckd_and_await_response(
+                tests::request_ckd_and_await_response(
                     &mut setup.indexer,
                     "user1",
                     &domain,
-                    DEFAULT_MAX_SIGNATURE_WAIT_TIME
+                    DEFAULT_MAX_SIGNATURE_WAIT_TIME,
+                    &mut rng
                 )
                 .await
                 .is_some()
@@ -165,6 +174,7 @@ async fn test_key_resharing_simple(
 #[tokio::test]
 #[test_log::test]
 async fn test_key_resharing_multistage() {
+    let mut rng = StdRng::seed_from_u64(42);
     const NUM_PARTICIPANTS: usize = 6;
     const GOVERNANCE_THRESHOLD: usize = 4;
     const TXN_DELAY_BLOCKS: u64 = 1;
@@ -179,6 +189,7 @@ async fn test_key_resharing_multistage() {
         TXN_DELAY_BLOCKS,
         port_seed::KEY_RESHARING_MULTISTAGE_TEST,
         std::time::Duration::from_millis(600),
+        &mut rng,
     );
 
     // Initialize the contract with two fewer participants.
@@ -224,11 +235,12 @@ async fn test_key_resharing_multistage() {
 
     // Sanity check.
     assert!(
-        request_signature_and_await_response(
+        tests::request_signature_and_await_response(
             &mut setup.indexer,
             "user0",
             &domain,
-            DEFAULT_MAX_SIGNATURE_WAIT_TIME
+            DEFAULT_MAX_SIGNATURE_WAIT_TIME,
+            &mut rng
         )
         .await
         .is_some()
@@ -260,11 +272,12 @@ async fn test_key_resharing_multistage() {
         .expect("Timeout waiting for resharing to complete");
 
     assert!(
-        request_signature_and_await_response(
+        tests::request_signature_and_await_response(
             &mut setup.indexer,
             "user1",
             &domain,
-            DEFAULT_MAX_SIGNATURE_WAIT_TIME
+            DEFAULT_MAX_SIGNATURE_WAIT_TIME,
+            &mut rng
         )
         .await
         .is_some()
@@ -293,11 +306,12 @@ async fn test_key_resharing_multistage() {
         .expect("Timeout waiting for resharing to complete");
 
     assert!(
-        request_signature_and_await_response(
+        tests::request_signature_and_await_response(
             &mut setup.indexer,
             "user2",
             &domain,
-            DEFAULT_MAX_SIGNATURE_WAIT_TIME
+            DEFAULT_MAX_SIGNATURE_WAIT_TIME,
+            &mut rng
         )
         .await
         .is_some()
@@ -329,11 +343,12 @@ async fn test_key_resharing_multistage() {
         .expect("Timeout waiting for resharing to complete");
 
     assert!(
-        request_signature_and_await_response(
+        tests::request_signature_and_await_response(
             &mut setup.indexer,
             "user1",
             &domain,
-            DEFAULT_MAX_SIGNATURE_WAIT_TIME
+            DEFAULT_MAX_SIGNATURE_WAIT_TIME,
+            &mut rng
         )
         .await
         .is_some()
@@ -366,15 +381,34 @@ async fn test_key_resharing_multistage() {
         .expect("Timeout waiting for resharing to complete");
 
     assert!(
-        request_signature_and_await_response(
+        tests::request_signature_and_await_response(
             &mut setup.indexer,
             "user1",
             &domain,
-            DEFAULT_MAX_SIGNATURE_WAIT_TIME
+            DEFAULT_MAX_SIGNATURE_WAIT_TIME,
+            &mut rng
         )
         .await
         .is_some()
     );
+
+    // The remaining nodes hold only the keyshares of the current and the previous epoch.
+    let expected =
+        [3, 4].map(|epoch_id| StorageIdentifier::new(EpochId::new(epoch_id), 1).to_string());
+    let deadline = tokio::time::Instant::now() + DEFAULT_MAX_PROTOCOL_WAIT_TIME;
+    for node in 2..NUM_PARTICIPANTS {
+        let home_dir = temp_dir.path().join(node.to_string());
+        while test_utils::list_permanent_key_files(&home_dir) != expected
+            && tokio::time::Instant::now() < deadline
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        assert_eq!(
+            test_utils::list_permanent_key_files(&home_dir),
+            expected,
+            "node {node}"
+        );
+    }
 }
 
 /// Test that signatures during resharing
@@ -383,6 +417,7 @@ async fn test_key_resharing_multistage() {
 #[tokio::test]
 #[test_log::test]
 async fn test_signature_requests_in_resharing_are_processed() {
+    let mut rng = StdRng::seed_from_u64(42);
     const NUM_PARTICIPANTS: usize = 5;
     const GOVERNANCE_THRESHOLD: usize = 3;
     const TXN_DELAY_BLOCKS: u64 = 1;
@@ -397,6 +432,7 @@ async fn test_signature_requests_in_resharing_are_processed() {
         TXN_DELAY_BLOCKS,
         port_seed::KEY_RESHARING_SIGNATURE_BUFFERING_TEST,
         DEFAULT_BLOCK_TIME,
+        &mut rng,
     );
 
     // Initialize the contract with one fewer participant.
@@ -431,11 +467,12 @@ async fn test_signature_requests_in_resharing_are_processed() {
         .await
         .expect("Protocol state must change within timeout period.");
 
-    request_signature_and_await_response(
+    tests::request_signature_and_await_response(
         &mut setup.indexer,
         "user0",
         &domain,
         DEFAULT_MAX_SIGNATURE_WAIT_TIME,
+        &mut rng,
     )
     .await
     .expect("Timed out generating the first signature");
@@ -465,11 +502,12 @@ async fn test_signature_requests_in_resharing_are_processed() {
     }
 
     // Send a request for signature.
-    request_signature_and_await_response(
+    tests::request_signature_and_await_response(
         &mut setup.indexer,
         "user1",
         &domain,
         DEFAULT_MAX_SIGNATURE_WAIT_TIME,
+        &mut rng,
     )
     .await
     .expect("Signature requests during resharing are processed.");
@@ -490,11 +528,12 @@ async fn test_signature_requests_in_resharing_are_processed() {
         .expect("Protocol state must change within timeout period.");
 
     // Send a request for signature.
-    request_signature_and_await_response(
+    tests::request_signature_and_await_response(
         &mut setup.indexer,
         "user1",
         &domain,
         DEFAULT_MAX_SIGNATURE_WAIT_TIME,
+        &mut rng,
     )
     .await
     .expect("Signature request in running should be processed.");

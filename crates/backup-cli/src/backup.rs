@@ -3,7 +3,6 @@ use ed25519_dalek::VerifyingKey;
 use near_account_id::AccountId;
 use near_contract_transport::{NearKitCaller, PollInterval};
 use near_kit::Near;
-use near_kit::transaction::Final;
 use near_mpc_contract_interface::client::MpcContractHandle;
 use near_mpc_contract_interface::types as contract_types;
 use rand_core::OsRng;
@@ -13,12 +12,10 @@ use std::{
     time::Duration,
 };
 use tokio::fs::File;
-use tokio::signal::unix::{SignalKind, signal};
+use tokio::signal::unix::{self, SignalKind};
 use tokio_util::sync::CancellationToken;
 
-use crate::{
-    adapters, cli, keyset::keyset_to_backup, ports, service::Service, types::PersistentSecrets,
-};
+use crate::{adapters, cli, keyset, ports, service::Service, types::PersistentSecrets};
 
 pub async fn run_command(args: cli::Args) {
     match args.command {
@@ -104,19 +101,19 @@ pub async fn run_command(args: cli::Args) {
             let poll_interval =
                 PollInterval::new(Duration::from_secs(subcommand_args.poll_interval_seconds))
                     .expect("clap's range(1..) rejects a zero poll_interval_seconds");
-            let rpc = NearKitCaller::<Final>::new(
+            let rpc = NearKitCaller::new(
                 Near::custom(rpc_url.as_str(), subcommand_args.near_chain_id.as_str()).build(),
                 poll_interval,
                 request_timeout,
             );
             let mpc_contract = MpcContractHandle::new(rpc, subcommand_args.mpc_contract_account_id);
 
-            mpc_contract.state().await.expect(
-                "could not read the MPC contract state; check that BACKUP_RPC_URL points to a \
-                 reachable NEAR JSON-RPC endpoint of the configured chain and that \
-                 MPC_CONTRACT_ACCOUNT_ID names the MPC contract",
+            mpc_contract.current_keyset().await.expect(
+                "could not read the MPC contract's current keyset; check that BACKUP_RPC_URL \
+                 points to a reachable NEAR JSON-RPC endpoint of the configured chain and that \
+                 MPC_CONTRACT_ACCOUNT_ID names an MPC contract that has the current_keyset view",
             );
-            let contract_state = mpc_contract.state().subscribe().await;
+            let current_keyset = mpc_contract.current_keyset().subscribe().await;
 
             let shutdown = CancellationToken::new();
             spawn_shutdown_on_signal(shutdown.clone());
@@ -124,7 +121,7 @@ pub async fn run_command(args: cli::Args) {
             run_backup_service(
                 mpc_p2p_client,
                 key_shares_storage,
-                contract_state,
+                current_keyset,
                 status_reporter,
                 adapters::clock::SystemClock,
                 poll_interval.into(),
@@ -158,7 +155,7 @@ async fn open_node_client_and_storage(
         args.mpc_node_address.clone(),
         verifying_key_from_str(&args.mpc_node_p2p_key),
         secrets.p2p_private_key,
-        mpc_node::config::hex_to_binary_key(&args.backup_encryption_key_hex)
+        mpc_node::config::AesKey256::from_hex(&args.backup_encryption_key_hex)
             .expect("require valid hex key"),
         Duration::from_secs(args.request_timeout_seconds),
     );
@@ -189,8 +186,8 @@ async fn run_backup_service_through_embedded_node(
             .await
             .expect("failed to start the NEAR node");
     let mpc_contract = MpcContractHandle::new(chain_gateway, mpc_contract_account_id);
-    let Some(contract_state) = shutdown
-        .run_until_cancelled(mpc_contract.state().subscribe())
+    let Some(current_keyset) = shutdown
+        .run_until_cancelled(mpc_contract.current_keyset().subscribe())
         .await
     else {
         return;
@@ -198,7 +195,7 @@ async fn run_backup_service_through_embedded_node(
     run_backup_service(
         mpc_p2p_client,
         keyshares_storage,
-        contract_state,
+        current_keyset,
         status,
         adapters::clock::SystemClock,
         retry_delay,
@@ -208,14 +205,14 @@ async fn run_backup_service_through_embedded_node(
     .expect("automatic backup service failed");
 }
 
-/// Backs up keyshares whenever the observed contract state stops being covered by what is
-/// stored, until `shutdown` is cancelled. On startup and then hourly, a covered keyset is
+/// Backs up keyshares whenever the contract's observed current keyset stops being covered by
+/// what is stored, until `shutdown` is cancelled. On startup and then hourly, a covered keyset is
 /// fetched again and compared with what is stored. A failed fetch is re-attempted after
-/// `retry_delay`, since the contract state it failed on may not change again for a long time.
+/// `retry_delay`, since the keyset it failed on may not change again for a long time.
 pub async fn run_backup_service(
     mpc_p2p_client: impl ports::P2PClient,
     keyshares_storage: impl ports::KeyShareRepository,
-    contract_state: impl ports::WatchContractState,
+    current_keyset: impl ports::WatchCurrentKeyset,
     status: impl ports::ReportBackupStatus,
     clock: impl ports::GetCurrentTime,
     retry_delay: Duration,
@@ -224,7 +221,7 @@ pub async fn run_backup_service(
     Service::new(
         mpc_p2p_client,
         keyshares_storage,
-        contract_state,
+        current_keyset,
         status,
         clock,
         retry_delay,
@@ -235,7 +232,7 @@ pub async fn run_backup_service(
 }
 
 fn spawn_shutdown_on_signal(shutdown: CancellationToken) {
-    let mut sigterm = signal(SignalKind::terminate())
+    let mut sigterm = unix::signal(SignalKind::terminate())
         .inspect_err(
             |err| tracing::error!(%err, "failed to install SIGTERM handler, graceful shutdown on SIGTERM disabled"),
         )
@@ -301,13 +298,13 @@ async fn print_register_command(
 pub async fn get_keyshares(
     mpc_p2p_client: &impl ports::P2PClient,
     keyshares_storage: &impl ports::KeyShareRepository,
-    mpc_contract: &impl ports::ReadContractState,
+    mpc_contract: &impl ports::ReadCurrentKeyset,
 ) -> anyhow::Result<()> {
-    let contract_state = mpc_contract
-        .get_contract_state()
+    let current_keyset = mpc_contract
+        .current_keyset()
         .await
-        .map_err(|err| anyhow::anyhow!("could not get contract state: {err:?}"))?;
-    let keyset = keyset_to_backup(&contract_state)?;
+        .map_err(|err| anyhow::anyhow!("could not get the current keyset: {err:?}"))?;
+    let keyset = keyset::keyset_to_backup(current_keyset)?;
     let keyshares = mpc_p2p_client
         .get_keyshares(&keyset)
         .await
@@ -351,12 +348,11 @@ fn verifying_key_from_str(mpc_node_p2p_key: &str) -> VerifyingKey {
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use mpc_node::keyshare::{Keyshare, test_utils::generate_dummy_keyshare};
+    use mpc_node::keyshare::{Keyshare, test_utils};
     use near_mpc_contract_interface::types::Keyset;
     use rand::SeedableRng as _;
     use rand::rngs::StdRng;
 
-    use super::put_keyshares;
     use crate::ports::{KeyShareRepository, P2PClient};
 
     struct FakeP2PClient {
@@ -406,11 +402,11 @@ mod tests {
         let mut rng = StdRng::seed_from_u64(42);
         let mpc_p2p_client = FakeP2PClient::new();
         let storage = FakeKeyshareStorage {
-            keyshares: vec![generate_dummy_keyshare(1, 0, 1, &mut rng)],
+            keyshares: vec![test_utils::generate_dummy_keyshare(1, 0, 1, &mut rng)],
         };
 
         // When
-        let result = put_keyshares(&mpc_p2p_client, &storage).await;
+        let result = super::put_keyshares(&mpc_p2p_client, &storage).await;
 
         // Then
         result.expect("stored keyshares should be pushed to the node");

@@ -82,7 +82,7 @@ impl MpcContract {
         );
 
         let participants = match &self.protocol_state {
-            ProtocolContractState::Running(state) => state.parameters.participants(),
+            ProtocolContractState::Running(state) => state.participants(),
             _ => {
                 return Err(InvalidState::ProtocolStateNotRunning.into());
             }
@@ -121,20 +121,23 @@ impl MpcContract {
 #[expect(non_snake_case)]
 mod tests {
     use super::*;
-    use crate::api::test_utils::{participant_account_ids, setup_tee_test_contract};
+    use crate::api;
     use crate::primitives::proposal_hash::ToProposalHash;
-    use crate::primitives::test_utils::bogus_tee_verifier_account_id;
+    use crate::primitives::test_utils;
     use crate::primitives::thresholds::{GovernanceThreshold, GovernanceThresholdParameters};
     use crate::state::key_event::tests::Environment;
     use near_sdk::test_utils::VMContextBuilder;
     use near_sdk::testing_env;
+    use rand::{SeedableRng, rngs::StdRng};
     use std::panic;
 
     #[test]
     fn vote_tee_verifier_change__should_apply_candidate_when_threshold_reached() {
         // Given a running contract with 3 participants, governance threshold 2
-        let (mut contract, participants, _) = setup_tee_test_contract(3, 2);
-        let initial_verifier = bogus_tee_verifier_account_id();
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut contract, participants, _) =
+            api::test_utils::setup_tee_test_contract(3, 2, &mut rng);
+        let initial_verifier = test_utils::bogus_tee_verifier_account_id();
         assert_eq!(contract.tee_verifier_account_id, initial_verifier);
         let participant_account_ids: Vec<AccountId> = participants
             .participants()
@@ -169,14 +172,15 @@ mod tests {
     #[test]
     fn tee_verifier_account_id__should_report_the_candidate_once_threshold_reached() {
         // Given
-        let (mut contract, _, _) = setup_tee_test_contract(3, 2);
-        let initial_verifier = bogus_tee_verifier_account_id();
-        let voters = participant_account_ids(&contract);
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut contract, _, _) = api::test_utils::setup_tee_test_contract(3, 2, &mut rng);
+        let initial_verifier = test_utils::bogus_tee_verifier_account_id();
+        let voters = api::test_utils::participant_account_ids(&contract);
         let candidate: AccountId = "verifier.near".parse().unwrap();
         let code_hash = dtos::TeeVerifierCodeHash::new([7u8; 32]);
 
-        let vote_as = |contract: &mut MpcContract, account_id: &AccountId| {
-            Environment::new(None, Some(account_id.clone()), None);
+        let mut vote_as = |contract: &mut MpcContract, account_id: &AccountId| {
+            Environment::new(None, Some(account_id.clone()), None, &mut rng);
             contract
                 .vote_tee_verifier_change(candidate.clone(), code_hash)
                 .expect("vote should succeed");
@@ -198,14 +202,16 @@ mod tests {
         // Given a running contract with 3 participants, governance threshold 3, where
         // two participants have cast votes for distinct candidates (neither crosses
         // threshold, so both stay pending).
-        let (mut contract, participants, _) = setup_tee_test_contract(3, 3);
-        let voters = participant_account_ids(&contract);
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut contract, participants, _) =
+            api::test_utils::setup_tee_test_contract(3, 3, &mut rng);
+        let voters = api::test_utils::participant_account_ids(&contract);
         let code_hash = dtos::TeeVerifierCodeHash::new([7u8; 32]);
 
         // Vote as `account_id` for `candidate`, returning that voter's authenticated id.
-        let vote_as =
+        let mut vote_as =
             |contract: &mut MpcContract, account_id: &AccountId, candidate: &AccountId| {
-                Environment::new(None, Some(account_id.clone()), None);
+                Environment::new(None, Some(account_id.clone()), None, &mut rng);
                 contract
                     .vote_tee_verifier_change(candidate.clone(), code_hash)
                     .expect("vote should succeed");
@@ -246,7 +252,7 @@ mod tests {
             )
             .unwrap();
         }
-        Environment::new(None, Some(env::current_account_id()), None);
+        Environment::new(None, Some(env::current_account_id()), None, &mut rng);
         contract
             .remove_non_participant_tee_verifier_votes()
             .unwrap();

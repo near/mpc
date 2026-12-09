@@ -80,7 +80,7 @@ mod tests {
     use rstest::rstest;
 
     use super::*;
-    use crate::foreign_chain_probe::test_utils::{gauges, row};
+    use crate::foreign_chain_probe::test_utils;
 
     fn labelled_chains(gauge: &prometheus::IntGaugeVec) -> BTreeSet<String> {
         gauge
@@ -96,9 +96,9 @@ mod tests {
     fn summarize__should_count_only_the_providers_a_probe_covers() {
         // Given
         let rows = [
-            row(dtos::ForeignChain::Base, "only", ProviderStatus::Healthy),
-            row(dtos::ForeignChain::Bnb, "only", ProviderStatus::Unreachable),
-            row(
+            test_utils::row(dtos::ForeignChain::Base, "only", ProviderStatus::Healthy),
+            test_utils::row(dtos::ForeignChain::Bnb, "only", ProviderStatus::Unreachable),
+            test_utils::row(
                 dtos::ForeignChain::Ton,
                 "only",
                 ProviderStatus::ProbeNotImplemented,
@@ -123,7 +123,7 @@ mod tests {
     #[test]
     fn summarize__should_count_nothing_probed_when_no_chain_has_a_probe() {
         // Given
-        let rows = [row(
+        let rows = [test_utils::row(
             dtos::ForeignChain::Ton,
             "only",
             ProviderStatus::ProbeNotImplemented,
@@ -154,7 +154,7 @@ mod tests {
         #[case] expected: bool,
     ) {
         // Given
-        let row = row(dtos::ForeignChain::Polygon, "only", status);
+        let row = test_utils::row(dtos::ForeignChain::Polygon, "only", status);
 
         // When
         let unhealthy = provider_is_unhealthy(&row);
@@ -169,17 +169,17 @@ mod tests {
     fn publish_metrics__should_count_the_providers_of_each_chain() {
         // Given
         let report = ProbeReport::from(vec![
-            row(
+            test_utils::row(
                 dtos::ForeignChain::HyperEvm,
                 "alchemy",
                 ProviderStatus::Healthy,
             ),
-            row(
+            test_utils::row(
                 dtos::ForeignChain::HyperEvm,
                 "quicknode",
                 ProviderStatus::Unreachable,
             ),
-            row(dtos::ForeignChain::Aptos, "only", ProviderStatus::TimedOut),
+            test_utils::row(dtos::ForeignChain::Aptos, "only", ProviderStatus::TimedOut),
         ]);
 
         // When
@@ -187,14 +187,14 @@ mod tests {
 
         // Then
         assert_eq!(
-            gauges("hyper_evm"),
+            test_utils::gauges("hyper_evm"),
             ProviderCounts {
                 configured: 2,
                 healthy: 1
             }
         );
         assert_eq!(
-            gauges("aptos"),
+            test_utils::gauges("aptos"),
             ProviderCounts {
                 configured: 1,
                 healthy: 0
@@ -207,8 +207,8 @@ mod tests {
     fn publish_metrics__should_publish_no_counts_for_an_unprobeable_chain() {
         // Given
         let report = ProbeReport::from(vec![
-            row(dtos::ForeignChain::Bnb, "only", ProviderStatus::Healthy),
-            row(
+            test_utils::row(dtos::ForeignChain::Bnb, "only", ProviderStatus::Healthy),
+            test_utils::row(
                 dtos::ForeignChain::Ton,
                 "only",
                 ProviderStatus::ProbeNotImplemented,

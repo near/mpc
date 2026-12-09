@@ -1,5 +1,6 @@
 use super::debug::{CompletedRequest, CompletedRequests};
 use crate::indexer::types::ChainRespondArgs;
+use crate::network::liveness::{ReadAllAliveParticipants, ReadFirstHandIndexerHeights};
 use crate::primitives::ParticipantId;
 use crate::requests::metrics;
 use crate::types::{self, Request, RequestId, RequestsUpdate};
@@ -13,15 +14,6 @@ use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, Weak};
 use time::ext::InstantExt as _;
-
-/// Thin API that the queue needs from the network.
-pub trait NetworkAPIForRequests: Send + Sync + 'static {
-    /// Returns the participants that are currently connected to us.
-    fn alive_participants(&self) -> HashSet<ParticipantId>;
-    /// Returns the height of each indexer, including us. This must return all
-    /// participants, even those who are never connected.
-    fn indexer_heights(&self) -> HashMap<ParticipantId, u64>;
-}
 
 /// The minimum time that must elapse before we'll consider each request for another attempt.
 pub const CHECK_EACH_REQUEST_INTERVAL: Duration = Duration::seconds(1);
@@ -91,7 +83,12 @@ impl<RequestType> RefineEligibleLeaders<RequestType> for NoRefinement {
 ///    the queue will adapt to the new state and attempt to find new leaders for the requests.
 ///  - If a request is too old so that it would have timed out on chain, it will be
 ///    discarded.
-pub struct PendingRequests<RequestType, ChainRespondArgsType, Refiner = NoRefinement> {
+pub struct PendingRequests<
+    RequestType,
+    ChainRespondArgsType,
+    AliveParticipantReader,
+    Refiner = NoRefinement,
+> {
     pub(super) clock: near_time::Clock,
 
     /// All participants in the network, regardless of whether they are online.
@@ -103,7 +100,7 @@ pub struct PendingRequests<RequestType, ChainRespondArgsType, Refiner = NoRefine
     pub(super) requests: HashMap<RequestId, QueuedRequest<RequestType, ChainRespondArgsType>>,
 
     /// Provides information about connectivity and indexer heights.
-    pub(super) network_api: Arc<dyn NetworkAPIForRequests>,
+    pub(super) network_api: AliveParticipantReader,
 
     /// Recently completed requests, for debugging purposes only.
     pub(super) recently_completed_requests: CompletedRequests<RequestType, ChainRespondArgsType>,
@@ -321,11 +318,12 @@ impl<RequestType: Request, ChainRespondArgsType: ChainRespondArgs>
     /// This will be a different pseudorandom order for each request.
     fn leader_selection_order(
         participants: &[ParticipantId],
-        request_id: CryptoHash,
+        request_id: RequestId,
     ) -> Vec<ParticipantId> {
+        let yield_receipt_id = request_id.yield_receipt_id();
         let mut leader_selection_hashes = participants
             .iter()
-            .map(|p| (Self::leader_selection_hash(p, request_id), *p))
+            .map(|p| (Self::leader_selection_hash(p, yield_receipt_id), *p))
             .collect::<Vec<_>>();
         leader_selection_hashes.sort();
         leader_selection_hashes
@@ -572,14 +570,14 @@ fn majority_height(heights: impl IntoIterator<Item = BlockHeight>) -> Option<Blo
     heights.get(heights.len() / 2).copied()
 }
 
-impl<RequestType: Request, ChainRespondArgsType: ChainRespondArgs>
-    PendingRequests<RequestType, ChainRespondArgsType>
+impl<RequestType: Request, ChainRespondArgsType: ChainRespondArgs, AliveParticipantReader>
+    PendingRequests<RequestType, ChainRespondArgsType, AliveParticipantReader>
 {
     pub fn new(
         clock: near_time::Clock,
         all_participants: Vec<ParticipantId>,
         my_participant_id: ParticipantId,
-        network_api: Arc<dyn NetworkAPIForRequests>,
+        network_api: AliveParticipantReader,
     ) -> Self {
         Self {
             clock,
@@ -593,18 +591,19 @@ impl<RequestType: Request, ChainRespondArgsType: ChainRespondArgs>
     }
 }
 
-impl<RequestType, ChainRespondArgsType, Refiner>
-    PendingRequests<RequestType, ChainRespondArgsType, Refiner>
+impl<RequestType, ChainRespondArgsType, AliveParticipantReader, Refiner>
+    PendingRequests<RequestType, ChainRespondArgsType, AliveParticipantReader, Refiner>
 where
     RequestType: Request + Clone,
     ChainRespondArgsType: ChainRespondArgs,
+    AliveParticipantReader: ReadAllAliveParticipants + ReadFirstHandIndexerHeights,
     Refiner: RefineEligibleLeaders<RequestType>,
 {
     /// Replaces the per-request [`RefineEligibleLeaders`] hook.
     pub fn with_eligible_leaders_refiner<NewRefiner>(
         self,
         refiner: NewRefiner,
-    ) -> PendingRequests<RequestType, ChainRespondArgsType, NewRefiner>
+    ) -> PendingRequests<RequestType, ChainRespondArgsType, AliveParticipantReader, NewRefiner>
     where
         NewRefiner: RefineEligibleLeaders<RequestType>,
     {
@@ -690,10 +689,13 @@ where
     /// one of the inputs, not a floor, so that nodes with the same view of the heights agree on the
     /// eligible leaders.
     pub(super) fn eligible_leaders_and_heights(&self) -> EligibleLeadersAndHeights {
-        let indexer_heights = self.network_api.indexer_heights();
-        let alive_participants = self.network_api.alive_participants();
+        let indexer_heights = self.network_api.read_first_hand_indexer_heights();
+        let alive_participants = self.network_api.read_alive_participants();
         let height_of = |participant: &ParticipantId| {
-            BlockHeight::new(indexer_heights.get(participant).copied().unwrap_or(0))
+            indexer_heights
+                .get(participant)
+                .copied()
+                .unwrap_or(BlockHeight::new(0))
         };
         let my_indexer_height = height_of(&self.my_participant_id);
         let reference_height = majority_height(alive_participants.iter().map(height_of))
@@ -891,18 +893,16 @@ where
 #[cfg(test)]
 #[expect(non_snake_case)]
 mod tests {
-    use super::{
-        BlockCount, BlockHeight, NetworkAPIForRequests, PendingRequests, QueuedRequest,
-        majority_height,
-    };
+    use super::{BlockCount, BlockHeight, NoRefinement, PendingRequests, QueuedRequest};
+    use crate::network::liveness::testing::MockLivenessReader;
     use crate::primitives::ParticipantId;
     use crate::requests::queue::{
         CHECK_EACH_REQUEST_INTERVAL, LEADER_FAILOVER_INTERVAL,
         MAX_ATTEMPTS_PER_REQUEST_AS_FAILOVER_LEADER, MAX_ATTEMPTS_PER_REQUEST_AS_LEADER,
         MAX_LATENCY_BEFORE_EXPECTING_TRANSACTION_TO_FINALIZE, REQUEST_EXPIRATION_BLOCKS,
     };
-    use crate::tests::into_participant_ids;
-    use crate::types::{RequestsUpdate, SignatureRequest};
+    use crate::tests;
+    use crate::types::{Request, RequestId, RequestsUpdate, SignatureId, SignatureRequest};
     use chain_gateway::event_subscriber::recent_blocks_tracker::RecentBlocksTracker;
     use chain_gateway::event_subscriber::recent_blocks_tracker::test_utils::{
         TestBlock, TestBlockMaker,
@@ -913,23 +913,26 @@ mod tests {
     use near_mpc_contract_interface::types::{Payload, Tweak};
     use near_time::{Duration, FakeClock};
     use rstest::rstest;
-    use std::collections::{HashMap, HashSet};
+    use std::collections::HashSet;
     use std::sync::{Arc, Mutex};
-    use threshold_signatures::test_utils::generate_participants;
+    use threshold_signatures::test_utils;
 
     /// Generates a signature request for testing, brute-forcing the signature ID until the leader
     /// selection order starts with the given.
-    fn make_request(participants: &[ParticipantId], desired_leader_order: &[usize]) -> TestRequest {
+    fn make_request(
+        participants: &[ParticipantId],
+        desired_leader_order: &[usize],
+        rng: &mut impl rand::Rng,
+    ) -> TestRequest {
         let desired_leader_order = desired_leader_order
             .iter()
             .map(|i| participants[*i])
             .collect::<Vec<_>>();
         loop {
             let request = SignatureRequest {
-                id: CryptoHash(rand::random()),
+                id: CryptoHash(rng.r#gen()).into(),
                 // All other fields are irrelevant for the test.
                 receipt_id: CryptoHash([0; 32]),
-                entropy: [0; 32],
                 payload: Payload::from_legacy_ecdsa([0; 32]),
                 timestamp_nanosec: 0,
                 tweak: Tweak::new([0; 32]),
@@ -938,7 +941,7 @@ mod tests {
             let leader_selection_order =
                 QueuedRequest::<SignatureRequest, TestRequestRespondArgs>::leader_selection_order(
                     participants,
-                    request.id,
+                    request.get_id(),
                 );
             if leader_selection_order.starts_with(&desired_leader_order) {
                 return request;
@@ -954,59 +957,19 @@ mod tests {
         a == b
     }
 
-    struct TestNetworkAPI {
-        alive: Mutex<HashSet<ParticipantId>>,
-        heights: Mutex<HashMap<ParticipantId, BlockHeight>>,
-    }
-
-    impl NetworkAPIForRequests for TestNetworkAPI {
-        fn alive_participants(&self) -> HashSet<ParticipantId> {
-            self.alive.lock().unwrap().clone()
-        }
-
-        fn indexer_heights(&self) -> HashMap<ParticipantId, u64> {
-            let heights = self.heights.lock().unwrap();
-            heights.iter().map(|(p, h)| (*p, u64::from(*h))).collect()
-        }
-    }
-
-    impl TestNetworkAPI {
-        fn new(participants: &[ParticipantId]) -> Self {
-            Self {
-                alive: Mutex::new(participants.iter().cloned().collect()),
-                heights: Mutex::new(
-                    participants
-                        .iter()
-                        .map(|p| (*p, BlockHeight::from(0)))
-                        .collect(),
-                ),
-            }
-        }
-
-        fn bring_down(&self, participant: ParticipantId) {
-            self.alive.lock().unwrap().remove(&participant);
-        }
-
-        fn bring_up(&self, participant: ParticipantId) {
-            self.alive.lock().unwrap().insert(participant);
-        }
-
-        fn set_height(&self, participant: ParticipantId, height: BlockHeight) {
-            self.heights.lock().unwrap().insert(participant, height);
-        }
-    }
-
     type TestRequest = SignatureRequest;
     type TestRequestRespondArgs = contract_args::SignatureRespondArgs;
+    type TestPendingRequests<Refiner = NoRefinement> =
+        PendingRequests<TestRequest, TestRequestRespondArgs, Arc<MockLivenessReader>, Refiner>;
 
     struct TestSetup {
         clock: FakeClock,
         participant_ids: Vec<ParticipantId>,
-        network_api: Arc<TestNetworkAPI>,
+        network_api: Arc<MockLivenessReader>,
         head: Arc<TestBlock>,
         fork: Option<Arc<TestBlock>>,
         requests_to_submit: Vec<TestRequest>,
-        responses_to_submit: Vec<CryptoHash>,
+        responses_to_submit: Vec<RequestId>,
         rng: rand::rngs::StdRng,
         /// Test-side counterpart to the shared tracker that mpc_client owns in production.
         /// Each `update*` adds a block to it; the resulting [`BlockStatusHandle`] ends up
@@ -1016,19 +979,26 @@ mod tests {
 
     impl TestSetup {
         const MY_INDEX: usize = 1;
-        fn new() -> (PendingRequests<TestRequest, TestRequestRespondArgs>, Self) {
+        fn new() -> (TestPendingRequests, Self) {
             Self::with_participant_count(4)
         }
 
-        fn with_participant_count(
-            count: usize,
-        ) -> (PendingRequests<TestRequest, TestRequestRespondArgs>, Self) {
+        fn with_participant_count(count: usize) -> (TestPendingRequests, Self) {
             let clock = FakeClock::default();
-            let participants = into_participant_ids(&generate_participants(count));
+            let participants =
+                tests::into_participant_ids(&test_utils::generate_participants(count));
             let my_participant_id = participants[Self::MY_INDEX];
-            let network_api = Arc::new(TestNetworkAPI::new(&participants));
+            let connected_participants: Vec<_> = participants
+                .iter()
+                .copied()
+                .filter(|participant| *participant != my_participant_id)
+                .collect();
+            let network_api = Arc::new(MockLivenessReader::new(
+                my_participant_id,
+                &connected_participants,
+            ));
 
-            let pending_requests = PendingRequests::<TestRequest, TestRequestRespondArgs>::new(
+            let pending_requests = PendingRequests::new(
                 clock.clock(),
                 participants.clone(),
                 my_participant_id,
@@ -1064,7 +1034,8 @@ mod tests {
         }
 
         fn add_request_leader(&mut self) -> TestRequest {
-            let request = make_request(&self.participant_ids, &[TestSetup::MY_INDEX]);
+            let request =
+                make_request(&self.participant_ids, &[TestSetup::MY_INDEX], &mut self.rng);
             self.requests_to_submit.push(request.clone());
             request
         }
@@ -1073,19 +1044,19 @@ mod tests {
             let n = self.participant_ids.len();
             let r = <rand::rngs::StdRng as rand::Rng>::gen_range(&mut self.rng, 0..n - 1);
             let leader_idx = if r >= TestSetup::MY_INDEX { r + 1 } else { r };
-            let request = make_request(&self.participant_ids, &[leader_idx]);
+            let request = make_request(&self.participant_ids, &[leader_idx], &mut self.rng);
             self.requests_to_submit.push(request.clone());
             request
         }
 
         fn add_request_leader_order(&mut self, leader_order: &[usize]) -> TestRequest {
-            let request = make_request(&self.participant_ids, leader_order);
+            let request = make_request(&self.participant_ids, leader_order, &mut self.rng);
             self.requests_to_submit.push(request.clone());
             request
         }
 
-        fn add_indexed_respond_tx(&mut self, hash: CryptoHash) {
-            self.responses_to_submit.push(hash);
+        fn add_indexed_respond_tx(&mut self, signature_id: SignatureId) {
+            self.responses_to_submit.push(signature_id.into());
         }
 
         /// Highest block height across all known heads. Each new block (canonical or fork)
@@ -1104,7 +1075,7 @@ mod tests {
         /// the resulting update to `pending`. Returns the new block height.
         fn update<R: super::RefineEligibleLeaders<TestRequest>>(
             &mut self,
-            pending: &mut PendingRequests<TestRequest, TestRequestRespondArgs, R>,
+            pending: &mut TestPendingRequests<R>,
         ) -> BlockHeight {
             let new_height = self.max_known_height() + 1;
             let new_block = self.head.descendant(new_height);
@@ -1128,7 +1099,7 @@ mod tests {
         /// Like [`update`] but forks the current head, making a new canonical chain.
         fn update_canonical_fork<R: super::RefineEligibleLeaders<TestRequest>>(
             &mut self,
-            pending: &mut PendingRequests<TestRequest, TestRequestRespondArgs, R>,
+            pending: &mut TestPendingRequests<R>,
         ) -> BlockHeight {
             let new_height = self.max_known_height() + 1;
             if self.fork.is_none() {
@@ -1366,8 +1337,11 @@ mod tests {
         let to_attempt4 = pending_requests.get_requests_to_attempt();
         assert_eq!(to_attempt4.len(), 2);
         assert!(set_equals(
-            &to_attempt4.iter().map(|a| a.request.id).collect::<Vec<_>>(),
-            &[req3.id, req5.id]
+            &to_attempt4
+                .iter()
+                .map(|a| a.request.get_id())
+                .collect::<Vec<_>>(),
+            &[req3.get_id(), req5.get_id()]
         ));
     }
 
@@ -1403,8 +1377,11 @@ mod tests {
         let to_attempt1 = pending_requests.get_requests_to_attempt();
         assert_eq!(to_attempt1.len(), 2);
         assert!(set_equals(
-            &to_attempt1.iter().map(|a| a.request.id).collect::<Vec<_>>(),
-            &[req1.id, req2.id]
+            &to_attempt1
+                .iter()
+                .map(|a| a.request.get_id())
+                .collect::<Vec<_>>(),
+            &[req1.get_id(), req2.get_id()]
         ));
 
         drop(to_attempt1);
@@ -1427,8 +1404,11 @@ mod tests {
         let to_attempt3 = pending_requests.get_requests_to_attempt();
         assert_eq!(to_attempt3.len(), 3);
         assert!(set_equals(
-            &to_attempt3.iter().map(|a| a.request.id).collect::<Vec<_>>(),
-            &[req1.id, req2.id, req4.id]
+            &to_attempt3
+                .iter()
+                .map(|a| a.request.get_id())
+                .collect::<Vec<_>>(),
+            &[req1.get_id(), req2.get_id(), req4.get_id()]
         ));
 
         // Node 0 actually manages to complete req1 and req4 somehow. Node 1 should not retry
@@ -1506,7 +1486,7 @@ mod tests {
         #[case] expected: Option<u64>,
     ) {
         // When
-        let majority = majority_height(heights.into_iter().map(BlockHeight::new));
+        let majority = super::majority_height(heights.into_iter().map(BlockHeight::new));
 
         // Then
         assert_eq!(majority, expected.map(BlockHeight::new));
@@ -1611,7 +1591,7 @@ mod tests {
             attempts_made += pending_requests.get_requests_to_attempt().len() as u64;
             setup.advance_clock(CHECK_EACH_REQUEST_INTERVAL);
         }
-        let still_queued = pending_requests.requests.contains_key(&req.id);
+        let still_queued = pending_requests.requests.contains_key(&req.get_id());
 
         // Then
         assert_eq!(attempts_made, MAX_ATTEMPTS_PER_REQUEST_AS_FAILOVER_LEADER);
@@ -1704,7 +1684,7 @@ mod tests {
         let req1 = setup.add_request_leader();
         let block_height = setup.update(&mut pending_requests);
         assert!(
-            pending_requests.requests.contains_key(&req1.id),
+            pending_requests.requests.contains_key(&req1.get_id()),
             "request should be in the queue"
         );
 
@@ -1716,7 +1696,7 @@ mod tests {
         let to_attempt = pending_requests.get_requests_to_attempt();
         assert_eq!(to_attempt.len(), 0);
         assert!(
-            !pending_requests.requests.contains_key(&req1.id),
+            !pending_requests.requests.contains_key(&req1.get_id()),
             "expired request should be removed from the queue"
         );
     }
@@ -1743,7 +1723,7 @@ mod tests {
         // Then
         assert!(pending_requests.get_requests_to_attempt().is_empty());
         assert!(
-            pending_requests.requests.contains_key(&req.id),
+            pending_requests.requests.contains_key(&req.get_id()),
             "request must not be dropped as timed out while our own indexer is behind"
         );
     }
@@ -1770,7 +1750,7 @@ mod tests {
 
         // Then
         assert!(pending_requests.get_requests_to_attempt().is_empty());
-        assert!(!pending_requests.requests.contains_key(&req.id));
+        assert!(!pending_requests.requests.contains_key(&req.get_id()));
     }
 
     struct TestRefiner {
@@ -1832,7 +1812,7 @@ mod tests {
 
         // Then
         assert_eq!(to_attempt.len(), 0);
-        assert!(pending_requests.requests.contains_key(&req.id));
+        assert!(pending_requests.requests.contains_key(&req.get_id()));
 
         // When
         *allowed.lock().unwrap() = setup.participant_ids.iter().copied().collect();

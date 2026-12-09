@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use rand::Rng;
-use rand_core::{CryptoRngCore, SeedableRng};
+use rand_core::{CryptoRngCore, RngCore, SeedableRng};
 
 use threshold_signatures::{
     ReconstructionThreshold,
@@ -9,12 +9,12 @@ use threshold_signatures::{
         self,
         ot_based_ecdsa::{
             SignArguments, sign,
-            triples::{TriplePub, TripleShare, generate_triple_many},
+            triples::{self, TriplePub, TripleShare},
         },
     },
     participants::Participant,
     protocol::Protocol,
-    test_utils::{MockCryptoRng, generate_participants_with_random_ids, run_keygen},
+    test_utils::{self, LatencyModel, MockCryptoRng, SimulationMetrics},
 };
 
 /// Used to prepare ot based ecdsa triples for benchmarking
@@ -25,13 +25,13 @@ pub fn ot_ecdsa_prepare_triples<R: CryptoRngCore + SeedableRng + Send + 'static>
 ) -> OTECDSAPreparedTriples {
     let mut protocols: Vec<(_, Box<dyn Protocol<Output = _>>)> =
         Vec::with_capacity(participant_num);
-    let participants = generate_participants_with_random_ids(participant_num, rng);
+    let participants = test_utils::generate_participants_with_random_ids(participant_num, rng);
     let mut seeds = HashMap::with_capacity(participant_num);
 
     for p in &participants {
         let seed = rng.next_u64();
         let rng_p = MockCryptoRng::seed_from_u64(seed);
-        let protocol = generate_triple_many(&participants, *p, threshold, 2, rng_p)
+        let protocol = triples::generate_triple_many(&participants, *p, threshold, 2, rng_p)
             .expect("Triple generation should succeed");
         protocols.push((*p, Box::new(protocol)));
         seeds.insert(*p, seed);
@@ -41,6 +41,25 @@ pub fn ot_ecdsa_prepare_triples<R: CryptoRngCore + SeedableRng + Send + 'static>
         participants,
         seeds,
     }
+}
+
+/// Runs a batch of `batch_size` triple generations among `participants` in the latency simulator
+pub fn ot_run_triples(
+    participants: &[Participant],
+    threshold: ReconstructionThreshold,
+    batch_size: usize,
+    latency: &LatencyModel,
+    rng: &mut MockCryptoRng,
+) -> (TriplesResult, SimulationMetrics) {
+    let mut protocols: Vec<(Participant, Box<dyn Protocol<Output = _>>)> =
+        Vec::with_capacity(participants.len());
+    for &p in participants {
+        let rng_p = MockCryptoRng::seed_from_u64(rng.next_u64());
+        let protocol = triples::generate_triple_many(participants, p, threshold, batch_size, rng_p)
+            .expect("Triple generation should succeed");
+        protocols.push((p, Box::new(protocol)));
+    }
+    test_utils::run_simulation(protocols, latency)
 }
 
 /// Used to prepare ot based ecdsa signatures for benchmarking, each consuming a pair of triples
@@ -64,7 +83,7 @@ pub fn ot_ecdsa_prepare_sign<R: CryptoRngCore + SeedableRng + Send + 'static>(
     // split shares into shares0 and shares 1 and pubs into pubs0 and pubs1
     let (pub0, pub1) = split_even_odd(pubs);
 
-    let key_packages = run_keygen(&participants, threshold, rng);
+    let key_packages = test_utils::run_keygen(&participants, threshold, rng);
     let coordinator = participants[rng.gen_range(0..participants.len())];
     let tweak = ecdsa::Tweak::new(frost_core::random_nonzero::<ecdsa::Secp256K1Sha256, _>(rng));
     let msg_hash = frost_core::random_nonzero::<ecdsa::Secp256K1Sha256, _>(rng);
@@ -113,6 +132,9 @@ pub fn split_even_odd<T: Clone>(v: Vec<T>) -> (Vec<T>, Vec<T>) {
     }
     (even, odd)
 }
+
+pub type TriplesResult = Vec<(Participant, Vec<TriplePair>)>;
+pub type TriplePair = (TripleShare, TriplePub);
 
 type TriplesProtocols = Vec<(
     Participant,

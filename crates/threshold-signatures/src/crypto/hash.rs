@@ -73,7 +73,7 @@ pub mod test {
 
     use crate::crypto::hash::DomainSeparator;
 
-    use super::{HashOutput, domain_separate_hash, hash};
+    use super::HashOutput;
     use digest::{Digest, FixedOutput};
     use ecdsa::hazmat::DigestPrimitive;
     use k256::{FieldBytes, Scalar, Secp256k1};
@@ -81,8 +81,8 @@ pub mod test {
     #[test]
     fn test_same_inputs_hash() {
         let val = ("abc", 123);
-        let hash1 = hash(&val).unwrap();
-        let hash2 = hash(&val).unwrap();
+        let hash1 = super::hash(&val).unwrap();
+        let hash2 = super::hash(&val).unwrap();
         assert_eq!(hash1.0, hash2.0);
     }
 
@@ -90,8 +90,8 @@ pub mod test {
     fn test_same_inputs_domain_separate_hash() {
         let val = ("abc", 123);
         let mut domain_separator = DomainSeparator::new();
-        let hash1 = domain_separate_hash(&mut domain_separator.clone(), &val).unwrap();
-        let hash2 = domain_separate_hash(&mut domain_separator, &val).unwrap();
+        let hash1 = super::domain_separate_hash(&mut domain_separator.clone(), &val).unwrap();
+        let hash2 = super::domain_separate_hash(&mut domain_separator, &val).unwrap();
         assert_eq!(hash1.0, hash2.0);
     }
 
@@ -99,8 +99,8 @@ pub mod test {
     fn test_different_inputs_hash() {
         let val1 = ("abc", 123);
         let val2 = ("abc", 124);
-        let hash1 = hash(&val1).unwrap();
-        let hash2 = hash(&val2).unwrap();
+        let hash1 = super::hash(&val1).unwrap();
+        let hash2 = super::hash(&val2).unwrap();
         assert_ne!(hash1.0, hash2.0);
     }
 
@@ -109,8 +109,8 @@ pub mod test {
         let val1 = ("abc", 123);
         let val2 = ("abc", 124);
         let mut domain_separator = DomainSeparator::new();
-        let hash1 = domain_separate_hash(&mut domain_separator.clone(), &val1).unwrap();
-        let hash2 = domain_separate_hash(&mut domain_separator, &val2).unwrap();
+        let hash1 = super::domain_separate_hash(&mut domain_separator.clone(), &val1).unwrap();
+        let hash2 = super::domain_separate_hash(&mut domain_separator, &val2).unwrap();
         assert_ne!(hash1.0, hash2.0);
     }
 
@@ -118,8 +118,8 @@ pub mod test {
     fn test_domain_separate_hash_increments_separator() {
         let val = ("abc", 123);
         let mut domain_separator = DomainSeparator::new();
-        let hash1 = domain_separate_hash(&mut domain_separator, &val).unwrap();
-        let hash2 = domain_separate_hash(&mut domain_separator, &val).unwrap();
+        let hash1 = super::domain_separate_hash(&mut domain_separator, &val).unwrap();
+        let hash2 = super::domain_separate_hash(&mut domain_separator, &val).unwrap();
         assert_ne!(hash1.0, hash2.0);
     }
 

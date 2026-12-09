@@ -2,7 +2,7 @@ use mpc_contract::{
     MpcContract,
     primitives::{
         participants::{ParticipantId, ParticipantInfo},
-        test_utils::bogus_tee_verifier_account_id,
+        test_utils,
         thresholds::GovernanceThresholdParameters,
     },
 };
@@ -64,7 +64,8 @@ pub fn init_contract(
         DomainId(1),
         keyset,
         parameters.clone().into(),
-        bogus_tee_verifier_account_id(),
+        test_utils::bogus_tee_verifier_account_id(),
+        test_utils::bogus_genesis_hash(),
         init_config,
     )
     .unwrap()

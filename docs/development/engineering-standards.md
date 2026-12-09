@@ -11,6 +11,8 @@ To ensure consistent high quality code, every PR must conform to the following p
 - [Write helpful code comments](#write-helpful-code-comments)
 - [Declare referencing types first](#declare-referencing-types-first)
 - [Separate wire format, storage and internal types](#separate-wire-format-storage-and-internal-types)
+- [Qualify calls to top-level functions](#qualify-calls-to-top-level-functions)
+- [Avoid deprecated crates](#avoid-deprecated-crates)
 
 Beyond our engineering standards,
 The Rust library team maintains a set of [API guidelines](https://rust-lang.github.io/api-guidelines/about.html).
@@ -218,6 +220,24 @@ Prefix these functions with `must_` (e.g. `must_load_contract_wasm`,
 `must_get_bls_public_key`) to signal at the call site that they require the
 test to be built and wired correctly.
 
+### Assert on whole values
+
+Compare the whole result of the system under test against the whole expected value with strict equality. A check on part of it, with `.contains()`, `.len()` or one field at a time, still passes when the result also holds something unexpected, so the test misses it and its reader never sees what the result actually is.
+
+```rust
+// Don't
+assert!(stored_epochs.contains(&current_epoch));
+
+// Do
+assert_eq!(stored_epochs, vec![current_epoch]);
+```
+
+The first assertion still passes when keyshares of past epochs are never deleted; the second fails and lists every stored epoch.
+
+Use `.contains()` only when the full value cannot be pinned down, for example when a collection also holds entries the test does not control.
+
+**Scope.** This applies to new and changed assertions. It is not a request to rewrite existing tests in bulk.
+
 ## Measure performance
 It's easy to get stuck in arguments about what's faster or more expensive
 when comparing different approaches. In these scenarios, we should strive
@@ -421,3 +441,32 @@ In practice:
   review.
 - Don't embed wire format types in storage types or vice versa.
 
+## Qualify calls to top-level functions
+Import the module, not the function, and call the function through at least one level of module path. A bare call `foo()` then always refers to a function defined in the current module. This follows the [Google Rust style guide](https://google.github.io/styleguide/rustguide.html#qualify-calls-to-top-level-functions-with-a-module-name).
+
+```rust
+// Don't
+use std::mem::take;
+use near_mpc_crypto_types::kdf::derive_tweak;
+
+let pending = take(&mut self.pending);
+let tweak = derive_tweak(&predecessor_id, &request.path);
+
+// Do
+use std::mem;
+use near_mpc_crypto_types::kdf;
+
+let pending = mem::take(&mut self.pending);
+let tweak = kdf::derive_tweak(&predecessor_id, &request.path);
+```
+
+This applies to small std functions such as `mem::take`, `cmp::max` and `iter::once` too. It does not apply to macros, `pub use` re-exports, `use super::*` in test modules, or generated code.
+
+## Avoid deprecated crates
+Don't add a dependency on a crate that its maintainers have deprecated or stopped maintaining. Such a crate gets no more fixes, including security fixes, and each new dependent adds to the work of replacing it.
+
+cargo-deny catches only some of these crates. It reports crates with a RustSec "unmaintained" advisory, but a crate can be deprecated without one, and `deny.toml` ignores the advisories of some unmaintained crates we can't drop yet. So check a new crate's crates.io page and README. Some crates also say so in their version, e.g. `serde_yaml 0.9.34+deprecated`.
+
+When a change moves or narrows a dependency on such a crate, for example from `[dependencies]` to `[dev-dependencies]`, check whether the change can remove it instead.
+
+`deny.toml` bans `serde_yaml` and lists the crates that still depend on it as `wrappers`. Shorten that list when a crate stops using it, and don't add workspace crates to it. A third-party crate, such as one from nearcore, may be added when an upgrade makes it depend on `serde_yaml`.

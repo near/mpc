@@ -18,7 +18,8 @@ pub fn assets_dir(home_dir: &Path) -> PathBuf {
     home_dir.join("assets")
 }
 
-/// Directory holding the permanent keyshares, one file per key epoch.
+/// Directory holding the files of the current permanent keyset and of the previous
+/// epoch.
 pub fn permanent_keys_dir(home_dir: &Path) -> PathBuf {
     home_dir.join("permanent_keys")
 }

@@ -7,6 +7,7 @@ use sha3::{
     digest::{ExtendableOutput, Update, XofReader},
 };
 use subtle::{Choice, ConditionallySelectable, ConstantTimeEq};
+use zeroize::{DefaultIsZeroes, ZeroizeOnDrop, Zeroizing};
 
 pub const SEC_PARAM_64: usize = SECURITY_PARAMETER.div_ceil(64);
 pub const SEC_PARAM_8: usize = SECURITY_PARAMETER.div_ceil(8);
@@ -15,11 +16,13 @@ pub const SEC_PARAM_8: usize = SECURITY_PARAMETER.div_ceil(8);
 ///
 /// This vector will have the size of our security parameter, which is useful
 /// for most of our OT extension protocols.
-#[derive(Clone, Copy, Serialize, Deserialize)]
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
 #[cfg_attr(test, derive(PartialEq, Eq))]
 pub struct BitVector([u64; SEC_PARAM_64]);
 
 impl_secret_debug!(BitVector);
+
+impl DefaultIsZeroes for BitVector {}
 
 impl BitVector {
     pub fn zero() -> Self {
@@ -59,8 +62,8 @@ impl BitVector {
 
     pub fn bytes(&self) -> [u8; SEC_PARAM_8] {
         let mut out = [0u8; SEC_PARAM_8];
-        for (chunk, x_i) in out.chunks_exact_mut(8).zip(self.0.iter()) {
-            chunk.copy_from_slice(&x_i.to_le_bytes());
+        for (chunk, x_i) in out.as_chunks_mut::<8>().0.iter_mut().zip(self.0.iter()) {
+            *chunk = x_i.to_le_bytes();
         }
         out
     }
@@ -199,7 +202,7 @@ impl ConstantTimeEq for DoubleBitVector {
 /// rows.
 ///
 /// This is a fundamental object used for our OT extension protocol.
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize, ZeroizeOnDrop)]
 #[cfg_attr(test, derive(PartialEq, Eq))]
 pub struct BitMatrix(Vec<BitVector>);
 
@@ -210,6 +213,16 @@ impl_secret_debug!(
 );
 
 impl BitMatrix {
+    /// Creates an empty matrix that holds `height` rows without reallocating.
+    pub fn with_capacity(height: usize) -> Self {
+        Self(Vec::with_capacity(height))
+    }
+
+    /// Appends a row to this matrix.
+    pub fn push(&mut self, row: BitVector) {
+        self.0.push(row);
+    }
+
     /// Return the number of rows in this matrix.
     pub fn height(&self) -> usize {
         self.0.len()
@@ -222,15 +235,19 @@ impl BitMatrix {
 
     /// Iterate over a given column in chunks.
     pub fn column_chunks(&self, j: usize) -> impl Iterator<Item = BitVector> + '_ {
-        self.0.chunks_exact(SECURITY_PARAMETER).map(move |chunk| {
-            let mut out = BitVector::zero();
-            for (word, word_chunk) in out.0.iter_mut().zip(chunk.chunks(64)) {
-                for (bit_idx, c_i) in word_chunk.iter().enumerate() {
-                    *word |= u64::from(c_i.bit(j)) << bit_idx;
+        self.0
+            .as_chunks::<SECURITY_PARAMETER>()
+            .0
+            .iter()
+            .map(move |chunk| {
+                let mut out = BitVector::zero();
+                for (word, word_chunk) in out.0.iter_mut().zip(chunk.chunks(64)) {
+                    for (bit_idx, c_i) in word_chunk.iter().enumerate() {
+                        *word |= u64::from(c_i.bit(j)) << bit_idx;
+                    }
                 }
-            }
-            out
-        })
+                out
+            })
     }
 
     /// Modify this matrix by xoring it with another.
@@ -295,6 +312,7 @@ impl SquareBitMatrix {
             )));
         }
 
+        // TODO(#5370): Wipe the hasher state on drop.
         let mut hasher = Shake256::default();
         hasher.update(NEAR_PRG_CTX);
         hasher.update(b"sid");
@@ -306,6 +324,7 @@ impl SquareBitMatrix {
         let row8 = rows.div_ceil(8);
         hasher.update(b"row");
 
+        let mut expanded = Zeroizing::new(vec![0u8; row8]);
         for (j, row) in self.matrix.0.iter().enumerate() {
             // We need to clone to make each row use the same prefix.
             let mut hasher_row = hasher.clone();
@@ -314,7 +333,6 @@ impl SquareBitMatrix {
             }
             let mut reader = hasher_row.finalize_xof();
             // Expand the row
-            let mut expanded = vec![0u8; row8];
             reader.read(&mut expanded);
 
             // Now, write into the correct column
@@ -334,7 +352,7 @@ impl SquareBitMatrix {
 /// A choice vector holds an arbitrary number of choice bits.
 ///
 /// This vector must always be non-empty.
-#[derive(Clone)]
+#[derive(Clone, ZeroizeOnDrop)]
 pub struct ChoiceVector(Vec<BitVector>);
 
 impl_secret_debug!(ChoiceVector);
@@ -358,6 +376,19 @@ impl ChoiceVector {
     /// Iterate over the bits in this vector.
     pub fn bits(&self) -> impl Iterator<Item = Choice> + '_ {
         self.0.iter().flat_map(BitVector::bits)
+    }
+
+    /// Expands each choice bit into a row of all zeros or all ones.
+    pub fn expand_rows(&self) -> BitMatrix {
+        let mut rows = Vec::with_capacity(self.0.len().saturating_mul(SECURITY_PARAMETER));
+        for b_i in self.bits() {
+            rows.push(BitVector::conditional_select(
+                &BitVector::zero(),
+                &BitVector::zero().not(),
+                b_i,
+            ));
+        }
+        BitMatrix(rows)
     }
 
     /// Iterate over bitvector chunks from this vector.

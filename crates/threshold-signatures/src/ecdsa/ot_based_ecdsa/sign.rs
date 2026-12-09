@@ -1,18 +1,13 @@
 use elliptic_curve::scalar::IsHigh;
 use subtle::ConditionallySelectable;
 
-use crate::ecdsa::ot_based_ecdsa::nonce_generation::{
-    NonceGenerationOutput, SignArguments, nonce_generation_rounds, validate_sign_arguments,
-};
-use crate::ecdsa::{
-    AffinePoint, Scalar, Secp256K1Sha256, Signature, SignatureOption, Tweak, x_coordinate,
-};
+use crate::ecdsa::ot_based_ecdsa::nonce_generation::{self, NonceGenerationOutput, SignArguments};
+use crate::ecdsa::{AffinePoint, Scalar, Secp256K1Sha256, Signature, SignatureOption, Tweak};
 use crate::errors::{InitializationError, ProtocolError};
 use crate::participants::{Participant, ParticipantList};
 use crate::protocol::{
-    Protocol,
-    helpers::recv_from_others,
-    internal::{Comms, SharedChannel, make_protocol},
+    Protocol, helpers,
+    internal::{self, Comms, SharedChannel},
 };
 
 /// Maximum incoming buffer entries for the coordinator: the two waitpoints before signing
@@ -47,7 +42,7 @@ pub fn sign(
     tweak: Tweak,
     msg_hash: Scalar,
 ) -> Result<impl Protocol<Output = SignatureOption> + use<>, InitializationError> {
-    let participants = validate_sign_arguments(participants, me, &args)?;
+    let participants = nonce_generation::validate_sign_arguments(participants, me, &args)?;
 
     if !participants.contains(coordinator) {
         return Err(InitializationError::MissingParticipant {
@@ -66,7 +61,7 @@ pub fn sign(
         tweak,
         msg_hash,
     );
-    Ok(make_protocol(ctx, fut))
+    Ok(internal::make_protocol(ctx, fut))
 }
 
 async fn do_sign(
@@ -83,9 +78,10 @@ async fn do_sign(
         .to_element()
         .to_affine();
 
-    let nonce_package = nonce_generation_rounds(&mut chan, &participants, me, args)
-        .await?
-        .with_tweak(&tweak);
+    let nonce_package =
+        nonce_generation::nonce_generation_rounds(&mut chan, &participants, me, args)
+            .await?
+            .with_tweak(&tweak);
     chan.yield_point().await;
 
     sign_round(
@@ -152,7 +148,7 @@ async fn do_sign_coordinator(
     // Receive sj
     // Spec 3.5
     let mut s = s_i;
-    for (_, s_j) in recv_from_others::<Scalar>(chan, wait0, participants, me).await? {
+    for (_, s_j) in helpers::recv_from_others::<Scalar>(chan, wait0, participants, me).await? {
         // Spec 3.6
         s += s_j;
     }
@@ -195,7 +191,7 @@ fn compute_signature_share(
 
     // Compute si = h * ki + Rx * sigmai
     // Spec 3.3
-    let r = x_coordinate(&nonce_package.big_r);
+    let r = crate::ecdsa::x_coordinate(&nonce_package.big_r);
     Ok(msg_hash * k_i + r * sigma_i)
 }
 
@@ -203,14 +199,10 @@ fn compute_signature_share(
 #[allow(non_snake_case)]
 mod test {
     use super::*;
-    use crate::crypto::hash::test::scalar_hash_secp256k1;
+    use crate::crypto::hash::test;
     use crate::ecdsa::ot_based_ecdsa::triples::{TriplePub, TripleShare};
     use crate::ecdsa::{KeygenOutput, Polynomial};
-    use crate::test_utils::{
-        GenProtocol, MockCryptoRng, assert_buffer_capacity, check_one_coordinator_output,
-        deal_triple, expected_buffer_by_role, generate_participants, run_keygen, run_protocol,
-        run_sign,
-    };
+    use crate::test_utils::{self, GenProtocol, MockCryptoRng};
     use k256::{ProjectivePoint, PublicKey, ecdsa::VerifyingKey, ecdsa::signature::Verifier};
     use rand_core::SeedableRng;
     use rstest::rstest;
@@ -230,10 +222,10 @@ mod test {
 
     impl Setup {
         fn new(num_participants: usize, threshold: usize, rng: &mut MockCryptoRng) -> Self {
-            let participants = generate_participants(num_participants);
-            let key_packages = run_keygen(&participants, threshold, rng);
-            let triple0 = deal_triple(rng, &participants, threshold.into()).unwrap();
-            let triple1 = deal_triple(rng, &participants, threshold.into()).unwrap();
+            let participants = test_utils::generate_participants(num_participants);
+            let key_packages = test_utils::run_keygen(&participants, threshold, rng);
+            let triple0 = test_utils::deal_triple(rng, &participants, threshold.into()).unwrap();
+            let triple1 = test_utils::deal_triple(rng, &participants, threshold.into()).unwrap();
             let tweak = Tweak::new(frost_core::random_nonzero::<Secp256K1Sha256, _>(rng));
             Self {
                 participants,
@@ -242,7 +234,7 @@ mod test {
                 triple0,
                 triple1,
                 tweak,
-                msg_hash: scalar_hash_secp256k1(MSG),
+                msg_hash: test::scalar_hash_secp256k1(MSG),
             }
         }
 
@@ -285,12 +277,13 @@ mod test {
                 .unwrap();
                 protocols.push((*p, Box::new(protocol)));
             }
-            run_protocol(protocols).unwrap()
+            test_utils::run_protocol(protocols).unwrap()
         }
     }
 
     fn to_k256_signature(signature: &Signature) -> ecdsa::Signature<k256::Secp256k1> {
-        ecdsa::Signature::from_scalars(x_coordinate(&signature.big_r), signature.s).unwrap()
+        ecdsa::Signature::from_scalars(crate::ecdsa::x_coordinate(&signature.big_r), signature.s)
+            .unwrap()
     }
 
     #[rstest]
@@ -310,7 +303,7 @@ mod test {
         let result = setup.run_sign(coordinator);
 
         // Then
-        let signature = check_one_coordinator_output(result, coordinator).unwrap();
+        let signature = test_utils::check_one_coordinator_output(result, coordinator).unwrap();
         setup
             .derived_verifying_key()
             .verify(MSG, &to_k256_signature(&signature))
@@ -345,7 +338,7 @@ mod test {
         let result = setup.run_sign(coordinator);
 
         // Then
-        let signature = check_one_coordinator_output(result, coordinator).unwrap();
+        let signature = test_utils::check_one_coordinator_output(result, coordinator).unwrap();
         insta::assert_json_snapshot!(to_k256_signature(&signature));
     }
 
@@ -439,7 +432,7 @@ mod test {
         let args = setup.args_by_participant();
 
         // When + Then
-        assert_buffer_capacity(
+        test_utils::assert_buffer_capacity(
             &setup.participants,
             &mut rng,
             |comms, p_list, p, _rng_p| {
@@ -453,7 +446,7 @@ mod test {
                     setup.msg_hash,
                 )
             },
-            expected_buffer_by_role(
+            test_utils::expected_buffer_by_role(
                 coordinator,
                 OT_ECDSA_SIGN_MAX_INCOMING_COORDINATOR_ENTRIES,
                 OT_ECDSA_SIGN_MAX_INCOMING_PARTICIPANT_ENTRIES,
@@ -497,17 +490,17 @@ mod test {
         let mut rng = MockCryptoRng::seed_from_u64(42);
         let threshold: usize = 2;
         let msg = b"Hello? Is it me you're looking for?";
-        let participants = generate_participants(2);
+        let participants = test_utils::generate_participants(2);
         let (public_key, nonce_packages) =
             simulate_nonce_packages(&participants, threshold, &mut rng);
         let coordinator = participants[0];
 
         // When
-        let result = run_sign::<Secp256K1Sha256, _, _, _>(
+        let result = test_utils::run_sign::<Secp256K1Sha256, _, _, _>(
             nonce_packages,
             coordinator,
             public_key,
-            scalar_hash_secp256k1(msg),
+            test::scalar_hash_secp256k1(msg),
             |participants, coordinator, me, public_key, nonce_package, msg_hash| {
                 let participants = ParticipantList::new(participants)
                     .ok_or(InitializationError::DuplicateParticipants)?;
@@ -526,14 +519,14 @@ mod test {
                     )
                     .await
                 };
-                Ok(Box::new(make_protocol(ctx, fut))
+                Ok(Box::new(internal::make_protocol(ctx, fut))
                     as Box<dyn Protocol<Output = SignatureOption>>)
             },
         )
         .unwrap();
 
         // Then
-        let signature = check_one_coordinator_output(result, coordinator).unwrap();
+        let signature = test_utils::check_one_coordinator_output(result, coordinator).unwrap();
         let signature = to_k256_signature(&signature);
         VerifyingKey::from(&PublicKey::from_affine(public_key.to_affine()).unwrap())
             .verify(msg, &signature)

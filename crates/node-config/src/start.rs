@@ -113,15 +113,9 @@ pub struct NearInitConfig {
     /// Whether to download the NEAR config file. Defaults to `true` for
     /// non-localnet chains when not specified.
     pub download_config: Option<DownloadConfigType>,
-    /// Custom URL to download the NEAR config file from.
-    pub download_config_url: Option<String>,
     /// Whether to download the NEAR genesis file. Defaults to `true` for
     /// non-localnet chains when not specified.
     pub download_genesis: bool,
-    /// Custom URL to download the genesis file from.
-    pub download_genesis_url: Option<String>,
-    /// Custom URL to download the genesis records from.
-    pub download_genesis_records_url: Option<String>,
     /// Override the NEAR node RPC listen address (e.g. "0.0.0.0:3031").
     /// Useful when running multiple nodes on the same machine.
     pub rpc_addr: Option<SocketAddr>,
@@ -180,8 +174,17 @@ impl ChainId {
         matches!(self, ChainId::Localnet | ChainId::Sandbox)
     }
 
-    pub fn to_init_arg(&self) -> Option<String> {
-        Some(self.to_string())
+    pub fn to_init_arg(&self) -> anyhow::Result<String> {
+        let chain_id = self.to_string();
+        // nearcore builds its download URLs out of the chain id
+        anyhow::ensure!(!chain_id.is_empty(), "chain id is empty");
+        anyhow::ensure!(
+            chain_id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')),
+            "chain id `{chain_id}` has characters other than letters, digits, `-` and `_`"
+        );
+        Ok(chain_id)
     }
 }
 
@@ -210,7 +213,30 @@ pub enum DownloadConfigType {
 mod tests {
     use super::*;
     use launcher_interface::types::PccsTlsTrust;
+    use near_indexer_primitives::CryptoHash;
     use std::assert_matches;
+
+    #[rstest::rstest]
+    #[case::name("my_chain-1", true)]
+    #[case::empty("", false)]
+    #[case::dots("..", false)]
+    #[case::parent_directory("../../my-bucket", false)]
+    #[case::path("my/chain", false)]
+    #[case::escaped("%2e%2e", false)]
+    #[case::query("my-chain?", false)]
+    fn to_init_arg__should_return_only_a_plain_chain_id(
+        #[case] chain_id: &str,
+        #[case] plain: bool,
+    ) {
+        // Given
+        let chain_id = ChainId::Custom(chain_id.to_string());
+
+        // When
+        let init_arg = chain_id.to_init_arg();
+
+        // Then
+        assert_eq!(init_arg.ok(), plain.then(|| chain_id.to_string()));
+    }
 
     #[rstest::rstest]
     #[case(Some(RpcPreset::Testnet), Some(ChainId::Testnet))]
@@ -362,7 +388,6 @@ migration_web_ui = "127.0.0.1:8078"
 [node.indexer]
 validate_genesis = false
 sync_mode = "Latest"
-concurrency = 1
 mpc_contract_id = "mpc-contract.test.near"
 finality = "optimistic"
 
@@ -496,7 +521,7 @@ timeout_sec = 60
                 .unwrap()
                 .contains_key("near_responder_account_id")
         );
-        // Replace the operator placeholder, and inject `tee` like the launcher does.
+        // Replace the operator placeholder, and inject the reserved keys like the launcher does
         mpc_node_config["near_init"]["tier3_public_addr"] = "203.0.113.1:24567".into();
         let tee: toml::Table = toml::from_str(&format!(
             r#"
@@ -508,6 +533,11 @@ timeout_sec = 60
         ))
         .unwrap();
         mpc_node_config.insert("tee".into(), tee.into());
+        mpc_node_config.insert("home_dir".into(), "/data".into());
+        let genesis_hash = CryptoHash([1; 32]);
+        let indexer = mpc_node_config["node"]["indexer"].as_table_mut().unwrap();
+        indexer.insert("mpc_contract_id".into(), "v1.signer-prod.testnet".into());
+        indexer.insert("genesis_hash".into(), genesis_hash.to_string().into());
 
         // When
         let config: StartConfig = mpc_node_config.try_into().unwrap();
@@ -518,5 +548,6 @@ timeout_sec = 60
             config.node.my_near_account_id.as_str(),
             "your-mpc-account.testnet"
         );
+        assert_eq!(config.node.indexer.genesis_hash, Some(genesis_hash));
     }
 }

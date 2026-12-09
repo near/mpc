@@ -118,6 +118,14 @@ fn <system_under_test>__should_<test_assertion>() {
 
 See `docs/development/engineering-standards.md` for the full rationale and additional testing conventions.
 
+### Test Duplication
+Keep test code small without weakening coverage, assertions or readability. When tests run the same steps on different inputs or expected outcomes, write one `rstest` test with named cases (`#[case::scenario(...)]`, or `#[values(...)]` for cross-products) instead of near-identical copies. Reuse existing test helpers and fixtures before adding new ones, and extract setup or assertions that several tests repeat. Keep tests separate when their steps differ: a case argument that switches control flow inside the test body means the cases belong in separate tests.
+
+### Test Assertions
+Compare the whole result against the whole expected value with one strict equality check (`assert_eq!(actual, expected)`), not parts of it with `.contains()`, `.len()` or one assert per field. A partial check still passes when the result holds something unexpected, such as an extra entry in a collection; a whole-value comparison fails and its message shows both values. Use `.contains()` only when the full value cannot be pinned down, e.g. a collection that also holds entries the test does not control. This applies to new and changed assertions, not a bulk rewrite of existing tests.
+
+See `docs/development/engineering-standards.md` §Assert on whole values for a `Don't` / `Do` example.
+
 ### Arithmetic in Tests
 Do not suggest using `checked_add`, `checked_mul`, `checked_sub`, `saturating_add`, or similar checked/saturating arithmetic in test code — this includes `#[cfg(test)]` modules, integration test crates, and e2e test crates. Raw arithmetic operators (`+`, `-`, `*`, `/`) are fine in tests — overflow will cause a panic, which is the desired behavior in tests.
 
@@ -147,11 +155,30 @@ If type `A` references type `B`, declare `A` before `B`. This applies to new cod
 
 See `docs/development/engineering-standards.md` §Declare referencing types first.
 
+### Function Imports
+Import the module, not the function: `use std::mem;` then `mem::take(..)`, not `use std::mem::take;`. A bare call then always refers to a function in the current module. This includes small std functions. Macros, `pub use` re-exports, `use super::*` in test modules and generated code are exempt.
+
+See `docs/development/engineering-standards.md` §Qualify calls to top-level functions.
+
 ### File Size
 Aim for less than 500 lines per hand-written source file, and never go past 1,000. Generated files, snapshots and lockfiles are exempt. When a change would take a file over 1,000 lines, split the file by topic first. If a file you work on is already over 1,000 lines, point it out to the engineer, but do not split it unless asked.
 
 ### Current Rust Features
 Where they make the code simpler, prefer the newest language features and std APIs of the toolchain pinned in `rust-toolchain.toml` over older idioms or third-party crates, e.g. `Duration::from_hours(1)` over `Duration::from_secs(3600)`, or a let chain over nested `if let`s.
+
+### Deprecated Crates
+Do not add a dependency on a deprecated or unmaintained crate. cargo-deny does not catch all of them, so check the crate's crates.io page and README. Some crates also say so in their version, e.g. `serde_yaml 0.9.34+deprecated`. When a change moves or narrows a dependency on such a crate, check whether it can be removed instead.
+
+See `docs/development/engineering-standards.md` §Avoid deprecated crates.
+
+### Secrets in Memory
+Secret material must be wiped from memory when it is dropped. This covers private keys, key shares, symmetric keys and nonces, and their serialized, hex-encoded or decrypted forms.
+
+- Derive `ZeroizeOnDrop` on types that own secrets. Do not write a manual `Drop` impl for this.
+- Wrap temporary secret buffers in `zeroize::Zeroizing`.
+- Give a secret that is passed between functions a dedicated non-`Copy` type whose `Debug` output is redacted.
+- A `Copy` secret is duplicated on every by-value pass and the copies are not wiped. Wrap it where it is created or read, then pass the wrapper or a reference.
+- A growing `Vec` or `String` leaves unwiped copies behind when it reallocates. Size a secret buffer up front.
 
 ### Code Comments
 Default to writing no comments. Add one only in case one of the following applies:

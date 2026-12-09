@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use crate::common;
 
-use e2e_tests::cluster::chain_entry_matching;
-use mpc_node_config::foreign_chains::{ProviderCredentials, RpcPreset, resolve_with_embedded};
+use e2e_tests::cluster;
+use mpc_node_config::foreign_chains::{self, ProviderCredentials, RpcPreset};
 use mpc_node_config::{
     ForeignChainConfig, ForeignChainProviderConfig, ForeignChainsConfig, TokenConfig,
 };
@@ -40,7 +40,7 @@ fn solana_foreign_chains_config() -> ForeignChainsConfig {
 /// `quorum` 2 is out of reach for a node with one provider.
 fn solana_whitelist(quorum: u64) -> BTreeMap<ForeignChain, ChainEntry> {
     let config = solana_foreign_chains_config();
-    let mut entry = chain_entry_matching(config.solana.as_ref().expect("solana"), quorum);
+    let mut entry = cluster::chain_entry_matching(config.solana.as_ref().expect("solana"), quorum);
     entry.providers.insert(
         ProviderId("other".to_string()),
         ProviderConfig {
@@ -246,11 +246,11 @@ async fn node_startup__should_register_chains_resolved_from_rpc_preset() {
     };
     let keyless_chains = resolved_chains(&keyless_config);
     let preset_chains = resolved_chains(&preset_config);
-    let whitelist: BTreeMap<_, _> = resolve_with_embedded(&preset_config)
+    let whitelist: BTreeMap<_, _> = foreign_chains::resolve_with_embedded(&preset_config)
         .expect("the testnet preset should resolve")
         .config
-        .iter_chains()
-        .map(|(chain, config)| (chain, chain_entry_matching(config, 1)))
+        .into_iter()
+        .map(|(chain, config)| (chain, cluster::chain_entry_matching(config, 1)))
         .collect();
     assert!(
         keyless_chains.is_subset(&preset_chains) && keyless_chains != preset_chains,
@@ -298,10 +298,10 @@ fn dummy_credentials(slug: Option<&str>) -> ProviderCredentials {
 }
 
 fn resolved_chains(config: &ForeignChainsConfig) -> BTreeSet<ForeignChain> {
-    resolve_with_embedded(config)
+    foreign_chains::resolve_with_embedded(config)
         .expect("the testnet preset should resolve")
         .config
-        .iter_chains()
+        .into_iter()
         .map(|(chain, _)| chain)
         .collect()
 }
