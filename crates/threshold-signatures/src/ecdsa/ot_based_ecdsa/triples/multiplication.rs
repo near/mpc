@@ -34,7 +34,7 @@ struct MultiplicationSenderRandomPackage {
 
 impl MultiplicationSenderRandomPackage {
     fn generate_random_package(rng: &mut impl CryptoRngCore) -> Box<Self> {
-        // The helpers write the secrets into the box.
+        // Filling the box in place avoids moving the secrets through the stack.
         let mut package = Box::new(Self {
             delta: BitVector::zero(),
             x: [Scalar::ZERO; SEC_PARAM_64 * 64],
@@ -112,7 +112,7 @@ struct MultiplicationReceiverRandomPackage {
 
 impl MultiplicationReceiverRandomPackage {
     fn generate_random_package(rng: &mut impl CryptoRngCore) -> Result<Box<Self>, ProtocolError> {
-        // `y` waits in a wiped buffer until the box exists.
+        // `y` is drawn before `b` to keep the RNG order.
         let y = Zeroizing::new(co15::batch_random_ot_sender_helper(rng));
         // This value must coincide with params.batch_size in `multiplication_receiver`
         let batch_size = 2 * (BITS + SECURITY_PARAMETER);

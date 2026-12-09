@@ -31,9 +31,7 @@ pub fn run_batch_random_ot()
         &mut internal::make_protocol(comms_r.clone(), {
             let mut delta = BitVector::zero();
             let mut x = [Scalar::ZERO; SEC_PARAM_64 * 64];
-            super::base::co15::batch_random_ot_receiver_random_helper(
-                &mut rng, &mut delta, &mut x,
-            );
+            super::base::co15::batch_random_ot_receiver_random_helper(&mut rng, &mut delta, &mut x);
             let chan = comms_r.private_channel(r, s);
             async move {
                 let k = super::base::co15::batch_random_ot_receiver(chan, &delta, &x).await?;
