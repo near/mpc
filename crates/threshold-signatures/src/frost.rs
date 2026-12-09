@@ -1,5 +1,4 @@
 pub mod eddsa;
-pub mod redjubjub;
 
 mod presign;
 mod sign_utils;

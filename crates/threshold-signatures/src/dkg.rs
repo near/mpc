@@ -2,6 +2,7 @@ use crate::crypto::{
     ciphersuite::Ciphersuite,
     hash::{self, DomainSeparator, HashOutput},
     polynomials::{Polynomial, PolynomialCommitment},
+    session_id::SessionId,
 };
 
 use crate::errors::{InitializationError, ProtocolError};
@@ -77,7 +78,7 @@ fn generate_coefficient_commitment<C: Ciphersuite>(
 /// H(`domain_separator`, id, g^{secret} , R)
 fn challenge<C: Ciphersuite>(
     domain_separator: &mut DomainSeparator,
-    session_id: &HashOutput,
+    session_id: &SessionId,
     id: Scalar<C>,
     vk_share: &CoefficientCommitment<C>,
     big_r: &Element<C>,
@@ -121,7 +122,7 @@ fn challenge<C: Ciphersuite>(
 /// Compute mu = k + `a_0` * H(id, `context_string`, `g^{a_0`} , R)
 /// Output (R, mu)
 fn proof_of_knowledge<C: Ciphersuite>(
-    session_id: &HashOutput,
+    session_id: &SessionId,
     domain_separator: &mut DomainSeparator,
     me: Participant,
     coefficients: &Polynomial<C>,
@@ -148,7 +149,7 @@ fn proof_of_knowledge<C: Ciphersuite>(
 /// Verifies the proof of knowledge of the secret coefficients used to generate the
 /// public secret sharing commitment.
 fn internal_verify_proof_of_knowledge<C: Ciphersuite>(
-    session_id: &HashOutput,
+    session_id: &SessionId,
     domain_separator: &mut DomainSeparator,
     participant: Participant,
     commitment: &VerifiableSecretSharingCommitment<C>,
@@ -175,7 +176,7 @@ fn internal_verify_proof_of_knowledge<C: Ciphersuite>(
 /// if the proof of knowledge is none then make sure that the participant is
 /// performing reshare and does not exist in the set of old participants
 fn verify_proof_of_knowledge<C: Ciphersuite>(
-    session_id: &HashOutput,
+    session_id: &SessionId,
     domain_separator: &mut DomainSeparator,
     threshold: ReconstructionThreshold,
     participant: Participant,
@@ -225,7 +226,7 @@ fn verify_proof_of_knowledge<C: Ciphersuite>(
 /// Takes a commitment and a commitment hash and checks that
 /// H(commitment) = `commitment_hash`
 fn verify_commitment_hash<C: Ciphersuite>(
-    session_id: &HashOutput,
+    session_id: &SessionId,
     participant: Participant,
     domain_separator: &mut DomainSeparator,
     commitment: &VerifiableSecretSharingCommitment<C>,
@@ -313,7 +314,7 @@ async fn broadcast_success(
     chan: &mut SharedChannel,
     participants: &ParticipantList,
     me: Participant,
-    session_id: HashOutput,
+    session_id: SessionId,
 ) -> Result<(), ProtocolError> {
     // broadcast node me succeded
     let vote_list =
@@ -374,7 +375,8 @@ async fn do_keyshare<C: Ciphersuite>(
     // because the library does not allow serializing the zero and identity term,
     // this function does not add the zero coefficient
     // Step 2.2
-    let session_id = hash::domain_separate_hash(&mut domain_separator, &session_ids)?;
+    let session_id: SessionId =
+        hash::domain_separate_hash(&mut domain_separator, &session_ids)?.into();
     // Step 2.3
     // the degree of the polynomial is threshold - 1
     let degree = threshold
