@@ -243,8 +243,6 @@ impl<B: PermanentKeyStorageBackend> PermanentKeyStorage<B> {
 
 /// Returns the identifiers in `stored` of the keysets that `current` replaces, except the newest
 /// keyset in `stored` of an earlier epoch.
-///
-/// Never returns a newer keyset, so that no keyset is lost when `current` is not the latest one.
 fn identifiers_to_delete(
     current: StorageIdentifier,
     stored: &BTreeSet<StorageIdentifier>,
