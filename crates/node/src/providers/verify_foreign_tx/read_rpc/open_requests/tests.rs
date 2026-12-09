@@ -1,9 +1,22 @@
+use futures::FutureExt as _;
 use rstest::rstest;
 
+use std::time::Duration;
+
+use tokio::time::Instant;
+
 use super::*;
+use crate::providers::verify_foreign_tx::read_rpc::testing;
 use crate::providers::verify_foreign_tx::read_rpc::testing::{
     START_HEIGHT, TestChain, read_rpc_id, read_rpc_request,
 };
+
+fn take_final_uninspected_ids(open: &OpenReadRpcRequests) -> Vec<ReadRpcId> {
+    open.take_final_uninspected(usize::MAX)
+        .iter()
+        .map(InspectionTicket::id)
+        .collect()
+}
 
 fn open_yield_id(open: &OpenReadRpcRequests, id: u8) -> Option<YieldId> {
     open.open_request(read_rpc_id(id))
@@ -16,13 +29,13 @@ fn open_read_rpc_requests__should_inspect_once_the_block_is_final() {
     let open = OpenReadRpcRequests::new();
     let mut chain = TestChain::new();
     open.notify_new_block(chain.extend(vec![read_rpc_request(1, 1, "0x01")], vec![]));
-    let before_final = open.take_final_uninspected(usize::MAX);
+    let before_final = take_final_uninspected_ids(&open);
     open.notify_new_block(chain.extend(vec![], vec![]));
     open.notify_new_block(chain.extend(vec![], vec![]));
 
     // When
-    let once_final = open.take_final_uninspected(usize::MAX);
-    let again = open.take_final_uninspected(usize::MAX);
+    let once_final = take_final_uninspected_ids(&open);
+    let again = take_final_uninspected_ids(&open);
 
     // Then
     assert_eq!(before_final, vec![]);
@@ -60,7 +73,7 @@ fn open_read_rpc_requests__should_skip_a_request_answered_before_its_block_is_fi
     open.notify_new_block(chain.extend(vec![], vec![]));
 
     // Then
-    assert_eq!(open.take_final_uninspected(usize::MAX), vec![]);
+    assert_eq!(take_final_uninspected_ids(&open), vec![]);
 }
 
 #[test]
@@ -320,4 +333,74 @@ fn open_read_rpc_requests__should_ignore_inspection_of_an_evicted_request() {
     // Then
     assert_eq!(open.latest_inspection(read_rpc_id(1)), None);
     assert_eq!(open_yield_id(&open, 2), Some(YieldId([2; 32])));
+}
+
+fn open_requests_with_request_1(chain: &mut TestChain) -> OpenReadRpcRequests {
+    let open = OpenReadRpcRequests::new();
+    open.notify_new_block(chain.extend(vec![testing::read_rpc_request(1, 1, "0x01")], vec![]));
+    open
+}
+
+#[tokio::test]
+async fn wait_for_inspection__should_return_at_once_after_an_inspection_is_dropped() {
+    // Given
+    let mut chain = TestChain::new();
+    let open = open_requests_with_request_1(&mut chain);
+    drop(open.start_inspection(testing::read_rpc_id(1)));
+    let far_deadline = Instant::now() + Duration::from_hours(1);
+
+    // When
+    let latest = open
+        .wait_for_inspection(testing::read_rpc_id(1), far_deadline)
+        .now_or_never();
+
+    // Then
+    assert_eq!(latest, Some(Some(LatestInspection::Pending)));
+}
+
+#[tokio::test(start_paused = true)]
+async fn wait_for_inspection__should_stop_at_the_deadline_while_an_inspection_runs() {
+    // Given
+    let mut chain = TestChain::new();
+    let open = open_requests_with_request_1(&mut chain);
+    let _running = open.start_inspection(testing::read_rpc_id(1));
+    let started = Instant::now();
+    let deadline = started + Duration::from_secs(5);
+
+    // When
+    let latest = open
+        .wait_for_inspection(testing::read_rpc_id(1), deadline)
+        .await;
+
+    // Then
+    assert_eq!(
+        (latest, started.elapsed()),
+        (Some(LatestInspection::Pending), Duration::from_secs(5))
+    );
+}
+
+#[tokio::test]
+async fn wait_for_inspection__should_ignore_a_ticket_from_an_evicted_entry() {
+    // Given
+    let open = OpenReadRpcRequests::new();
+    let mut chain = TestChain::new();
+    let request = testing::read_rpc_request(1, 1, "0x01");
+    let request_block = chain.extend(vec![request.clone()], vec![]);
+    open.notify_new_block(request_block.clone());
+    let earlier = open.start_inspection(request.id);
+    open.notify_new_block(chain.extend(vec![], vec![request.yield_id]));
+    open.notify_new_block(chain.extend(vec![], vec![]));
+    open.notify_new_block(chain.extend(vec![], vec![]));
+    open.notify_new_block(request_block);
+    let _running = open.start_inspection(request.id);
+    drop(earlier);
+    let far_deadline = Instant::now() + Duration::from_hours(1);
+
+    // When
+    let latest = open
+        .wait_for_inspection(request.id, far_deadline)
+        .now_or_never();
+
+    // Then
+    assert_eq!(latest, None);
 }

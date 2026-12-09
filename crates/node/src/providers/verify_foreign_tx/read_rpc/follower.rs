@@ -7,9 +7,10 @@ use foreign_chain_inspector::ConclusiveOutcome;
 use mpc_primitives::domain::DomainId;
 use near_mpc_contract_interface::types::ReadRpcOutcome;
 use tokio::sync::watch;
+use tokio::time::Instant;
 
 use super::inspection::{self, InspectReadRpc};
-use super::open_requests::{LatestInspection, OpenReadRpcRequests};
+use super::open_requests::{LatestInspection, MAX_WAIT_FOR_INSPECTION, OpenReadRpcRequests};
 use super::sign_request;
 use crate::foreign_chain_policy::SupportersByForeignChain;
 use crate::metrics;
@@ -128,7 +129,8 @@ async fn follow_read_rpc(
 ) -> anyhow::Result<AcceptedStart> {
     let request = follower
         .open_requests
-        .open_request(start.id)
+        .wait_for_open_request(start.id)
+        .await
         .context("the read_rpc request is not open")?;
     ensure_sender_supports_chain(follower.supporters_by_foreign_chain, &request, start.sender)?;
     let sign_request = sign_request::build_read_rpc_sign_request(&request, start.outcome)?;
@@ -200,9 +202,16 @@ async fn ensure_outcome_matches(
     outcome: ReadRpcOutcome,
 ) -> anyhow::Result<()> {
     let open_requests = follower.open_requests;
-    let latest = open_requests
-        .latest_inspection(request.id)
-        .context("the read_rpc request is not open")?;
+    let latest = match open_requests.latest_inspection(request.id) {
+        Some(LatestInspection::Pending) => {
+            let deadline = Instant::now() + MAX_WAIT_FOR_INSPECTION;
+            open_requests
+                .wait_for_inspection(request.id, deadline)
+                .await
+        }
+        latest => latest,
+    }
+    .context("the read_rpc request is not open")?;
     if latest_outcome_matches(latest, outcome) {
         return Ok(());
     }
