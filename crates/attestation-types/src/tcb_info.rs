@@ -125,7 +125,7 @@ impl<const N: usize> TryFrom<String> for HexBytes<N> {
 
     fn try_from(value: String) -> Result<Self, Self::Error> {
         let len = value.len();
-        if len != 2 * N {
+        if len != const { 2 * N } {
             Err(ParsingError::WrongLength(len))
         } else {
             let value = hex::decode(value).map_err(|err| match err {

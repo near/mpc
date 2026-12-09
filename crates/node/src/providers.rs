@@ -16,7 +16,6 @@ use crate::config::ParticipantsConfig;
 use crate::network::NetworkTaskChannel;
 use crate::network::wire_format::MpcTaskId;
 use crate::primitives::ParticipantId;
-use crate::types::SignatureId;
 pub use ckd::CKDProvider;
 pub use ecdsa::EcdsaSignatureProvider;
 pub use robust_ecdsa::RobustEcdsaSignatureProvider;
@@ -56,12 +55,14 @@ pub trait SignatureProvider {
     /// when introducing new [`TaskId`](SignatureProvider::TaskId). Implementation of the trait should be trivial.
     type TaskId: Into<MpcTaskId>;
 
+    type RequestId;
+
     /// Generates a signature.
     /// The implementation should handle the key derivation function (KDF) if needed.
     /// Only the leader should call this function.
     async fn make_signature(
         &self,
-        id: SignatureId,
+        id: Self::RequestId,
     ) -> anyhow::Result<(Self::Signature, Self::PublicKey)>;
 
     /// Executes the key generation protocol.
