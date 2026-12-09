@@ -160,8 +160,7 @@ mod test {
         let secrets = random_secrets(&mut rng);
         let public_keys = secrets.public_keys(&crs);
         let messages = random_messages(&mut rng);
-        let mut ciphertexts =
-            encrypt(&crs, receiver(), &public_keys, &messages, &mut rng).unwrap();
+        let mut ciphertexts = encrypt(&crs, receiver(), &public_keys, &messages, &mut rng).unwrap();
         ciphertexts.pop();
 
         // When
