@@ -22,7 +22,7 @@ pub fn test_local_encryption_key() -> AesKey128 {
 
 /// Opens the local permanent keyshare backend in `home_dir` with the test key.
 pub async fn open_test_permanent_backend(home_dir: &Path) -> LocalPermanentKeyStorageBackend {
-    LocalPermanentKeyStorageBackend::new(home_dir.to_path_buf(), test_local_encryption_key())
+    LocalPermanentKeyStorageBackend::new(home_dir.to_path_buf(), &test_local_encryption_key())
         .await
         .unwrap()
 }

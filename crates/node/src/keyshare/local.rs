@@ -11,17 +11,18 @@ use std::{collections::BTreeSet, path::PathBuf};
 pub struct LocalPermanentKeyStorageBackend {
     home_dir: PathBuf,
     permanent_key_dir: PathBuf,
-    encryption_key: AesKey128,
+    /// Holds the key schedule. It is as secret as the key.
+    cipher: Aes128Gcm,
 }
 
 impl LocalPermanentKeyStorageBackend {
-    pub async fn new(home_dir: PathBuf, key: AesKey128) -> anyhow::Result<Self> {
+    pub async fn new(home_dir: PathBuf, key: &AesKey128) -> anyhow::Result<Self> {
         let permanent_key_dir = home_paths::permanent_keys_dir(&home_dir);
         tokio::fs::create_dir_all(&permanent_key_dir).await?;
         Ok(Self {
             home_dir,
             permanent_key_dir,
-            encryption_key: key,
+            cipher: Aes128Gcm::new(key.as_bytes().into()),
         })
     }
 }
@@ -35,14 +36,12 @@ impl PermanentKeyStorageBackend for LocalPermanentKeyStorageBackend {
         let data = tokio::fs::read(&keyfile)
             .await
             .context("Failed to read key file")?;
-        let cipher = Aes128Gcm::new(self.encryption_key.as_bytes().into());
-        let decrypted = db::decrypt(&cipher, &data).context("Failed to decrypt key file")?;
+        let decrypted = db::decrypt(&self.cipher, &data).context("Failed to decrypt key file")?;
         Ok(Some(decrypted))
     }
 
     async fn store(&self, data: &[u8], identifier: StorageIdentifier) -> anyhow::Result<()> {
-        let cipher = Aes128Gcm::new(self.encryption_key.as_bytes().into());
-        let encrypted = db::encrypt(&cipher, data);
+        let encrypted = db::encrypt(&self.cipher, data);
         // Write the new permanent keyshare to a separate file, and then point `key` at it, so
         // that `key` always holds either the old or the new keyshare.
         let keyfile_for_epoch = self.permanent_key_dir.join(identifier.to_string());

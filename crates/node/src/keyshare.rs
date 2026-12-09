@@ -473,12 +473,12 @@ impl KeyStorageConfig {
     pub async fn create(&self) -> anyhow::Result<KeyshareStorage> {
         let backend = local::LocalPermanentKeyStorageBackend::new(
             self.home_dir.clone(),
-            self.local_encryption_key.clone(),
+            &self.local_encryption_key,
         )
         .await?;
         let permanent = PermanentKeyStorage::new(backend).await?;
         let temporary =
-            TemporaryKeyStorage::new(self.home_dir.clone(), self.local_encryption_key.clone())?;
+            TemporaryKeyStorage::new(self.home_dir.clone(), &self.local_encryption_key)?;
         Ok(KeyshareStorage {
             temporary,
             permanent,
