@@ -11,11 +11,12 @@ use near_indexer_primitives::CryptoHash;
 use near_time::Duration;
 use sha3::Digest;
 use std::collections::{HashMap, HashSet};
+use std::fmt::Debug;
 use std::sync::{Arc, Mutex, Weak};
 use time::ext::InstantExt as _;
 
 pub trait ReadLeaderCandidates {
-    type LeaderCandidates: FilterLeaderCandidatesForRequest;
+    type LeaderCandidates: FilterLeaderCandidatesForRequest + Debug;
 
     fn read_leader_candidates(&self) -> Self::LeaderCandidates;
 }
@@ -692,6 +693,7 @@ where
             my_indexer_height.saturating_sub(REQUEST_EXPIRATION_BLOCKS) + BlockCount::new(1);
 
         let leader_candidates = self.leader_reader.read_leader_candidates();
+        tracing::debug!(target: "request", "Leader candidates: {:?}", leader_candidates);
         for (id, request) in &mut self.requests {
             let _span = tracing::debug_span!(
                 target: "request",
@@ -703,11 +705,6 @@ where
             .entered();
             let leader_candidates_for_request =
                 leader_candidates.filter_leader_candidates_for_request(&request.request);
-            tracing::debug!(
-                target: "request",
-                "Leader candidates: {:?}",
-                leader_candidates_for_request
-            );
             if leader_candidates_for_request.is_empty()
                 && let Some(chain) = request.request.get_foreign_chain()
             {
@@ -1656,6 +1653,7 @@ mod tests {
         assert!(!pending_requests.requests.contains_key(&req.get_id()));
     }
 
+    #[derive(Debug)]
     struct TestLeaderCandidates {
         leader_candidates: Arc<Mutex<HashSet<ParticipantId>>>,
     }

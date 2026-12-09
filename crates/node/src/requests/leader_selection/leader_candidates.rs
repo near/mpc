@@ -5,6 +5,7 @@ use crate::types::Request;
 use near_mpc_contract_interface::types as dtos;
 use std::collections::{BTreeMap, HashSet};
 
+#[derive(Debug)]
 pub(crate) struct LeaderCandidates {
     pub(super) leader_candidates: HashSet<ParticipantId>,
     pub(super) supporters_by_foreign_chain: SupportersByForeignChain,
