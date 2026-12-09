@@ -271,6 +271,8 @@ pub enum RequestId {
     Signature(SignatureId),
     CKD(CKDId),
     VerifyForeignTx(VerifyForeignTxId),
+    #[from(ignore)]
+    ReadRpc(ReadRpcId),
 }
 
 impl RequestId {
@@ -279,6 +281,7 @@ impl RequestId {
             RequestId::Signature(id) => id.yield_receipt_id(),
             RequestId::CKD(id) => id.yield_receipt_id(),
             RequestId::VerifyForeignTx(id) => id.yield_receipt_id(),
+            RequestId::ReadRpc(id) => id,
         }
     }
 }

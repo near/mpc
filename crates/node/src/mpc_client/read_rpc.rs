@@ -28,7 +28,12 @@ use crate::types::{
 
 pub(crate) struct ReadRpcLeaderQueue {
     clock: Clock,
-    pending: PendingRequests<QueuedReadRpc, ReadRpcRespondArgs, ForeignChainLeadersRefiner>,
+    pending: PendingRequests<
+        QueuedReadRpc,
+        ReadRpcRespondArgs,
+        Arc<MeshNetworkClient>,
+        ForeignChainLeadersRefiner,
+    >,
     /// Responses carry only a [`YieldId`]. A fork can give one [`YieldId`] to more than one
     /// call.
     calls_by_yield: HashMap<YieldId, Vec<IndexedCall>>,
@@ -180,7 +185,7 @@ impl ReadRpcLeaderQueue {
             .iter()
             .filter_map(|yield_id| self.calls_by_yield.get(yield_id))
             .flatten()
-            .map(|call| call.id)
+            .map(|call| RequestId::ReadRpc(call.id))
             .collect();
         self.calls_by_yield.retain(|_, calls| {
             calls.retain(|call| {
@@ -205,7 +210,7 @@ impl ReadRpcLeaderQueue {
         self.awaiting_finality = awaiting_finality;
         self.awaiting_finality
             .iter_mut()
-            .filter(|held| completed_requests.contains(&held.call.id))
+            .filter(|held| completed_requests.contains(&RequestId::ReadRpc(held.call.id)))
             .for_each(|held| {
                 held.responses.push(IndexedBlock {
                     block_height,
@@ -223,7 +228,7 @@ impl ReadRpcLeaderQueue {
             for response in final_call.responses {
                 self.pending.notify_new_block(RequestsUpdate {
                     requests: Vec::new(),
-                    completed_requests: vec![id],
+                    completed_requests: vec![RequestId::ReadRpc(id)],
                     block_height: response.block_height,
                     block_status: response.block_status,
                 });
@@ -252,7 +257,7 @@ impl From<&ReadRpcRequest> for QueuedReadRpc {
 
 impl Request for QueuedReadRpc {
     fn get_id(&self) -> RequestId {
-        self.id
+        RequestId::ReadRpc(self.id)
     }
 
     fn get_receipt_id(&self) -> CryptoHash {
