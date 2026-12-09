@@ -98,7 +98,8 @@ where
             )?;
         }
         writeln!(f)?;
-        writeln!(f, "Reference height: {reference_height}")
+        writeln!(f, "Reference height: {reference_height}")?;
+        writeln!(f, "Signing thresholds: {:?}", self.signing_thresholds)
     }
 }
 
@@ -164,6 +165,7 @@ mod tests {
             "-----------------------------------------------------\n",
             "      total                      2        2         1\n",
             "Reference height: 120\n",
+            "Signing thresholds: {DomainId(0): 2}\n",
         );
         assert_eq!(debug_output, expected);
     }

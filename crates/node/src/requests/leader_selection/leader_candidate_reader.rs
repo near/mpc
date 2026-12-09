@@ -9,6 +9,8 @@ use near_mpc_contract_interface::types as dtos;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use tokio::sync::watch;
 
+/// A participant is considered stale if its indexer's highest height is more than this many
+/// blocks behind the [reference height](reference_height::reference_height).
 const STALE_PARTICIPANT_THRESHOLD: BlockCount = BlockCount::new(10);
 
 #[derive(Clone)]
@@ -16,7 +18,7 @@ pub(crate) struct LeaderCandidateReader<T> {
     pub(super) all_participants: Vec<ParticipantId>,
     pub(super) network_connectivity: T,
     pub(super) supporters_by_foreign_chain: watch::Receiver<SupportersByForeignChain>,
-    signing_thresholds: BTreeMap<dtos::DomainId, u64>,
+    pub(super) signing_thresholds: BTreeMap<dtos::DomainId, u64>,
 }
 
 impl<T> ReadLeaderCandidates for LeaderCandidateReader<T>
