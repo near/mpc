@@ -240,6 +240,11 @@ impl SandboxTestSetupBuilder {
         self
     }
 
+    pub fn with_read_rpc(mut self) -> Self {
+        self.contract_wasm = contract_build::current_contract_with_read_rpc;
+        self
+    }
+
     pub async fn build(self, rng: &mut impl CryptoRngCore) -> SandboxTestSetup {
         let worker = match self.protocol_version {
             Some(version) => test_utils::sandbox::start_sandbox_at_protocol(version).await,

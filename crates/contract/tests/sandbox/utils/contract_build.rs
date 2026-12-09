@@ -9,12 +9,14 @@ const MPC_CONTRACT_OUT_DIR: &str = "target/near/contract-noabi";
 const MPC_CONTRACT_BENCH_OUT_DIR: &str = "target/near/contract-noabi-bench";
 const MPC_CONTRACT_SANDBOX_OUT_DIR: &str = "target/near/contract-noabi-sandbox";
 const MPC_CONTRACT_PINNED_CLOCK_OUT_DIR: &str = "target/near/contract-noabi-pinned-clock";
+const MPC_CONTRACT_READ_RPC_OUT_DIR: &str = "target/near/contract-noabi-read-rpc";
 const TEE_VERIFIER_PINNED_CLOCK_OUT_DIR: &str = "target/near/tee-verifier-pinned-clock";
 
 static CONTRACT: OnceLock<Vec<u8>> = OnceLock::new();
 static CONTRACT_WITH_BENCH_METHODS: OnceLock<Vec<u8>> = OnceLock::new();
 static CONTRACT_WITH_SANDBOX_TEST_METHODS: OnceLock<Vec<u8>> = OnceLock::new();
 static CONTRACT_WITH_PINNED_CLOCK: OnceLock<Vec<u8>> = OnceLock::new();
+static CONTRACT_WITH_READ_RPC: OnceLock<Vec<u8>> = OnceLock::new();
 static MIGRATION_CONTRACT: OnceLock<Vec<u8>> = OnceLock::new();
 static PARALLEL_CONTRACT: OnceLock<Vec<u8>> = OnceLock::new();
 static TEE_VERIFIER_CONTRACT: OnceLock<Vec<u8>> = OnceLock::new();
@@ -65,6 +67,15 @@ pub fn current_contract_with_pinned_clock() -> &'static [u8] {
                 "MPC_CONTRACT_PINNED_NOW_SECONDS",
                 &VALID_ATTESTATION_TIMESTAMP.to_string(),
             )
+            .build()
+    })
+}
+
+pub fn current_contract_with_read_rpc() -> &'static [u8] {
+    CONTRACT_WITH_READ_RPC.get_or_init(|| {
+        ContractBuilder::new(MPC_CONTRACT_MANIFEST)
+            .out_dir(MPC_CONTRACT_READ_RPC_OUT_DIR)
+            .features(&["read-rpc"])
             .build()
     })
 }
