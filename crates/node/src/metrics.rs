@@ -39,20 +39,20 @@ pub static MPC_SIGNATURE_TIME_ELAPSED: LazyLock<prometheus::Histogram> = LazyLoc
     .unwrap()
 });
 
-pub static MPC_ONLINE_PRESIGN_SIGNATURE_TIME_ELAPSED: LazyLock<prometheus::Histogram> =
+pub static MPC_ECDSA_SIGNATURE_TIME_ELAPSED: LazyLock<prometheus::Histogram> =
     LazyLock::new(|| {
         prometheus::register_histogram!(
-            "near_mpc_online_presign_signature_time_elapsed",
+            "near_mpc_ecdsa_signature_time_elapsed",
             "Time taken to generate a signature directly from a triple pair (presigning \
              included)",
         )
         .unwrap()
     });
 
-pub static MPC_NUM_BAD_PEER_ONLINE_PRESIGN_REQUESTS: LazyLock<prometheus::IntCounterVec> =
+pub static MPC_NUM_BAD_PEER_SIGNATURE_REQUESTS: LazyLock<prometheus::IntCounterVec> =
     LazyLock::new(|| {
         prometheus::register_int_counter_vec!(
-            "mpc_num_bad_peer_online_presign_requests",
+            "mpc_num_bad_peer_signature_requests",
             "Signature-from-triples requests from a peer whose participant-set size did not \
              match the domain's reconstruction threshold",
             &["domain_id"]
@@ -481,7 +481,6 @@ pub(crate) const ROBUST_ECDSA_PROTOCOL_SCHEME_LABEL: &str = "robust_ecdsa";
 pub(crate) const CKD_PROTOCOL_SCHEME_LABEL: &str = "ckd";
 
 pub(crate) const MAKE_SIGNATURE_TASK_LABEL: &str = "make_signature";
-pub(crate) const MAKE_ONLINE_PRESIGN_SIGNATURE_TASK_LABEL: &str = "make_online_presign_signature";
 pub(crate) const TRIPLE_GENERATION_TASK_LABEL: &str = "triple_generation";
 pub(crate) const KEY_GENERATION_TASK_LABEL: &str = "key_generation";
 pub(crate) const KEY_RESHARING_TASK_LABEL: &str = "key_resharing";
@@ -503,9 +502,7 @@ impl MpcTaskId {
                     EcdsaTaskId::KeyGeneration { .. } => KEY_GENERATION_TASK_LABEL,
                     EcdsaTaskId::KeyResharing { .. } => KEY_RESHARING_TASK_LABEL,
                     EcdsaTaskId::ManyTriples { .. } => TRIPLE_GENERATION_TASK_LABEL,
-                    EcdsaTaskId::OnlinePresignSignature { .. } => {
-                        MAKE_ONLINE_PRESIGN_SIGNATURE_TASK_LABEL
-                    }
+                    EcdsaTaskId::Signature { .. } => MAKE_SIGNATURE_TASK_LABEL,
                 },
             ),
             MpcTaskId::EddsaTaskId(task) => (
