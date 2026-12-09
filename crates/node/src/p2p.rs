@@ -1234,6 +1234,7 @@ mod tests {
     use mpc_primitives::{AttemptId, EpochId, KeyEventId, domain::DomainId};
     use mpc_tls::tls;
     use near_indexer_primitives::CryptoHash;
+    use near_mpc_contract_interface::types::ReadRpcOutcome;
     use rand::{Rng, SeedableRng, rngs::StdRng};
     use rstest::rstest;
     use rustls::ClientConfig;
@@ -1559,6 +1560,8 @@ mod tests {
         NetworkProtocolVersion::Oct2026,
         true
     )]
+    #[case::read_rpc_start_to_older_peer(read_rpc_start(), NetworkProtocolVersion::Oct2026, false)]
+    #[case::read_rpc_start_to_dec2026_peer(read_rpc_start(), NetworkProtocolVersion::Dec2026, true)]
     #[tokio::test]
     async fn persistent_connection__should_send_a_packet_only_to_peers_that_can_parse_it(
         #[case] packet: Packet,
@@ -1611,6 +1614,21 @@ mod tests {
                 task_id: VerifyForeignTxTaskId::VerifyForeignTx {
                     id: CryptoHash([1; 32]),
                     paired_triple_id: UniqueId::new(ParticipantId::from_raw(0), 1, 2),
+                }
+                .into(),
+                participants: vec![ParticipantId::from_raw(0), ParticipantId::from_raw(1)],
+            }),
+        })
+    }
+
+    fn read_rpc_start() -> Packet {
+        Packet::MpcMessage(MpcMessage {
+            channel_id: ChannelId(UniqueId::new(ParticipantId::from_raw(0), 1, 1)),
+            kind: MpcMessageKind::Start(MpcStartMessage {
+                task_id: VerifyForeignTxTaskId::ReadRpc {
+                    id: CryptoHash([1; 32]),
+                    paired_triple_id: UniqueId::new(ParticipantId::from_raw(0), 1, 2),
+                    outcome: ReadRpcOutcome::Verified {},
                 }
                 .into(),
                 participants: vec![ParticipantId::from_raw(0), ParticipantId::from_raw(1)],

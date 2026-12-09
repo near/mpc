@@ -468,6 +468,7 @@ pub(crate) const KEY_GENERATION_TASK_LABEL: &str = "key_generation";
 pub(crate) const KEY_RESHARING_TASK_LABEL: &str = "key_resharing";
 pub(crate) const CKD_TASK_LABEL: &str = "ckd";
 pub(crate) const VERIFY_FOREIGN_TX_TASK_LABEL: &str = "verify_foreign_tx";
+pub(crate) const READ_RPC_TASK_LABEL: &str = "read_rpc";
 
 pub(crate) struct ComputationLabels {
     pub(crate) protocol_scheme: &'static str,
@@ -514,6 +515,7 @@ impl MpcTaskId {
                 ECDSA_PROTOCOL_SCHEME_LABEL,
                 match task {
                     VerifyForeignTxTaskId::VerifyForeignTx { .. } => VERIFY_FOREIGN_TX_TASK_LABEL,
+                    VerifyForeignTxTaskId::ReadRpc { .. } => READ_RPC_TASK_LABEL,
                 },
             ),
         };
