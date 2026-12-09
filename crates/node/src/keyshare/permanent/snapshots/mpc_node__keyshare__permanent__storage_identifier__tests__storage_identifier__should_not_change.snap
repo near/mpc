@@ -1,5 +1,5 @@
 ---
-source: crates/node/src/keyshare/permanent.rs
+source: crates/node/src/keyshare/permanent/storage_identifier.rs
 expression: replacements
 ---
 epoch_2_with_2_domains MustNotReplace epoch_2_with_2_domains
