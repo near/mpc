@@ -18,12 +18,15 @@ pub struct ReceiverSecrets {
 
 impl ReceiverSecrets {
     /// Takes one choice bit per transfer and samples an exponent for each.
-    pub fn new(choices: BitVector, rng: &mut impl CryptoRngCore) -> Self {
+    pub fn new(choices: &BitVector, rng: &mut impl CryptoRngCore) -> Self {
         // A zero exponent would yield the identity, which the sender rejects.
         let exponents = (0..SECURITY_PARAMETER)
             .map(|_| frost_core::random_nonzero::<Secp256K1Sha256, _>(rng))
             .collect();
-        Self { choices, exponents }
+        Self {
+            choices: *choices,
+            exponents,
+        }
     }
 
     /// Computes the public key of every transfer: the pair of the chosen
@@ -32,7 +35,7 @@ impl ReceiverSecrets {
         self.choices
             .bits()
             .zip(&self.exponents)
-            .map(|(choice, &exponent)| {
+            .map(|(choice, exponent)| {
                 let (g, h) = crs.branch(choice);
                 ReceiverPublicKey {
                     p: CoefficientCommitment::new(g * exponent),
@@ -46,6 +49,7 @@ impl ReceiverSecrets {
 /// The receiver's message for one transfer. Deserialization rejects the
 /// identity.
 #[derive(Serialize, Deserialize)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub struct ReceiverPublicKey {
     p: CoefficientCommitment,
     q: CoefficientCommitment,
@@ -65,7 +69,7 @@ mod test {
     }
 
     fn random_secrets(rng: &mut impl CryptoRngCore) -> ReceiverSecrets {
-        ReceiverSecrets::new(BitVector::random(rng), rng)
+        ReceiverSecrets::new(&BitVector::random(rng), rng)
     }
 
     #[test]
@@ -75,7 +79,7 @@ mod test {
         let choices = BitVector::random(&mut rng);
 
         // When
-        let secrets = ReceiverSecrets::new(choices, &mut rng);
+        let secrets = ReceiverSecrets::new(&choices, &mut rng);
 
         // Then
         assert_eq!(secrets.choices, choices);
@@ -93,13 +97,19 @@ mod test {
         let public_keys = secrets.public_keys(&crs);
 
         // Then
-        assert_eq!(public_keys.len(), SECURITY_PARAMETER);
-        for (public_key, choice) in public_keys.iter().zip(secrets.choices.bits()) {
-            let chosen = bool::from(choice);
-            let decryptable =
-                trapdoor.decryptable_branches(&public_key.p.value(), &public_key.q.value());
-            assert_eq!(decryptable, [!chosen, chosen]);
-        }
+        let decryptable: Vec<_> = public_keys
+            .iter()
+            .map(|key| trapdoor.decryptable_branches(&key.p.value(), &key.q.value()))
+            .collect();
+        let expected: Vec<_> = secrets
+            .choices
+            .bits()
+            .map(|choice| {
+                let chosen = bool::from(choice);
+                [!chosen, chosen]
+            })
+            .collect();
+        assert_eq!(decryptable, expected);
     }
 
     #[test]
@@ -114,10 +124,7 @@ mod test {
         let decoded: Vec<ReceiverPublicKey> = rmp_serde::from_slice(&bytes).unwrap();
 
         // Then
-        for (decoded, original) in decoded.iter().zip(&public_keys) {
-            assert_eq!(decoded.p, original.p);
-            assert_eq!(decoded.q, original.q);
-        }
+        assert_eq!(decoded, public_keys);
     }
 
     #[test]

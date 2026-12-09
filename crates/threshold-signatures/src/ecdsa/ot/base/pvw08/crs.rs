@@ -17,9 +17,9 @@ use crate::{
 
 /// Common reference string `(g0, h0, g1, h1)` of the dual-mode cryptosystem.
 ///
-/// The only constructor is [`Crs::derive`], so nobody knows the discrete
-/// logarithms relating the four points and the string is in messy mode except
-/// with negligible probability.
+/// Outside tests, the only constructor is [`Crs::derive`], so nobody knows the
+/// discrete logarithms relating the four points and the string is in messy
+/// mode except with negligible probability.
 pub struct Crs {
     g0: ProjectivePoint,
     h0: ProjectivePoint,
