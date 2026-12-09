@@ -894,7 +894,7 @@ mod test {
         },
         participants::{Participant, ParticipantList},
         protocol::{Protocol, internal},
-        test_utils::{self, MockCryptoRng},
+        test_utils::{self, GenProtocol, MockCryptoRng},
     };
     use frost_core::serialization::SerializableScalar;
     use rmp_serde::config::BytesMode;
@@ -1199,6 +1199,29 @@ mod test {
         insta::assert_json_snapshot!(result);
     }
 
+    /// One batch of triple generation in which `p` sends with `bytes_mode(p)`.
+    fn generation_protocols(
+        participants: &[Participant],
+        threshold: usize,
+        bytes_mode: impl Fn(Participant) -> BytesMode,
+    ) -> GenProtocol<TripleGenerationOutputMany> {
+        let (protocols, _) = test_utils::build_buffer_test(
+            participants,
+            &mut MockCryptoRng::seed_from_u64(42),
+            |comms, participant_list, me, rng| {
+                super::do_generation_many(
+                    comms.clone().with_bytes_mode(bytes_mode(me)),
+                    participant_list,
+                    me,
+                    threshold.into(),
+                    1,
+                    rng,
+                )
+            },
+        );
+        protocols
+    }
+
     #[rstest]
     #[case::one_node(&[0])]
     #[case::two_nodes(&[0, 2])]
@@ -1213,33 +1236,18 @@ mod test {
             .map(|&i| participants[i])
             .collect();
         let threshold: usize = 3;
-        let (expected_protocols, _) = test_utils::build_buffer_test(
-            &participants,
-            &mut MockCryptoRng::seed_from_u64(42),
-            |comms, participant_list, me, rng| {
-                super::do_generation_many(
-                    comms.clone(),
-                    participant_list,
-                    me,
-                    threshold.into(),
-                    1,
-                    rng,
-                )
-            },
-        );
-        let expected = test_utils::run_protocol(expected_protocols).unwrap();
-        let (protocols, _) = test_utils::build_buffer_test(
-            &participants,
-            &mut MockCryptoRng::seed_from_u64(42),
-            |comms, participant_list, me, rng| {
-                let comms = if normal_bytes_mode_nodes.contains(&me) {
-                    comms.clone().with_bytes_mode(BytesMode::Normal)
-                } else {
-                    comms.clone()
-                };
-                super::do_generation_many(comms, participant_list, me, threshold.into(), 1, rng)
-            },
-        );
+        let expected =
+            test_utils::run_protocol(generation_protocols(&participants, threshold, |_| {
+                BytesMode::ForceAll
+            }))
+            .unwrap();
+        let protocols = generation_protocols(&participants, threshold, |me| {
+            if normal_bytes_mode_nodes.contains(&me) {
+                BytesMode::Normal
+            } else {
+                BytesMode::ForceAll
+            }
+        });
 
         // When
         let triples = test_utils::run_protocol(protocols).unwrap();
@@ -1251,25 +1259,40 @@ mod test {
         );
     }
 
+    #[rstest]
+    fn generate_triple_many__should_keep_and_decode_the_messages_each_participant_receives(
+        #[values(BytesMode::Normal, BytesMode::ForceAll)] bytes_mode: BytesMode,
+    ) {
+        // Given
+        let participants = test_utils::generate_participants(2);
+        let threshold: usize = 2;
+        let expected =
+            test_utils::run_protocol(generation_protocols(&participants, threshold, |_| {
+                BytesMode::ForceAll
+            }))
+            .unwrap();
+        let protocols = generation_protocols(&participants, threshold, |_| bytes_mode);
+
+        // When
+        let (triples, messages) = test_utils::run_protocol_and_take_snapshots(protocols).unwrap();
+
+        // Then
+        assert_eq!(
+            serde_json::to_value(triples).unwrap(),
+            serde_json::to_value(expected).unwrap()
+        );
+        insta::assert_snapshot!(
+            format!("received_messages_{bytes_mode:?}"),
+            messages.root_shared_channel_messages(&participants)
+        );
+    }
+
     #[test]
     fn generate_triple_many__should_keep_the_bytes_each_participant_receives() {
         // Given
         let participants = test_utils::generate_participants(3);
         let threshold: usize = 3;
-        let (protocols, _) = test_utils::build_buffer_test(
-            &participants,
-            &mut MockCryptoRng::seed_from_u64(42),
-            |comms, participant_list, me, rng| {
-                super::do_generation_many(
-                    comms.clone(),
-                    participant_list,
-                    me,
-                    threshold.into(),
-                    1,
-                    rng,
-                )
-            },
-        );
+        let protocols = generation_protocols(&participants, threshold, |_| BytesMode::ForceAll);
 
         // When
         let (_, snapshot) = test_utils::run_protocol_and_take_snapshots(protocols).unwrap();

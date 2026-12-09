@@ -205,6 +205,7 @@ mod test {
     use crate::test_utils::{self, GenProtocol, MockCryptoRng};
     use k256::{ProjectivePoint, PublicKey, ecdsa::VerifyingKey, ecdsa::signature::Verifier};
     use rand_core::SeedableRng;
+    use rmp_serde::config::BytesMode;
     use rstest::rstest;
     use std::{assert_matches, collections::HashMap};
 
@@ -340,6 +341,46 @@ mod test {
         // Then
         let signature = test_utils::check_one_coordinator_output(result, coordinator).unwrap();
         insta::assert_json_snapshot!(to_k256_signature(&signature));
+    }
+
+    #[rstest]
+    fn sign__should_keep_and_decode_the_messages_each_participant_receives(
+        #[values(BytesMode::Normal, BytesMode::ForceAll)] bytes_mode: BytesMode,
+    ) {
+        // Given
+        let mut rng = MockCryptoRng::seed_from_u64(42);
+        let setup = Setup::new(3, 2, &mut rng);
+        let coordinator = setup.participants[0];
+        let expected =
+            test_utils::check_one_coordinator_output(setup.run_sign(coordinator), coordinator)
+                .unwrap();
+        let args = setup.args_by_participant();
+        let (protocols, _) = test_utils::build_buffer_test(
+            &setup.participants,
+            &mut rng,
+            |comms, participants, me, _rng| {
+                do_sign(
+                    comms.clone().with_bytes_mode(bytes_mode).shared_channel(),
+                    participants,
+                    coordinator,
+                    me,
+                    args[&me].clone(),
+                    setup.tweak,
+                    setup.msg_hash,
+                )
+            },
+        );
+
+        // When
+        let (result, messages) = test_utils::run_protocol_and_take_snapshots(protocols).unwrap();
+
+        // Then
+        let signature = test_utils::check_one_coordinator_output(result, coordinator).unwrap();
+        assert_eq!(to_k256_signature(&signature), to_k256_signature(&expected));
+        insta::assert_snapshot!(
+            format!("received_messages_{bytes_mode:?}"),
+            messages.root_shared_channel_messages(&setup.participants)
+        );
     }
 
     #[test]
