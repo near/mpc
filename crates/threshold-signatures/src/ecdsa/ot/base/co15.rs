@@ -117,7 +117,7 @@ pub fn batch_random_ot_receiver_random_helper(
     delta: &mut BitVector,
     x: &mut [Scalar; SEC_PARAM_64 * 64],
 ) {
-    *delta = BitVector::random(rng);
+    delta.fill_random(rng);
     for x_i in x.iter_mut() {
         *x_i = Secp256K1ScalarField::random(rng);
     }
