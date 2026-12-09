@@ -2,7 +2,7 @@ use crate::crypto::constants::{NEAR_PRG_CTX, SECURITY_PARAMETER};
 use crate::errors::ProtocolError;
 use rand_core::CryptoRngCore;
 use serde::{Deserialize, Serialize};
-use sha3::{
+use sha3_zeroize::{
     Shake256,
     digest::{ExtendableOutput, Update, XofReader},
 };
@@ -312,7 +312,6 @@ impl SquareBitMatrix {
             )));
         }
 
-        // TODO(#5370): Wipe the hasher state on drop.
         let mut hasher = Shake256::default();
         hasher.update(NEAR_PRG_CTX);
         hasher.update(b"sid");

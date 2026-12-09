@@ -25,13 +25,10 @@ impl BuildInspectors for InspectorFactory {
         provider: &ForeignChainProviderConfig,
         timeout: Duration,
     ) -> anyhow::Result<Option<Self::Inspector>> {
+        let http_client = || crate::build_http_client(provider, timeout);
         Ok(Some(match chain {
-            ForeignChain::Abstract => {
-                RpcInspector::Abstract(EvmInspector::new(crate::build_http_client(provider)?))
-            }
-            ForeignChain::Adi => {
-                RpcInspector::Adi(EvmInspector::new(crate::build_http_client(provider)?))
-            }
+            ForeignChain::Abstract => RpcInspector::Abstract(EvmInspector::new(http_client()?)),
+            ForeignChain::Adi => RpcInspector::Adi(EvmInspector::new(http_client()?)),
             ForeignChain::Aptos => {
                 let (url, auth_header) = crate::resolve_provider_auth(provider)?;
                 RpcInspector::Aptos(AptosInspector::new(ReqwestAptosClient::new(
@@ -40,38 +37,18 @@ impl BuildInspectors for InspectorFactory {
                     timeout,
                 )))
             }
-            ForeignChain::Arbitrum => {
-                RpcInspector::Arbitrum(EvmInspector::new(crate::build_http_client(provider)?))
-            }
-            ForeignChain::Avalanche => {
-                RpcInspector::Avalanche(EvmInspector::new(crate::build_http_client(provider)?))
-            }
-            ForeignChain::Base => {
-                RpcInspector::Base(EvmInspector::new(crate::build_http_client(provider)?))
-            }
-            ForeignChain::Bitcoin => {
-                RpcInspector::Bitcoin(BitcoinInspector::new(crate::build_http_client(provider)?))
-            }
-            ForeignChain::Bnb => {
-                RpcInspector::Bnb(EvmInspector::new(crate::build_http_client(provider)?))
-            }
-            ForeignChain::Ethereum => {
-                RpcInspector::Ethereum(EvmInspector::new(crate::build_http_client(provider)?))
-            }
-            ForeignChain::Fogo => {
-                RpcInspector::Fogo(SvmInspector::new(crate::build_http_client(provider)?))
-            }
-            ForeignChain::HyperEvm => {
-                RpcInspector::HyperEvm(EvmInspector::new(crate::build_http_client(provider)?))
-            }
-            ForeignChain::Polygon => {
-                RpcInspector::Polygon(EvmInspector::new(crate::build_http_client(provider)?))
-            }
-            ForeignChain::Solana => {
-                RpcInspector::Solana(SvmInspector::new(crate::build_http_client(provider)?))
-            }
+            ForeignChain::Arbitrum => RpcInspector::Arbitrum(EvmInspector::new(http_client()?)),
+            ForeignChain::Avalanche => RpcInspector::Avalanche(EvmInspector::new(http_client()?)),
+            ForeignChain::Base => RpcInspector::Base(EvmInspector::new(http_client()?)),
+            ForeignChain::Bitcoin => RpcInspector::Bitcoin(BitcoinInspector::new(http_client()?)),
+            ForeignChain::Bnb => RpcInspector::Bnb(EvmInspector::new(http_client()?)),
+            ForeignChain::Ethereum => RpcInspector::Ethereum(EvmInspector::new(http_client()?)),
+            ForeignChain::Fogo => RpcInspector::Fogo(SvmInspector::new(http_client()?)),
+            ForeignChain::HyperEvm => RpcInspector::HyperEvm(EvmInspector::new(http_client()?)),
+            ForeignChain::Polygon => RpcInspector::Polygon(EvmInspector::new(http_client()?)),
+            ForeignChain::Solana => RpcInspector::Solana(SvmInspector::new(http_client()?)),
             ForeignChain::Starknet => {
-                RpcInspector::Starknet(StarknetInspector::new(crate::build_http_client(provider)?))
+                RpcInspector::Starknet(StarknetInspector::new(http_client()?))
             }
             ForeignChain::Sui => {
                 let (url, auth_header) = crate::resolve_provider_auth(provider)?;
