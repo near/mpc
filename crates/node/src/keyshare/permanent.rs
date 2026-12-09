@@ -189,8 +189,8 @@ impl<B: PermanentKeyStorageBackend> PermanentKeyStorage<B> {
         if let Some(existing) = existing {
             let existing_identifier = existing.storage_identifier();
             anyhow::ensure!(
-                identifier > existing_identifier,
-                "Refusing to overwrite permanent keyshares {existing_identifier} with {identifier}, which is not newer"
+                identifier.replaces(existing_identifier) == Replacement::Replaces,
+                "{existing_identifier} must not be replaced by {identifier}"
             );
             let is_same_epoch_id = existing.epoch_id().get() == keyshare_data.epoch_id().get();
             for (domain_id, existing_keyshare) in existing.keyshares() {
@@ -271,6 +271,24 @@ impl StorageIdentifier {
         // Rejects forms such as `epoch_01_...` that name the same keyset as another file.
         (parsed.to_string() == identifier).then_some(parsed)
     }
+
+    fn replaces(self, existing: Self) -> Replacement {
+        let is_older_epoch = self.epoch_id < existing.epoch_id;
+        let has_fewer_domains = self.num_domains < existing.num_domains;
+        let is_same_epoch_without_new_domains =
+            self.epoch_id == existing.epoch_id && self.num_domains <= existing.num_domains;
+        if is_older_epoch || has_fewer_domains || is_same_epoch_without_new_domains {
+            Replacement::MustNotReplace
+        } else {
+            Replacement::Replaces
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Replacement {
+    Replaces,
+    MustNotReplace,
 }
 
 #[cfg(test)]
@@ -618,5 +636,32 @@ mod tests {
 
         // Then
         assert_eq!(parsed, expected);
+    }
+
+    #[test]
+    fn storage_identifier__should_not_change() {
+        // Given
+        // 2 and 10 in both fields: every combination of an older, equal or later epoch with fewer,
+        // as many or more domains occurs, and comparing the names as strings would put 10 before 2.
+        let identifiers = [
+            StorageIdentifier::new(EpochId::new(2), 2),
+            StorageIdentifier::new(EpochId::new(2), 10),
+            StorageIdentifier::new(EpochId::new(10), 2),
+            StorageIdentifier::new(EpochId::new(10), 10),
+        ];
+
+        // When
+        let replacements = identifiers
+            .iter()
+            .flat_map(|new| {
+                identifiers
+                    .iter()
+                    .map(move |existing| format!("{new} {:?} {existing}", new.replaces(*existing)))
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        // Then
+        insta::assert_snapshot!(replacements);
     }
 }
