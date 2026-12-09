@@ -1,4 +1,5 @@
 use elliptic_curve::scalar::IsHigh;
+use frost_core::serialization::SerializableScalar;
 use subtle::ConditionallySelectable;
 
 use crate::ecdsa::ot_based_ecdsa::nonce_generation::{self, NonceGenerationOutput, SignArguments};
@@ -126,7 +127,11 @@ fn do_sign_participant(
     // Send si
     // Spec 3.4
     let wait0 = chan.next_waitpoint();
-    chan.send_private(wait0, coordinator, &s_i)?;
+    chan.send_private(
+        wait0,
+        coordinator,
+        &SerializableScalar::<Secp256K1Sha256>(s_i),
+    )?;
 
     Ok(None)
 }
@@ -148,7 +153,11 @@ async fn do_sign_coordinator(
     // Receive sj
     // Spec 3.5
     let mut s = s_i;
-    for (_, s_j) in helpers::recv_from_others::<Scalar>(chan, wait0, participants, me).await? {
+    for (_, SerializableScalar(s_j)) in helpers::recv_from_others::<
+        SerializableScalar<Secp256K1Sha256>,
+    >(chan, wait0, participants, me)
+    .await?
+    {
         // Spec 3.6
         s += s_j;
     }
@@ -205,6 +214,7 @@ mod test {
     use crate::test_utils::{self, GenProtocol, MockCryptoRng};
     use k256::{ProjectivePoint, PublicKey, ecdsa::VerifyingKey, ecdsa::signature::Verifier};
     use rand_core::SeedableRng;
+    use rmp_serde::config::BytesMode;
     use rstest::rstest;
     use std::{assert_matches, collections::HashMap};
 
@@ -340,6 +350,46 @@ mod test {
         // Then
         let signature = test_utils::check_one_coordinator_output(result, coordinator).unwrap();
         insta::assert_json_snapshot!(to_k256_signature(&signature));
+    }
+
+    #[rstest]
+    fn sign__should_keep_and_decode_the_messages_each_participant_receives(
+        #[values(BytesMode::Normal, BytesMode::ForceAll)] bytes_mode: BytesMode,
+    ) {
+        // Given
+        let mut rng = MockCryptoRng::seed_from_u64(42);
+        let setup = Setup::new(3, 2, &mut rng);
+        let coordinator = setup.participants[0];
+        let expected =
+            test_utils::check_one_coordinator_output(setup.run_sign(coordinator), coordinator)
+                .unwrap();
+        let args = setup.args_by_participant();
+        let (protocols, _) = test_utils::build_buffer_test(
+            &setup.participants,
+            &mut rng,
+            |comms, participants, me, _rng| {
+                do_sign(
+                    comms.clone().with_bytes_mode(bytes_mode).shared_channel(),
+                    participants,
+                    coordinator,
+                    me,
+                    args[&me].clone(),
+                    setup.tweak,
+                    setup.msg_hash,
+                )
+            },
+        );
+
+        // When
+        let (result, messages) = test_utils::run_protocol_and_take_snapshots(protocols).unwrap();
+
+        // Then
+        let signature = test_utils::check_one_coordinator_output(result, coordinator).unwrap();
+        assert_eq!(to_k256_signature(&signature), to_k256_signature(&expected));
+        insta::assert_snapshot!(
+            format!("received_messages_{bytes_mode:?}"),
+            messages.root_shared_channel_messages(&setup.participants)
+        );
     }
 
     #[test]

@@ -1,5 +1,7 @@
 use std::collections::HashMap;
 
+#[cfg(test)]
+use crate::protocol::internal;
 use crate::{participants::Participant, protocol::MessageData};
 
 /// A single received message during a protocol run
@@ -115,6 +117,28 @@ impl ProtocolSnapshot {
     /// Gives the number of participants that the current struct snapshotted
     pub fn number_of_participants(&self) -> usize {
         self.snapshots.len()
+    }
+
+    /// One line per message that each of `participants` received on the root shared channel,
+    /// with its payload in hex, in the order received.
+    #[cfg(test)]
+    pub fn root_shared_channel_messages(&self, participants: &[Participant]) -> String {
+        participants
+            .iter()
+            .flat_map(|to| {
+                self.snapshots[to].snaps.iter().filter_map(move |snap| {
+                    let (waitpoint, payload) =
+                        internal::root_shared_channel_payload(&snap.message)?;
+                    Some(format!(
+                        "{} <- {}, waitpoint {waitpoint}: {}",
+                        u32::from(*to),
+                        u32::from(snap.from),
+                        hex::encode(payload)
+                    ))
+                })
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 }
 

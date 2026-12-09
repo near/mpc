@@ -196,6 +196,16 @@ impl MessageHeader {
     }
 }
 
+/// The waitpoint and payload of `message`, if it was sent on the root [`SharedChannel`].
+#[cfg(test)]
+pub fn root_shared_channel_payload(message: &[u8]) -> Option<(Waitpoint, &[u8])> {
+    let header = MessageHeader::from_bytes(message)?;
+    if header.channel != ChannelTag::root_shared() {
+        return None;
+    }
+    Some((header.waitpoint, message.get(MessageHeader::LEN..)?))
+}
+
 struct SubMessageQueue {
     sender: futures::channel::mpsc::UnboundedSender<(Participant, MessageData)>,
     receiver: Arc<Mutex<futures::channel::mpsc::UnboundedReceiver<(Participant, MessageData)>>>,
