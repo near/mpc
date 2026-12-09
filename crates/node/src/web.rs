@@ -378,7 +378,7 @@ mod tests {
         ForeignChainConfig, ForeignChainProviderConfig, ProviderCredentials, RpcProviderName,
     };
     use mpc_node_config::{
-        AuthConfig, ForeignChainsConfig, SyncMode, TokenConfig, TripleBatchSize,
+        AuthConfig, ForeignChainsConfig, ReadRpcConfig, SyncMode, TokenConfig, TripleBatchSize,
     };
     use near_indexer_primitives::types::Finality;
     use near_mpc_bounded_collections::NonEmptyBTreeMap;
@@ -544,6 +544,7 @@ mod tests {
                     },
                 )]),
             },
+            read_rpc: ReadRpcConfig::default(),
             cores: Some(4),
             separate_asset_generation_runtime: true,
         }

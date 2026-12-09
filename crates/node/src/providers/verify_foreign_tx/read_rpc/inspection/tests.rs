@@ -1,5 +1,4 @@
 use std::assert_matches;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use foreign_chain_inspector::ConclusiveOutcome;
 use near_mpc_contract_interface::types::YieldId;
@@ -8,46 +7,8 @@ use rstest::rstest;
 use super::*;
 use crate::providers::verify_foreign_tx::read_rpc::open_requests::LatestInspection;
 use crate::providers::verify_foreign_tx::read_rpc::testing::{
-    TestChain, read_rpc_id, read_rpc_request,
+    FakeInspector, Inspection, TestChain, read_rpc_id, read_rpc_request,
 };
-use crate::providers::verify_foreign_tx::sign::NoRpcQuorumError;
-
-#[derive(Clone, Copy)]
-enum Inspection {
-    Finds(NodeOutcome),
-    CannotInspect,
-}
-
-struct FakeInspector {
-    inspection: Inspection,
-    calls: AtomicUsize,
-}
-
-impl FakeInspector {
-    fn new(inspection: Inspection) -> Self {
-        Self {
-            inspection,
-            calls: AtomicUsize::new(0),
-        }
-    }
-}
-
-impl InspectReadRpc for FakeInspector {
-    async fn inspect_read_rpc(
-        &self,
-        request: &ReadRpcRequest,
-    ) -> Result<NodeOutcome, CannotInspect> {
-        self.calls.fetch_add(1, Ordering::Relaxed);
-        match self.inspection {
-            Inspection::Finds(outcome) => Ok(outcome),
-            Inspection::CannotInspect => Err(CannotInspect::NoRpcQuorum(
-                NoRpcQuorumError::NotConfigured {
-                    chain: request.request.chain(),
-                },
-            )),
-        }
-    }
-}
 
 fn open_requests_with(chain: &mut TestChain, request: &ReadRpcRequest) -> OpenReadRpcRequests {
     let open = OpenReadRpcRequests::new();
@@ -153,7 +114,7 @@ async fn inspect_at_finality__should_inspect_only_an_open_request(
     inspect_at_finality(&inspector, &open, inspection).await;
 
     // Then
-    assert_eq!(inspector.calls.load(Ordering::Relaxed), expected_calls);
+    assert_eq!(inspector.calls(), expected_calls);
 }
 
 #[test]

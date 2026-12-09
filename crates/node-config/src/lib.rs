@@ -14,6 +14,7 @@ use near_account_id::AccountId;
 use near_indexer_primitives::{CryptoHash, types::Finality};
 use serde::{Deserialize, Serialize};
 use std::net::{Ipv4Addr, SocketAddr, ToSocketAddrs};
+use std::num::NonZeroU64;
 
 const DEFAULT_PPROF_PORT: u16 = 34001;
 
@@ -106,6 +107,24 @@ impl Default for KeygenConfig {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct ReadRpcConfig {
+    /// Time limit for one `read_rpc` computation, follower inspection and signing included. A
+    /// leader also waits at most this long for an asset.
+    pub attempt_timeout_sec: NonZeroU64,
+}
+
+const DEFAULT_READ_RPC_ATTEMPT_TIMEOUT_SEC: NonZeroU64 = NonZeroU64::new(8).unwrap();
+
+impl Default for ReadRpcConfig {
+    fn default() -> ReadRpcConfig {
+        ReadRpcConfig {
+            attempt_timeout_sec: DEFAULT_READ_RPC_ATTEMPT_TIMEOUT_SEC,
+        }
+    }
+}
+
 /// Config for the web UI, which is mostly for debugging and metrics.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct WebUIConfig {
@@ -182,6 +201,8 @@ pub struct ConfigFile {
     pub keygen: KeygenConfig,
     #[serde(default)]
     pub foreign_chains: ForeignChainsConfig,
+    #[serde(default)]
+    pub read_rpc: ReadRpcConfig,
     /// This value is only considered when the node is run in normal node. It defines the number of
     /// working threads for the runtime.
     pub cores: Option<usize>,

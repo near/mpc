@@ -100,6 +100,32 @@ impl EcdsaSignatureProvider {
             .await
     }
 
+    /// Joins the leader's signature computation with a triple pair share the caller has
+    /// already taken. Runs as part of the caller's computation.
+    pub(crate) async fn sign_as_follower(
+        &self,
+        channel: &mut NetworkTaskChannel,
+        sign_request: SignatureRequest,
+        triples: PairedTriple,
+    ) -> anyhow::Result<()> {
+        let keyshare = self.keyshare(sign_request.domain)?;
+        let reconstruction_threshold: usize =
+            keyshare.reconstruction_threshold.value().try_into()?;
+        SignComputation {
+            keygen_out: keyshare.keygen_output,
+            reconstruction_threshold: ReconstructionThreshold::from(reconstruction_threshold),
+            triples,
+            msg_hash: *sign_request
+                .payload
+                .as_ecdsa()
+                .ok_or_else(|| anyhow::anyhow!("Payload is not an ECDSA payload"))?,
+            tweak: sign_request.tweak,
+        }
+        .compute(channel)
+        .await?;
+        Ok(())
+    }
+
     pub(crate) async fn make_signature_follower_given_request(
         &self,
         channel: NetworkTaskChannel,

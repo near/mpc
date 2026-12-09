@@ -1,6 +1,8 @@
+mod follower;
 mod inspection;
 mod node_outcome;
 mod open_requests;
+mod sign_request;
 #[cfg(test)]
 mod testing;
 

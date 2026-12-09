@@ -28,8 +28,8 @@ use crate::metrics::{
 use crate::migration_service;
 use crate::p2p::testing::{self, TestPorts};
 use mpc_node_config::{
-    CKDConfig, ConfigFile, ForeignChainsConfig, IndexerConfig, KeygenConfig, SignatureConfig,
-    SyncMode, TripleBatchSize, TripleConfig,
+    CKDConfig, ConfigFile, ForeignChainsConfig, IndexerConfig, KeygenConfig, ReadRpcConfig,
+    SignatureConfig, SyncMode, TripleBatchSize, TripleConfig,
 };
 
 use crate::primitives::ParticipantId;
@@ -230,6 +230,7 @@ impl IntegrationTestSetup {
                 signature: SignatureConfig { timeout_sec: 60 },
                 ckd: CKDConfig { timeout_sec: 60 },
                 foreign_chains: ForeignChainsConfig::default(),
+                read_rpc: ReadRpcConfig::default(),
                 triple: TripleConfig {
                     concurrency: 1,
                     desired_triples_to_buffer: 10,

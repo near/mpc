@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use chain_gateway::event_subscriber::recent_blocks_tracker::RecentBlocksTracker;
 use chain_gateway::event_subscriber::recent_blocks_tracker::test_utils::{
@@ -10,7 +11,10 @@ use near_indexer_primitives::CryptoHash;
 use near_mpc_contract_interface::types as dtos;
 use near_mpc_contract_interface::types::YieldId;
 
+use super::inspection::InspectReadRpc;
+use super::node_outcome::{CannotInspect, NodeOutcome};
 use super::open_requests::ReadRpcBlockUpdate;
+use crate::providers::verify_foreign_tx::sign::NoRpcQuorumError;
 use crate::requests::queue::REQUEST_EXPIRATION_BLOCKS;
 use crate::types::{ReadRpcId, ReadRpcRequest};
 
@@ -102,6 +106,47 @@ impl TestChain {
                 })
                 .collect(),
             responses,
+        }
+    }
+}
+
+pub(crate) struct FakeInspector {
+    inspection: Inspection,
+    calls: AtomicUsize,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Inspection {
+    Finds(NodeOutcome),
+    CannotInspect,
+}
+
+impl FakeInspector {
+    pub(crate) fn new(inspection: Inspection) -> Self {
+        Self {
+            inspection,
+            calls: AtomicUsize::new(0),
+        }
+    }
+
+    pub(crate) fn calls(&self) -> usize {
+        self.calls.load(Ordering::Relaxed)
+    }
+}
+
+impl InspectReadRpc for FakeInspector {
+    async fn inspect_read_rpc(
+        &self,
+        request: &ReadRpcRequest,
+    ) -> Result<NodeOutcome, CannotInspect> {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        match self.inspection {
+            Inspection::Finds(outcome) => Ok(outcome),
+            Inspection::CannotInspect => Err(CannotInspect::NoRpcQuorum(
+                NoRpcQuorumError::NotConfigured {
+                    chain: request.request.chain(),
+                },
+            )),
         }
     }
 }
