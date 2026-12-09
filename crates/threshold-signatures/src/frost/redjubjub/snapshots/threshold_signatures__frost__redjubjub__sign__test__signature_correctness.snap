@@ -1,5 +1,0 @@
----
-source: crates/threshold-signatures/src/frost/redjubjub/sign.rs
-expression: signature
----
-"a9a7744b71a85128f2c424005c01dcba92e54400c3e442df30451b7988fe48b460e2e531a07e0c989773a94ffa230baf9cbb5f0bab5593498a48b7a9583d650e"

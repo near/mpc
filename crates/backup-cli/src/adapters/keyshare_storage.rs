@@ -18,7 +18,7 @@ pub struct KeyshareStorageAdapter {
 impl KeyshareStorageAdapter {
     /// Also deletes the stored keysets that [`PermanentKeyStorage::prune`] does not keep.
     pub async fn new(home_dir: PathBuf, encryption_key: AesKey128) -> anyhow::Result<Self> {
-        let backend = LocalPermanentKeyStorageBackend::new(home_dir, encryption_key).await?;
+        let backend = LocalPermanentKeyStorageBackend::new(home_dir, &encryption_key).await?;
         let storage = PermanentKeyStorage::new(Box::new(backend)).await?;
         // Storing prunes the keysets, but earlier versions kept them all, and a failed deletion
         // leaves some behind.
