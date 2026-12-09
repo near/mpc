@@ -108,14 +108,8 @@ impl InspectWithFanOut for ExtractValues {
 }
 
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum NoInspector {
-    #[error("no inspector configured for {chain}")]
-    NotConfigured { chain: &'static str },
-    #[error("ForeignChainRpcRequest::Ton is unsupported")]
-    Ton,
-    #[error("unsupported foreign chain request")]
-    UnsupportedChain,
-}
+#[error("no inspector configured for {0:?}")]
+pub(crate) struct NoInspector(dtos::ForeignChain);
 
 pub(crate) async fn inspect_request<Inspection: InspectWithFanOut>(
     inspectors: &ForeignChainInspectors<HttpClient>,
@@ -123,11 +117,12 @@ pub(crate) async fn inspect_request<Inspection: InspectWithFanOut>(
     request: &dtos::ForeignChainRpcRequest,
     inspection: Inspection,
 ) -> Result<Inspection::Output, Inspection::Error> {
+    let chain = request.chain();
     match request {
         dtos::ForeignChainRpcRequest::Ethereum(request) => {
             inspect_with_fan_out(
                 inspectors.ethereum.as_ref(),
-                "Ethereum",
+                chain,
                 quorum,
                 request,
                 inspection,
@@ -137,7 +132,7 @@ pub(crate) async fn inspect_request<Inspection: InspectWithFanOut>(
         dtos::ForeignChainRpcRequest::Solana(request) => {
             inspect_with_fan_out(
                 inspectors.solana.as_ref(),
-                "Solana",
+                chain,
                 quorum,
                 request,
                 inspection,
@@ -145,19 +140,12 @@ pub(crate) async fn inspect_request<Inspection: InspectWithFanOut>(
             .await
         }
         dtos::ForeignChainRpcRequest::Fogo(request) => {
-            inspect_with_fan_out(
-                inspectors.fogo.as_ref(),
-                "Fogo",
-                quorum,
-                request,
-                inspection,
-            )
-            .await
+            inspect_with_fan_out(inspectors.fogo.as_ref(), chain, quorum, request, inspection).await
         }
         dtos::ForeignChainRpcRequest::Bitcoin(request) => {
             inspect_with_fan_out(
                 inspectors.bitcoin.as_ref(),
-                "bitcoin",
+                chain,
                 quorum,
                 request,
                 inspection,
@@ -167,7 +155,7 @@ pub(crate) async fn inspect_request<Inspection: InspectWithFanOut>(
         dtos::ForeignChainRpcRequest::Abstract(request) => {
             inspect_with_fan_out(
                 inspectors.abstract_chain.as_ref(),
-                "abstract",
+                chain,
                 quorum,
                 request,
                 inspection,
@@ -175,22 +163,15 @@ pub(crate) async fn inspect_request<Inspection: InspectWithFanOut>(
             .await
         }
         dtos::ForeignChainRpcRequest::Bnb(request) => {
-            inspect_with_fan_out(inspectors.bnb.as_ref(), "BNB", quorum, request, inspection).await
+            inspect_with_fan_out(inspectors.bnb.as_ref(), chain, quorum, request, inspection).await
         }
         dtos::ForeignChainRpcRequest::Base(request) => {
-            inspect_with_fan_out(
-                inspectors.base.as_ref(),
-                "Base",
-                quorum,
-                request,
-                inspection,
-            )
-            .await
+            inspect_with_fan_out(inspectors.base.as_ref(), chain, quorum, request, inspection).await
         }
         dtos::ForeignChainRpcRequest::Arbitrum(request) => {
             inspect_with_fan_out(
                 inspectors.arbitrum.as_ref(),
-                "Arbitrum",
+                chain,
                 quorum,
                 request,
                 inspection,
@@ -200,7 +181,7 @@ pub(crate) async fn inspect_request<Inspection: InspectWithFanOut>(
         dtos::ForeignChainRpcRequest::HyperEvm(request) => {
             inspect_with_fan_out(
                 inspectors.hyper_evm.as_ref(),
-                "HyperEVM",
+                chain,
                 quorum,
                 request,
                 inspection,
@@ -210,7 +191,7 @@ pub(crate) async fn inspect_request<Inspection: InspectWithFanOut>(
         dtos::ForeignChainRpcRequest::Polygon(request) => {
             inspect_with_fan_out(
                 inspectors.polygon.as_ref(),
-                "Polygon",
+                chain,
                 quorum,
                 request,
                 inspection,
@@ -220,7 +201,7 @@ pub(crate) async fn inspect_request<Inspection: InspectWithFanOut>(
         dtos::ForeignChainRpcRequest::Avalanche(request) => {
             inspect_with_fan_out(
                 inspectors.avalanche.as_ref(),
-                "Avalanche",
+                chain,
                 quorum,
                 request,
                 inspection,
@@ -228,23 +209,23 @@ pub(crate) async fn inspect_request<Inspection: InspectWithFanOut>(
             .await
         }
         dtos::ForeignChainRpcRequest::Adi(request) => {
-            inspect_with_fan_out(inspectors.adi.as_ref(), "ADI", quorum, request, inspection).await
+            inspect_with_fan_out(inspectors.adi.as_ref(), chain, quorum, request, inspection).await
         }
         dtos::ForeignChainRpcRequest::Starknet(request) => {
             inspect_with_fan_out(
                 inspectors.starknet.as_ref(),
-                "Starknet",
+                chain,
                 quorum,
                 request,
                 inspection,
             )
             .await
         }
-        dtos::ForeignChainRpcRequest::Ton(_) => Err(NoInspector::Ton.into()),
+        dtos::ForeignChainRpcRequest::Ton(_) => Err(NoInspector(chain).into()),
         dtos::ForeignChainRpcRequest::Aptos(request) => {
             inspect_with_fan_out(
                 inspectors.aptos.as_ref(),
-                "Aptos",
+                chain,
                 quorum,
                 request,
                 inspection,
@@ -252,15 +233,15 @@ pub(crate) async fn inspect_request<Inspection: InspectWithFanOut>(
             .await
         }
         dtos::ForeignChainRpcRequest::Sui(request) => {
-            inspect_with_fan_out(inspectors.sui.as_ref(), "Sui", quorum, request, inspection).await
+            inspect_with_fan_out(inspectors.sui.as_ref(), chain, quorum, request, inspection).await
         }
-        _ => Err(NoInspector::UnsupportedChain.into()),
+        _ => Err(NoInspector(chain).into()),
     }
 }
 
 async fn inspect_with_fan_out<'request, Inspector, Request, Inspection>(
     fan_out: Option<&MeasuredFanOut<Inspector>>,
-    chain: &'static str,
+    chain: dtos::ForeignChain,
     quorum: &RpcQuorum,
     request: &'request Request,
     inspection: Inspection,
@@ -271,7 +252,7 @@ where
     InspectionRequest<Inspector::TransactionId, Inspector::Finality, Inspector::Extractor>:
         TryFrom<&'request Request, Error = ConversionError>,
 {
-    let fan_out = fan_out.ok_or(NoInspector::NotConfigured { chain })?;
+    let fan_out = fan_out.ok_or(NoInspector(chain))?;
     let request = InspectionRequest::try_from(request)?;
     inspection.inspect(fan_out, quorum, request).await
 }
@@ -373,15 +354,15 @@ mod tests {
     #[case::abstract_chain(
         Request::Abstract(evm()),
         |c: &mut Config| c.abstract_chain = None,
-        "abstract"
+        "Abstract"
     )]
-    #[case::bnb(Request::Bnb(evm()), |c: &mut Config| c.bnb = None, "BNB")]
+    #[case::bnb(Request::Bnb(evm()), |c: &mut Config| c.bnb = None, "Bnb")]
     #[case::base(Request::Base(evm()), |c: &mut Config| c.base = None, "Base")]
     #[case::arbitrum(Request::Arbitrum(evm()), |c: &mut Config| c.arbitrum = None, "Arbitrum")]
-    #[case::hyper_evm(Request::HyperEvm(evm()), |c: &mut Config| c.hyper_evm = None, "HyperEVM")]
+    #[case::hyper_evm(Request::HyperEvm(evm()), |c: &mut Config| c.hyper_evm = None, "HyperEvm")]
     #[case::polygon(Request::Polygon(evm()), |c: &mut Config| c.polygon = None, "Polygon")]
     #[case::avalanche(Request::Avalanche(evm()), |c: &mut Config| c.avalanche = None, "Avalanche")]
-    #[case::adi(Request::Adi(evm()), |c: &mut Config| c.adi = None, "ADI")]
+    #[case::adi(Request::Adi(evm()), |c: &mut Config| c.adi = None, "Adi")]
     #[case::solana(Request::Solana(svm()), |c: &mut Config| c.solana = None, "Solana")]
     #[case::fogo(Request::Fogo(svm()), |c: &mut Config| c.fogo = None, "Fogo")]
     #[case::starknet(Request::Starknet(starknet()), |c: &mut Config| c.starknet = None, "Starknet")]
@@ -550,7 +531,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn inspect_request__should_report_a_ton_request_as_unsupported() {
+    async fn inspect_request__should_report_no_inspector_for_a_ton_request() {
         // Given
         let inspectors =
             ForeignChainInspectors::build(&verify_foreign_tx::tests::every_chain_config()).unwrap();
@@ -567,7 +548,7 @@ mod tests {
         // Then
         assert_eq!(
             outcome.unwrap_err().to_string(),
-            "ForeignChainRpcRequest::Ton is unsupported"
+            "no inspector configured for Ton"
         );
     }
 }
