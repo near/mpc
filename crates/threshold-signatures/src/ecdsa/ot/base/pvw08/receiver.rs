@@ -76,7 +76,8 @@ impl ReceiverSecrets {
                 let w = select(&ciphertext.w0, &ciphertext.w1);
                 // The mask alone unmasks the chosen message.
                 let mask = Zeroizing::new(u * exponent);
-                w - &*mask
+                let mask: &ProjectivePoint = &mask;
+                w - mask
             })
             .collect();
         Ok(Zeroizing::new(messages))

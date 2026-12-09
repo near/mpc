@@ -5,7 +5,7 @@ use zeroize::Zeroizing;
 
 use super::{crs::Crs, receiver::ReceiverPublicKey};
 use crate::{
-    ecdsa::{CoefficientCommitment, Field, ProjectivePoint, Secp256K1ScalarField},
+    ecdsa::{CoefficientCommitment, Field, ProjectivePoint, Scalar, Secp256K1ScalarField},
     errors::ProtocolError,
     participants::Participant,
 };
@@ -46,9 +46,12 @@ pub fn encrypt(
                 // Whoever learns `s` and `t` can unmask the message.
                 let s = Zeroizing::new(Secp256K1ScalarField::random(rng));
                 let t = Zeroizing::new(Secp256K1ScalarField::random(rng));
-                let u = g * &*s + h * &*t;
-                let mask = Zeroizing::new(p * &*s + q * &*t);
-                let w = &*mask + message;
+                // References avoid unwiped copies of the secrets.
+                let (s, t): (&Scalar, &Scalar) = (&s, &t);
+                let u = g * s + h * t;
+                let mask = Zeroizing::new(p * s + q * t);
+                let mask: &ProjectivePoint = &mask;
+                let w = mask + message;
                 (CoefficientCommitment::new(u), CoefficientCommitment::new(w))
             };
             let (u0, w0) = encrypt(0, m0);
