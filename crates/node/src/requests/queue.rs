@@ -14,8 +14,18 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, Weak};
 use time::ext::InstantExt as _;
 
-pub trait ReadEligibleLeaders {
-    fn read_eligible_leaders<R: Request>(&self, request: &R) -> HashSet<ParticipantId>;
+pub trait ReadLeaderCandidates {
+    type LeaderCandidates: FilterLeaderCandidatesForRequest;
+
+    fn read_leader_candidates(&self) -> Self::LeaderCandidates;
+}
+
+pub trait FilterLeaderCandidatesForRequest {
+    /// Returns an empty set if no participant can lead `request` at the moment.
+    fn filter_leader_candidates_for_request<R: Request>(
+        &self,
+        request: &R,
+    ) -> HashSet<ParticipantId>;
 }
 
 /// The minimum time that must elapse before we'll consider each request for another attempt.
@@ -43,8 +53,8 @@ const MAX_LEADER_FAILOVER_DEPTH: usize = 4;
 /// The inputs to this queue are:
 ///  - Every block that comes from the indexer. For each block, we need the list of
 ///    requests as well as the list of completed requests (i.e. responses).
-///  - The eligible leaders of each request.
-///  - The height of the indexer of each participant.
+///  - The leader candidates of each request.
+///  - Our own indexer height, to expire old requests.
 ///
 /// What this queue then provides, via `get_requests_to_attempt`, is a list of requests
 /// that we should attempt to generate a request for. The list will be generated based on the
@@ -310,18 +320,18 @@ impl<RequestType: Request, ChainRespondArgsType: ChainRespondArgs>
 
     /// Decides whether we should lead this request now, and who we currently consider its
     /// leader (ourselves when we lead), kept in [`ComputationProgress::presumed_leader`]
-    /// for debugging. `None` when no eligible leader exists.
+    /// for debugging. `None` when no leader candidate exists.
     fn leader_decision(
         &self,
-        eligible_leaders: &HashSet<ParticipantId>,
+        leader_candidates: &HashSet<ParticipantId>,
         my_participant_id: ParticipantId,
         now: near_time::Instant,
     ) -> Option<(ParticipantId, LeaderDecision)> {
-        let leader = self.current_leader(eligible_leaders)?;
-        let Some(rank) = self.my_leader_rank(eligible_leaders, my_participant_id) else {
+        let leader = self.current_leader(leader_candidates)?;
+        let Some(rank) = self.my_leader_rank(leader_candidates, my_participant_id) else {
             return Some((
                 leader,
-                LeaderDecision::Wait("we are not an eligible leader"),
+                LeaderDecision::Wait("we are not a leader candidate"),
             ));
         };
         if rank >= MAX_LEADER_FAILOVER_DEPTH {
@@ -345,11 +355,11 @@ impl<RequestType: Request, ChainRespondArgsType: ChainRespondArgs>
     /// participant is eligible.
     pub fn current_leader(
         &self,
-        eligible_leaders: &HashSet<ParticipantId>,
+        leader_candidates: &HashSet<ParticipantId>,
     ) -> Option<ParticipantId> {
         self.leader_selection_order
             .iter()
-            .find(|p| eligible_leaders.contains(p))
+            .find(|p| leader_candidates.contains(p))
             .copied()
     }
 
@@ -357,12 +367,12 @@ impl<RequestType: Request, ChainRespondArgsType: ChainRespondArgs>
     /// if we are not eligible. Rank 0 is the current leader; rank k acts as the k-th backup.
     fn my_leader_rank(
         &self,
-        eligible_leaders: &HashSet<ParticipantId>,
+        leader_candidates: &HashSet<ParticipantId>,
         my_participant_id: ParticipantId,
     ) -> Option<usize> {
         self.leader_selection_order
             .iter()
-            .filter(|p| eligible_leaders.contains(p))
+            .filter(|p| leader_candidates.contains(p))
             .position(|p| *p == my_participant_id)
     }
 
@@ -397,7 +407,7 @@ impl<RequestType: Request + Clone, ChainRespondArgsType: ChainRespondArgs>
     fn process(
         &mut self,
         my_participant_id: ParticipantId,
-        eligible_leaders: &HashSet<ParticipantId>,
+        leader_candidates: &HashSet<ParticipantId>,
         cutoff_block: BlockHeight,
         now: near_time::Instant,
     ) -> RequestStatus<RequestType, ChainRespondArgsType> {
@@ -439,9 +449,9 @@ impl<RequestType: Request + Clone, ChainRespondArgsType: ChainRespondArgs>
             return RequestStatus::Wait("request is not on canonical chain");
         }
         let Some((presumed_leader, decision)) =
-            self.leader_decision(eligible_leaders, my_participant_id, now)
+            self.leader_decision(leader_candidates, my_participant_id, now)
         else {
-            return RequestStatus::Wait("no eligible leaders for this request");
+            return RequestStatus::Wait("no leader candidates for this request");
         };
         let mut progress = self.computation_progress.lock().unwrap();
         progress.presumed_leader = Some(presumed_leader);
@@ -555,7 +565,7 @@ impl<RequestType, ChainRespondArgsType, LeaderReader, IndexerHeightReader>
 where
     RequestType: Request + Clone,
     ChainRespondArgsType: ChainRespondArgs,
-    LeaderReader: ReadEligibleLeaders,
+    LeaderReader: ReadLeaderCandidates,
     IndexerHeightReader: ReadFirstHandIndexerHeights,
 {
     /// This must be called for every block that comes from the indexer.
@@ -681,6 +691,7 @@ where
         let cutoff_block =
             my_indexer_height.saturating_sub(REQUEST_EXPIRATION_BLOCKS) + BlockCount::new(1);
 
+        let leader_candidates = self.leader_reader.read_leader_candidates();
         for (id, request) in &mut self.requests {
             let _span = tracing::debug_span!(
                 target: "request",
@@ -690,9 +701,14 @@ where
                 block_height = %request.block_height,
             )
             .entered();
-            let eligible_leaders = self.leader_reader.read_eligible_leaders(&request.request);
-            tracing::debug!(target: "request", "Eligible leaders: {:?}", eligible_leaders);
-            if eligible_leaders.is_empty()
+            let leader_candidates_for_request =
+                leader_candidates.filter_leader_candidates_for_request(&request.request);
+            tracing::debug!(
+                target: "request",
+                "Leader candidates: {:?}",
+                leader_candidates_for_request
+            );
+            if leader_candidates_for_request.is_empty()
                 && let Some(chain) = request.request.get_foreign_chain()
             {
                 metrics::MPC_NUM_REQUESTS_WITHOUT_REFINED_LEADER_TOTAL
@@ -702,7 +718,12 @@ where
                     ])
                     .inc();
             }
-            match request.process(self.my_participant_id, &eligible_leaders, cutoff_block, now) {
+            match request.process(
+                self.my_participant_id,
+                &leader_candidates_for_request,
+                cutoff_block,
+                now,
+            ) {
                 RequestStatus::Drop(reason) => {
                     tracing::debug!(target: "request", reason = %reason, "removing request");
                     if matches!(RequestType::get_type(), types::RequestType::Signature) {
@@ -792,11 +813,14 @@ where
 #[cfg(test)]
 #[expect(non_snake_case)]
 mod tests {
-    use super::{BlockCount, BlockHeight, PendingRequests, QueuedRequest, ReadEligibleLeaders};
+    use super::{
+        BlockCount, BlockHeight, FilterLeaderCandidatesForRequest, PendingRequests, QueuedRequest,
+        ReadLeaderCandidates,
+    };
     use crate::foreign_chain_policy::SupportersByForeignChain;
     use crate::network::liveness::testing::MockLivenessReader;
     use crate::primitives::ParticipantId;
-    use crate::requests::eligible_leaders::EligibleLeaderReader;
+    use crate::requests::leader_selection::LeaderCandidateReader;
     use crate::requests::queue::{
         CHECK_EACH_REQUEST_INTERVAL, LEADER_FAILOVER_INTERVAL,
         MAX_ATTEMPTS_PER_REQUEST_AS_FAILOVER_LEADER, MAX_ATTEMPTS_PER_REQUEST_AS_LEADER,
@@ -860,7 +884,7 @@ mod tests {
 
     type TestRequest = SignatureRequest;
     type TestRequestRespondArgs = contract_args::SignatureRespondArgs;
-    type TestPendingRequests<L = EligibleLeaderReader<Arc<MockLivenessReader>>> =
+    type TestPendingRequests<L = LeaderCandidateReader<Arc<MockLivenessReader>>> =
         PendingRequests<TestRequest, TestRequestRespondArgs, L, Arc<MockLivenessReader>>;
 
     struct TestSetup {
@@ -888,7 +912,7 @@ mod tests {
             let setup = Self::without_pending_requests(count);
             let (_supporters_sender, supporters_by_foreign_chain) =
                 watch::channel(SupportersByForeignChain::new());
-            let leader_reader = EligibleLeaderReader::new(
+            let leader_reader = LeaderCandidateReader::new(
                 setup.participant_ids.clone(),
                 setup.network_api.clone(),
                 supporters_by_foreign_chain,
@@ -992,7 +1016,7 @@ mod tests {
 
         /// Builds the next canonical block, adds it to the shared tracker, and delivers
         /// the resulting update to `pending`. Returns the new block height.
-        fn update<L: ReadEligibleLeaders>(
+        fn update<L: ReadLeaderCandidates>(
             &mut self,
             pending: &mut TestPendingRequests<L>,
         ) -> BlockHeight {
@@ -1016,7 +1040,7 @@ mod tests {
         }
 
         /// Like [`update`] but forks the current head, making a new canonical chain.
-        fn update_canonical_fork<L: ReadEligibleLeaders>(
+        fn update_canonical_fork<L: ReadLeaderCandidates>(
             &mut self,
             pending: &mut TestPendingRequests<L>,
         ) -> BlockHeight {
@@ -1363,7 +1387,10 @@ mod tests {
         // Then
         assert!(to_attempt.is_empty());
         assert_eq!(
-            pending_requests.leader_reader.read_eligible_leaders(&req),
+            pending_requests
+                .leader_reader
+                .read_leader_candidates()
+                .filter_leader_candidates_for_request(&req),
             peers.copied().collect()
         );
     }
@@ -1629,20 +1656,33 @@ mod tests {
         assert!(!pending_requests.requests.contains_key(&req.get_id()));
     }
 
-    struct TestEligibleLeaders {
-        eligible_leaders: Arc<Mutex<HashSet<ParticipantId>>>,
+    struct TestLeaderCandidates {
+        leader_candidates: Arc<Mutex<HashSet<ParticipantId>>>,
     }
 
-    impl ReadEligibleLeaders for TestEligibleLeaders {
-        fn read_eligible_leaders<R: Request>(&self, _request: &R) -> HashSet<ParticipantId> {
-            self.eligible_leaders.lock().unwrap().clone()
+    impl ReadLeaderCandidates for TestLeaderCandidates {
+        type LeaderCandidates = Self;
+
+        fn read_leader_candidates(&self) -> Self {
+            Self {
+                leader_candidates: self.leader_candidates.clone(),
+            }
         }
     }
 
-    impl TestEligibleLeaders {
-        fn new(eligible_leaders: HashSet<ParticipantId>) -> Self {
+    impl FilterLeaderCandidatesForRequest for TestLeaderCandidates {
+        fn filter_leader_candidates_for_request<R: Request>(
+            &self,
+            _request: &R,
+        ) -> HashSet<ParticipantId> {
+            self.leader_candidates.lock().unwrap().clone()
+        }
+    }
+
+    impl TestLeaderCandidates {
+        fn new(leader_candidates: HashSet<ParticipantId>) -> Self {
             Self {
-                eligible_leaders: Arc::new(Mutex::new(eligible_leaders)),
+                leader_candidates: Arc::new(Mutex::new(leader_candidates)),
             }
         }
     }
@@ -1653,10 +1693,10 @@ mod tests {
     #[expect(non_snake_case)]
     fn get_requests_to_attempt__should_reroute_leadership_when_first_leader_is_not_eligible() {
         // Given
-        let leader_reader = TestEligibleLeaders::new(HashSet::new());
-        let eligible_leaders = leader_reader.eligible_leaders.clone();
+        let leader_reader = TestLeaderCandidates::new(HashSet::new());
+        let leader_candidates = leader_reader.leader_candidates.clone();
         let (mut pending_requests, mut setup) = TestSetup::with_leader_reader(leader_reader);
-        *eligible_leaders.lock().unwrap() = setup.participant_ids[1..].iter().copied().collect();
+        *leader_candidates.lock().unwrap() = setup.participant_ids[1..].iter().copied().collect();
         let req = setup.add_request_leader_order(&[0, TestSetup::MY_INDEX]);
         setup.update(&mut pending_requests);
 
@@ -1672,8 +1712,8 @@ mod tests {
     #[expect(non_snake_case)]
     fn get_requests_to_attempt__should_park_request_until_a_leader_is_eligible() {
         // Given
-        let leader_reader = TestEligibleLeaders::new(HashSet::new());
-        let eligible_leaders = leader_reader.eligible_leaders.clone();
+        let leader_reader = TestLeaderCandidates::new(HashSet::new());
+        let leader_candidates = leader_reader.leader_candidates.clone();
         let (mut pending_requests, mut setup) = TestSetup::with_leader_reader(leader_reader);
         let req = setup.add_request_leader();
         setup.update(&mut pending_requests);
@@ -1686,7 +1726,7 @@ mod tests {
         assert!(pending_requests.requests.contains_key(&req.get_id()));
 
         // When
-        *eligible_leaders.lock().unwrap() = setup.participant_ids.iter().copied().collect();
+        *leader_candidates.lock().unwrap() = setup.participant_ids.iter().copied().collect();
         setup.advance_clock(CHECK_EACH_REQUEST_INTERVAL);
         let to_attempt = pending_requests.get_requests_to_attempt();
 

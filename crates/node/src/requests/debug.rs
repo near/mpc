@@ -1,4 +1,7 @@
-use super::queue::{ComputationProgress, PendingRequests, QueuedRequest, ReadEligibleLeaders};
+use super::queue::{
+    ComputationProgress, FilterLeaderCandidatesForRequest, PendingRequests, QueuedRequest,
+    ReadLeaderCandidates,
+};
 use crate::indexer::types::ChainRespondArgs;
 use crate::primitives::ParticipantId;
 use crate::types::Request;
@@ -125,10 +128,10 @@ impl<RequestType: Request, ChainRespondArgsType: ChainRespondArgs>
         &self,
         clock: &near_time::Clock,
         me: ParticipantId,
-        eligible_leaders: &HashSet<ParticipantId>,
+        leader_candidates: &HashSet<ParticipantId>,
     ) -> String {
         let mut output = String::new();
-        let current_leader = self.current_leader(eligible_leaders);
+        let current_leader = self.current_leader(leader_candidates);
         let presumed_leader = self.computation_progress.lock().unwrap().presumed_leader;
         write!(
             &mut output,
@@ -179,15 +182,20 @@ impl<RequestType, ChainRespondArgsType, LeaderReader, IndexerHeightReader> Debug
 where
     RequestType: Request + Clone,
     ChainRespondArgsType: ChainRespondArgs,
-    LeaderReader: ReadEligibleLeaders + Debug,
+    LeaderReader: ReadLeaderCandidates + Debug,
 {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let mut request_lines = Vec::new();
 
+        let leader_candidates = self.leader_reader.read_leader_candidates();
         for request in self.requests.values() {
-            let eligible_leaders = self.leader_reader.read_eligible_leaders(&request.request);
-            let debug_line =
-                request.debug_print(&self.clock, self.my_participant_id, &eligible_leaders);
+            let leader_candidates_for_request =
+                leader_candidates.filter_leader_candidates_for_request(&request.request);
+            let debug_line = request.debug_print(
+                &self.clock,
+                self.my_participant_id,
+                &leader_candidates_for_request,
+            );
             request_lines.push((request.block_height, request.request.get_id(), debug_line));
         }
 

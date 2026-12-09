@@ -1,6 +1,6 @@
 pub mod queue;
 
-pub(crate) mod eligible_leaders;
+pub(crate) mod leader_selection;
 pub(crate) mod metrics;
 
 mod debug;

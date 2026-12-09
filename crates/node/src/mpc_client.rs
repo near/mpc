@@ -12,7 +12,7 @@ use crate::providers::eddsa::EddsaSignatureProvider;
 use crate::providers::robust_ecdsa::RobustEcdsaSignatureProvider;
 use crate::providers::verify_foreign_tx::VerifyForeignTxProvider;
 use crate::providers::{EcdsaSignatureProvider, SignatureProvider};
-use crate::requests::eligible_leaders::EligibleLeaderReader;
+use crate::requests::leader_selection::LeaderCandidateReader;
 use crate::requests::queue::{
     CHECK_EACH_REQUEST_INTERVAL, PendingRequests, REQUEST_EXPIRATION_BLOCKS,
 };
@@ -52,7 +52,7 @@ const TEE_CONTRACT_VERIFICATION_INVOCATION_INTERVAL_DURATION: Duration =
 pub struct MpcClient {
     config: Arc<ConfigFile>,
     network_client: Arc<MeshNetworkClient>,
-    eligible_leader_reader: EligibleLeaderReader<Arc<MeshNetworkClient>>,
+    leader_candidate_reader: LeaderCandidateReader<Arc<MeshNetworkClient>>,
     sign_request_store: Arc<SignRequestStorage>,
     ckd_request_store: Arc<CKDRequestStorage>,
     verify_foreign_tx_request_store: Arc<VerifyForeignTransactionRequestStorage>,
@@ -114,7 +114,7 @@ impl MpcClient {
     pub fn new(
         config: Arc<ConfigFile>,
         network_client: Arc<MeshNetworkClient>,
-        eligible_leader_reader: EligibleLeaderReader<Arc<MeshNetworkClient>>,
+        leader_candidate_reader: LeaderCandidateReader<Arc<MeshNetworkClient>>,
         sign_request_store: Arc<SignRequestStorage>,
         ckd_request_store: Arc<CKDRequestStorage>,
         verify_foreign_tx_request_store: Arc<VerifyForeignTransactionRequestStorage>,
@@ -129,7 +129,7 @@ impl MpcClient {
         Self {
             config,
             network_client,
-            eligible_leader_reader,
+            leader_candidate_reader,
             sign_request_store,
             ckd_request_store,
             verify_foreign_tx_request_store,
@@ -265,7 +265,7 @@ impl MpcClient {
                 Clock::real(),
                 self.network_client.all_participant_ids(),
                 self.network_client.my_participant_id(),
-                self.eligible_leader_reader.clone(),
+                self.leader_candidate_reader.clone(),
                 self.network_client.clone(),
             );
         let mut pending_ckds =
@@ -273,7 +273,7 @@ impl MpcClient {
                 Clock::real(),
                 self.network_client.all_participant_ids(),
                 self.network_client.my_participant_id(),
-                self.eligible_leader_reader.clone(),
+                self.leader_candidate_reader.clone(),
                 self.network_client.clone(),
             );
 
@@ -286,7 +286,7 @@ impl MpcClient {
             Clock::real(),
             self.network_client.all_participant_ids(),
             self.network_client.my_participant_id(),
-            self.eligible_leader_reader.clone(),
+            self.leader_candidate_reader.clone(),
             self.network_client.clone(),
         );
 

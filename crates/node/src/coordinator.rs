@@ -24,7 +24,7 @@ use crate::providers::eddsa::EddsaSignatureProvider;
 use crate::providers::robust_ecdsa::RobustEcdsaSignatureProvider;
 use crate::providers::verify_foreign_tx::VerifyForeignTxProvider;
 use crate::providers::{DomainKeyshare, EcdsaSignatureProvider};
-use crate::requests::eligible_leaders::EligibleLeaderReader;
+use crate::requests::leader_selection::LeaderCandidateReader;
 use crate::runtime::{self, AsyncDroppableRuntime};
 use crate::storage::SignRequestStorage;
 use crate::storage::{CKDRequestStorage, VerifyForeignTransactionRequestStorage};
@@ -745,7 +745,7 @@ where
                         (domain.id, signing_threshold)
                     })
                     .collect();
-                let eligible_leader_reader = EligibleLeaderReader::new(
+                let leader_candidate_reader = LeaderCandidateReader::new(
                     network_client.all_participant_ids(),
                     network_client.clone(),
                     supporters_by_foreign_chain.clone(),
@@ -763,7 +763,7 @@ where
                 let mpc_client = Arc::new(MpcClient::new(
                     config_file.into(),
                     network_client,
-                    eligible_leader_reader,
+                    leader_candidate_reader,
                     sign_request_store,
                     ckd_request_store,
                     verify_foreign_tx_request_store,
