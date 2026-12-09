@@ -689,6 +689,8 @@ impl FakeIndexerCore {
                 completed_ckds: Vec::new(),
                 verify_foreign_tx_requests,
                 completed_verify_foreign_txs: Vec::new(),
+                read_rpc_requests: Vec::new(),
+                completed_read_rpcs: Vec::new(),
             };
             contract.lock().await.env.set_block_height(block.height());
             for (txn, uid) in transactions_to_process {
