@@ -153,7 +153,7 @@ async fn extract__should_return_not_finalized_for_pending_transaction() {
 }
 
 #[tokio::test]
-async fn extract__should_return_transaction_not_found_on_404() {
+async fn extract__should_return_transaction_not_found_on_404_with_transaction_not_found_code() {
     // Given
     let server = MockServer::start();
     server.mock(|when, then| {
@@ -161,7 +161,7 @@ async fn extract__should_return_transaction_not_found_on_404() {
         then.status(404)
             .header("content-type", "application/json")
             .json_body(serde_json::json!({
-                "message": "transaction not found",
+                "message": "Transaction not found by Transaction hash(0xabcdef)",
                 "error_code": "transaction_not_found",
                 "vm_error_code": null
             }));
@@ -207,6 +207,7 @@ async fn extract__should_reject_a_404_without_the_transaction_not_found_code(#[c
         response,
         Err(ForeignChainInspectionError::RpcRequestRejected(_))
     );
+    assert!(!response.unwrap_err().is_transient());
 }
 
 #[rstest]

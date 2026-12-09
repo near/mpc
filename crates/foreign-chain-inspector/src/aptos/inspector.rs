@@ -297,13 +297,13 @@ mod tests {
             }
         }
 
-        fn transaction_not_found() -> Self {
+        fn not_found(error_code: &str) -> Self {
             Self {
                 response: Err(AptosRpcError::ApiError {
                     status: 404,
                     body: serde_json::json!({
                         "message": "Transaction not found by Transaction hash(0xabcdef)",
-                        "error_code": "transaction_not_found",
+                        "error_code": error_code,
                         "vm_error_code": null
                     })
                     .to_string(),
@@ -699,9 +699,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn extract__should_return_transaction_not_found_on_404() {
+    async fn extract__should_return_transaction_not_found_on_404_with_transaction_not_found_code() {
         // Given
-        let inspector = AptosInspector::new(MockAptosClient::transaction_not_found());
+        let inspector = AptosInspector::new(MockAptosClient::not_found("transaction_not_found"));
         let tx_id = tx_id_from_hex(HASH);
 
         // When
@@ -738,14 +738,16 @@ mod tests {
     }
 
     #[rstest]
-    #[case::bad_request(400)]
-    #[case::unauthorized(401)]
-    #[case::forbidden(403)]
-    #[case::gone(410)]
+    #[case::bad_request(MockAptosClient::api_error(400))]
+    #[case::unauthorized(MockAptosClient::api_error(401))]
+    #[case::forbidden(MockAptosClient::api_error(403))]
+    #[case::not_found_without_error_body(MockAptosClient::api_error(404))]
+    #[case::not_found_with_another_code(MockAptosClient::not_found("web_framework_error"))]
+    #[case::gone(MockAptosClient::api_error(410))]
     #[tokio::test]
-    async fn extract__should_reject_deterministic_client_errors(#[case] status: u16) {
+    async fn extract__should_reject_deterministic_client_errors(#[case] client: MockAptosClient) {
         // Given
-        let inspector = AptosInspector::new(MockAptosClient::api_error(status));
+        let inspector = AptosInspector::new(client);
         let tx_id = tx_id_from_hex(HASH);
 
         // When
@@ -846,8 +848,8 @@ mod tests {
 
     #[test]
     fn classified__should_read_a_404_as_a_refusal() {
-        // Given: the transaction lookup intercepts its own 404 before classifying, so here a
-        // 404 can only mean a path the provider does not route.
+        // Given: the transaction lookup intercepts a `transaction_not_found` 404 before
+        // classifying, so any 404 that reaches the classifier is a refusal.
         let answered: Result<LedgerInfoResponse, _> = Err(MockAptosClient::error(404));
 
         // When
