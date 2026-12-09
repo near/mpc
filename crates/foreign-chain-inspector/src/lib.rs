@@ -27,6 +27,7 @@ pub mod contract_interface_conversions;
 pub mod ethereum;
 pub mod evm;
 pub mod hyperevm;
+pub mod inspection_request;
 #[cfg(any(test, feature = "test-utils"))]
 pub mod mock;
 pub mod polygon;
@@ -452,7 +453,7 @@ pub enum EthereumFinality {
 
 /// A failure to obtain a [`Verdict`]: the RPC request failed or the transaction's state
 /// has not settled yet.
-#[derive(Error, Debug)]
+#[derive(Error, Debug, PartialEq, Eq)]
 pub enum ForeignChainInspectionError {
     /// Transient provider failure (transport error, timeout, rate limit, 5xx).
     #[error("RPC request failed: {0}")]
