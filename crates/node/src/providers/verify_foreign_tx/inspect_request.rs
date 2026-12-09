@@ -1,4 +1,4 @@
-use anyhow::{Context, bail};
+use anyhow::Context;
 use foreign_chain_inspector::contract_interface_conversions::ConversionError;
 use foreign_chain_inspector::http_client::HttpClient;
 use foreign_chain_inspector::inspection_request::InspectionRequest;
@@ -64,7 +64,7 @@ pub(crate) async fn inspect_request(
             extract_values(inspectors.starknet.as_ref(), "Starknet", quorum, request).await
         }
         dtos::ForeignChainRpcRequest::Ton(_request) => {
-            bail!("ForeignChainRpcRequest::Ton is unsupported")
+            anyhow::bail!("ForeignChainRpcRequest::Ton is unsupported")
         }
         dtos::ForeignChainRpcRequest::Aptos(request) => {
             extract_values(inspectors.aptos.as_ref(), "Aptos", quorum, request).await
@@ -72,7 +72,7 @@ pub(crate) async fn inspect_request(
         dtos::ForeignChainRpcRequest::Sui(request) => {
             extract_values(inspectors.sui.as_ref(), "Sui", quorum, request).await
         }
-        _ => bail!("unsupported foreign chain request"),
+        _ => anyhow::bail!("unsupported foreign chain request"),
     }
 }
 
