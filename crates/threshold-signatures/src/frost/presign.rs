@@ -45,7 +45,7 @@ impl_secret_debug!({C: Ciphersuite} PresignOutput<C> { show: [commitments_map], 
 /// Maximum incoming buffer entries for the FROST presign protocol.
 const FROST_PRESIGN_MAX_INCOMING_BUFFER_ENTRIES: usize = 1;
 
-/// Runs Presigning of either `EdDSA` or `RedDSA`
+/// Runs FROST presigning
 pub fn presign<C, R>(
     participants: &[Participant],
     me: Participant,
