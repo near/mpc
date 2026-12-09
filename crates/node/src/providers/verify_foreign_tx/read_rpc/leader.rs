@@ -35,12 +35,7 @@ pub(crate) trait ComputeReadRpcSignature {
     ) -> impl Future<Output = anyhow::Result<(Signature, VerifyingKey)>> + Send;
 }
 
-// TODO(#5426): call from the read_rpc leader queue.
 /// Resubmits a response from an earlier attempt instead of starting a new computation.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the read_rpc leader queue is not wired yet")
-)]
 pub(crate) async fn lead_read_rpc(
     inspector: &impl InspectReadRpc,
     open_requests: &OpenReadRpcRequests,

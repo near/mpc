@@ -57,6 +57,7 @@ pub enum RequestType {
     Signature,
     CKD,
     VerifyForeignTx,
+    ReadRpc,
 }
 
 /// The trait that defines common functionality of MPC requests.
@@ -139,6 +140,7 @@ impl fmt::Display for RequestType {
             RequestType::Signature => write!(f, "signature"),
             RequestType::CKD => write!(f, "ckd"),
             RequestType::VerifyForeignTx => write!(f, "verify_foreign_tx"),
+            RequestType::ReadRpc => write!(f, "read_rpc"),
         }
     }
 }
@@ -269,6 +271,8 @@ pub enum RequestId {
     Signature(SignatureId),
     CKD(CKDId),
     VerifyForeignTx(VerifyForeignTxId),
+    #[from(ignore)]
+    ReadRpc(ReadRpcId),
 }
 
 impl RequestId {
@@ -277,6 +281,7 @@ impl RequestId {
             RequestId::Signature(id) => id.yield_receipt_id(),
             RequestId::CKD(id) => id.yield_receipt_id(),
             RequestId::VerifyForeignTx(id) => id.yield_receipt_id(),
+            RequestId::ReadRpc(id) => id,
         }
     }
 }
