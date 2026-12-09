@@ -148,7 +148,7 @@ impl ReqwestAptosClient {
         if !status.is_success() {
             return Err(AptosRpcError::ApiError {
                 status: status.as_u16(),
-                body: response.text().await?,
+                body: response.text().await.unwrap_or_default(),
             });
         }
 
