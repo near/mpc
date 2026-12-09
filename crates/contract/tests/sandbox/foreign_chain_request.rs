@@ -1,6 +1,7 @@
 #![allow(non_snake_case)]
 
 use crate::sandbox::common::{self, SandboxTestSetup};
+use crate::sandbox::utils::consts::SIGNATURE_TIMEOUT_BLOCKS;
 use crate::sandbox::utils::transactions::CallMpcContract;
 use near_mpc_contract_interface::types::{
     self as dtos, ExtractedValue, ForeignChainRpcRequest, ForeignTxPayloadVersion,
@@ -8,8 +9,6 @@ use near_mpc_contract_interface::types::{
 };
 use rand::{SeedableRng, rngs::StdRng};
 use rstest::rstest;
-
-const SIGNATURE_TIMEOUT_BLOCKS: u64 = 200;
 
 #[rstest]
 #[case::ethereum(
