@@ -98,7 +98,7 @@ fn wire_format__should_stay_stable() {
                 count: 64,
             }
             .into(),
-            EcdsaTaskId::OnlinePresignSignature {
+            EcdsaTaskId::Signature {
                 id: hash(1),
                 paired_triple_id: uid(2),
             }
@@ -143,7 +143,7 @@ fn wire_format__should_stay_stable() {
 
 #[rstest]
 #[case::ecdsa_presignature([0, 3])]
-#[case::ecdsa_signature([0, 4])]
+#[case::ecdsa_signature_with_presignature([0, 4])]
 #[case::verify_foreign_tx_with_presignature([4, 0])]
 fn mpc_task_id__should_not_decode_retired_discriminant(#[case] retired_prefix: [u8; 2]) {
     // When
@@ -161,9 +161,9 @@ fn mpc_task_id__should_not_decode_retired_discriminant(#[case] retired_prefix: [
     start(EddsaTaskId::Signature { id: hash(1) }.into()),
     NetworkProtocolVersion::Dec2025
 )]
-#[case::online_presign_signature_start(
+#[case::ecdsa_signature_start(
     start(
-        EcdsaTaskId::OnlinePresignSignature {
+        EcdsaTaskId::Signature {
             id: hash(1),
             paired_triple_id: uid(2),
         }
