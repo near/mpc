@@ -13,7 +13,6 @@ pub enum NetworkProtocolVersion {
     Unsupported = 0,
     Dec2025 = 7,
     Jan2026 = 8,
-    /// Adds [`EcdsaTaskId::OnlinePresignSignature`](crate::network::wire_format::EcdsaTaskId::OnlinePresignSignature).
     Sep2026 = 9,
     /// Adds [`Packet::ConnectedPeersInfo`](crate::network::wire_format::Packet::ConnectedPeersInfo)
     /// and [`VerifyForeignTxTaskId::VerifyForeignTx`](crate::network::wire_format::VerifyForeignTxTaskId::VerifyForeignTx).

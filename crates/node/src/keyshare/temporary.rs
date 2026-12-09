@@ -16,17 +16,18 @@ use zeroize::Zeroizing;
 /// we are sure to have persisted them in temporary key storage.
 pub struct TemporaryKeyStorage {
     storage_dir: PathBuf,
-    local_encryption_key: AesKey128,
+    /// Holds the key schedule. It is as secret as the key.
+    cipher: Aes128Gcm,
 }
 
 impl TemporaryKeyStorage {
-    pub fn new(home_dir: PathBuf, local_encryption_key: AesKey128) -> anyhow::Result<Self> {
+    pub fn new(home_dir: PathBuf, local_encryption_key: &AesKey128) -> anyhow::Result<Self> {
         let storage_dir = home_dir.join("temporary_keys");
         std::fs::create_dir_all(&storage_dir)?;
         durable_fs::sync_parent_dir(&storage_dir)?;
         Ok(Self {
             storage_dir,
-            local_encryption_key,
+            cipher: Aes128Gcm::new(local_encryption_key.as_bytes().into()),
         })
     }
 
@@ -65,7 +66,7 @@ impl TemporaryKeyStorage {
         Ok(PendingKeyshareStorageHandle {
             path,
             key_id,
-            local_encryption_key: self.local_encryption_key.clone(),
+            cipher: self.cipher.clone(),
         })
     }
 
@@ -78,8 +79,7 @@ impl TemporaryKeyStorage {
         }
 
         let data = tokio::fs::read(&path).await?;
-        let cipher = Aes128Gcm::new(self.local_encryption_key.as_bytes().into());
-        let decrypted = Zeroizing::new(db::decrypt(&cipher, &data)?);
+        let decrypted = Zeroizing::new(db::decrypt(&self.cipher, &data)?);
         let keyshare: Keyshare = serde_json::from_slice(&decrypted)?;
         if keyshare.key_id != key_id {
             anyhow::bail!(
@@ -130,7 +130,8 @@ impl TemporaryKeyStorage {
 pub struct PendingKeyshareStorageHandle {
     pub path: PathBuf,
     key_id: KeyEventId,
-    local_encryption_key: AesKey128,
+    /// Holds the key schedule. It is as secret as the key.
+    cipher: Aes128Gcm,
 }
 
 impl PendingKeyshareStorageHandle {
@@ -144,8 +145,7 @@ impl PendingKeyshareStorageHandle {
             keyshare.key_id
         );
         let data = super::to_json_zeroizing(&keyshare)?;
-        let cipher = Aes128Gcm::new(self.local_encryption_key.as_bytes().into());
-        let encrypted = db::encrypt(&cipher, &data);
+        let encrypted = db::encrypt(&self.cipher, &data);
 
         let mut file = tokio::fs::File::create_new(&self.path).await?;
         file.write_all(&encrypted).await?;
@@ -174,7 +174,7 @@ mod tests {
     async fn test_temporary_key_storage() {
         let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
         let (cfg, _tempdir) = keyshare::generate_key_storage_config();
-        let storage = TemporaryKeyStorage::new(cfg.home_dir, cfg.local_encryption_key).unwrap();
+        let storage = TemporaryKeyStorage::new(cfg.home_dir, &cfg.local_encryption_key).unwrap();
 
         let key1 = test_utils::generate_dummy_keyshare(1, 2, 1, &mut rng);
         let key2 = test_utils::generate_dummy_keyshare(1, 2, 2, &mut rng);

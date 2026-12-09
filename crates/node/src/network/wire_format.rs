@@ -8,8 +8,8 @@ use crate::primitives::{
     ConnectedPeersInfo, IndexerHeightMessage, MpcMessage, MpcStartMessage, UniqueId,
 };
 use crate::protocol_version::NetworkProtocolVersion;
-use crate::types::{CKDId, SignatureId, VerifyForeignTxId};
 use borsh::{BorshDeserialize, BorshSerialize};
+use near_indexer_primitives::CryptoHash;
 use near_mpc_contract_interface::types::KeyEventId;
 use std::fmt::Debug;
 
@@ -126,7 +126,7 @@ impl MpcTaskId {
                 | RobustEcdsaTaskId::KeyResharing { .. }
                 | RobustEcdsaTaskId::Signature { .. },
             ) => NetworkProtocolVersion::Dec2025,
-            MpcTaskId::EcdsaTaskId(EcdsaTaskId::OnlinePresignSignature { .. }) => {
+            MpcTaskId::EcdsaTaskId(EcdsaTaskId::Signature { .. }) => {
                 NetworkProtocolVersion::Sep2026
             }
             MpcTaskId::VerifyForeignTxTaskId(VerifyForeignTxTaskId::VerifyForeignTx { .. }) => {
@@ -151,8 +151,8 @@ pub enum EcdsaTaskId {
         count: u32,
     } = 2,
     // Discriminants 3 and 4 are retired and must not be reused.
-    OnlinePresignSignature {
-        id: SignatureId,
+    Signature {
+        id: CryptoHash,
         paired_triple_id: UniqueId,
     } = 5,
 }
@@ -169,7 +169,7 @@ impl From<EcdsaTaskId> for MpcTaskId {
 pub enum EddsaTaskId {
     KeyGeneration { key_event: KeyEventId } = 0,
     KeyResharing { key_event: KeyEventId } = 1,
-    Signature { id: SignatureId } = 2,
+    Signature { id: CryptoHash } = 2,
 }
 
 impl From<EddsaTaskId> for MpcTaskId {
@@ -184,7 +184,7 @@ impl From<EddsaTaskId> for MpcTaskId {
 pub enum CKDTaskId {
     KeyGeneration { key_event: KeyEventId } = 0,
     KeyResharing { key_event: KeyEventId } = 1,
-    Ckd { id: CKDId } = 2,
+    Ckd { id: CryptoHash } = 2,
 }
 
 impl From<CKDTaskId> for MpcTaskId {
@@ -199,7 +199,7 @@ impl From<CKDTaskId> for MpcTaskId {
 pub enum RobustEcdsaTaskId {
     KeyGeneration { key_event: KeyEventId } = 0,
     KeyResharing { key_event: KeyEventId } = 1,
-    Signature { id: SignatureId } = 2,
+    Signature { id: CryptoHash } = 2,
 }
 
 impl From<RobustEcdsaTaskId> for MpcTaskId {
@@ -214,7 +214,7 @@ impl From<RobustEcdsaTaskId> for MpcTaskId {
 pub enum VerifyForeignTxTaskId {
     // Discriminant 0 is retired and must not be reused.
     VerifyForeignTx {
-        id: VerifyForeignTxId,
+        id: CryptoHash,
         paired_triple_id: UniqueId,
     } = 1,
 }
