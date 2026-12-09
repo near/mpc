@@ -16,7 +16,6 @@ use foreign_chain_inspector::{
         inspector::{BitcoinExtractor, BitcoinInspector},
     },
 };
-use mpc_node_config::{AuthConfig, ForeignChainProviderConfig};
 
 use foreign_chain_rpc_interfaces::bitcoin::{
     GetBlockHeaderVerboseResponse, GetRawTransactionVerboseResponse, TransportBitcoinBlockHash,
@@ -448,11 +447,7 @@ async fn inspector_extracts_block_hash_via_http_rpc_client() {
         });
     });
 
-    let client = foreign_chain_rpc_factory::build_http_client(&ForeignChainProviderConfig {
-        rpc_url: server.url("/"),
-        auth: AuthConfig::None,
-    })
-    .unwrap();
+    let client = common::http_client_for(&server);
     let inspector = BitcoinInspector::new(client);
 
     // when
@@ -485,11 +480,7 @@ async fn network_fingerprint__should_ask_the_provider_for_the_hash_at_height_zer
             }));
         })
         .await;
-    let client = foreign_chain_rpc_factory::build_http_client(&ForeignChainProviderConfig {
-        rpc_url: server.url("/"),
-        auth: AuthConfig::None,
-    })
-    .unwrap();
+    let client = common::http_client_for(&server);
     let inspector = BitcoinInspector::new(client);
 
     // When
