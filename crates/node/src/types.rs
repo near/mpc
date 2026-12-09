@@ -7,7 +7,6 @@ use near_account_id::AccountId;
 use near_contract_transport::BlockHeight;
 use near_indexer_primitives::CryptoHash;
 use near_mpc_contract_interface::types::{Ed25519PublicKey, Payload, Tweak};
-use near_mpc_crypto_types::kdf;
 use near_time::Utc;
 use serde::{Deserialize, Serialize};
 
@@ -61,8 +60,6 @@ pub enum RequestType {
     ReadRpc,
 }
 
-pub type RequestId = CryptoHash;
-
 /// The trait that defines common functionality of MPC requests.
 pub trait Request {
     fn get_id(&self) -> RequestId;
@@ -72,8 +69,6 @@ pub trait Request {
     fn get_foreign_chain(&self) -> Option<dtos::ForeignChain>;
     fn get_type() -> RequestType;
 }
-
-pub type CKDId = CryptoHash;
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct CKDRequest {
@@ -109,8 +104,6 @@ impl FromChain<CKDRequestFromChain> for CKDRequest {
     }
 }
 
-pub type SignatureId = CryptoHash;
-
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct SignatureRequest {
     /// The unique ID that identifies the signature, and can also uniquely identify the response.
@@ -129,13 +122,12 @@ impl FromChain<SignatureRequestFromChain> for SignatureRequest {
             signature_id,
             receipt_id,
             request,
-            predecessor_id,
         } = chain_value;
         Self {
             id: signature_id,
             receipt_id,
             payload: request.payload,
-            tweak: kdf::derive_tweak(&predecessor_id, &request.path),
+            tweak: request.tweak,
             timestamp_nanosec: block.timestamp_nanosec,
             domain: request.domain_id,
         }
@@ -152,8 +144,6 @@ impl fmt::Display for RequestType {
         }
     }
 }
-
-pub type VerifyForeignTxId = CryptoHash;
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct VerifyForeignTxRequest {
@@ -189,7 +179,7 @@ impl FromChain<VerifyForeignTxRequestFromChain> for VerifyForeignTxRequest {
 
 impl Request for CKDRequest {
     fn get_id(&self) -> RequestId {
-        self.id
+        self.id.into()
     }
 
     fn get_receipt_id(&self) -> CryptoHash {
@@ -215,7 +205,7 @@ impl Request for CKDRequest {
 
 impl Request for SignatureRequest {
     fn get_id(&self) -> RequestId {
-        self.id
+        self.id.into()
     }
 
     fn get_receipt_id(&self) -> CryptoHash {
@@ -241,7 +231,7 @@ impl Request for SignatureRequest {
 
 impl Request for VerifyForeignTxRequest {
     fn get_id(&self) -> RequestId {
-        self.id
+        self.id.into()
     }
 
     fn get_receipt_id(&self) -> CryptoHash {
@@ -262,6 +252,103 @@ impl Request for VerifyForeignTxRequest {
 
     fn get_type() -> RequestType {
         RequestType::VerifyForeignTx
+    }
+}
+
+#[derive(
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Debug,
+    derive_more::Display,
+    derive_more::From,
+)]
+pub enum RequestId {
+    Signature(SignatureId),
+    CKD(CKDId),
+    VerifyForeignTx(VerifyForeignTxId),
+}
+
+impl RequestId {
+    pub(crate) fn yield_receipt_id(self) -> CryptoHash {
+        match self {
+            RequestId::Signature(id) => id.yield_receipt_id(),
+            RequestId::CKD(id) => id.yield_receipt_id(),
+            RequestId::VerifyForeignTx(id) => id.yield_receipt_id(),
+        }
+    }
+}
+
+/// The ID of the receipt in which the contract returns the signature.
+#[derive(
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Debug,
+    Serialize,
+    Deserialize,
+    derive_more::Display,
+    derive_more::From,
+)]
+pub struct SignatureId(CryptoHash);
+
+impl SignatureId {
+    pub(crate) fn yield_receipt_id(self) -> CryptoHash {
+        self.0
+    }
+}
+
+/// The ID of the receipt in which the contract returns the confidential key.
+#[derive(
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Debug,
+    Serialize,
+    Deserialize,
+    derive_more::Display,
+    derive_more::From,
+)]
+pub struct CKDId(CryptoHash);
+
+impl CKDId {
+    pub(crate) fn yield_receipt_id(self) -> CryptoHash {
+        self.0
+    }
+}
+
+/// The ID of the receipt in which the contract returns the foreign transaction verification.
+#[derive(
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Debug,
+    Serialize,
+    Deserialize,
+    derive_more::Display,
+    derive_more::From,
+)]
+pub struct VerifyForeignTxId(CryptoHash);
+
+impl VerifyForeignTxId {
+    pub(crate) fn yield_receipt_id(self) -> CryptoHash {
+        self.0
     }
 }
 
