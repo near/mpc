@@ -127,8 +127,9 @@ pub trait PermanentKeyStorageBackend: Send + Sync {
 /// and only when we transition to Running do we move it to permanent key storage.
 ///
 /// Keysets older than the latest one are deleted, since a share of an earlier epoch still counts
-/// towards reconstructing the key. The exception is the newest keyset of an earlier epoch, kept
-/// as a fallback should the keys of the latest epoch prove unusable.
+/// towards reconstructing the key. The exceptions are the newest keyset of an earlier epoch, kept
+/// as a fallback should the keys of the latest epoch prove unusable, and any keyset with more
+/// domains than the latest one, which holds shares the latest one lacks.
 pub struct PermanentKeyStorage<B> {
     backend: B,
 }
@@ -149,8 +150,8 @@ impl<B: PermanentKeyStorageBackend> PermanentKeyStorage<B> {
         Ok(data.map(|data| serde_json::from_slice(&data)).transpose()?)
     }
 
-    /// Deletes the keysets older than the stored one, except the newest one of an earlier epoch.
-    /// Deletes nothing when no keyset is stored.
+    /// Deletes the keysets older than the stored one, except the newest one of an earlier epoch
+    /// and those with more domains than the stored one. Deletes nothing when no keyset is stored.
     pub async fn prune(&self) -> anyhow::Result<()> {
         // Without a stored keyset, the files may be the only copies left.
         let Some(stored) = self.load().await? else {
@@ -169,8 +170,9 @@ impl<B: PermanentKeyStorageBackend> PermanentKeyStorage<B> {
     /// Attempts to store the given [`PermanentKeyshareData`] in persistent storage,
     /// replacing existing data only if the new keyset is considered valid.
     ///
-    /// The keysets stored before it are deleted, except the newest one of an earlier epoch, so
-    /// only call this with the keyset the contract is Running in, or Resharing from.
+    /// The keysets stored before it are deleted, except the newest one of an earlier epoch and
+    /// those with more domains than it, so only call this with the keyset the contract is Running
+    /// in, or Resharing from.
     ///
     /// Validation is performed against the latest stored keyset to prevent
     /// accidental downgrades or mismatches.
@@ -240,18 +242,19 @@ impl<B: PermanentKeyStorageBackend> PermanentKeyStorage<B> {
 }
 
 /// Returns the identifiers in `stored` of the keysets that `current` replaces, except the newest
-/// one of an earlier epoch.
+/// keyset in `stored` of an earlier epoch.
 ///
 /// Never returns a newer keyset, so that no keyset is lost when `current` is not the latest one.
 fn identifiers_to_delete(
     current: StorageIdentifier,
     stored: &BTreeSet<StorageIdentifier>,
 ) -> BTreeSet<StorageIdentifier> {
-    let older = stored
+    let previous = stored.iter().rfind(|id| id.epoch_id < current.epoch_id);
+    stored
         .iter()
-        .filter(|id| current.replaces(**id) == Replacement::Replaces);
-    let previous = older.clone().rfind(|id| id.epoch_id < current.epoch_id);
-    older.filter(|id| Some(*id) != previous).copied().collect()
+        .filter(|id| current.replaces(**id) == Replacement::Replaces && Some(*id) != previous)
+        .copied()
+        .collect()
 }
 
 #[cfg(test)]
@@ -537,6 +540,15 @@ mod tests {
         &[id("epoch_0_with_1_domains")],
     )]
     #[case::the_older_keysets_of_the_previous_epoch(
+        id("epoch_2_with_1_domains"),
+        &[
+            id("epoch_1_with_1_domains"),
+            id("epoch_1_with_2_domains"),
+            id("epoch_2_with_1_domains"),
+        ],
+        &[id("epoch_1_with_1_domains")],
+    )]
+    #[case::the_older_keysets_of_the_previous_epoch_when_it_has_as_many_domains(
         id("epoch_2_with_2_domains"),
         &[
             id("epoch_1_with_1_domains"),
@@ -564,6 +576,24 @@ mod tests {
             id("epoch_3_with_1_domains"),
         ],
         &[id("epoch_0_with_1_domains")],
+    )]
+    #[case::not_an_older_keyset_with_more_domains(
+        id("epoch_3_with_1_domains"),
+        &[
+            id("epoch_1_with_2_domains"),
+            id("epoch_2_with_1_domains"),
+            id("epoch_3_with_1_domains"),
+        ],
+        &[],
+    )]
+    #[case::the_epochs_before_the_previous_one_when_it_has_more_domains(
+        id("epoch_3_with_1_domains"),
+        &[
+            id("epoch_1_with_1_domains"),
+            id("epoch_2_with_2_domains"),
+            id("epoch_3_with_1_domains"),
+        ],
+        &[id("epoch_1_with_1_domains")],
     )]
     fn identifiers_to_delete__should_return_only_older_keysets_except_the_newest_of_an_earlier_epoch(
         #[case] current: StorageIdentifier,
