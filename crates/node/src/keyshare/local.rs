@@ -6,23 +6,23 @@ use crate::home_paths;
 use aes_gcm::{Aes128Gcm, KeyInit};
 use anyhow::Context;
 use std::path::PathBuf;
-use tokio::io::AsyncWriteExt;
 
 /// Stores the permanent keyshare in a local encrypted file.
 pub struct LocalPermanentKeyStorageBackend {
     home_dir: PathBuf,
     permanent_key_dir: PathBuf,
-    encryption_key: AesKey128,
+    /// Holds the key schedule. It is as secret as the key.
+    cipher: Aes128Gcm,
 }
 
 impl LocalPermanentKeyStorageBackend {
-    pub async fn new(home_dir: PathBuf, key: AesKey128) -> anyhow::Result<Self> {
+    pub async fn new(home_dir: PathBuf, key: &AesKey128) -> anyhow::Result<Self> {
         let permanent_key_dir = home_paths::permanent_keys_dir(&home_dir);
         tokio::fs::create_dir_all(&permanent_key_dir).await?;
         Ok(Self {
             home_dir,
             permanent_key_dir,
-            encryption_key: key,
+            cipher: Aes128Gcm::new(key.as_bytes().into()),
         })
     }
 }
@@ -37,35 +37,22 @@ impl PermanentKeyStorageBackend for LocalPermanentKeyStorageBackend {
         let data = tokio::fs::read(&keyfile)
             .await
             .context("Failed to read key file")?;
-        let cipher = Aes128Gcm::new(self.encryption_key.as_bytes().into());
-        let decrypted = db::decrypt(&cipher, &data).context("Failed to decrypt key file")?;
+        let decrypted = db::decrypt(&self.cipher, &data).context("Failed to decrypt key file")?;
         Ok(Some(decrypted))
     }
 
     async fn store(&self, data: &[u8], identifier: &str) -> anyhow::Result<()> {
-        let cipher = Aes128Gcm::new(self.encryption_key.as_bytes().into());
-        let encrypted = db::encrypt(&cipher, data);
+        let encrypted = db::encrypt(&self.cipher, data);
         // Write the new permanent keyshare to a separate file, and then point `key` at it, so
         // that `key` always holds either the old or the new keyshare.
         let keyfile_for_epoch = self.permanent_key_dir.join(identifier);
-        let mut file = tokio::fs::File::create_new(&keyfile_for_epoch)
-            .await
-            .context("Failed to create PermanentKeyshareData file")?;
-        file.write_all(&encrypted)
-            .await
-            .context("Failed to write PermanentKeyshareData file")?;
-        file.sync_all()
-            .await
-            .context("Failed to sync PermanentKeyshareData file")?;
-        drop(file);
-
         // Replace `key` with a rename, never deleting it first: `load` treats a missing `key`
         // as no keyshare.
         let keyfile = home_paths::permanent_key_link(&self.home_dir);
         let keyfile_tmp = keyfile.with_added_extension("tmp");
         tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
-            durable_fs::sync_parent_dir(&keyfile_for_epoch)
-                .context("Failed to sync the permanent keys directory")?;
+            durable_fs::write_file_durably(&keyfile_for_epoch, &encrypted)
+                .context("Failed to write PermanentKeyshareData file")?;
             std::fs::remove_file(&keyfile_tmp).ok(); // left behind by an interrupted store
             std::fs::hard_link(&keyfile_for_epoch, &keyfile_tmp)
                 .context("Failed to link PermanentKeyshareData file")?;
@@ -74,7 +61,7 @@ impl PermanentKeyStorageBackend for LocalPermanentKeyStorageBackend {
             Ok(())
         })
         .await
-        .context("key link task failed")??;
+        .context("keyshare store task failed")??;
         Ok(())
     }
 
@@ -110,6 +97,7 @@ impl PermanentKeyStorageBackend for LocalPermanentKeyStorageBackend {
 #[cfg(test)]
 #[expect(non_snake_case)]
 mod tests {
+    use crate::home_paths;
     use crate::keyshare::permanent::PermanentKeyStorageBackend;
     use crate::keyshare::test_utils;
     use rstest::rstest;
@@ -140,6 +128,38 @@ mod tests {
         // Then
         assert_eq!(storage.load().await.unwrap().unwrap(), b"456");
         assert!(!std::fs::exists(dir.path().join("key.tmp")).unwrap());
+    }
+
+    const OLD_IDENTIFIER: &str = "id1";
+    const OLD_DATA: &[u8] = b"123";
+    const NEW_IDENTIFIER: &str = "id2";
+    const NEW_DATA: &[u8] = b"456";
+    const PARTLY_WRITTEN_DATA: &[u8] = b"partial";
+
+    #[rstest]
+    #[case::the_keyset_file(NEW_IDENTIFIER.to_string())]
+    #[case::its_temp_file(format!("{NEW_IDENTIFIER}.tmp"))]
+    #[tokio::test]
+    async fn store__should_replace_a_partly_written_file_of_the_keyset(
+        #[case] partly_written_file: String,
+    ) {
+        // Given
+        let dir = tempfile::tempdir().unwrap();
+        let storage = test_utils::open_test_permanent_backend(dir.path()).await;
+        storage.store(OLD_DATA, OLD_IDENTIFIER).await.unwrap();
+        let partly_written_path =
+            home_paths::permanent_keys_dir(dir.path()).join(partly_written_file);
+        std::fs::write(partly_written_path, PARTLY_WRITTEN_DATA).unwrap();
+
+        // When
+        storage.store(NEW_DATA, NEW_IDENTIFIER).await.unwrap();
+
+        // Then
+        assert_eq!(storage.load().await.unwrap().unwrap(), NEW_DATA);
+        assert_eq!(
+            test_utils::list_permanent_key_files(dir.path()),
+            [OLD_IDENTIFIER, NEW_IDENTIFIER]
+        );
     }
 
     #[tokio::test]

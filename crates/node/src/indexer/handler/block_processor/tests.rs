@@ -9,11 +9,13 @@ use near_mpc_contract_interface::call_args::{
     RequestAppPrivateKeyArgs, SignArgs as SignCallArgs, VerifyForeignTransactionArgs,
 };
 use near_mpc_contract_interface::types::{
-    CKDAppPublicKey, EvmExtractor, EvmFinality, EvmRpcRequest, EvmTxId, ForeignChainRpcRequest,
-    ForeignTxPayloadVersion, Payload,
+    CKDAppPublicKey, CKDRequest, CKDRequestArgs, EvmExtractor, EvmFinality, EvmRpcRequest, EvmTxId,
+    ForeignChainRpcRequest, ForeignTxPayloadVersion, Payload, SignRequestArgs, SignatureRequest,
+    VerifyForeignTransactionRequest, VerifyForeignTransactionRequestArgs,
 };
 use near_mpc_crypto_types::Bls12381G1PublicKey;
 use rstest::rstest;
+use serde::Serialize;
 use serde_json::json;
 
 const RECEIPT_ID: CryptoHash = CryptoHash([1; 32]);
@@ -132,14 +134,14 @@ fn sign_function_call() -> ActionView {
 
 fn indexed_sign_request() -> IndexedRequest {
     IndexedRequest::Signature(SignatureRequestFromChain {
-        signature_id: NEXT_RECEIPT_ID,
+        signature_id: SignatureId::from(NEXT_RECEIPT_ID),
         receipt_id: RECEIPT_ID,
-        request: SignArgs {
-            payload: payload(),
-            path: DERIVATION_PATH.to_string(),
-            domain_id: DomainId::default(),
-        },
-        predecessor_id: CALLER.parse().unwrap(),
+        request: SignatureRequest::new(
+            DomainId::default(),
+            payload(),
+            &CALLER.parse().unwrap(),
+            DERIVATION_PATH,
+        ),
     })
 }
 
@@ -159,21 +161,15 @@ fn request_app_private_key_receipt() -> ReceiptView {
 }
 
 fn indexed_ckd_request() -> IndexedRequest {
-    let app_id = CKDRequest::new(
-        app_public_key(),
-        DomainId::default(),
-        &CALLER.parse().unwrap(),
-        DERIVATION_PATH,
-    )
-    .app_id;
     IndexedRequest::Ckd(CKDRequestFromChain {
-        ckd_id: NEXT_RECEIPT_ID,
+        ckd_id: CKDId::from(NEXT_RECEIPT_ID),
         receipt_id: RECEIPT_ID,
-        request: CKDArgs {
-            app_public_key: app_public_key(),
-            app_id,
-            domain_id: DomainId::default(),
-        },
+        request: CKDRequest::new(
+            app_public_key(),
+            DomainId::default(),
+            &CALLER.parse().unwrap(),
+            DERIVATION_PATH,
+        ),
     })
 }
 
@@ -190,9 +186,14 @@ fn verify_foreign_transaction_receipt() -> ReceiptView {
 
 fn indexed_foreign_tx_request() -> IndexedRequest {
     IndexedRequest::VerifyForeignTx(VerifyForeignTxRequestFromChain {
-        verify_foreign_tx_id: NEXT_RECEIPT_ID,
+        verify_foreign_tx_id: VerifyForeignTxId::from(NEXT_RECEIPT_ID),
         receipt_id: RECEIPT_ID,
-        request: foreign_tx_request_args(),
+        request: VerifyForeignTransactionRequest {
+            request: ethereum_request(),
+            domain_id: DomainId::default(),
+            payload_version: ForeignTxPayloadVersion::V1,
+            expected_payload_hash: None,
+        },
     })
 }
 

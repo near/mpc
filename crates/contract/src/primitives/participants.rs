@@ -68,7 +68,7 @@ impl Participants {
             return Err(InvalidParameters::ParticipantAlreadyUsed.into());
         }
         self.participants.push((account_id.clone(), id, info));
-        self.next_id.0 = id.0 + 1;
+        self.next_id = id.next();
         Ok(())
     }
 
