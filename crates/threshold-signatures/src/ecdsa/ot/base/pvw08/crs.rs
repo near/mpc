@@ -81,6 +81,44 @@ impl Crs {
         };
         (crs, MessyTrapdoor { x0, x1 })
     }
+
+    /// Samples a decryption-mode string together with its trapdoor.
+    pub fn decryption_mode_with_trapdoor(
+        rng: &mut impl rand_core::CryptoRngCore,
+    ) -> (Self, DecryptionTrapdoor) {
+        let g0 = ProjectivePoint::GENERATOR * random_nonzero(rng);
+        let ratio = random_nonzero(rng);
+        let x = random_nonzero(rng);
+        let g1 = g0 * ratio;
+        let crs = Self {
+            g0,
+            h0: g0 * x,
+            g1,
+            h1: g1 * x,
+        };
+        (crs, DecryptionTrapdoor { ratio })
+    }
+}
+
+/// The exponent `ratio` with `g1 = ratio * g0` and `h1 = ratio * h0`.
+#[cfg(test)]
+pub struct DecryptionTrapdoor {
+    ratio: crate::ecdsa::Scalar,
+}
+
+#[cfg(test)]
+impl DecryptionTrapdoor {
+    /// Maps the exponent of a public key on branch `choice` to its exponent
+    /// on the other branch.
+    pub fn exponent_on_other_branch(
+        &self,
+        choice: Choice,
+        exponent: &crate::ecdsa::Scalar,
+    ) -> crate::ecdsa::Scalar {
+        let inverse = self.ratio.invert().unwrap();
+        let (down, up) = (inverse * exponent, self.ratio * exponent);
+        crate::ecdsa::Scalar::conditional_select(&down, &up, choice)
+    }
 }
 
 #[cfg(test)]

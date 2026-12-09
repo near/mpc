@@ -1,11 +1,14 @@
 use rand_core::CryptoRngCore;
 use serde::{Deserialize, Serialize};
-use zeroize::ZeroizeOnDrop;
+use subtle::ConditionallySelectable;
+use zeroize::{ZeroizeOnDrop, Zeroizing};
 
-use super::crs::Crs;
+use super::{crs::Crs, sender::SenderCiphertext};
 use crate::{
     crypto::constants::SECURITY_PARAMETER,
-    ecdsa::{CoefficientCommitment, Scalar, Secp256K1Sha256, ot::bits::BitVector},
+    ecdsa::{CoefficientCommitment, ProjectivePoint, Scalar, Secp256K1Sha256, ot::bits::BitVector},
+    errors::ProtocolError,
+    participants::Participant,
 };
 
 /// The receiver's choice bits and secret exponents for a batch of
@@ -44,6 +47,40 @@ impl ReceiverSecrets {
             })
             .collect()
     }
+
+    /// Recovers the chosen message of every transfer.
+    ///
+    /// `ciphertexts` is the message received from `sender`. It is rejected
+    /// if it does not hold one ciphertext per transfer.
+    pub fn decrypt(
+        &self,
+        sender: Participant,
+        ciphertexts: &[SenderCiphertext],
+    ) -> Result<Zeroizing<Vec<ProjectivePoint>>, ProtocolError> {
+        if ciphertexts.len() != self.exponents.len() {
+            return Err(ProtocolError::UnexpectedLength {
+                expected: self.exponents.len(),
+                actual: ciphertexts.len(),
+                participant: sender,
+            });
+        }
+
+        let transfers = self.choices.bits().zip(&self.exponents);
+        let messages = transfers
+            .zip(ciphertexts)
+            .map(|((choice, exponent), ciphertext)| {
+                let select = |a: &CoefficientCommitment, b: &CoefficientCommitment| {
+                    ProjectivePoint::conditional_select(&a.value(), &b.value(), choice)
+                };
+                let u = select(&ciphertext.u0, &ciphertext.u1);
+                let w = select(&ciphertext.w0, &ciphertext.w1);
+                // The mask alone unmasks the chosen message.
+                let mask = Zeroizing::new(u * exponent);
+                w - &*mask
+            })
+            .collect();
+        Ok(Zeroizing::new(messages))
+    }
 }
 
 /// The receiver's message for one transfer. Deserialization rejects the
@@ -61,15 +98,42 @@ mod test {
     use rand::SeedableRng;
 
     use super::*;
-    use crate::{crypto::hash, participants::Participant, test_utils::MockCryptoRng};
+    use crate::{
+        crypto::hash,
+        ecdsa::{Field, Secp256K1ScalarField, ot::base::pvw08::encrypt},
+        test_utils::MockCryptoRng,
+    };
+
+    fn sender() -> Participant {
+        Participant::from(0u32)
+    }
+
+    fn receiver() -> Participant {
+        Participant::from(1u32)
+    }
 
     fn hashed_crs() -> Crs {
         let sid = hash::hash(&"session").unwrap().into();
-        Crs::derive(&sid, Participant::from(0u32), Participant::from(1u32)).unwrap()
+        Crs::derive(&sid, sender(), receiver()).unwrap()
     }
 
     fn random_secrets(rng: &mut impl CryptoRngCore) -> ReceiverSecrets {
         ReceiverSecrets::new(&BitVector::random(rng), rng)
+    }
+
+    /// Encrypts two random messages per transfer under the keys of `secrets`.
+    fn encrypt_random_messages(
+        crs: &Crs,
+        secrets: &ReceiverSecrets,
+        rng: &mut impl CryptoRngCore,
+    ) -> (Vec<[ProjectivePoint; 2]>, Vec<SenderCiphertext>) {
+        let mut point = || ProjectivePoint::GENERATOR * Secp256K1ScalarField::random(rng);
+        let messages: Vec<_> = (0..SECURITY_PARAMETER)
+            .map(|_| [point(), point()])
+            .collect();
+        let public_keys = secrets.public_keys(crs);
+        let ciphertexts = encrypt(crs, receiver(), &public_keys, &messages, rng).unwrap();
+        (messages, ciphertexts)
     }
 
     #[test]
@@ -140,5 +204,83 @@ mod test {
         // Then
         let first_keys: Vec<_> = public_keys.iter().take(2).collect();
         insta::assert_json_snapshot!(first_keys);
+    }
+
+    #[test]
+    fn decrypt__should_recover_the_chosen_messages() {
+        // Given
+        let mut rng = MockCryptoRng::seed_from_u64(42);
+        let crs = hashed_crs();
+        let secrets = random_secrets(&mut rng);
+        let (messages, ciphertexts) = encrypt_random_messages(&crs, &secrets, &mut rng);
+
+        // When
+        let decrypted = secrets.decrypt(sender(), &ciphertexts).unwrap();
+
+        // Then
+        let expected: Vec<_> = messages
+            .iter()
+            .zip(secrets.choices.bits())
+            .map(|([m0, m1], choice)| ProjectivePoint::conditional_select(m0, m1, choice))
+            .collect();
+        assert_eq!(*decrypted, expected);
+    }
+
+    #[test]
+    fn decrypt__should_reject_a_batch_of_the_wrong_length() {
+        // Given
+        let mut rng = MockCryptoRng::seed_from_u64(42);
+        let crs = hashed_crs();
+        let secrets = random_secrets(&mut rng);
+        let (_, mut ciphertexts) = encrypt_random_messages(&crs, &secrets, &mut rng);
+        ciphertexts.pop();
+
+        // When
+        let result = secrets.decrypt(sender(), &ciphertexts);
+
+        // Then
+        assert_eq!(
+            result.err(),
+            Some(ProtocolError::UnexpectedLength {
+                expected: SECURITY_PARAMETER,
+                actual: SECURITY_PARAMETER - 1,
+                participant: sender(),
+            })
+        );
+    }
+
+    /// Shows why the string must be messy. In decryption mode, a receiver
+    /// holding the trapdoor also recovers the messages it did not choose.
+    #[test]
+    fn decrypt__should_recover_both_messages_under_a_decryption_mode_string() {
+        // Given
+        let mut rng = MockCryptoRng::seed_from_u64(42);
+        let (crs, trapdoor) = Crs::decryption_mode_with_trapdoor(&mut rng);
+        let secrets = random_secrets(&mut rng);
+        let (messages, ciphertexts) = encrypt_random_messages(&crs, &secrets, &mut rng);
+        let other_branch = ReceiverSecrets {
+            choices: secrets.choices.not(),
+            exponents: secrets
+                .choices
+                .bits()
+                .zip(&secrets.exponents)
+                .map(|(choice, exponent)| trapdoor.exponent_on_other_branch(choice, exponent))
+                .collect(),
+        };
+
+        // When
+        let chosen = secrets.decrypt(sender(), &ciphertexts).unwrap();
+        let unchosen = other_branch.decrypt(sender(), &ciphertexts).unwrap();
+
+        // Then
+        let select = |choices: &BitVector| -> Vec<_> {
+            messages
+                .iter()
+                .zip(choices.bits())
+                .map(|([m0, m1], choice)| ProjectivePoint::conditional_select(m0, m1, choice))
+                .collect()
+        };
+        assert_eq!(*chosen, select(&secrets.choices));
+        assert_eq!(*unchosen, select(&other_branch.choices));
     }
 }
