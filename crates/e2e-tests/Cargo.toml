@@ -40,8 +40,8 @@ tracing = { workspace = true }
 
 [dev-dependencies]
 blstrs = { workspace = true }
-contract-history = { workspace = true }
 group = { workspace = true }
+historic-contracts = { workspace = true }
 mpc-primitives = { workspace = true }
 near-mpc-bounded-collections = { workspace = true }
 regex = { workspace = true }
