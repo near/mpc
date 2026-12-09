@@ -45,9 +45,12 @@ impl EddsaSignatureProvider {
             )
             .context("Can't choose active participants for a eddsa signature")?;
 
-        let channel = self
-            .client
-            .new_channel_for_task(EddsaTaskId::Signature { id }, participants.clone())?;
+        let channel = self.client.new_channel_for_task(
+            EddsaTaskId::Signature {
+                id: id.yield_receipt_id(),
+            },
+            participants.clone(),
+        )?;
 
         let result = SignComputation {
             keygen_output: keyshare.keygen_output,

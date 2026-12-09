@@ -165,12 +165,7 @@ impl ComputeReadRpcSignature for VerifyForeignTxProvider {
         .await?;
         time::timeout(
             attempt_timeout,
-            ecdsa.make_online_presign_signature_leader_given_parameters(
-                sign_request,
-                keyshare,
-                triples,
-                channel,
-            ),
+            ecdsa.make_signature_leader_given_parameters(sign_request, keyshare, triples, channel),
         )
         .await
         .with_context(|| format!("read_rpc computation for request {} timed out", request.id))?
