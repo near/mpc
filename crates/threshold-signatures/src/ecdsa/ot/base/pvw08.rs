@@ -14,6 +14,8 @@ pub use sender::{SenderCiphertext, encrypt};
 #[cfg(test)]
 #[expect(non_snake_case)]
 mod test {
+    use std::array;
+
     use rand::SeedableRng;
     use rand_core::CryptoRngCore;
     use rstest::rstest;
@@ -49,11 +51,9 @@ mod test {
         ReceiverSecrets::new(&BitVector::random(rng), rng)
     }
 
-    fn random_messages(rng: &mut impl CryptoRngCore) -> Vec<[ProjectivePoint; 2]> {
+    fn random_messages(rng: &mut impl CryptoRngCore) -> [[ProjectivePoint; 2]; SECURITY_PARAMETER] {
         let mut point = || ProjectivePoint::GENERATOR * Secp256K1ScalarField::random(rng);
-        (0..SECURITY_PARAMETER)
-            .map(|_| [point(), point()])
-            .collect()
+        array::from_fn(|_| [point(), point()])
     }
 
     /// Serializes and deserializes `message`, as sending it to the other party does.
@@ -133,8 +133,8 @@ mod test {
     }
 
     #[rstest]
-    #[case::first_point(|key: &mut ReceiverPublicKey| key.p = identity())]
-    #[case::second_point(|key: &mut ReceiverPublicKey| key.q = identity())]
+    #[case::first_point(|key: &mut ReceiverPublicKey| key.P = identity())]
+    #[case::second_point(|key: &mut ReceiverPublicKey| key.Q = identity())]
     fn encrypt__should_reject_a_public_key_with_an_identity_point(
         #[case] set_identity: fn(&mut ReceiverPublicKey),
     ) {

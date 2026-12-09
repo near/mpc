@@ -1,3 +1,5 @@
+use std::array;
+
 use rand_core::CryptoRngCore;
 use serde::{Deserialize, Serialize};
 use subtle::ConditionallySelectable;
@@ -11,83 +13,81 @@ use crate::{
     participants::Participant,
 };
 
-/// The receiver's choice bits and secret exponents for a batch of
-/// `SECURITY_PARAMETER` transfers.
+/// The receiver's choice bits `b` and secret scalars `r`, one of each for
+/// every transfer of the batch.
 #[derive(ZeroizeOnDrop)]
 pub struct ReceiverSecrets {
-    choices: BitVector,
-    exponents: Vec<Scalar>,
+    b: BitVector,
+    r: [Scalar; SECURITY_PARAMETER],
 }
 
 impl ReceiverSecrets {
-    /// Takes one choice bit per transfer and samples an exponent for each.
+    /// Takes one choice bit per transfer and samples a scalar for each.
     pub fn new(choices: &BitVector, rng: &mut impl CryptoRngCore) -> Self {
-        // A zero exponent would yield the identity, which the sender rejects.
-        let exponents = (0..SECURITY_PARAMETER)
-            .map(|_| frost_core::random_nonzero::<Secp256K1Sha256, _>(rng))
-            .collect();
-        Self {
-            choices: *choices,
-            exponents,
-        }
+        // Step 1.1
+        let r = array::from_fn(|_| frost_core::random_nonzero::<Secp256K1Sha256, _>(rng));
+        Self { b: *choices, r }
     }
 
-    /// Computes the public key of every transfer: the pair of the chosen
-    /// branch of `crs`, raised to the transfer's exponent.
+    /// Round 1 of the receiver: computes the public key of every transfer.
+    #[expect(non_snake_case)]
     pub fn public_keys(&self, crs: &Crs) -> Vec<ReceiverPublicKey> {
-        self.choices
-            .bits()
-            .zip(&self.exponents)
-            .map(|(choice, exponent)| {
-                let (g, h) = crs.branch(choice);
+        // Step 1.2
+        self.r
+            .iter()
+            .zip(self.b.bits())
+            .map(|(r_i, b_i)| {
+                let (G, H) = crs.branch(b_i);
                 ReceiverPublicKey {
-                    p: CoefficientCommitment::new(g * exponent),
-                    q: CoefficientCommitment::new(h * exponent),
+                    P: CoefficientCommitment::new(G * r_i),
+                    Q: CoefficientCommitment::new(H * r_i),
                 }
             })
             .collect()
     }
 
-    /// Recovers the chosen message of every transfer.
+    /// Round 2 of the receiver: recovers the chosen message of every transfer.
     ///
     /// `ciphertexts` is the message received from `sender`. It is rejected
     /// if it does not hold one ciphertext per transfer.
+    #[expect(non_snake_case)]
     pub fn decrypt(
         &self,
         sender: Participant,
         ciphertexts: &[SenderCiphertext],
     ) -> Result<Zeroizing<Vec<ProjectivePoint>>, ProtocolError> {
-        if ciphertexts.len() != self.exponents.len() {
+        if ciphertexts.len() != SECURITY_PARAMETER {
             return Err(ProtocolError::UnexpectedLength {
-                expected: self.exponents.len(),
+                expected: SECURITY_PARAMETER,
                 actual: ciphertexts.len(),
                 participant: sender,
             });
         }
 
-        let transfers = self.choices.bits().zip(&self.exponents);
-        let messages = transfers
-            .zip(ciphertexts)
-            .map(|((choice, exponent), ciphertext)| {
-                let select = |a: &CoefficientCommitment, b: &CoefficientCommitment| {
-                    ProjectivePoint::conditional_select(&a.value(), &b.value(), choice)
-                };
-                let u = select(&ciphertext.u0, &ciphertext.u1);
-                let w = select(&ciphertext.w0, &ciphertext.w1);
-                // The mask alone unmasks the chosen message.
-                let mask = Zeroizing::new(u * exponent);
-                let mask: &ProjectivePoint = &mask;
-                w - mask
-            })
-            .collect();
-        Ok(Zeroizing::new(messages))
+        // A growing buffer would leave unwiped copies of the messages.
+        let mut M = Zeroizing::new(Vec::with_capacity(SECURITY_PARAMETER));
+        let transfers = self.r.iter().zip(self.b.bits()).zip(ciphertexts);
+        // Step 2.3
+        M.extend(transfers.map(|((r_i, b_i), ciphertext)| {
+            let select = |c0: &CoefficientCommitment, c1: &CoefficientCommitment| {
+                ProjectivePoint::conditional_select(&c0.value(), &c1.value(), b_i)
+            };
+            let U = select(&ciphertext.U0, &ciphertext.U1);
+            let W = select(&ciphertext.W0, &ciphertext.W1);
+            // `V` alone unmasks the chosen message.
+            let V = Zeroizing::new(U * r_i);
+            let V: &ProjectivePoint = &V;
+            W - V
+        }));
+        Ok(M)
     }
 }
 
-/// The receiver's message for one transfer. Deserialization rejects the
-/// identity.
+/// The receiver's message `(P, Q)` for one transfer. Deserialization rejects
+/// the identity.
 #[derive(Serialize, Deserialize)]
+#[expect(non_snake_case)]
 pub struct ReceiverPublicKey {
-    pub(super) p: CoefficientCommitment,
-    pub(super) q: CoefficientCommitment,
+    pub(super) P: CoefficientCommitment,
+    pub(super) Q: CoefficientCommitment,
 }
