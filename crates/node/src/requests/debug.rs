@@ -3,6 +3,7 @@ use super::queue::{
     RefineEligibleLeaders,
 };
 use crate::indexer::types::ChainRespondArgs;
+use crate::network::liveness::{ReadAllAliveParticipants, ReadFirstHandIndexerHeights};
 use crate::primitives::ParticipantId;
 use crate::types::Request;
 use near_contract_transport::{BlockCount, BlockHeight};
@@ -113,7 +114,7 @@ impl<RequestType: Request, ChainRespondArgsType> Debug
                     )
                 })
                 .unwrap_or("?".to_string()),
-            &format!("{:?}", self.request.get_id())[0..6],
+            &self.request.get_id().to_string()[0..6],
             format!("{:?}", self.request.get_receipt_id()),
             attempts,
             leader.map(|x| x.to_string()).unwrap_or("?".to_string()),
@@ -143,7 +144,7 @@ impl<RequestType: Request, ChainRespondArgsType: ChainRespondArgs>
             },
             self.block_height,
             "?",
-            &format!("{:?}", self.request.get_id())[0..6],
+            &self.request.get_id().to_string()[0..6],
             format!("{:?}", self.request.get_receipt_id()),
             self.computation_progress.lock().unwrap().attempts,
         )
@@ -177,11 +178,12 @@ impl<RequestType: Request, ChainRespondArgsType: ChainRespondArgs>
     }
 }
 
-impl<RequestType, ChainRespondArgsType, Refiner> Debug
-    for PendingRequests<RequestType, ChainRespondArgsType, Refiner>
+impl<RequestType, ChainRespondArgsType, AliveParticipantReader, Refiner> Debug
+    for PendingRequests<RequestType, ChainRespondArgsType, AliveParticipantReader, Refiner>
 where
     RequestType: Request + Clone,
     ChainRespondArgsType: ChainRespondArgs,
+    AliveParticipantReader: ReadAllAliveParticipants + ReadFirstHandIndexerHeights,
     Refiner: RefineEligibleLeaders<RequestType>,
 {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -191,8 +193,8 @@ where
             reference_height,
             ..
         } = self.eligible_leaders_and_heights();
-        let online_participants = self.network_api.alive_participants();
-        let indexer_heights = self.network_api.indexer_heights();
+        let online_participants = self.network_api.read_alive_participants();
+        let indexer_heights = self.network_api.read_first_hand_indexer_heights();
 
         for request in self.requests.values() {
             let request_eligible_leaders = self
@@ -234,7 +236,10 @@ where
                 } else {
                     " "
                 },
-                indexer_heights.get(participant).copied().unwrap_or(0),
+                indexer_heights
+                    .get(participant)
+                    .copied()
+                    .unwrap_or(BlockHeight::new(0)),
             )?;
         }
 
@@ -258,22 +263,23 @@ mod tests {
     use near_indexer_primitives::CryptoHash;
     use near_mpc_contract_interface::call_args as contract_args;
     use near_mpc_contract_interface::types::{Payload, Tweak};
-    use rand::seq::SliceRandom;
+    use rand::{Rng, SeedableRng, rngs::StdRng, seq::SliceRandom};
 
     #[test]
     fn completed_requests__should_keep_the_latest_ckd_requests() {
         // Given
+        let mut rng = StdRng::seed_from_u64(42);
         let mut completed =
             CompletedRequests::<CKDRequest, contract_args::CKDRespondArgs>::default();
         let mut indices = (0..200).collect::<Vec<_>>();
-        indices.shuffle(&mut rand::thread_rng());
+        indices.shuffle(&mut rng);
 
         // When
         for i in indices {
             completed.add_completed_request(CompletedRequest {
                 request: CKDRequest {
-                    id: CryptoHash(rand::random()),
-                    receipt_id: CryptoHash(rand::random()),
+                    id: CryptoHash(rng.r#gen()).into(),
+                    receipt_id: CryptoHash(rng.r#gen()),
                     app_public_key: near_mpc_contract_interface::types::CKDAppPublicKey::AppPublicKey("bls12381g1:6KtVVcAAGacrjNGePN8bp3KV6fYGrw1rFsyc7cVJCqR16Zc2ZFg3HX3hSZxSfv1oH6".parse().unwrap()),
                     app_id: [1u8; 32].into(),
                     timestamp_nanosec: 0,
@@ -281,11 +287,11 @@ mod tests {
                 },
                 progress: Default::default(),
                 indexed_block_height: BlockHeight::new(i),
-                completion_delay: if rand::random::<bool>() {
+                completion_delay: if rng.r#gen::<bool>() {
                     None
                 } else {
                     Some((
-                        BlockCount::new(rand::random::<u64>() % 100),
+                        BlockCount::new(rng.r#gen::<u64>() % 100),
                         near_time::Duration::milliseconds(100),
                     ))
                 },
@@ -308,17 +314,18 @@ mod tests {
     #[test]
     fn completed_requests__should_keep_the_latest_signature_requests() {
         // Given
+        let mut rng = StdRng::seed_from_u64(42);
         let mut completed =
             CompletedRequests::<SignatureRequest, contract_args::SignatureRespondArgs>::default();
         let mut indices = (0..200).collect::<Vec<_>>();
-        indices.shuffle(&mut rand::thread_rng());
+        indices.shuffle(&mut rng);
 
         // When
         for i in indices {
             completed.add_completed_request(CompletedRequest {
                 request: SignatureRequest {
-                    id: CryptoHash(rand::random()),
-                    receipt_id: CryptoHash(rand::random()),
+                    id: CryptoHash(rng.r#gen()).into(),
+                    receipt_id: CryptoHash(rng.r#gen()),
                     payload: Payload::from_legacy_ecdsa([0; 32]),
                     tweak: Tweak::new([0; 32]),
                     timestamp_nanosec: Default::default(),
@@ -326,11 +333,11 @@ mod tests {
                 },
                 progress: Default::default(),
                 indexed_block_height: BlockHeight::new(i),
-                completion_delay: if rand::random::<bool>() {
+                completion_delay: if rng.r#gen::<bool>() {
                     None
                 } else {
                     Some((
-                        BlockCount::new(rand::random::<u64>() % 100),
+                        BlockCount::new(rng.r#gen::<u64>() % 100),
                         near_time::Duration::milliseconds(100),
                     ))
                 },

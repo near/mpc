@@ -1,33 +1,27 @@
 use crate::{
     config::{
-        PersistentSecrets, SecretsConfig, generate_and_write_backup_encryption_key_to_disk,
-        start::{StartConfigExt, TeeAuthorityImpl as _, read_near_config_json},
+        self, AesKey256, PersistentSecrets, SecretsConfig,
+        start::{self, StartConfigExt, TeeAuthorityImpl as _},
     },
     coordinator::Coordinator,
     db::SecretDB,
-    home_paths::assets_dir,
-    indexer::{IndexerAPI, real::spawn_real_indexer, tx_sender::TransactionSender},
+    home_paths,
+    indexer::{IndexerAPI, real, tx_sender::TransactionSender},
     keyshare::{KeyStorageConfig, KeyshareStorage},
-    migration_service::spawn_recovery_server_and_run_onboarding,
-    profiler,
-    tracing::init_logging,
-    tracking::{self, start_root_task},
+    migration_service, profiler, tracking,
     types::SubmittedTransaction,
     web::{
-        DebugRequest,
+        self, DebugRequest,
         recent_transactions::{
-            RECENT_TRANSACTIONS_CHANNEL_SIZE, RecentTransactionsLogger, SharedRecentTransactions,
-            spawn_recent_transactions_drain,
+            self, RECENT_TRANSACTIONS_CHANNEL_SIZE, RecentTransactionsLogger,
+            SharedRecentTransactions,
         },
-        start_web_server, static_web_data,
     },
 };
 use anyhow::{Context, anyhow};
 use itertools::Itertools;
 use mpc_attestation::report_data::ReportDataV1;
-use mpc_node_config::{
-    ConfigFile, ForeignChainsConfig, StartConfig, foreign_chains::resolve_with_embedded,
-};
+use mpc_node_config::{ConfigFile, ForeignChainsConfig, StartConfig, foreign_chains};
 use near_mpc_contract_interface::types::Ed25519PublicKey;
 use near_mpc_contract_interface::types::ProtocolContractState;
 use near_time::Clock;
@@ -37,20 +31,21 @@ use std::{
     time::Duration,
 };
 use tee_authority::tee_authority::TeeAuthority;
-use tokio::signal::unix::{SignalKind, signal};
+use tokio::signal::unix::{self, SignalKind};
 use tokio::sync::{RwLock, broadcast, mpsc, oneshot, watch};
 use tokio_util::sync::CancellationToken;
 use tracing::info;
+use zeroize::Zeroizing;
 
 use crate::tee::{
-    AllowedImageHashesFile, monitor_allowed_image_hashes,
-    remote_attestation::{AttestationSubmitter, run_periodic_attestation_submission},
+    self, AllowedImageHashesFile,
+    remote_attestation::{self, AttestationSubmitter},
 };
 
 pub const FOREIGN_CHAIN_PROBE_INTERVAL: Duration = Duration::from_hours(1);
 
 fn resolve_foreign_chains(config: &StartConfig) -> anyhow::Result<ForeignChainsConfig> {
-    let resolved = resolve_with_embedded(&config.node.foreign_chains)
+    let resolved = foreign_chains::resolve_with_embedded(&config.node.foreign_chains)
         .context("failed to resolve the foreign chain config")?;
     for diagnostic in &resolved.diagnostics {
         if diagnostic.is_warning() {
@@ -63,7 +58,7 @@ fn resolve_foreign_chains(config: &StartConfig) -> anyhow::Result<ForeignChainsC
 }
 
 pub async fn run_mpc_node(mut config: StartConfig) -> anyhow::Result<()> {
-    init_logging(&config.log);
+    crate::tracing::init_logging(&config.log);
     config.node.foreign_chains = resolve_foreign_chains(&config)?;
 
     // Must run before `spawn_real_indexer` loads/validates the config, and
@@ -115,7 +110,7 @@ pub async fn run_mpc_node(mut config: StartConfig) -> anyhow::Result<()> {
     // about the node is going to work either), we log and degrade to
     // the pre-handler baseline: SIGTERM OS-default-terminates. The rest
     // of the node still runs.
-    let mut sigterm_handle = signal(SignalKind::terminate())
+    let mut sigterm_handle = unix::signal(SignalKind::terminate())
         .inspect_err(|e| tracing::error!(error = %e, "failed to install SIGTERM handler — graceful shutdown disabled"))
         .ok();
 
@@ -126,16 +121,17 @@ pub async fn run_mpc_node(mut config: StartConfig) -> anyhow::Result<()> {
     profiler::web_server::start_web_server(node_config.pprof_bind_address).await?;
     root_runtime.spawn(crate::metrics::tokio_task_metrics::run_monitor_loop());
 
-    let backup_encryption_key_hex = match &config.secrets.backup_encryption_key_hex {
-        Some(key) => key.clone(),
-        None => generate_and_write_backup_encryption_key_to_disk(&config.home_dir)?,
+    let backup_encryption_key_hex = config.secrets.backup_encryption_key_hex.take();
+    let backup_encryption_key = match backup_encryption_key_hex.map(Zeroizing::new) {
+        Some(key) => AesKey256::from_hex(&key).context("invalid backup symmetric key hex")?,
+        None => config::generate_and_write_backup_encryption_key_to_disk(&config.home_dir)?,
     };
 
     // Load secrets from configuration and persistent storage
     let secrets = SecretsConfig::from_parts(
         &config.secrets.secret_store_key_hex,
         persistent_secrets.clone(),
-        &backup_encryption_key_hex,
+        backup_encryption_key,
     )?;
 
     // Generate attestation
@@ -195,18 +191,21 @@ pub async fn run_mpc_node(mut config: StartConfig) -> anyhow::Result<()> {
     let (recent_tx_sender, recent_tx_receiver) =
         mpsc::channel::<SubmittedTransaction>(RECENT_TRANSACTIONS_CHANNEL_SIZE);
     let recent_transactions = SharedRecentTransactions::default();
-    spawn_recent_transactions_drain(recent_tx_receiver, recent_transactions.clone());
+    recent_transactions::spawn_recent_transactions_drain(
+        recent_tx_receiver,
+        recent_transactions.clone(),
+    );
 
     let web_server = root_runtime
-        .block_on(start_web_server(
+        .block_on(web::start_web_server(
             root_task_handle.clone(),
             debug_request_sender.clone(),
             node_config.web_ui,
-            static_web_data(&secrets, attestation),
+            web::static_web_data(&secrets, attestation),
             protocol_state_receiver,
             migration_state_receiver,
             config.node.clone(),
-            read_near_config_json(&config.home_dir),
+            start::read_near_config_json(&config.home_dir),
             recent_transactions.clone(),
         ))
         .context("Failed to create web server.")?;
@@ -224,12 +223,13 @@ pub async fn run_mpc_node(mut config: StartConfig) -> anyhow::Result<()> {
     // Create Indexer and wait for indexer to be synced.
     let (indexer_exit_sender, indexer_exit_receiver) = oneshot::channel();
     // Dedicated cancellation token for the indexer thread. Cancelled after
-    // `shutdown_all_actors()` below so the indexer's terminal `listen_blocks`
+    // the actor system is stopped below so the indexer's terminal `listen_blocks`
     // race exits, its tokio runtime drops, and the Arc<RocksDB> references
     // held by its spawned monitor tasks are released — enabling
     // `RocksDB::block_until_all_instances_are_dropped()` to return.
     let indexer_shutdown_token = CancellationToken::new();
-    let indexer_api = spawn_real_indexer(
+    let actor_system = near_async::ActorSystem::new();
+    let indexer_api = real::spawn_real_indexer(
         config.home_dir.clone(),
         node_config.indexer.clone(),
         node_config.my_near_account_id.clone(),
@@ -241,6 +241,7 @@ pub async fn run_mpc_node(mut config: StartConfig) -> anyhow::Result<()> {
         *tls_public_key,
         RecentTransactionsLogger::new(recent_tx_sender),
         indexer_shutdown_token.clone(),
+        actor_system.clone(),
     );
 
     let cancellation_token = CancellationToken::new();
@@ -255,7 +256,7 @@ pub async fn run_mpc_node(mut config: StartConfig) -> anyhow::Result<()> {
     // arm below converts that into a non-zero process exit.
     let (image_hash_shutdown_sender, mut image_hash_shutdown_receiver) = mpsc::channel(1);
 
-    let image_hash_watcher_handle = root_runtime.spawn(monitor_allowed_image_hashes(
+    let image_hash_watcher_handle = root_runtime.spawn(tee::monitor_allowed_image_hashes(
         cancellation_token.child_token(),
         *config.tee.image_hash,
         allowed_hashes_in_contract,
@@ -273,7 +274,7 @@ pub async fn run_mpc_node(mut config: StartConfig) -> anyhow::Result<()> {
         tee_authority,
     );
 
-    let root_task = root_runtime.spawn(start_root_task("root", root_future).0);
+    let root_task = root_runtime.spawn(tracking::start_root_task("root", root_future).0);
 
     let exit_reason: anyhow::Result<()> = tokio::select! {
         root_task_result = root_task => {
@@ -312,7 +313,7 @@ pub async fn run_mpc_node(mut config: StartConfig) -> anyhow::Result<()> {
     // Stop nearcore's actor system so its tasks have a chance to commit any
     // in-flight RocksDB batches before the process exits.
     info!("Stopping nearcore actor system.");
-    near_async::shutdown_all_actors();
+    actor_system.stop();
 
     // Cancel the indexer's terminal `listen_blocks` race; that lets the
     // indexer thread's `block_on` return, its tokio runtime drop, and every
@@ -357,11 +358,14 @@ where
     let account_public_key =
         Ed25519PublicKey::from(&secrets.persistent_secrets.near_signer_key.verifying_key());
 
-    let secret_db = SecretDB::new(&assets_dir(&home_dir), secrets.local_storage_aes_key)?;
+    let secret_db = SecretDB::new(
+        &home_paths::assets_dir(&home_dir),
+        &secrets.local_storage_aes_key,
+    )?;
 
     let key_storage_config = KeyStorageConfig {
         home_dir: home_dir.clone(),
-        local_encryption_key: secrets.local_storage_aes_key,
+        local_encryption_key: secrets.local_storage_aes_key.clone(),
     };
 
     let submitter = AttestationSubmitter {
@@ -374,12 +378,14 @@ where
         allowed_os_measurements: indexer_api.allowed_os_measurements_receiver.clone(),
         stored_attestation: indexer_api.my_attestation_receiver.clone(),
     };
-    tokio::spawn(run_periodic_attestation_submission(submitter));
+    tokio::spawn(remote_attestation::run_periodic_attestation_submission(
+        submitter,
+    ));
 
     let keyshare_storage: Arc<RwLock<KeyshareStorage>> =
         RwLock::new(key_storage_config.create().await?).into();
 
-    spawn_recovery_server_and_run_onboarding(
+    migration_service::spawn_recovery_server_and_run_onboarding(
         config.migration_web_ui,
         (&secrets).into(),
         config.my_near_account_id.clone(),

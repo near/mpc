@@ -46,23 +46,30 @@ use super::{Action, MessageData, Participant, Protocol, ProtocolError};
 use crate::errors::MessageError;
 use futures::future::BoxFuture;
 use futures::lock::Mutex;
-use futures::task::noop_waker;
+use futures::task;
 use futures::{FutureExt, StreamExt};
+use rmp_serde::config::BytesMode;
 use serde::{Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll};
-use std::{collections::HashMap, error, future::poll_fn, sync::Arc};
+use std::{collections::HashMap, error, future, sync::Arc};
 
 use crate::crypto::constants::NEAR_CHANNEL_TAGS_DOMAIN;
 
 /// Encode an arbitrary serializable with a tag.
-fn encode_with_tag<T: Serialize>(tag: &[u8], val: &T) -> Result<Vec<u8>, ProtocolError> {
+pub fn encode_with_tag<T: Serialize>(
+    tag: &[u8],
+    val: &T,
+    bytes_mode: BytesMode,
+) -> Result<Vec<u8>, ProtocolError> {
     // Matches rmp_serde's internal default.
     let mut out = Vec::with_capacity(128);
     out.extend_from_slice(tag);
-    rmp_serde::encode::write(&mut out, val).map_err(|_| ProtocolError::ErrorEncoding)?;
+    let mut serializer = rmp_serde::Serializer::new(&mut out).with_bytes(bytes_mode);
+    val.serialize(&mut serializer)
+        .map_err(|_| ProtocolError::ErrorEncoding)?;
     Ok(out)
 }
 
@@ -305,6 +312,7 @@ pub struct Comms {
     /// consumed by the executor to distinguish a voluntary pause
     /// ([`Action::Yield`]) from waiting on a message ([`Action::Wait`]).
     yield_requested: Arc<AtomicBool>,
+    bytes_mode: BytesMode,
 }
 
 impl Comms {
@@ -314,7 +322,18 @@ impl Comms {
             incoming: MessageBuffer::new(max_entries),
             outgoing: Arc::new(std::sync::Mutex::new(VecDeque::new())),
             yield_requested: Arc::new(AtomicBool::new(false)),
+            // Scalars, points and seeds go out as msgpack byte strings rather than one integer
+            // per byte. Older peers stay compatible: rmp_serde decodes either a byte string or an
+            // integer array wherever it expects a sequence of `u8`.
+            bytes_mode: BytesMode::ForceAll,
         }
+    }
+
+    /// Lets a test send messages as nodes did before byte strings were the default.
+    #[cfg(test)]
+    pub fn with_bytes_mode(mut self, bytes_mode: BytesMode) -> Self {
+        self.bytes_mode = bytes_mode;
+        self
     }
 
     /// Pause the protocol so the executor's caller can run other tasks.
@@ -325,7 +344,7 @@ impl Comms {
     pub(crate) async fn yield_point(&self) {
         self.yield_requested.store(true, Ordering::Relaxed);
         let mut yielded = false;
-        poll_fn(move |cx| {
+        future::poll_fn(move |cx| {
             if yielded {
                 Poll::Ready(())
             } else {
@@ -376,7 +395,7 @@ impl Comms {
         data: &T,
     ) -> Result<(), ProtocolError> {
         let header_bytes = header.to_bytes();
-        let message_data = encode_with_tag(&header_bytes, data)?;
+        let message_data = encode_with_tag(&header_bytes, data, self.bytes_mode)?;
         self.send_raw(Message::Many(message_data));
         Ok(())
     }
@@ -389,7 +408,7 @@ impl Comms {
         data: &T,
     ) -> Result<(), ProtocolError> {
         let header_bytes = header.to_bytes();
-        let message_data = encode_with_tag(&header_bytes, data)?;
+        let message_data = encode_with_tag(&header_bytes, data, self.bytes_mode)?;
         self.send_raw(Message::Private(to, message_data));
         Ok(())
     }
@@ -604,7 +623,7 @@ impl<T> Protocol for ProtocolExecutor<T> {
             // Now poll the future. It may generate some more messages to send or a return value,
             // so go back and check all of those again.
             polled_once_already = true;
-            let waker = noop_waker();
+            let waker = task::noop_waker();
             let mut cx = Context::from_waker(&waker);
             if let Poll::Ready(result) = fut.poll_unpin(&mut cx) {
                 self.result = Some(result);

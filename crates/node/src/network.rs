@@ -3,25 +3,29 @@ pub mod conn;
 pub mod constants;
 pub mod handshake;
 pub mod indexer_heights;
+pub mod liveness;
 pub mod wire_format;
 
 use crate::metrics::networking_metrics;
 use crate::network::constants::{CONNECTED_PEERS_BROADCAST_INTERVAL, METRICS_EMIT_INTERVAL};
 use crate::network::indexer_heights::IndexerHeightTracker;
+use crate::network::liveness::{
+    ReadAllAliveParticipants, ReadBidirectionallyConnectedParticipants, ReadFirstHandIndexerHeights,
+};
 use crate::network::wire_format::{MpcMessageKind, MpcTaskId, Packet};
 use crate::primitives::{
     ChannelId, ConnectedPeersInfo, IndexerHeightMessage, MpcMessage, MpcPeerMessage,
     MpcStartMessage, ParticipantId, PeerMessage, UniqueId,
 };
 use crate::protocol_version::{CURRENT_PROTOCOL_VERSION, NetworkProtocolVersion};
-use crate::requests::queue::NetworkAPIForRequests;
 use crate::tracking::{self, AutoAbortTask};
 use anyhow::Context as _;
 use conn::{ConnectionError, ConnectionVersion, NodeConnectivityInterface};
 use lru::LruCache;
+use near_contract_transport::BlockHeight;
 use rand::prelude::IteratorRandom;
 use std::collections::hash_map::Entry;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::option::Option;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -108,13 +112,29 @@ pub struct MeshNetworkClient {
     last_id: Arc<Mutex<UniqueId>>,
 }
 
-impl NetworkAPIForRequests for MeshNetworkClient {
-    fn alive_participants(&self) -> HashSet<ParticipantId> {
-        self.all_alive_participant_ids().into_iter().collect()
+impl ReadBidirectionallyConnectedParticipants for MeshNetworkClient {
+    fn my_participant_id(&self) -> ParticipantId {
+        self.transport_sender.my_participant_id()
     }
 
-    fn indexer_heights(&self) -> HashMap<ParticipantId, u64> {
-        self.get_indexer_heights()
+    fn read_bidirectionally_connected_participants(&self) -> HashSet<ParticipantId> {
+        let my_participant_id = self.transport_sender.my_participant_id();
+        self.all_participant_ids()
+            .into_iter()
+            .filter(|participant| {
+                *participant != my_participant_id
+                    && self
+                        .transport_sender
+                        .connectivity(*participant)
+                        .is_bidirectionally_connected()
+            })
+            .collect()
+    }
+}
+
+impl ReadFirstHandIndexerHeights for MeshNetworkClient {
+    fn read_first_hand_indexer_heights(&self) -> BTreeMap<ParticipantId, BlockHeight> {
+        self.indexer_heights.read_first_hand_indexer_heights()
     }
 }
 
@@ -222,38 +242,13 @@ impl MeshNetworkClient {
         }
     }
 
-    /// Returns the participant IDs of all nodes in the network that are currently alive.
-    /// This is a subset of all_participant_ids, and includes our own participant ID.
-    pub fn all_alive_participant_ids(&self) -> Vec<ParticipantId> {
-        let mut result = Vec::new();
-        let indexer_heights = self.get_indexer_heights();
-        let my_height = *indexer_heights.get(&self.my_participant_id()).unwrap_or(&0);
-        for participant in self.all_participant_ids() {
-            if participant == self.my_participant_id() {
-                continue;
-            }
-            let peer_height = *indexer_heights.get(&participant).unwrap_or(&0);
-            if my_height <= peer_height.saturating_add(mpc_node_config::MAX_INDEXER_HEIGHT_DIFF)
-                && self
-                    .transport_sender
-                    .connectivity(participant)
-                    .is_bidirectionally_connected()
-            {
-                result.push(participant);
-            }
-        }
-        result.push(self.my_participant_id());
-        result.sort();
-        result
-    }
-
     pub fn select_random_active_participants_including_me(
         &self,
         total: usize,
         peers_to_consider: &[ParticipantId],
     ) -> anyhow::Result<Vec<ParticipantId>> {
         let me = self.my_participant_id();
-        let participants = self.all_alive_participant_ids();
+        let participants = self.read_alive_participants();
         anyhow::ensure!(
             participants.contains(&me),
             "There's no `me` in active participants"
@@ -419,28 +414,19 @@ impl MeshNetworkClient {
         let my_participant_id = self.my_participant_id();
         networking_metrics::NETWORK_LIVE_CONNECTIONS.reset();
 
+        let connected_participants = self.read_bidirectionally_connected_participants();
         for id in self.all_participant_ids() {
-            let metric = networking_metrics::NETWORK_LIVE_CONNECTIONS
-                .with_label_values(&[&my_participant_id.to_string(), &id.to_string()]);
-            if id == my_participant_id {
-                metric.set(1);
-            } else {
-                let is_live_participant = self
-                    .transport_sender
-                    .connectivity(id)
-                    .is_bidirectionally_connected();
-                metric.set(is_live_participant.into());
-            }
+            let is_live_participant =
+                id == my_participant_id || connected_participants.contains(&id);
+            networking_metrics::NETWORK_LIVE_CONNECTIONS
+                .with_label_values(&[&my_participant_id.to_string(), &id.to_string()])
+                .set(is_live_participant.into());
         }
     }
 
     pub fn update_indexer_height(&self, height: u64) {
         self.indexer_heights
             .set_height(self.my_participant_id(), height);
-    }
-
-    pub fn get_indexer_heights(&self) -> HashMap<ParticipantId, u64> {
-        self.indexer_heights.get_heights()
     }
 }
 
@@ -521,25 +507,22 @@ async fn run_receive_message(
 
 fn broadcast_connected_peers_info(client: &MeshNetworkClient) {
     let me = client.my_participant_id();
-    let indexer_heights = client.get_indexer_heights();
+    let indexer_heights = client.read_first_hand_indexer_heights();
+    let height_of = |participant: &ParticipantId| {
+        indexer_heights
+            .get(participant)
+            .copied()
+            .map_or(0, u64::from)
+    };
     let peers = client
-        .all_participant_ids()
+        .read_bidirectionally_connected_participants()
         .into_iter()
-        .filter(|participant| {
-            *participant == me
-                || client
-                    .transport_sender
-                    .connectivity(*participant)
-                    .is_bidirectionally_connected()
-        })
-        .map(|participant| {
-            let height = indexer_heights.get(&participant).copied().unwrap_or(0);
-            (participant, height)
-        })
+        .chain([me])
+        .map(|participant| (participant, height_of(&participant)))
         .collect();
     let info = Packet::ConnectedPeersInfo(ConnectedPeersInfo { peers });
     let my_height = Packet::IndexerHeight(IndexerHeightMessage {
-        height: indexer_heights.get(&me).copied().unwrap_or(0),
+        height: height_of(&me),
     });
     for peer in client.all_participant_ids() {
         if peer == me {
@@ -1346,30 +1329,29 @@ mod tests {
     use super::{
         InvalidChannelId, InvalidStartMessage, MeshNetworkClient, MeshNetworkTransportReceiver,
         MeshNetworkTransportSender, NetworkTaskChannel, NetworkTaskChannelManager,
-        broadcast_connected_peers_info, emit_metrics_periodically, run_receive_message,
     };
     use crate::metrics::{self, networking_metrics};
+    use crate::network;
     use crate::network::indexer_heights::IndexerHeightTracker;
-    use crate::network::testing::{
-        TestMeshTransport, TestMeshTransportSender, current_protocol_versions, new_test_client,
-        new_test_client_over, new_test_client_with_versions, new_test_transports, run_test_clients,
-    };
+    use crate::network::liveness::{ReadAllAliveParticipants, ReadFirstHandIndexerHeights};
+    use crate::network::testing::{TestMeshTransport, TestMeshTransportSender};
     use crate::network::wire_format::{EcdsaTaskId, MpcMessageKind, MpcTaskId, Packet};
     use crate::primitives::{
         ChannelId, ConnectedPeersInfo, MpcMessage, MpcStartMessage, ParticipantId, UniqueId,
     };
     use crate::protocol_version::NetworkProtocolVersion;
-    use crate::tests::into_participant_ids;
-    use crate::tracking::testing::start_root_task_with_periodic_dump;
+    use crate::tests;
+    use crate::tracking::testing;
     use crate::tracking::{self, AutoAbortTaskCollection};
     use borsh::{BorshDeserialize, BorshSerialize};
+    use near_contract_transport::BlockHeight;
     use rstest::rstest;
     use serial_test::serial;
     use std::collections::{BTreeMap, HashMap, HashSet};
     use std::sync::atomic::AtomicU64;
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
-    use threshold_signatures::test_utils::generate_participants;
+    use threshold_signatures::test_utils;
     use tokio::sync::mpsc;
 
     /// Just some big prime number
@@ -1380,8 +1362,8 @@ mod tests {
     async fn emit_metrics_periodically__should_remove_every_series_when_aborted() {
         // Given
         let participants = [0, 1, 2].map(ParticipantId::from_raw).to_vec();
-        let client = new_test_client(participants.clone(), participants[0]);
-        let emitter = tokio::spawn(emit_metrics_periodically(client));
+        let client = network::testing::new_test_client(participants.clone(), participants[0]);
+        let emitter = tokio::spawn(super::emit_metrics_periodically(client));
         tokio::time::timeout(Duration::from_secs(5), async {
             while metrics::series_count(&*networking_metrics::NETWORK_LIVE_CONNECTIONS)
                 < participants.len()
@@ -1438,10 +1420,11 @@ mod tests {
             (current_peer, NetworkProtocolVersion::Oct2026),
             (newer_peer, NetworkProtocolVersion::Unknown(42)),
         ]);
-        let (client, transport) = new_test_client_with_versions(participants, me, versions);
+        let (client, transport) =
+            network::testing::new_test_client_with_versions(participants, me, versions);
 
         // When
-        broadcast_connected_peers_info(&client);
+        super::broadcast_connected_peers_info(&client);
 
         // Then
         let sent = connected_peers_infos_sent(&transport);
@@ -1460,11 +1443,12 @@ mod tests {
             (older_peer, NetworkProtocolVersion::Sep2026),
             (current_peer, NetworkProtocolVersion::Oct2026),
         ]);
-        let (client, transport) = new_test_client_with_versions(participants, me, versions);
+        let (client, transport) =
+            network::testing::new_test_client_with_versions(participants, me, versions);
         client.update_indexer_height(100);
 
         // When
-        broadcast_connected_peers_info(&client);
+        super::broadcast_connected_peers_info(&client);
 
         // Then
         assert_eq!(indexer_heights_sent(&transport), vec![(older_peer, 100)]);
@@ -1478,13 +1462,13 @@ mod tests {
         let participants = vec![me, connected, disconnected];
         let mut transport = TestMeshTransport::all_connected(
             participants.clone(),
-            current_protocol_versions(&participants),
+            network::testing::current_protocol_versions(&participants),
         );
         transport.disconnected = HashSet::from([disconnected]);
-        let (client, transport) = new_test_client_over(transport, me);
+        let (client, transport) = network::testing::new_test_client_over(transport, me);
 
         // When
-        broadcast_connected_peers_info(&client);
+        super::broadcast_connected_peers_info(&client);
 
         // Then
         let [(_, message)]: [_; 1] = connected_peers_infos_sent(&transport).try_into().unwrap();
@@ -1497,13 +1481,14 @@ mod tests {
         // Given
         let [me, peer] = [1, 2].map(ParticipantId::from_raw);
         let participants = vec![me, peer];
-        let versions = current_protocol_versions(&participants);
-        let (client, transport) = new_test_client_with_versions(participants, me, versions);
+        let versions = network::testing::current_protocol_versions(&participants);
+        let (client, transport) =
+            network::testing::new_test_client_with_versions(participants, me, versions);
         client.update_indexer_height(100);
         client.indexer_heights.set_height(peer, 90);
 
         // When
-        broadcast_connected_peers_info(&client);
+        super::broadcast_connected_peers_info(&client);
 
         // Then
         let [(_, message)]: [_; 1] = connected_peers_infos_sent(&transport).try_into().unwrap();
@@ -1511,28 +1496,26 @@ mod tests {
     }
 
     #[test]
-    fn all_alive_participant_ids__should_include_peer_reporting_maximum_height() {
+    fn read_alive_participants__should_include_peer_reporting_maximum_height() {
         // Given
-        let participants = into_participant_ids(&generate_participants(2));
+        let participants = tests::into_participant_ids(&test_utils::generate_participants(2));
         let (me, peer) = (participants[0], participants[1]);
-        let client = new_test_client(participants.clone(), me);
+        let client = network::testing::new_test_client(participants.clone(), me);
         client.update_indexer_height(100);
         client.indexer_heights.set_height(peer, u64::MAX);
 
         // When
-        let alive = client.all_alive_participant_ids();
+        let alive = client.read_alive_participants();
 
         // Then
-        let mut expected = participants;
-        expected.sort();
-        assert_eq!(alive, expected);
+        assert_eq!(alive, participants.into_iter().collect());
     }
 
     #[tokio::test]
     async fn test_network_basic() {
-        start_root_task_with_periodic_dump(async move {
-            run_test_clients(
-                into_participant_ids(&generate_participants(4)),
+        testing::start_root_task_with_periodic_dump(async move {
+            network::testing::run_test_clients(
+                tests::into_participant_ids(&test_utils::generate_participants(4)),
                 run_test_client,
             )
             .await
@@ -1680,8 +1663,9 @@ mod tests {
     fn select_random_active_participants_including_me_should_return_not_enough_active_participants_when_peers_to_consider_is_empty()
      {
         let num_participants = 4;
-        let participant_ids = into_participant_ids(&generate_participants(num_participants));
-        let transports = new_test_transports(participant_ids.clone());
+        let participant_ids =
+            tests::into_participant_ids(&test_utils::generate_participants(num_participants));
+        let transports = network::testing::new_test_transports(participant_ids.clone());
         let indexer_heights = {
             let heights = participant_ids
                 .iter()
@@ -1774,9 +1758,11 @@ mod tests {
             .unwrap();
 
         // Then
-        let heights = node.indexer_heights.get_heights();
-        assert_eq!(heights[&ORIGINATOR], 42);
-        assert_eq!(heights[&ME], 0);
+        let heights = node.indexer_heights.read_first_hand_indexer_heights();
+        assert_eq!(
+            heights,
+            BTreeMap::from([(ORIGINATOR, BlockHeight::new(42))])
+        );
     }
 
     #[tokio::test]
@@ -1935,7 +1921,7 @@ mod tests {
     impl ReceivingNode {
         fn new() -> Self {
             let participants = vec![ME, ORIGINATOR, THIRD_PARTY];
-            let mut transports = new_test_transports(participants.clone());
+            let mut transports = network::testing::new_test_transports(participants.clone());
             let (my_transport_sender, my_receiver) = transports.remove(0);
             let indexer_heights = Arc::new(IndexerHeightTracker::new(&participants));
             let client = Arc::new(MeshNetworkClient::new(
@@ -1969,7 +1955,7 @@ mod tests {
                     Some(ConnectionVersion::default()),
                 )
                 .unwrap();
-            run_receive_message(
+            super::run_receive_message(
                 self.client.clone(),
                 &mut self.my_receiver,
                 &self.new_channel_sender,
@@ -1986,7 +1972,7 @@ mod tests {
             self.peer_senders[&from]
                 .send(ME, Packet::ConnectedPeersInfo(info), None)
                 .unwrap();
-            run_receive_message(
+            super::run_receive_message(
                 self.client.clone(),
                 &mut self.my_receiver,
                 &self.new_channel_sender,
@@ -2016,13 +2002,13 @@ mod tests {
 mod fault_handling_tests {
     use super::computation::MpcLeaderCentricComputation;
     use super::{MeshNetworkClient, NetworkTaskChannel};
-    use crate::network::testing::run_test_clients;
+    use crate::network;
     use crate::network::wire_format::EcdsaTaskId;
     use crate::primitives::{ParticipantId, UniqueId};
-    use crate::tests::into_participant_ids;
-    use crate::tracking::testing::start_root_task_with_periodic_dump;
+    use crate::tests;
+    use crate::tracking::testing;
     use std::sync::Arc;
-    use threshold_signatures::test_utils::generate_participants;
+    use threshold_signatures::test_utils;
     use tokio::sync::mpsc;
     use tokio_util::sync::CancellationToken;
 
@@ -2043,9 +2029,9 @@ mod fault_handling_tests {
         for test_case in test_cases {
             tracing::info!("Running test case: {:?}", test_case);
             let test_case = Arc::new(test_case);
-            start_root_task_with_periodic_dump(async move {
-                run_test_clients(
-                    into_participant_ids(&generate_participants(4)),
+            testing::start_root_task_with_periodic_dump(async move {
+                network::testing::run_test_clients(
+                    tests::into_participant_ids(&test_utils::generate_participants(4)),
                     move |client, channel_receiver| {
                         let test_case = test_case.clone();
                         async move {

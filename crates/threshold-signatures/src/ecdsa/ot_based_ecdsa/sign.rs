@@ -6,14 +6,13 @@ use crate::ReconstructionThreshold;
 use crate::ecdsa::ot_based_ecdsa::triples::{TriplePub, TripleShare};
 use crate::ecdsa::{
     AffinePoint, KeygenOutput, ProjectivePoint, Scalar, Secp256K1Sha256, Signature,
-    SignatureOption, Tweak, x_coordinate,
+    SignatureOption, Tweak,
 };
 use crate::errors::{InitializationError, ProtocolError};
 use crate::participants::{Participant, ParticipantList};
 use crate::protocol::{
-    Protocol,
-    helpers::recv_from_others,
-    internal::{Comms, SharedChannel, make_protocol},
+    Protocol, helpers,
+    internal::{self, Comms, SharedChannel},
 };
 
 /// Maximum incoming buffer entries for the coordinator: the round 1 and round 2 broadcast
@@ -75,7 +74,7 @@ pub fn sign(
         tweak,
         msg_hash,
     );
-    Ok(make_protocol(ctx, fut))
+    Ok(internal::make_protocol(ctx, fut))
 }
 
 /// Checks the participant set against `args` and returns it as a [`ParticipantList`].
@@ -183,7 +182,7 @@ async fn do_sign(
     // Spec 1.3
     let mut e = e_i;
 
-    for (_, e_j) in recv_from_others::<Scalar>(&chan, wait0, &participants, me).await? {
+    for (_, e_j) in helpers::recv_from_others::<Scalar>(&chan, wait0, &participants, me).await? {
         if e_j.is_zero().into() {
             return Err(ProtocolError::AssertionFailed(
                 "Received zero share of kd, indicating a triple wasn't available.".to_string(),
@@ -221,7 +220,7 @@ async fn do_sign(
     let mut beta = beta_i;
 
     for (_, (alpha_j, beta_j)) in
-        recv_from_others::<(Scalar, Scalar)>(&chan, wait1, &participants, me).await?
+        helpers::recv_from_others::<(Scalar, Scalar)>(&chan, wait1, &participants, me).await?
     {
         // Spec 2.4
         alpha += alpha_j;
@@ -262,7 +261,7 @@ async fn do_sign(
 
     // Compute si = h * ki + Rx * sigmai
     // Spec 3.3
-    let r = x_coordinate(&big_r);
+    let r = crate::ecdsa::x_coordinate(&big_r);
     let s_i = msg_hash * *k_i + r * *sigma_i;
 
     let wait2 = chan.next_waitpoint();
@@ -276,7 +275,7 @@ async fn do_sign(
     // Receive sj
     // Spec 3.5
     let mut s = s_i;
-    for (_, s_j) in recv_from_others::<Scalar>(&chan, wait2, &participants, me).await? {
+    for (_, s_j) in helpers::recv_from_others::<Scalar>(&chan, wait2, &participants, me).await? {
         // Spec 3.6
         s += s_j;
     }
@@ -305,11 +304,8 @@ async fn do_sign(
 #[allow(non_snake_case)]
 mod test {
     use super::*;
-    use crate::crypto::hash::test::scalar_hash_secp256k1;
-    use crate::test_utils::{
-        GenProtocol, MockCryptoRng, assert_buffer_capacity, check_one_coordinator_output,
-        deal_triple, expected_buffer_by_role, generate_participants, run_keygen, run_protocol,
-    };
+    use crate::crypto::hash::test;
+    use crate::test_utils::{self, GenProtocol, MockCryptoRng};
     use k256::{PublicKey, ecdsa::VerifyingKey, ecdsa::signature::Verifier};
     use rand_core::SeedableRng;
     use rstest::rstest;
@@ -329,10 +325,10 @@ mod test {
 
     impl Setup {
         fn new(num_participants: usize, threshold: usize, rng: &mut MockCryptoRng) -> Self {
-            let participants = generate_participants(num_participants);
-            let key_packages = run_keygen(&participants, threshold, rng);
-            let triple0 = deal_triple(rng, &participants, threshold.into()).unwrap();
-            let triple1 = deal_triple(rng, &participants, threshold.into()).unwrap();
+            let participants = test_utils::generate_participants(num_participants);
+            let key_packages = test_utils::run_keygen(&participants, threshold, rng);
+            let triple0 = test_utils::deal_triple(rng, &participants, threshold.into()).unwrap();
+            let triple1 = test_utils::deal_triple(rng, &participants, threshold.into()).unwrap();
             let tweak = Tweak::new(frost_core::random_nonzero::<Secp256K1Sha256, _>(rng));
             Self {
                 participants,
@@ -341,7 +337,7 @@ mod test {
                 triple0,
                 triple1,
                 tweak,
-                msg_hash: scalar_hash_secp256k1(MSG),
+                msg_hash: test::scalar_hash_secp256k1(MSG),
             }
         }
 
@@ -384,12 +380,13 @@ mod test {
                 .unwrap();
                 protocols.push((*p, Box::new(protocol)));
             }
-            run_protocol(protocols).unwrap()
+            test_utils::run_protocol(protocols).unwrap()
         }
     }
 
     fn to_k256_signature(signature: &Signature) -> ecdsa::Signature<k256::Secp256k1> {
-        ecdsa::Signature::from_scalars(x_coordinate(&signature.big_r), signature.s).unwrap()
+        ecdsa::Signature::from_scalars(crate::ecdsa::x_coordinate(&signature.big_r), signature.s)
+            .unwrap()
     }
 
     #[rstest]
@@ -409,7 +406,7 @@ mod test {
         let result = setup.run_sign(coordinator);
 
         // Then
-        let signature = check_one_coordinator_output(result, coordinator).unwrap();
+        let signature = test_utils::check_one_coordinator_output(result, coordinator).unwrap();
         setup
             .derived_verifying_key()
             .verify(MSG, &to_k256_signature(&signature))
@@ -444,7 +441,7 @@ mod test {
         let result = setup.run_sign(coordinator);
 
         // Then
-        let signature = check_one_coordinator_output(result, coordinator).unwrap();
+        let signature = test_utils::check_one_coordinator_output(result, coordinator).unwrap();
         insta::assert_json_snapshot!(to_k256_signature(&signature));
     }
 
@@ -538,7 +535,7 @@ mod test {
         let args = setup.args_by_participant();
 
         // When + Then
-        assert_buffer_capacity(
+        test_utils::assert_buffer_capacity(
             &setup.participants,
             &mut rng,
             |comms, p_list, p, _rng_p| {
@@ -552,7 +549,7 @@ mod test {
                     setup.msg_hash,
                 )
             },
-            expected_buffer_by_role(
+            test_utils::expected_buffer_by_role(
                 coordinator,
                 OT_ECDSA_SIGN_MAX_INCOMING_COORDINATOR_ENTRIES,
                 OT_ECDSA_SIGN_MAX_INCOMING_PARTICIPANT_ENTRIES,

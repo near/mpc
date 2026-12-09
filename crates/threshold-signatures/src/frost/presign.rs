@@ -1,7 +1,7 @@
 use frost_core::{
     Identifier,
     keys::SigningShare,
-    round1::{SigningCommitments, SigningNonces, commit},
+    round1::{self, SigningCommitments, SigningNonces},
 };
 use rand_core::CryptoRngCore;
 use serde::{Deserialize, Serialize};
@@ -11,12 +11,11 @@ use zeroize::ZeroizeOnDrop;
 use crate::{
     Ciphersuite, ReconstructionThreshold,
     errors::{InitializationError, ProtocolError},
-    frost::sign_utils::assert_participant_inputs,
+    frost::sign_utils,
     participants::{Participant, ParticipantList},
     protocol::{
-        Protocol,
-        helpers::recv_from_others,
-        internal::{Comms, SharedChannel, make_protocol},
+        Protocol, helpers,
+        internal::{self, Comms, SharedChannel},
     },
 };
 
@@ -46,7 +45,7 @@ impl_secret_debug!({C: Ciphersuite} PresignOutput<C> { show: [commitments_map], 
 /// Maximum incoming buffer entries for the FROST presign protocol.
 const FROST_PRESIGN_MAX_INCOMING_BUFFER_ENTRIES: usize = 1;
 
-/// Runs Presigning of either `EdDSA` or `RedDSA`
+/// Runs FROST presigning
 pub fn presign<C, R>(
     participants: &[Participant],
     me: Participant,
@@ -57,7 +56,7 @@ where
     C: Ciphersuite,
     R: CryptoRngCore + Send + 'static,
 {
-    let participants = assert_participant_inputs(participants, args.threshold, me)?;
+    let participants = sign_utils::assert_participant_inputs(participants, args.threshold, me)?;
 
     let ctx = Comms::with_buffer_capacity(FROST_PRESIGN_MAX_INCOMING_BUFFER_ENTRIES);
     let fut = do_presign(
@@ -67,7 +66,7 @@ where
         args.private_share,
         rng,
     );
-    Ok(make_protocol(ctx, fut))
+    Ok(internal::make_protocol(ctx, fut))
 }
 
 async fn do_presign<C: Ciphersuite>(
@@ -83,7 +82,7 @@ async fn do_presign<C: Ciphersuite>(
 
     // Step 1.1
     // Creating two commitments and corresponding nonces
-    let (nonces, commitments) = commit(&signing_share, &mut rng);
+    let (nonces, commitments) = round1::commit(&signing_share, &mut rng);
     commitments_map.insert(me.to_identifier()?, commitments);
 
     // Step 1.2
@@ -93,7 +92,9 @@ async fn do_presign<C: Ciphersuite>(
 
     // Step 1.3 and 1.4
     // Collecting the commitments
-    for (from, commitment) in recv_from_others(&chan, commit_waitpoint, &participants, me).await? {
+    for (from, commitment) in
+        helpers::recv_from_others(&chan, commit_waitpoint, &participants, me).await?
+    {
         commitments_map.insert(from.to_identifier()?, commitment);
     }
 
@@ -106,7 +107,7 @@ async fn do_presign<C: Ciphersuite>(
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::test_utils::{MockCryptoRng, assert_buffer_capacity, generate_participants};
+    use crate::test_utils::{self, MockCryptoRng};
     use frost_ed25519::Ed25519Sha512;
     use rand::SeedableRng;
     use rstest::rstest;
@@ -117,7 +118,7 @@ mod test {
     #[case(10, 4)]
     fn test_presign_buffer_entries(#[case] num_participants: usize, #[case] threshold: usize) {
         // Given
-        let participants = generate_participants(num_participants);
+        let participants = test_utils::generate_participants(num_participants);
         let mut rng = MockCryptoRng::seed_from_u64(42);
         let keygen_result = crate::test_utils::run_keygen::<Ed25519Sha512, MockCryptoRng>(
             &participants,
@@ -126,7 +127,7 @@ mod test {
         );
 
         // When + Then
-        assert_buffer_capacity(
+        test_utils::assert_buffer_capacity(
             &participants,
             &mut rng,
             |comms, p_list, p, rng_p| {

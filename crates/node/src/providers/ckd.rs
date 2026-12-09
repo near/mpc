@@ -13,13 +13,14 @@ use threshold_signatures::confidential_key_derivation::{
 use threshold_signatures::ReconstructionThreshold as TSReconstructionThreshold;
 
 use mpc_node_config::ConfigFile;
+use zeroize::Zeroizing;
 
 use crate::{
     config::{MpcConfig, ParticipantsConfig},
     network::{MeshNetworkClient, NetworkTaskChannel},
     providers::{DomainKeyshare, SignatureProvider},
     storage::CKDRequestStorage,
-    types::SignatureId,
+    types::CKDId,
 };
 
 #[derive(Clone)]
@@ -64,10 +65,11 @@ impl SignatureProvider for CKDProvider {
     type KeygenOutput = KeygenOutput;
     type Signature = (ElementG1, ElementG1);
     type TaskId = CKDTaskId;
+    type RequestId = CKDId;
 
     async fn make_signature(
         &self,
-        id: SignatureId,
+        id: CKDId,
     ) -> anyhow::Result<(Self::Signature, Self::PublicKey)> {
         self.make_ckd_leader(id).await
     }
@@ -82,7 +84,7 @@ impl SignatureProvider for CKDProvider {
     async fn run_key_resharing_client(
         new_reconstruction_threshold: TSReconstructionThreshold,
         old_reconstruction_threshold: TSReconstructionThreshold,
-        key_share: Option<SigningShare>,
+        key_share: Option<Zeroizing<SigningShare>>,
         public_key: VerifyingKey,
         old_participants: &ParticipantsConfig,
         channel: NetworkTaskChannel,
@@ -108,7 +110,7 @@ impl SignatureProvider for CKDProvider {
                     anyhow::bail!("Key resharing rejected in normal node operation");
                 }
                 CKDTaskId::Ckd { id } => {
-                    self.make_ckd_follower(channel, id).await?;
+                    self.make_ckd_follower(channel, id.into()).await?;
                 }
             },
             _ => anyhow::bail!(

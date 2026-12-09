@@ -157,10 +157,10 @@ All steps below assume the current user is `mpc` and the current directory is
    cd dstack
    git checkout 350a0a73ffdb6041bda69118f13d81591870b565 # dstack v0.6.5
 
-   cargo build --release -p dstack-vmm -p supervisor
+   cargo build --release --manifest-path dstack/Cargo.toml -p dstack-vmm -p supervisor
    mkdir -p vmm-data
-   cp target/release/dstack-vmm vmm-data/
-   cp target/release/supervisor vmm-data/
+   cp dstack/target/release/dstack-vmm vmm-data/
+   cp dstack/target/release/supervisor vmm-data/
    cd vmm-data/
    ```
 
@@ -421,7 +421,7 @@ logic matches the image and the on-chain values:
 
 ```bash
 cd /opt/mpc/dstack
-cargo build --release -p dstack-mr-cli
+cargo build --release --manifest-path dstack/Cargo.toml -p dstack-mr-cli
 ```
 
 For more details, see the [Dstack attestation guide](https://github.com/Dstack-TEE/dstack/blob/v0.6.5/docs/attestation-tdx.md).
@@ -443,7 +443,7 @@ Run:
 `--hotplug-off false` matches `qemu_hotplug_off = false` in `vmm.toml`.
 
 ```bash
-/opt/mpc/dstack/target/release/dstack-mr measure \
+/opt/mpc/dstack/dstack/target/release/dstack-mr measure \
   -c 8 -m 64G --qemu-version 8.2.2 --hotplug-off false \
   /opt/mpc/dstack/vmm-data/images/dstack-0.6.5/metadata.json
 ```
@@ -504,14 +504,14 @@ This key is derived from TDX measurements and the SGX enclave’s hardware seali
 
 > **Note:** This key is tied to the platform. Losing it will prevent the CVM from decrypting the drive on subsequent VM boots.
 
-For more information, see [local-key-provider-from-phala](https://github.com/Dstack-TEE/dstack/tree/master/kms#local-key-provider-mode-1).
+For more information, see [local-key-provider-from-phala](https://github.com/Dstack-TEE/dstack/tree/v0.6.5/dstack/kms#local-key-provider-mode-1).
 
 ##### Setup Instructions
 
 1. Follow the [canonical/tdx setup](#1-tdx-bare-metal-server-setup) if not already completed — especially step 9.1–2 (establishing an SGX PCCS: Provisioning Certification Caching Service).
 
 2. Deploy an instance of `gramine-sealing-key-provider` on the host machine.
-   * On the TDX server, run the script [run.sh](https://github.com/Dstack-TEE/dstack/blob/master/key-provider-build/run.sh)
+   * On the TDX server, run the script [run.sh](https://github.com/Dstack-TEE/dstack/blob/v0.5.11/key-provider-build/run.sh)
    > **Prerequisite:** Docker must be installed.
 
    Build the key provider with the canonical apt snapshot date so the resulting
@@ -890,7 +890,6 @@ migration_web_ui = "0.0.0.0:8079"  # required; matches the port-forward above
 validate_genesis = false
 sync_mode = "Latest"
 finality = "optimistic"
-concurrency = 1
 port_override = 80                # MPC P2P convention
 
 [mpc_node_config.log]
@@ -1638,7 +1637,8 @@ and serves a chain only while enough of them conform to reach the quorum:
 
 The presets use the voted URLs. With a full `foreign_chains` block, keep every `rpc_url` as given
 in the examples and add providers only when the vote lists them: an extra provider can only fail a
-verdict, never help reach the quorum.
+verdict, never help reach the quorum. One that hangs also makes every verify request on its chain
+wait up to the node's 5 second inspection limit.
 
 The gauges `mpc_foreign_chain_rpc_quorum_required` and `mpc_foreign_chain_rpc_providers_whitelisted`
 show, per chain, the quorum and how many of your providers count, see
@@ -1810,7 +1810,7 @@ The [`deploy-launcher.sh`](https://github.com/near/mpc/blob/main/deployment/cvm-
    cd deployment/cvm-deployment
    ./deploy-launcher.sh \
      --env-file <your-env-file> \
-     --base-path /opt/mpc/dstack
+     --base-path /opt/mpc/dstack/dstack
    ```
 
    The script will:
@@ -2008,7 +2008,7 @@ If the verdict is FAIL, **do not use the keys**. See the [attestation-cli troubl
 attestation-cli tcb-status --url http://<IP>:8080/public_data
 ```
 
-It needs no image hash or compose file, prints the platform's SVNs, and reports the node's own verdict alongside the ones Intel's current and next TCB info give. [TDX platform TCB status](../tdx-tcb-status.md) explains the output and what to do when your host is out of date, or about to be.
+It needs no image hash or compose file, prints the platform's SVNs, and reports the node's own verdict alongside the ones Intel's current and upcoming TCB info give. [TDX platform TCB status](../tdx-tcb-status.md) explains the output and what to do when your host is out of date, or about to be.
 
 ### Add the Node Account Key to Your Account
 
@@ -2628,7 +2628,7 @@ The new CVM needs a launcher compose rendered from the new template. Check out t
    ```
 
    `update-ports` replaces the whole list, so pass every forward the CVM has today (`$VMM_CLI lsvm --json` shows them under `ports`).
-4. **Deploy a new CVM on the 0.6.5 VMM**, bound to IP 2: use the IP and port-binding steps of [Running multiple MPC nodes on one host](../running-multiple-mpc-nodes-on-one-host.md). That guide prefers one VMM for both CVMs; here you run two, as in its "Two `dstack-vmm` instances" note, since the versions differ. Use `OS_IMAGE=dstack-0.6.5`, the new launcher compose, and `VMM_RPC` and `--base-path` pointing at the 0.6.5 VMM (for example `http://127.0.0.1:11000` and `/opt/mpc/dstack-0.6.5`). Its local ports (`3030`, the agent port) must differ from the old CVM's. Apart from the re-bind, leave the 0.5.8 VMM and its CVM running as they are.
+4. **Deploy a new CVM on the 0.6.5 VMM**, bound to IP 2: use the IP and port-binding steps of [Running multiple MPC nodes on one host](../running-multiple-mpc-nodes-on-one-host.md). That guide prefers one VMM for both CVMs; here you run two, as in its "Two `dstack-vmm` instances" note, since the versions differ. Use `OS_IMAGE=dstack-0.6.5`, the new launcher compose, and `VMM_RPC` and `--base-path` pointing at the 0.6.5 VMM (for example `http://127.0.0.1:11000` and `/opt/mpc/dstack-0.6.5/dstack`). Its local ports (`3030`, the agent port) must differ from the old CVM's. Apart from the re-bind, leave the 0.5.8 VMM and its CVM running as they are.
 5. **Check it** with [`attestation-cli verify`](#verify-node-attestation). Until the votes are in, the contract still rejects it.
 
 #### Then, for both options
@@ -2814,9 +2814,11 @@ You usually don't need to edit `user-config.toml` after initial deployment. Howe
 
 | Operation | Action |
 |-----------|--------|
-| Stop the CVM | Press **Stop** |
+| Stop the CVM | Press **Shutdown** |
 | Start the CVM | Press **Start** |
 | Update `user-config.toml` | Stop the CVM → press **update** → upload the new file → press **Upgrade** → start the CVM |
+
+Don't use **Kill** to stop the CVM: it ends the VM without letting the MPC node shut down cleanly.
 
 ![](attachments/cvm_options.png)
 
@@ -2824,13 +2826,13 @@ You usually don't need to edit `user-config.toml` after initial deployment. Howe
 
 ### Via Command Line
 
-See the [VMM CLI user guide](https://github.com/Dstack-TEE/dstack/blob/v0.6.5/docs/vmm-cli-user-guide.md). The CLI script is at `/opt/mpc/dstack/vmm/src/vmm-cli.py`.
+See the [VMM CLI user guide](https://github.com/Dstack-TEE/dstack/blob/v0.6.5/docs/vmm-cli-user-guide.md). The CLI script is at `/opt/mpc/dstack/dstack/vmm/src/vmm-cli.py`.
 
 First, define environment variables (once per shell session):
 
 ```bash
 export VMM_URL=http://127.0.0.1:11100 # change to your port
-export VMM_CLI_PATH="/opt/mpc/dstack/vmm/src/vmm-cli.py" # change to your dstack location
+export VMM_CLI_PATH="/opt/mpc/dstack/dstack/vmm/src/vmm-cli.py" # change to your dstack location
 ```
 
 Then:

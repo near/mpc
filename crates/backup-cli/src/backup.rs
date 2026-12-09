@@ -12,12 +12,10 @@ use std::{
     time::Duration,
 };
 use tokio::fs::File;
-use tokio::signal::unix::{SignalKind, signal};
+use tokio::signal::unix::{self, SignalKind};
 use tokio_util::sync::CancellationToken;
 
-use crate::{
-    adapters, cli, keyset::keyset_to_backup, ports, service::Service, types::PersistentSecrets,
-};
+use crate::{adapters, cli, keyset, ports, service::Service, types::PersistentSecrets};
 
 pub async fn run_command(args: cli::Args) {
     match args.command {
@@ -157,7 +155,7 @@ async fn open_node_client_and_storage(
         args.mpc_node_address.clone(),
         verifying_key_from_str(&args.mpc_node_p2p_key),
         secrets.p2p_private_key,
-        mpc_node::config::hex_to_binary_key(&args.backup_encryption_key_hex)
+        mpc_node::config::AesKey256::from_hex(&args.backup_encryption_key_hex)
             .expect("require valid hex key"),
         Duration::from_secs(args.request_timeout_seconds),
     );
@@ -234,7 +232,7 @@ pub async fn run_backup_service(
 }
 
 fn spawn_shutdown_on_signal(shutdown: CancellationToken) {
-    let mut sigterm = signal(SignalKind::terminate())
+    let mut sigterm = unix::signal(SignalKind::terminate())
         .inspect_err(
             |err| tracing::error!(%err, "failed to install SIGTERM handler, graceful shutdown on SIGTERM disabled"),
         )
@@ -306,7 +304,7 @@ pub async fn get_keyshares(
         .current_keyset()
         .await
         .map_err(|err| anyhow::anyhow!("could not get the current keyset: {err:?}"))?;
-    let keyset = keyset_to_backup(current_keyset)?;
+    let keyset = keyset::keyset_to_backup(current_keyset)?;
     let keyshares = mpc_p2p_client
         .get_keyshares(&keyset)
         .await
@@ -350,12 +348,11 @@ fn verifying_key_from_str(mpc_node_p2p_key: &str) -> VerifyingKey {
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use mpc_node::keyshare::{Keyshare, test_utils::generate_dummy_keyshare};
+    use mpc_node::keyshare::{Keyshare, test_utils};
     use near_mpc_contract_interface::types::Keyset;
     use rand::SeedableRng as _;
     use rand::rngs::StdRng;
 
-    use super::put_keyshares;
     use crate::ports::{KeyShareRepository, P2PClient};
 
     struct FakeP2PClient {
@@ -405,11 +402,11 @@ mod tests {
         let mut rng = StdRng::seed_from_u64(42);
         let mpc_p2p_client = FakeP2PClient::new();
         let storage = FakeKeyshareStorage {
-            keyshares: vec![generate_dummy_keyshare(1, 0, 1, &mut rng)],
+            keyshares: vec![test_utils::generate_dummy_keyshare(1, 0, 1, &mut rng)],
         };
 
         // When
-        let result = put_keyshares(&mpc_p2p_client, &storage).await;
+        let result = super::put_keyshares(&mpc_p2p_client, &storage).await;
 
         // Then
         result.expect("stored keyshares should be pushed to the node");

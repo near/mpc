@@ -1,12 +1,12 @@
-use crate::durable_fs::write_file_durably;
-use crate::home_paths::near_config_file;
+use crate::durable_fs;
+use crate::home_paths;
 use anyhow::Context;
 use launcher_interface::types::{PccsEndpointConfig, TeeAuthorityConfig, TeeConfig};
 use mpc_node_config::{ConfigFile, DownloadConfigType, NearInitConfig, StartConfig};
 use near_mpc_bounded_collections::NonEmptyVec;
 use std::path::Path;
 use tee_authority::tee_authority::{
-    DstackTeeAuthorityConfig, LocalTeeAuthorityConfig, TeeAuthority, validate_pccs_endpoints,
+    DstackTeeAuthorityConfig, LocalTeeAuthorityConfig, TeeAuthority,
 };
 
 pub trait TeeAuthorityImpl {
@@ -21,7 +21,7 @@ impl TeeAuthorityImpl for TeeConfig {
         self,
         pccs_endpoints: NonEmptyVec<PccsEndpointConfig>,
     ) -> anyhow::Result<TeeAuthority> {
-        validate_pccs_endpoints(&pccs_endpoints)?;
+        tee_authority::tee_authority::validate_pccs_endpoints(&pccs_endpoints)?;
         Ok(match self.authority {
             TeeAuthorityConfig::Local => LocalTeeAuthorityConfig::default().into(),
             TeeAuthorityConfig::Dstack { dstack_endpoint } => {
@@ -53,7 +53,7 @@ impl StartConfigExt for StartConfig {
             return Ok(());
         };
 
-        let near_config_path = near_config_file(&self.home_dir);
+        let near_config_path = home_paths::near_config_file(&self.home_dir);
         if near_config_path.exists() {
             tracing::info!("NEAR node already initialized, skipping init");
             return Ok(());
@@ -74,7 +74,7 @@ impl StartConfigExt for StartConfig {
 fn run_near_init(config: &NearInitConfig, home_dir: &Path) -> anyhow::Result<()> {
     let is_localnet = config.chain_id.is_localnet();
     let genesis_arg = config.genesis_path.as_deref().and_then(Path::to_str);
-    let chain_id_arg = config.chain_id.to_init_arg();
+    let chain_id_arg = Some(config.chain_id.to_init_arg()?);
     let boot_nodes = config.boot_nodes.as_deref();
     let download_config = config.download_config.clone().map(convert_download_config);
 
@@ -87,10 +87,10 @@ fn run_near_init(config: &NearInitConfig, home_dir: &Path) -> anyhow::Result<()>
         false,
         genesis_arg,
         config.download_genesis,
-        config.download_genesis_url.as_deref(),
-        config.download_genesis_records_url.as_deref(),
+        None,
+        None,
         download_config,
-        config.download_config_url.as_deref(),
+        None,
         boot_nodes,
         None,
     )
@@ -172,7 +172,7 @@ fn patch_near_config(
 fn write_near_config_atomic(config_path: &Path, config: &serde_json::Value) -> anyhow::Result<()> {
     let serialized =
         serde_json::to_string_pretty(config).context("failed to re-serialize NEAR config.json")?;
-    write_file_durably(config_path, serialized.as_bytes())
+    durable_fs::write_file_durably(config_path, serialized.as_bytes())
         .with_context(|| format!("failed to replace {}", config_path.display()))
 }
 
@@ -267,7 +267,7 @@ fn lift_localnet_block_rate_limits(config: &mut serde_json::Value) -> anyhow::Re
 /// Panics if the file is missing or malformed: the embedded indexer loads the
 /// same file at startup, so it is guaranteed present here.
 pub(crate) fn read_near_config_json(home_dir: &Path) -> serde_json::Value {
-    let path = near_config_file(home_dir);
+    let path = home_paths::near_config_file(home_dir);
     let raw = std::fs::read_to_string(&path).expect("NEAR config.json must be readable");
     serde_json::from_str(&raw).expect("NEAR config.json must be valid JSON")
 }
@@ -331,10 +331,7 @@ mod tests {
             boot_nodes: None,
             genesis_path: None,
             download_config: None,
-            download_config_url: None,
             download_genesis: false,
-            download_genesis_url: None,
-            download_genesis_records_url: None,
             rpc_addr: None,
             network_addr: None,
             tier3_public_addr: None,
@@ -764,7 +761,7 @@ mod tests {
         // Given
         let home_dir = tempfile::tempdir().unwrap();
         std::fs::write(
-            near_config_file(home_dir.path()),
+            home_paths::near_config_file(home_dir.path()),
             r#"{ "genesis_file": "genesis.json" }"#,
         )
         .unwrap();

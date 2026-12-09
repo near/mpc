@@ -27,10 +27,10 @@ mod tests {
     use std::sync::Arc;
 
     use ed25519_dalek::SigningKey;
-    use mpc_tls::tls::configure_tls;
+    use mpc_tls::tls;
     use rand::SeedableRng as _;
 
-    use crate::migration_service::web::authentication::authenticate_peer;
+    use crate::migration_service::web::authentication;
 
     #[tokio::test]
     async fn test_authenticate_peer() {
@@ -40,8 +40,8 @@ mod tests {
         let client_key = SigningKey::generate(&mut rng);
         let other_pk = SigningKey::generate(&mut rng).verifying_key();
 
-        let (server_config, _) = configure_tls(&server_key).unwrap();
-        let (_, client_config) = configure_tls(&client_key).unwrap();
+        let (server_config, _) = tls::configure_tls(&server_key).unwrap();
+        let (_, client_config) = tls::configure_tls(&client_key).unwrap();
 
         let server_config = Arc::new(server_config);
         let client_config = Arc::new(client_config);
@@ -65,9 +65,9 @@ mod tests {
 
         let server_stream = server_task.await.unwrap().unwrap();
 
-        let _ = authenticate_peer(server_stream.get_ref().1, &other_pk)
+        let _ = authentication::authenticate_peer(server_stream.get_ref().1, &other_pk)
             .expect_err("Authentication should fail for a different public key");
-        authenticate_peer(server_stream.get_ref().1, &client_key.verifying_key())
+        authentication::authenticate_peer(server_stream.get_ref().1, &client_key.verifying_key())
             .expect("Authentication should succeed for the client key");
     }
 }

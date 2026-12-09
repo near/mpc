@@ -22,18 +22,18 @@ pub use frost_ed25519;
 pub use frost_secp256k1;
 
 pub use crypto::ciphersuite::Ciphersuite;
+pub use crypto::session_id::SessionId;
 pub use participants::ParticipantList;
 // For benchmark
 pub use crypto::polynomials::{
     batch_compute_lagrange_coefficients, batch_invert, compute_lagrange_coefficient,
 };
-use zeroize::ZeroizeOnDrop;
+use zeroize::{ZeroizeOnDrop, Zeroizing};
 
-use crate::dkg::{assert_key_invariants, assert_reshare_keys_invariants, do_keygen, do_reshare};
 use crate::errors::InitializationError;
 use crate::participants::Participant;
 use crate::protocol::Protocol;
-use crate::protocol::internal::{Comms, make_protocol};
+use crate::protocol::internal::{self, Comms};
 pub use crate::thresholds::{MaxMalicious, ReconstructionThreshold};
 use rand_core::CryptoRngCore;
 use std::marker::Send;
@@ -120,9 +120,9 @@ where
     R: CryptoRngCore + Send + 'static,
 {
     let comms = Comms::with_buffer_capacity(DKG_MAX_INCOMING_BUFFER_ENTRIES);
-    let participants = assert_key_invariants(participants, me, threshold)?;
-    let fut = do_keygen::<C>(comms.shared_channel(), participants, me, threshold, rng);
-    Ok(make_protocol(comms, fut))
+    let participants = dkg::assert_key_invariants(participants, me, threshold)?;
+    let fut = dkg::do_keygen::<C>(comms.shared_channel(), participants, me, threshold, rng);
+    Ok(internal::make_protocol(comms, fut))
 }
 
 /// Performs the key reshare protocol
@@ -130,7 +130,7 @@ where
 pub fn reshare<C, OT, NT, R>(
     old_participants: &[Participant],
     old_threshold: OT,
-    old_signing_key: Option<SigningShare<C>>,
+    old_signing_key: Option<Zeroizing<SigningShare<C>>>,
     old_public_key: VerifyingKey<C>,
     new_participants: &[Participant],
     new_threshold: NT,
@@ -145,15 +145,15 @@ where
 {
     let comms = Comms::with_buffer_capacity(DKG_MAX_INCOMING_BUFFER_ENTRIES);
     let threshold = new_threshold;
-    let (participants, old_participants) = assert_reshare_keys_invariants::<C>(
+    let (participants, old_participants) = dkg::assert_reshare_keys_invariants::<C>(
         new_participants,
         me,
         threshold,
-        old_signing_key,
+        old_signing_key.as_deref(),
         old_threshold,
         old_participants,
     )?;
-    let fut = do_reshare(
+    let fut = dkg::do_reshare(
         comms.shared_channel(),
         participants,
         me,
@@ -163,12 +163,12 @@ where
         old_participants,
         rng,
     );
-    Ok(make_protocol(comms, fut))
+    Ok(internal::make_protocol(comms, fut))
 }
 
 /// Performs the refresh protocol
 pub fn refresh<C, T, R>(
-    old_signing_key: Option<SigningShare<C>>,
+    old_signing_key: Option<Zeroizing<SigningShare<C>>>,
     old_public_key: VerifyingKey<C>,
     old_participants: &[Participant],
     old_threshold: T,
@@ -189,15 +189,15 @@ where
     // NOTE: this equality must be kept, as changing the threshold during `key refresh`
     // might lead to insecure scenarios. For more information see https://github.com/ZcashFoundation/frost/security/advisories/GHSA-wgq8-vr6r-mqxm
     let threshold = old_threshold;
-    let (participants, old_participants) = assert_reshare_keys_invariants::<C>(
+    let (participants, old_participants) = dkg::assert_reshare_keys_invariants::<C>(
         old_participants,
         me,
         threshold,
-        old_signing_key,
+        old_signing_key.as_deref(),
         threshold,
         old_participants,
     )?;
-    let fut = do_reshare(
+    let fut = dkg::do_reshare(
         comms.shared_channel(),
         participants,
         me,
@@ -207,7 +207,7 @@ where
         old_participants,
         rng,
     );
-    Ok(make_protocol(comms, fut))
+    Ok(internal::make_protocol(comms, fut))
 }
 
 #[cfg(test)]
@@ -216,9 +216,15 @@ mod test {
     use elliptic_curve::{Field, Group};
     use frost_core::{VerifyingKey, keys::SigningShare};
     use rand::SeedableRng;
+    use rmp_serde::config::BytesMode;
+    use rstest::rstest;
 
-    use crate::confidential_key_derivation::{ElementG2, KeygenOutput, Scalar};
-    use crate::test_utils::MockCryptoRng;
+    use crate::confidential_key_derivation::{BLS12381SHA256, ElementG2, KeygenOutput, Scalar};
+    use crate::ecdsa::Secp256K1Sha256;
+    use crate::frost::eddsa::Ed25519Sha512;
+    use crate::participants::Participant;
+    use crate::test_utils::{self, GenOutput, MockCryptoRng};
+    use crate::{Ciphersuite, dkg};
 
     fn bls_keygen_output(private_share: Scalar, public_key: Scalar) -> KeygenOutput {
         KeygenOutput {
@@ -272,5 +278,53 @@ mod test {
 
         // Then
         assert!(!is_equal);
+    }
+
+    #[rstest]
+    #[case::one_node(&[0])]
+    #[case::two_nodes(&[0, 2])]
+    #[case::all_nodes(&[0, 1, 2, 3])]
+    fn keygen__should_produce_the_same_keys_when_some_nodes_use_normal_rmp_serde_bytes_mode<C>(
+        #[case] normal_bytes_mode_nodes: &[usize],
+        #[values(
+            test_utils::run_keygen::<Secp256K1Sha256, _>,
+            test_utils::run_keygen::<Ed25519Sha512, _>,
+            test_utils::run_keygen::<BLS12381SHA256, _>
+        )]
+        run_default_keygen: fn(&[Participant], usize, &mut MockCryptoRng) -> GenOutput<C>,
+    ) where
+        C: Ciphersuite,
+        crate::Scalar<C>: super::ConstantTimeEq,
+    {
+        // Given
+        let participants = test_utils::generate_participants(4);
+        let normal_bytes_mode_nodes: Vec<Participant> = normal_bytes_mode_nodes
+            .iter()
+            .map(|&i| participants[i])
+            .collect();
+        let threshold = 3;
+        let expected = run_default_keygen(
+            &participants,
+            threshold,
+            &mut MockCryptoRng::seed_from_u64(42),
+        );
+        let (protocols, _) = test_utils::build_buffer_test(
+            &participants,
+            &mut MockCryptoRng::seed_from_u64(42),
+            |comms, participant_list, me, rng| {
+                let comms = if normal_bytes_mode_nodes.contains(&me) {
+                    comms.clone().with_bytes_mode(BytesMode::Normal)
+                } else {
+                    comms.clone()
+                };
+                dkg::do_keygen::<C>(comms.shared_channel(), participant_list, me, threshold, rng)
+            },
+        );
+
+        // When
+        let keys = test_utils::run_protocol(protocols).unwrap();
+
+        // Then
+        assert_eq!(keys, expected);
     }
 }
