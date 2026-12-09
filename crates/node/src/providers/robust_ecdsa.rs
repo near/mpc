@@ -85,6 +85,7 @@ impl SignatureProvider for RobustEcdsaSignatureProvider {
     type KeygenOutput = KeygenOutput;
     type Signature = Signature;
     type TaskId = RobustEcdsaTaskId;
+    type RequestId = SignatureId;
 
     async fn make_signature(
         &self,
@@ -138,7 +139,7 @@ impl SignatureProvider for RobustEcdsaSignatureProvider {
                 RobustEcdsaTaskId::Signature { id } => {
                     ROBUST_ECDSA_TASK_MONITORS
                         .make_signature_follower
-                        .instrument(self.make_signature_follower(channel, id))
+                        .instrument(self.make_signature_follower(channel, id.into()))
                         .await?;
                 }
             },

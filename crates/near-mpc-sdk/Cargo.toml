@@ -6,9 +6,6 @@ license.workspace = true
 repository.workspace = true
 description = "SDK for requesting, verifying threshold signatures from the NEAR MPC network and validation shared between the contract and its clients."
 
-[package.metadata.cargo-shear]
-ignored = ["near-sdk"]
-
 [features]
 non-contract-usage = ["dep:sha2"]
 abi = [
@@ -21,6 +18,7 @@ abi = [
 [dependencies]
 borsh = { workspace = true }
 derive_more = { workspace = true }
+hex = { workspace = true }
 near-mpc-bounded-collections = { workspace = true }
 near-mpc-contract-interface = { workspace = true }
 near-mpc-signature-verifier = { workspace = true }
@@ -29,16 +27,8 @@ sha2 = { workspace = true, optional = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]
-ed25519-dalek = { workspace = true }
-hex = { workspace = true }
 k256 = { workspace = true, features = ["ecdsa"] }
-near-mpc-contract-interface = { workspace = true, features = [
-    "ed25519-dalek",
-    "k256",
-] }
-# Mocks the NEAR host functions `ecrecover` and `ed25519_verify` for tests.
-# Workspace builds unify this feature. Standalone crate builds fail without it.
-near-sdk = { workspace = true, features = ["unit-testing"] }
+near-mpc-contract-interface = { workspace = true, features = ["k256"] }
 rstest = { workspace = true }
 test-utils = { workspace = true }
 

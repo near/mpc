@@ -19,7 +19,7 @@ impl SignRequestStorage {
     /// If given request is already in the database, returns false.
     /// Otherwise, inserts the request and returns true.
     pub fn add(&self, request: &SignatureRequest) -> bool {
-        let key = borsh::to_vec(&request.id).unwrap();
+        let key = borsh::to_vec(&request.id.yield_receipt_id()).unwrap();
         if self
             .db
             .get(DBCol::SignRequest, &key)
@@ -43,7 +43,7 @@ impl SignRequestStorage {
     /// request before our indexer has caught up to the request. We need proof of the request
     /// from on-chain in order to participate in the computation.
     pub async fn get(&self, id: SignatureId) -> Result<SignatureRequest, anyhow::Error> {
-        let key = borsh::to_vec(&id)?;
+        let key = borsh::to_vec(&id.yield_receipt_id())?;
         let mut rx = self.add_sender.subscribe();
         if let Some(request_ser) = self.db.get(DBCol::SignRequest, &key)? {
             return Ok(serde_json::from_slice(&request_ser)?);
@@ -85,7 +85,7 @@ impl CKDRequestStorage {
     /// If given request is already in the database, returns false.
     /// Otherwise, inserts the request and returns true.
     pub fn add(&self, request: &CKDRequest) -> bool {
-        let key = borsh::to_vec(&request.id).unwrap();
+        let key = borsh::to_vec(&request.id.yield_receipt_id()).unwrap();
         if self
             .db
             .get(DBCol::CKDRequest, &key)
@@ -109,7 +109,7 @@ impl CKDRequestStorage {
     /// request before our indexer has caught up to the request. We need proof of the request
     /// from on-chain in order to participate in the computation.
     pub async fn get(&self, id: CKDId) -> Result<CKDRequest, anyhow::Error> {
-        let key = borsh::to_vec(&id)?;
+        let key = borsh::to_vec(&id.yield_receipt_id())?;
         let mut rx = self.add_sender.subscribe();
         if let Some(request_ser) = self.db.get(DBCol::CKDRequest, &key)? {
             return Ok(serde_json::from_slice(&request_ser)?);
@@ -151,7 +151,7 @@ impl VerifyForeignTransactionRequestStorage {
     /// If given request is already in the database, returns false.
     /// Otherwise, inserts the request and returns true.
     pub fn add(&self, request: &VerifyForeignTxRequest) -> bool {
-        let key = borsh::to_vec(&request.id).unwrap();
+        let key = borsh::to_vec(&request.id.yield_receipt_id()).unwrap();
         if self
             .db
             .get(DBCol::VerifyForeignTxRequest, &key)
@@ -178,7 +178,7 @@ impl VerifyForeignTransactionRequestStorage {
         &self,
         id: VerifyForeignTxId,
     ) -> Result<VerifyForeignTxRequest, anyhow::Error> {
-        let key = borsh::to_vec(&id)?;
+        let key = borsh::to_vec(&id.yield_receipt_id())?;
         let mut rx = self.add_sender.subscribe();
         if let Some(request_ser) = self.db.get(DBCol::VerifyForeignTxRequest, &key)? {
             return Ok(serde_json::from_slice(&request_ser)?);
@@ -232,7 +232,7 @@ mod tests {
         let storage = SignRequestStorage::new(db).unwrap();
 
         let req1 = SignatureRequest {
-            id: CryptoHash(rng.r#gen()),
+            id: CryptoHash(rng.r#gen()).into(),
             // All other fields are irrelevant for the test.
             receipt_id: CryptoHash([0; 32]),
             payload: Payload::from_legacy_ecdsa([0; 32]),
@@ -247,7 +247,7 @@ mod tests {
             .await
             .expect("Stored signature request should be retrievable");
         let req2 = SignatureRequest {
-            id: CryptoHash(rng.r#gen()),
+            id: CryptoHash(rng.r#gen()).into(),
             // All other fields are irrelevant for the test.
             receipt_id: CryptoHash([0; 32]),
             payload: Payload::from_legacy_ecdsa([0; 32]),
@@ -274,7 +274,7 @@ mod tests {
         let storage = CKDRequestStorage::new(db).unwrap();
 
         let req1 = CKDRequest {
-            id: CryptoHash(rng.r#gen()),
+            id: CryptoHash(rng.r#gen()).into(),
             // All other fields are irrelevant for the test.
             receipt_id: CryptoHash([0; 32]),
             app_public_key: near_mpc_contract_interface::types::CKDAppPublicKey::AppPublicKey(
@@ -293,7 +293,7 @@ mod tests {
             .await
             .expect("Stored CKD request should be retrievable");
         let req2 = CKDRequest {
-            id: CryptoHash(rng.r#gen()),
+            id: CryptoHash(rng.r#gen()).into(),
             // All other fields are irrelevant for the test.
             receipt_id: CryptoHash([0; 32]),
             app_public_key: near_mpc_contract_interface::types::CKDAppPublicKey::AppPublicKey(
