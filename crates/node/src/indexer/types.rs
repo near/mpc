@@ -7,7 +7,7 @@ use near_mpc_contract_interface::call_args as contract_args;
 use near_mpc_contract_interface::client::MAX_GAS;
 use near_mpc_contract_interface::method_names::{
     CONCLUDE_NODE_MIGRATION, REGISTER_FOREIGN_CHAINS_CONFIG, RESPOND, RESPOND_CKD,
-    RESPOND_VERIFY_FOREIGN_TX, START_KEYGEN_INSTANCE, START_RESHARE_INSTANCE,
+    RESPOND_READ_RPC, RESPOND_VERIFY_FOREIGN_TX, START_KEYGEN_INSTANCE, START_RESHARE_INSTANCE,
     SUBMIT_PARTICIPANT_INFO, VERIFY_TEE, VOTE_ABORT_KEY_EVENT_INSTANCE, VOTE_PK, VOTE_RESHARED,
 };
 use near_mpc_contract_interface::types::{self as dtos};
@@ -29,11 +29,28 @@ fn k256_signature_response(
         recovery_id: recovery_id.to_byte(),
     })
 }
+
+fn verified_k256_signature_response(
+    signature: &Signature,
+    public_key: &VerifyingKey,
+    payload_hash: &[u8; 32],
+) -> anyhow::Result<dtos::SignatureResponse> {
+    let recovery_id = signature
+        .recovery_id(&public_key.to_element().to_affine(), payload_hash)
+        .context(RECOVERY_ID_FAILED)?;
+    Ok(k256_signature_response(
+        signature.big_r,
+        signature.s,
+        recovery_id,
+    ))
+}
+
 pub trait ChainRespondArgs {}
 
 impl ChainRespondArgs for contract_args::SignatureRespondArgs {}
 impl ChainRespondArgs for contract_args::CKDRespondArgs {}
 impl ChainRespondArgs for contract_args::VerifyForeignTransactionRespondArgs {}
+impl ChainRespondArgs for contract_args::ReadRpcRespondArgs {}
 
 /// Request to send a transaction to the contract on chain.
 #[derive(Serialize, Debug)]
@@ -58,6 +75,7 @@ pub enum ChainSendTransactionRequest {
 
     ConcludeNodeMigration(contract_args::ConcludeNodeMigrationArgs),
     VerifyForeignTransactionRespond(contract_args::VerifyForeignTransactionRespondArgs),
+    ReadRpcRespond(contract_args::ReadRpcRespondArgs),
 }
 
 impl ChainSendTransactionRequest {
@@ -81,6 +99,7 @@ impl ChainSendTransactionRequest {
             ChainSendTransactionRequest::VerifyForeignTransactionRespond(_) => {
                 RESPOND_VERIFY_FOREIGN_TX
             }
+            ChainSendTransactionRequest::ReadRpcRespond(_) => RESPOND_READ_RPC,
         }
     }
 
@@ -98,7 +117,8 @@ impl ChainSendTransactionRequest {
             | Self::VerifyTee()
             | Self::SubmitParticipantInfo(_)
             | Self::ConcludeNodeMigration(_)
-            | Self::VerifyForeignTransactionRespond(_) => MAX_GAS,
+            | Self::VerifyForeignTransactionRespond(_)
+            | Self::ReadRpcRespond(_) => MAX_GAS,
         }
     }
 }
@@ -178,15 +198,8 @@ impl VerifyForeignTransactionRespondArgsExt for contract_args::VerifyForeignTran
         signature: Signature,
         public_key: VerifyingKey,
     ) -> anyhow::Result<Self> {
-        let recovery_id = signature
-            .recovery_id(&public_key.to_element().to_affine(), payload_hash.as_ref())
-            .context(RECOVERY_ID_FAILED)?;
-
-        let dto_signature = dtos::K256Signature {
-            big_r: dtos::K256AffinePoint::from(signature.big_r),
-            s: dtos::K256Scalar::from(signature.s),
-            recovery_id: recovery_id.to_byte(),
-        };
+        let signature =
+            verified_k256_signature_response(&signature, &public_key, payload_hash.as_ref())?;
         Ok(contract_args::VerifyForeignTransactionRespondArgs::new(
             dtos::VerifyForeignTransactionRequest {
                 request: request.request,
@@ -196,8 +209,37 @@ impl VerifyForeignTransactionRespondArgsExt for contract_args::VerifyForeignTran
             },
             dtos::VerifyForeignTransactionResponse {
                 payload_hash,
-                signature: dtos::SignatureResponse::Secp256k1(dto_signature),
+                signature,
             },
+        ))
+    }
+}
+
+pub trait ReadRpcRespondArgsExt {
+    /// Returns an error if `signature` is not valid for `payload_hash` under `public_key`.
+    fn from_signature(
+        yield_id: dtos::YieldId,
+        outcome: dtos::ReadRpcOutcome,
+        payload_hash: &[u8; 32],
+        signature: &Signature,
+        public_key: &VerifyingKey,
+    ) -> anyhow::Result<Self>
+    where
+        Self: Sized;
+}
+
+impl ReadRpcRespondArgsExt for contract_args::ReadRpcRespondArgs {
+    fn from_signature(
+        yield_id: dtos::YieldId,
+        outcome: dtos::ReadRpcOutcome,
+        payload_hash: &[u8; 32],
+        signature: &Signature,
+        public_key: &VerifyingKey,
+    ) -> anyhow::Result<Self> {
+        Ok(contract_args::ReadRpcRespondArgs::new(
+            yield_id,
+            outcome,
+            verified_k256_signature_response(signature, public_key, payload_hash)?,
         ))
     }
 }
