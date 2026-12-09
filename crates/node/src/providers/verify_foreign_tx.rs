@@ -1,5 +1,8 @@
 mod inspect_request;
 mod provider_call_metrics;
+// TODO(#5424): remove #[cfg(test)] once the open requests store calls find_node_outcome.
+#[cfg(test)]
+mod read_rpc;
 mod sign;
 
 pub(crate) use inspect_request::FOREIGN_CHAIN_INSPECTION_TIMEOUT;
@@ -282,7 +285,7 @@ mod tests {
         )
     }
 
-    fn chain_config(chain: ForeignChain) -> Option<ForeignChainConfig> {
+    pub(crate) fn chain_config(chain: ForeignChain) -> Option<ForeignChainConfig> {
         let [a, b] = provider_names(chain);
         let (a_name, a_config) = provider(&a);
         let (b_name, b_config) = provider(&b);
