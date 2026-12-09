@@ -1,9 +1,0 @@
----
-source: crates/near-mpc-contract-interface/src/types/foreign_chain/sign_payload/tests.rs
-expression: hashes
----
-{
-  "inconclusive": "669235aadb7c0728f5b65f6eb973a084de7a0aee9192c033938e8628d2d33697",
-  "negative": "d13120d8d082465de001cdd73f549418768f5174255a025cb3a6fd1c5a577639",
-  "verified": "07abae9f0c177b237d9b87e687a38c59b176f07774471ef24e13a8a1b180c008"
-}

@@ -1,5 +1,6 @@
 use foreign_chain_inspector::contract_interface_conversions::ConversionError;
 use foreign_chain_inspector::http_client::HttpClient;
+use foreign_chain_inspector::inspection_request::InspectionRequest;
 use foreign_chain_inspector::{ConclusiveOutcome, Inconclusive, RpcQuorum};
 use mpc_node_config::ForeignChainsConfig;
 use near_mpc_contract_interface::types as dtos;
@@ -63,9 +64,15 @@ impl InspectWithFanOut for FindNodeOutcome<'_> {
         self,
         fan_out: &MeasuredFanOut<Inspector>,
         quorum: &RpcQuorum,
-        tx_id: Inspector::TransactionId,
-        finality: Inspector::Finality,
-        extractors: Vec<Inspector::Extractor>,
+        InspectionRequest {
+            tx_id,
+            finality,
+            extractors,
+        }: InspectionRequest<
+            Inspector::TransactionId,
+            Inspector::Finality,
+            Inspector::Extractor,
+        >,
     ) -> Result<NodeOutcome, CannotInspect> {
         let expected_values = chain_values(self.expected_values)?;
         let outcome = fan_out
