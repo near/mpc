@@ -74,7 +74,7 @@ fn is_heavy_generation_task(task_id: &MpcTaskId) -> bool {
             EcdsaTaskId::ManyTriples { .. } => true,
             EcdsaTaskId::KeyGeneration { .. }
             | EcdsaTaskId::KeyResharing { .. }
-            | EcdsaTaskId::OnlinePresignSignature { .. } => false,
+            | EcdsaTaskId::Signature { .. } => false,
         },
         MpcTaskId::RobustEcdsaTaskId(id) => match id {
             RobustEcdsaTaskId::KeyGeneration { .. }
@@ -731,7 +731,7 @@ mod tests {
             ),
             // ECDSA: signing and key events stay on the main runtime.
             (
-                EcdsaTaskId::OnlinePresignSignature {
+                EcdsaTaskId::Signature {
                     id: CryptoHash::default(),
                     paired_triple_id: uid(),
                 }
