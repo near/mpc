@@ -420,7 +420,7 @@ mod tests {
 
     fn bitcoin_verify_foreign_tx_request() -> VerifyForeignTxRequest {
         VerifyForeignTxRequest {
-            id: near_indexer_primitives::CryptoHash([1; 32]),
+            id: near_indexer_primitives::CryptoHash([1; 32]).into(),
             receipt_id: near_indexer_primitives::CryptoHash([2; 32]),
             request: dtos::ForeignChainRpcRequest::Bitcoin(dtos::BitcoinRpcRequest {
                 tx_id: dtos::BitcoinTxId([3; 32]),
@@ -524,7 +524,7 @@ mod tests {
         let (_sender, receiver) = watch::channel(supporters);
         let refiner = ForeignChainLeadersRefiner::new(receiver, Some(1));
         let request = SignatureRequest {
-            id: near_indexer_primitives::CryptoHash([1; 32]),
+            id: near_indexer_primitives::CryptoHash([1; 32]).into(),
             receipt_id: near_indexer_primitives::CryptoHash([2; 32]),
             payload: dtos::Payload::from_legacy_ecdsa([3; 32]),
             tweak: dtos::Tweak::new([4; 32]),

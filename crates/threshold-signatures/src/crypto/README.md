@@ -12,7 +12,6 @@ Defines the library's [`Ciphersuite`](ciphersuite.rs) trait, which extends `fros
 |------|-------|------------|
 | `Secp256K1Sha256` | Secp256k1 | Big-endian |
 | `Ed25519Sha512` | Edwards25519 | Little-endian |
-| `JubjubBlake2b512` | JubJub | Little-endian |
 | `BLS12381SHA256` | BLS12-381 (G2) | Little-endian |
 
 The byte ordering is critical for `Participant::scalar<C>()`, which converts participant IDs into field elements for Lagrange interpolation.
@@ -38,6 +37,12 @@ Domain-separated SHA-256 hashing:
 - `HashOutput` -- typed 32-byte output with constant-time equality
 - `hash(value)` -- serializes via MessagePack then hashes with a domain label
 - `domain_separate_hash` -- for additional domain separation in DKG and echo broadcast
+
+### `session_id.rs`
+
+`SessionId` -- typed identifier that binds the hashes of a protocol to its session:
+- the DKG builds it from the nonces that the participants broadcast
+- `SessionId::derive` hashes a protocol prefix with the master public key, the domain id, the participants and the threshold of a domain
 
 ### `random.rs`
 

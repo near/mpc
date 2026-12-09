@@ -70,7 +70,7 @@ impl MpcLeaderCentricComputation<()> for FollowReadRpc {
             sign_request,
         } = follow_read_rpc(&follower, &self.start).await?;
         ecdsa_signature_provider
-            .sign_online_presign_as_follower(channel, sign_request, triples)
+            .sign_as_follower(channel, sign_request, triples)
             .await
     }
 
@@ -179,7 +179,7 @@ fn take_asset_share(
         start.paired_triple_id,
         listed.len(),
         reconstruction_threshold,
-        &metrics::MPC_NUM_BAD_PEER_ONLINE_PRESIGN_REQUESTS,
+        &metrics::MPC_NUM_BAD_PEER_SIGNATURE_REQUESTS,
         domain_id,
     )?;
     let triples = store.take_unowned(start.paired_triple_id)?;

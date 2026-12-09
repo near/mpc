@@ -10,7 +10,7 @@ use rstest::rstest;
 
 use super::*;
 use crate::foreign_chain_rpc_policy::RpcQuorumError;
-use crate::providers::verify_foreign_tx::inspect_request::tests::chain_fixtures;
+use crate::providers::verify_foreign_tx::inspect_request::chain_fixtures;
 
 const ALCHEMY: (&str, &str) = ("alchemy", "https://eth.alchemy.com/");
 const INFURA: (&str, &str) = ("infura", "https://eth.infura.io/");
