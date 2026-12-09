@@ -6,7 +6,7 @@ use crate::{
         Scalar,
         ot::{
             base::co15,
-            bits::{BitVector, ChoiceVector, SEC_PARAM_64},
+            bits::{BitVector, ChoiceVector},
             extension::kos15_roy22::random::{self, RandomOtExtensionParams},
         },
     },
@@ -26,7 +26,7 @@ use std::collections::VecDeque;
 #[derive(ZeroizeOnDrop)]
 struct MultiplicationSenderRandomPackage {
     delta: BitVector,
-    x: [Scalar; SEC_PARAM_64 * 64],
+    x: [Scalar; SECURITY_PARAMETER],
     seed: [u8; 32],
     delta0: Vec<Scalar>,
     delta1: Vec<Scalar>,
@@ -37,7 +37,7 @@ impl MultiplicationSenderRandomPackage {
         // Filling the box in place avoids moving the secrets through the stack.
         let mut package = Box::new(Self {
             delta: BitVector::zero(),
-            x: [Scalar::ZERO; SEC_PARAM_64 * 64],
+            x: [Scalar::ZERO; SECURITY_PARAMETER],
             seed: [0u8; 32],
             delta0: Vec::new(),
             delta1: Vec::new(),

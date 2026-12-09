@@ -2,8 +2,9 @@ use k256::Scalar;
 use rand::SeedableRng;
 
 use super::base::co15::BatchRandomOTOutputSender;
-use super::bits::{BitVector, SEC_PARAM_64, SquareBitMatrix};
+use super::bits::{BitVector, SquareBitMatrix};
 
+use crate::crypto::constants::SECURITY_PARAMETER;
 use crate::test_utils::MockCryptoRng;
 
 use crate::errors::ProtocolError;
@@ -30,7 +31,7 @@ pub fn run_batch_random_ot()
         }),
         &mut internal::make_protocol(comms_r.clone(), {
             let mut delta = BitVector::zero();
-            let mut x = [Scalar::ZERO; SEC_PARAM_64 * 64];
+            let mut x = [Scalar::ZERO; SECURITY_PARAMETER];
             super::base::co15::batch_random_ot_receiver_random_helper(&mut rng, &mut delta, &mut x);
             let chan = comms_r.private_channel(r, s);
             async move {
