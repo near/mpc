@@ -17,9 +17,9 @@ use crate::{
 
 /// Common reference string `(g0, h0, g1, h1)` of the dual-mode cryptosystem.
 ///
-/// Outside tests, the only constructor is [`Crs::derive`], so nobody knows the
-/// discrete logarithms relating the four points and the string is in messy
-/// mode except with negligible probability.
+/// The only constructor is [`Crs::derive`], so nobody knows the discrete
+/// logarithms relating the four points and the string is in messy mode except
+/// with negligible probability.
 pub struct Crs {
     g0: ProjectivePoint,
     h0: ProjectivePoint,
@@ -62,83 +62,6 @@ impl Crs {
             ProjectivePoint::conditional_select(&self.g0, &self.g1, choice),
             ProjectivePoint::conditional_select(&self.h0, &self.h1, choice),
         )
-    }
-}
-
-#[cfg(test)]
-impl Crs {
-    /// Samples a messy-mode string together with its trapdoor.
-    pub fn messy_with_trapdoor(rng: &mut impl rand_core::CryptoRngCore) -> (Self, MessyTrapdoor) {
-        let g0 = ProjectivePoint::GENERATOR * random_nonzero(rng);
-        let g1 = ProjectivePoint::GENERATOR * random_nonzero(rng);
-        let x0 = random_nonzero(rng);
-        let x1 = random_nonzero(rng);
-        let crs = Self {
-            g0,
-            h0: g0 * x0,
-            g1,
-            h1: g1 * x1,
-        };
-        (crs, MessyTrapdoor { x0, x1 })
-    }
-
-    /// Samples a decryption-mode string together with its trapdoor.
-    pub fn decryption_mode_with_trapdoor(
-        rng: &mut impl rand_core::CryptoRngCore,
-    ) -> (Self, DecryptionTrapdoor) {
-        let g0 = ProjectivePoint::GENERATOR * random_nonzero(rng);
-        let ratio = random_nonzero(rng);
-        let x = random_nonzero(rng);
-        let g1 = g0 * ratio;
-        let crs = Self {
-            g0,
-            h0: g0 * x,
-            g1,
-            h1: g1 * x,
-        };
-        (crs, DecryptionTrapdoor { ratio })
-    }
-}
-
-/// The exponent `ratio` with `g1 = ratio * g0` and `h1 = ratio * h0`.
-#[cfg(test)]
-pub struct DecryptionTrapdoor {
-    ratio: crate::ecdsa::Scalar,
-}
-
-#[cfg(test)]
-impl DecryptionTrapdoor {
-    /// Maps the exponent of a public key on branch `choice` to its exponent
-    /// on the other branch.
-    pub fn exponent_on_other_branch(
-        &self,
-        choice: Choice,
-        exponent: &crate::ecdsa::Scalar,
-    ) -> crate::ecdsa::Scalar {
-        let inverse = self.ratio.invert().unwrap();
-        let (down, up) = (inverse * exponent, self.ratio * exponent);
-        crate::ecdsa::Scalar::conditional_select(&down, &up, choice)
-    }
-}
-
-#[cfg(test)]
-fn random_nonzero(rng: &mut impl rand_core::CryptoRngCore) -> crate::ecdsa::Scalar {
-    frost_core::random_nonzero::<crate::ecdsa::Secp256K1Sha256, _>(rng)
-}
-
-/// The exponents `x0` and `x1` with `h0 = x0 * g0` and `h1 = x1 * g1`.
-#[cfg(test)]
-pub struct MessyTrapdoor {
-    x0: crate::ecdsa::Scalar,
-    x1: crate::ecdsa::Scalar,
-}
-
-#[cfg(test)]
-impl MessyTrapdoor {
-    /// Tells, for each branch, whether the public key `(p, q)` is a common
-    /// multiple of that branch's pair, i.e. whether its key can be recovered.
-    pub fn decryptable_branches(&self, p: &ProjectivePoint, q: &ProjectivePoint) -> [bool; 2] {
-        [*q == *p * self.x0, *q == *p * self.x1]
     }
 }
 
