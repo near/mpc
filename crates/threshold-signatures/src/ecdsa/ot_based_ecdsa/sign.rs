@@ -128,7 +128,6 @@ fn validate_sign_arguments(
     Ok(participants)
 }
 
-#[allow(clippy::too_many_lines)]
 async fn do_sign(
     mut chan: SharedChannel,
     participants: ParticipantList,
@@ -245,24 +244,11 @@ async fn do_sign(
         e_inv.ok_or_else(|| ProtocolError::AssertionFailed("failed to invert kd".to_string()))?;
     let big_r: AffinePoint = (big_d * e_inv).into();
 
-    // The tweak multiplies the unlinearized ki.
-    // Spec 2.7
-    let sigma_i = Zeroizing::new(alpha * private_share - (beta * a_i - c_i) + tweak.value() * k_i);
+    let sigma_i = sigma_share(alpha, private_share, beta, a_i, c_i, &tweak, k_i);
     chan.yield_point().await;
 
     // Round 3
-    // Linearize ki
-    // Spec 3.1
-    let k_i = k_prime_i;
-
-    // Linearize sigmai
-    // Spec 3.2
-    let sigma_i = Zeroizing::new(lambda_me * *sigma_i);
-
-    // Compute si = h * ki + Rx * sigmai
-    // Spec 3.3
-    let r = crate::ecdsa::x_coordinate(&big_r);
-    let s_i = msg_hash * *k_i + r * *sigma_i;
+    let s_i = signature_share(lambda_me, k_i, *sigma_i, &big_r, msg_hash);
 
     let wait2 = chan.next_waitpoint();
     if me != coordinator {
@@ -280,6 +266,56 @@ async fn do_sign(
         s += s_j;
     }
 
+    let public_key = tweak
+        .derive_verifying_key(&args.keygen_out.public_key)
+        .to_element()
+        .to_affine();
+    finalize_signature(big_r, s, &public_key, msg_hash).map(Some)
+}
+
+/// The tweak multiplies the unlinearized `k_i`.
+fn sigma_share(
+    alpha: Scalar,
+    x_i: Scalar,
+    beta: Scalar,
+    a_i: Scalar,
+    c_i: Scalar,
+    tweak: &Tweak,
+    k_i: Scalar,
+) -> Zeroizing<Scalar> {
+    // Spec 2.7
+    Zeroizing::new(alpha * x_i - (beta * a_i - c_i) + tweak.value() * k_i)
+}
+
+/// Takes the unlinearized shares `k_i` and `sigma_i`.
+fn signature_share(
+    lambda: Scalar,
+    k_i: Scalar,
+    sigma_i: Scalar,
+    big_r: &AffinePoint,
+    msg_hash: Scalar,
+) -> Scalar {
+    // Linearize ki
+    // Spec 3.1
+    let k_i = Zeroizing::new(lambda * k_i);
+
+    // Linearize sigmai
+    // Spec 3.2
+    let sigma_i = Zeroizing::new(lambda * sigma_i);
+
+    // Compute si = h * ki + Rx * sigmai
+    // Spec 3.3
+    let r = crate::ecdsa::x_coordinate(big_r);
+    msg_hash * *k_i + r * *sigma_i
+}
+
+/// Fails unless the signature verifies under `public_key`.
+fn finalize_signature(
+    big_r: AffinePoint,
+    mut s: Scalar,
+    public_key: &AffinePoint,
+    msg_hash: Scalar,
+) -> Result<Signature, ProtocolError> {
     // Normalize s
     // Spec 3.7
     s.conditional_assign(&(-s), s.is_high());
@@ -287,17 +323,13 @@ async fn do_sign(
     let sig = Signature { big_r, s };
 
     // Spec 3.8
-    let public_key = tweak
-        .derive_verifying_key(&args.keygen_out.public_key)
-        .to_element()
-        .to_affine();
-    if !sig.verify(&public_key, &msg_hash) {
+    if !sig.verify(public_key, &msg_hash) {
         return Err(ProtocolError::AssertionFailed(
             "signature failed to verify".to_string(),
         ));
     }
 
-    Ok(Some(sig))
+    Ok(sig)
 }
 
 #[cfg(test)]
@@ -305,6 +337,7 @@ async fn do_sign(
 mod test {
     use super::*;
     use crate::crypto::hash::test;
+    use crate::ecdsa::Polynomial;
     use crate::test_utils::{self, GenProtocol, MockCryptoRng};
     use k256::{PublicKey, ecdsa::VerifyingKey, ecdsa::signature::Verifier};
     use rand_core::SeedableRng;
@@ -555,5 +588,58 @@ mod test {
                 OT_ECDSA_SIGN_MAX_INCOMING_PARTICIPANT_ENTRIES,
             ),
         );
+    }
+
+    #[test]
+    fn sigma_share__should_shift_by_tweak_times_k() {
+        // Given
+        let mut rng = MockCryptoRng::seed_from_u64(42);
+        let mut random = || frost_core::random_nonzero::<Secp256K1Sha256, _>(&mut rng);
+        let [alpha, x_i, beta, a_i, c_i, k_i] = std::array::from_fn(|_| random());
+        let tweak = Tweak::new(random());
+        let zero_tweak = Tweak::new(Scalar::ZERO);
+
+        // When
+        let tweaked = sigma_share(alpha, x_i, beta, a_i, c_i, &tweak, k_i);
+        let untweaked = sigma_share(alpha, x_i, beta, a_i, c_i, &zero_tweak, k_i);
+
+        // Then
+        assert_eq!(*tweaked - *untweaked, tweak.value() * k_i);
+    }
+
+    #[test]
+    fn signature_share__should_sum_to_signature_verifiable_under_public_key() {
+        // Given
+        let mut rng = MockCryptoRng::seed_from_u64(42);
+        let participants = ParticipantList::new(&test_utils::generate_participants(3)).unwrap();
+        let degree = 1;
+        let x = frost_core::random_nonzero::<Secp256K1Sha256, _>(&mut rng);
+        let public_key = (ProjectivePoint::GENERATOR * x).to_affine();
+        let k_poly = Polynomial::generate_polynomial(None, degree, &mut rng).unwrap();
+        let k = k_poly.eval_at_zero().unwrap().0;
+        let big_r = (ProjectivePoint::GENERATOR * k.invert().unwrap()).to_affine();
+        let sigma_poly = Polynomial::generate_polynomial(Some(k * x), degree, &mut rng).unwrap();
+        let msg_hash = test::scalar_hash_secp256k1(MSG);
+
+        // When
+        let s: Scalar = participants
+            .participants()
+            .iter()
+            .map(|p| {
+                signature_share(
+                    participants.lagrange::<Secp256K1Sha256>(*p).unwrap(),
+                    k_poly.eval_at_participant(*p).unwrap().0,
+                    sigma_poly.eval_at_participant(*p).unwrap().0,
+                    &big_r,
+                    msg_hash,
+                )
+            })
+            .sum();
+        let signature = finalize_signature(big_r, s, &public_key, msg_hash).unwrap();
+
+        // Then
+        VerifyingKey::from(&PublicKey::from_affine(public_key).unwrap())
+            .verify(MSG, &to_k256_signature(&signature))
+            .unwrap();
     }
 }
