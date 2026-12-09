@@ -28,14 +28,12 @@ pub(crate) const OT_ECDSA_SIGN_MAX_INCOMING_PARTICIPANT_ENTRIES: usize = 2;
 /// Each triple must be an unmodified triple generation output, used at most once.
 #[derive(Debug, Clone)]
 pub struct SignArguments {
-    /// The first triple's public information, and our share.
+    /// The nonce triple `(k, d, e)`. It alone determines `big_r`.
     pub triple0: (TripleShare, TriplePub),
-    /// Ditto, for the second triple.
+    /// The masking triple `(a, b, c)`.
     pub triple1: (TripleShare, TriplePub),
-    /// The output of key generation, i.e. our share of the secret key, and the public key package.
-    /// This is of type `KeygenOutput<Secp256K1Sha256>` from Frost implementation
     pub keygen_out: KeygenOutput,
-    /// The desired threshold for the signature, which must match the original threshold
+    /// Must match the threshold of both triples.
     pub threshold: ReconstructionThreshold,
 }
 
