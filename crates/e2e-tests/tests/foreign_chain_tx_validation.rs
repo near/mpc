@@ -350,11 +350,6 @@ async fn verify_bitcoin(env: &ForeignTxTestEnv) -> anyhow::Result<()> {
     verify_foreign_tx_response(&outcome)
 }
 
-/// Submits a request built by the SDK, bound to the payload hash the SDK derives
-/// from the expected extracted values. The nodes derive the payload independently
-/// and the contract rejects a response whose hash differs from the request's
-/// expectation, so this passing proves the SDK and the node agree on the payload
-/// encoding.
 async fn verify_bitcoin_bound_to_expected_payload_hash(
     env: &ForeignTxTestEnv,
 ) -> anyhow::Result<()> {
@@ -378,6 +373,8 @@ async fn verify_bitcoin_bound_to_expected_payload_hash(
     verify_hash_bound_response(&outcome, &request)
 }
 
+/// Passing verification proves the SDK and the nodes agree on the payload encoding: the contract
+/// rejects a response whose hash differs from the SDK-derived `expected_payload_hash`.
 fn verify_hash_bound_response(
     outcome: &near_kit::rpc::FinalExecutionOutcome,
     request: &VerifyForeignTransactionRequestArgs,
