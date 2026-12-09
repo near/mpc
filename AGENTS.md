@@ -132,6 +132,11 @@ Do not suggest using `checked_add`, `checked_mul`, `checked_sub`, `saturating_ad
 ### Numeric Conversions
 Do not convert numbers with `as`: it silently truncates, wraps or loses precision. Use `From` for lossless conversions and `TryFrom` otherwise, handling a failed conversion as `docs/development/engineering-standards.md` §Don't panic describes.
 
+### Expect Messages
+An `.expect()` message says what should hold, not what failed: `expect("participant id should be smaller than u32::MAX")`, not `expect("participant id overflow")`. The panic already shows the failure.
+
+See `docs/development/engineering-standards.md` §Don't panic.
+
 ### Test-Only Code
 Code that only unit tests use must be `#[cfg(test)]`, whether it is a function, method, type, constant or import. Production builds then skip it, and the dead-code lint keeps catching code nothing uses. Do not keep such code compiled in with `#[allow(dead_code)]`.
 

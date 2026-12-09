@@ -1,24 +1,8 @@
 use crate::network::wire_format::VerifyForeignTxTaskId;
 use std::collections::HashSet;
 
-use anyhow::{Context, bail};
-use foreign_chain_inspector::Verdict;
-use foreign_chain_inspector::abstract_chain::inspector::AbstractExtractor;
-use foreign_chain_inspector::adi::inspector::AdiExtractor;
-use foreign_chain_inspector::aptos::inspector::{AptosExtractor, AptosFinality};
-use foreign_chain_inspector::arbitrum::inspector::ArbitrumExtractor;
-use foreign_chain_inspector::avalanche::inspector::AvalancheExtractor;
-use foreign_chain_inspector::base::inspector::BaseExtractor;
-use foreign_chain_inspector::bitcoin::inspector::BitcoinExtractor;
-use foreign_chain_inspector::bnb::inspector::BnbExtractor;
-use foreign_chain_inspector::ethereum::inspector::EthereumExtractor;
-use foreign_chain_inspector::http_client::HttpClient;
-use foreign_chain_inspector::hyperevm::inspector::HyperEvmExtractor;
-use foreign_chain_inspector::polygon::inspector::PolygonExtractor;
-use foreign_chain_inspector::starknet::inspector::{StarknetExtractor, StarknetFinality};
-use foreign_chain_inspector::sui::inspector::{SuiExtractor, SuiFinality};
-use foreign_chain_inspector::svm::inspector::{SvmChain, SvmExtractor, SvmFinality, SvmInspector};
-use foreign_chain_inspector::{EthereumFinality, RpcQuorum};
+use anyhow::bail;
+use foreign_chain_inspector::RpcQuorum;
 use threshold_signatures::{ecdsa::Signature, frost_secp256k1::VerifyingKey};
 
 use crate::foreign_chain_policy::SupportersByForeignChain;
@@ -26,18 +10,17 @@ use crate::foreign_chain_rpc_policy::{self, RpcQuorumError};
 use crate::metrics;
 use crate::primitives::ParticipantId;
 use crate::providers::ecdsa::triple;
-use crate::providers::verify_foreign_tx::MeasuredFanOut;
-use crate::types::{SignatureRequest, VerifyForeignTxRequest};
+use crate::providers::verify_foreign_tx::inspect_request;
+use crate::types::{SignatureId, SignatureRequest, VerifyForeignTxId, VerifyForeignTxRequest};
 use crate::{
     network::NetworkTaskChannel, primitives::UniqueId,
-    providers::verify_foreign_tx::VerifyForeignTxProvider, types::SignatureId,
+    providers::verify_foreign_tx::VerifyForeignTxProvider,
 };
 use near_mpc_bounded_collections::BoundedVec;
 use near_mpc_contract_interface::types::{self as dtos, ECDSA_PAYLOAD_SIZE_BYTES};
 use near_mpc_contract_interface::types::{Payload, Tweak};
 use tokio::time::{self, Duration};
 
-pub(crate) const FOREIGN_CHAIN_INSPECTION_TIMEOUT: Duration = Duration::from_secs(5);
 const TRIPLE_TAKE_GRACE_PERIOD: Duration = Duration::from_secs(1);
 
 fn build_signature_request(
@@ -57,7 +40,7 @@ fn build_signature_request(
         payload_hash.into();
 
     Ok(SignatureRequest {
-        id: request.id,
+        id: SignatureId::from(request.id.yield_receipt_id()),
         receipt_id: request.receipt_id,
         payload: Payload::Ecdsa(payload_bytes),
         tweak: Tweak::new([0u8; 32]),
@@ -86,7 +69,7 @@ async fn await_with_slow_hook<F: Future>(
 impl VerifyForeignTxProvider {
     pub(crate) async fn make_verify_foreign_tx_leader(
         &self,
-        id: SignatureId,
+        id: VerifyForeignTxId,
     ) -> anyhow::Result<((dtos::ForeignTxSignPayload, Signature), VerifyingKey)> {
         let foreign_tx_request = self.verify_foreign_tx_request_store.get(id).await?;
         let requested_chain = foreign_tx_request.request.chain();
@@ -141,19 +124,14 @@ impl VerifyForeignTxProvider {
         .await;
         let channel = self.ecdsa_signature_provider.new_channel_for_task(
             VerifyForeignTxTaskId::VerifyForeignTx {
-                id,
+                id: id.yield_receipt_id(),
                 paired_triple_id,
             },
             triple::participants_from_triples(&triples.0, &triples.1),
         )?;
         let (signature, public_key) = self
             .ecdsa_signature_provider
-            .make_online_presign_signature_leader_given_parameters(
-                sign_request,
-                keyshare,
-                triples,
-                channel,
-            )
+            .make_signature_leader_given_parameters(sign_request, keyshare, triples, channel)
             .await?;
         Ok(((response_payload, signature), public_key))
     }
@@ -161,22 +139,18 @@ impl VerifyForeignTxProvider {
     pub(super) async fn make_verify_foreign_tx_follower(
         &self,
         channel: NetworkTaskChannel,
-        id: SignatureId,
+        id: VerifyForeignTxId,
         paired_triple_id: UniqueId,
     ) -> anyhow::Result<()> {
         let sign_request = self.verified_follower_sign_request(id).await?;
         self.ecdsa_signature_provider
-            .make_online_presign_signature_follower_given_request(
-                channel,
-                paired_triple_id,
-                sign_request,
-            )
+            .make_signature_follower_given_request(channel, paired_triple_id, sign_request)
             .await
     }
 
     async fn verified_follower_sign_request(
         &self,
-        id: SignatureId,
+        id: VerifyForeignTxId,
     ) -> anyhow::Result<SignatureRequest> {
         metrics::MPC_NUM_PASSIVE_SIGN_REQUESTS_RECEIVED.inc();
         let foreign_tx_request = time::timeout(
@@ -229,397 +203,7 @@ impl VerifyForeignTxProvider {
             .rpc_quorum(request.chain())
             .inspect_err(|_| metrics::MPC_NUM_VERIFY_FOREIGN_TX_NO_RPC_QUORUM_REJECTIONS.inc())?;
 
-        let values: Vec<dtos::ExtractedValue> = match request {
-            dtos::ForeignChainRpcRequest::Ethereum(request) => {
-                let inspector = self
-                    .inspectors
-                    .ethereum
-                    .as_ref()
-                    .context("no inspector configured for Ethereum")?;
-
-                let transaction_id = request.tx_id.0.into();
-                let finality: EthereumFinality = request.finality.clone().try_into()?;
-                let extractors: Vec<EthereumExtractor> = request
-                    .extractors
-                    .iter()
-                    .cloned()
-                    .map(TryInto::try_into)
-                    .collect::<Result<_, _>>()?;
-                let values = require_extracted(
-                    inspector
-                        .extract_with_quorum(
-                            &quorum,
-                            FOREIGN_CHAIN_INSPECTION_TIMEOUT,
-                            transaction_id,
-                            finality,
-                            extractors,
-                        )
-                        .await?,
-                )?;
-                values.into_iter().map(Into::into).collect()
-            }
-            dtos::ForeignChainRpcRequest::Solana(request) => {
-                let inspector = self
-                    .inspectors
-                    .solana
-                    .as_ref()
-                    .context("no inspector configured for Solana")?;
-                execute_svm_request(inspector, &quorum, request).await?
-            }
-            dtos::ForeignChainRpcRequest::Fogo(request) => {
-                let inspector = self
-                    .inspectors
-                    .fogo
-                    .as_ref()
-                    .context("no inspector configured for Fogo")?;
-                execute_svm_request(inspector, &quorum, request).await?
-            }
-            dtos::ForeignChainRpcRequest::Bitcoin(request) => {
-                let inspector = self
-                    .inspectors
-                    .bitcoin
-                    .as_ref()
-                    .context("no inspector configured for bitcoin")?;
-                let transaction_id = request.tx_id.0.into();
-                let block_confirmations = request.confirmations.0.into();
-                let extractors: Vec<BitcoinExtractor> = request
-                    .extractors
-                    .iter()
-                    .cloned()
-                    .map(TryInto::try_into)
-                    .collect::<Result<_, _>>()?;
-                let extracted_values = require_extracted(
-                    inspector
-                        .extract_with_quorum(
-                            &quorum,
-                            FOREIGN_CHAIN_INSPECTION_TIMEOUT,
-                            transaction_id,
-                            block_confirmations,
-                            extractors,
-                        )
-                        .await?,
-                )?;
-                extracted_values.into_iter().map(Into::into).collect()
-            }
-            dtos::ForeignChainRpcRequest::Abstract(request) => {
-                let inspector = self
-                    .inspectors
-                    .abstract_chain
-                    .as_ref()
-                    .context("no inspector configured for abstract")?;
-
-                let transaction_id = request.tx_id.0.into();
-                let finality: EthereumFinality = request.finality.clone().try_into()?;
-                let extractors: Vec<AbstractExtractor> = request
-                    .extractors
-                    .iter()
-                    .cloned()
-                    .map(TryInto::try_into)
-                    .collect::<Result<_, _>>()?;
-                let values = require_extracted(
-                    inspector
-                        .extract_with_quorum(
-                            &quorum,
-                            FOREIGN_CHAIN_INSPECTION_TIMEOUT,
-                            transaction_id,
-                            finality,
-                            extractors,
-                        )
-                        .await?,
-                )?;
-                values.into_iter().map(Into::into).collect()
-            }
-            dtos::ForeignChainRpcRequest::Bnb(request) => {
-                let inspector = self
-                    .inspectors
-                    .bnb
-                    .as_ref()
-                    .context("no inspector configured for BNB")?;
-
-                let transaction_id = request.tx_id.0.into();
-                let finality: EthereumFinality = request.finality.clone().try_into()?;
-                let extractors: Vec<BnbExtractor> = request
-                    .extractors
-                    .iter()
-                    .cloned()
-                    .map(TryInto::try_into)
-                    .collect::<Result<_, _>>()?;
-                let values = require_extracted(
-                    inspector
-                        .extract_with_quorum(
-                            &quorum,
-                            FOREIGN_CHAIN_INSPECTION_TIMEOUT,
-                            transaction_id,
-                            finality,
-                            extractors,
-                        )
-                        .await?,
-                )?;
-                values.into_iter().map(Into::into).collect()
-            }
-            dtos::ForeignChainRpcRequest::Base(request) => {
-                let inspector = self
-                    .inspectors
-                    .base
-                    .as_ref()
-                    .context("no inspector configured for Base")?;
-
-                let transaction_id = request.tx_id.0.into();
-                let finality: EthereumFinality = request.finality.clone().try_into()?;
-                let extractors: Vec<BaseExtractor> = request
-                    .extractors
-                    .iter()
-                    .cloned()
-                    .map(TryInto::try_into)
-                    .collect::<Result<_, _>>()?;
-                let values = require_extracted(
-                    inspector
-                        .extract_with_quorum(
-                            &quorum,
-                            FOREIGN_CHAIN_INSPECTION_TIMEOUT,
-                            transaction_id,
-                            finality,
-                            extractors,
-                        )
-                        .await?,
-                )?;
-                values.into_iter().map(Into::into).collect()
-            }
-            dtos::ForeignChainRpcRequest::Arbitrum(request) => {
-                let inspector = self
-                    .inspectors
-                    .arbitrum
-                    .as_ref()
-                    .context("no inspector configured for Arbitrum")?;
-
-                let transaction_id = request.tx_id.0.into();
-                let finality: EthereumFinality = request.finality.clone().try_into()?;
-                let extractors: Vec<ArbitrumExtractor> = request
-                    .extractors
-                    .iter()
-                    .cloned()
-                    .map(TryInto::try_into)
-                    .collect::<Result<_, _>>()?;
-                let values = require_extracted(
-                    inspector
-                        .extract_with_quorum(
-                            &quorum,
-                            FOREIGN_CHAIN_INSPECTION_TIMEOUT,
-                            transaction_id,
-                            finality,
-                            extractors,
-                        )
-                        .await?,
-                )?;
-                values.into_iter().map(Into::into).collect()
-            }
-            dtos::ForeignChainRpcRequest::HyperEvm(request) => {
-                let inspector = self
-                    .inspectors
-                    .hyper_evm
-                    .as_ref()
-                    .context("no inspector configured for HyperEVM")?;
-
-                let transaction_id = request.tx_id.0.into();
-                let finality: EthereumFinality = request.finality.clone().try_into()?;
-                let extractors: Vec<HyperEvmExtractor> = request
-                    .extractors
-                    .iter()
-                    .cloned()
-                    .map(TryInto::try_into)
-                    .collect::<Result<_, _>>()?;
-                let values = require_extracted(
-                    inspector
-                        .extract_with_quorum(
-                            &quorum,
-                            FOREIGN_CHAIN_INSPECTION_TIMEOUT,
-                            transaction_id,
-                            finality,
-                            extractors,
-                        )
-                        .await?,
-                )?;
-                values.into_iter().map(Into::into).collect()
-            }
-            dtos::ForeignChainRpcRequest::Polygon(request) => {
-                let inspector = self
-                    .inspectors
-                    .polygon
-                    .as_ref()
-                    .context("no inspector configured for Polygon")?;
-
-                let transaction_id = request.tx_id.0.into();
-                let finality: EthereumFinality = request.finality.clone().try_into()?;
-                let extractors: Vec<PolygonExtractor> = request
-                    .extractors
-                    .iter()
-                    .cloned()
-                    .map(TryInto::try_into)
-                    .collect::<Result<_, _>>()?;
-                let values = require_extracted(
-                    inspector
-                        .extract_with_quorum(
-                            &quorum,
-                            FOREIGN_CHAIN_INSPECTION_TIMEOUT,
-                            transaction_id,
-                            finality,
-                            extractors,
-                        )
-                        .await?,
-                )?;
-                values.into_iter().map(Into::into).collect()
-            }
-            dtos::ForeignChainRpcRequest::Avalanche(request) => {
-                let inspector = self
-                    .inspectors
-                    .avalanche
-                    .as_ref()
-                    .context("no inspector configured for Avalanche")?;
-
-                let transaction_id = request.tx_id.0.into();
-                let finality: EthereumFinality = request.finality.clone().try_into()?;
-                let extractors: Vec<AvalancheExtractor> = request
-                    .extractors
-                    .iter()
-                    .cloned()
-                    .map(TryInto::try_into)
-                    .collect::<Result<_, _>>()?;
-                let values = require_extracted(
-                    inspector
-                        .extract_with_quorum(
-                            &quorum,
-                            FOREIGN_CHAIN_INSPECTION_TIMEOUT,
-                            transaction_id,
-                            finality,
-                            extractors,
-                        )
-                        .await?,
-                )?;
-                values.into_iter().map(Into::into).collect()
-            }
-            dtos::ForeignChainRpcRequest::Adi(request) => {
-                let inspector = self
-                    .inspectors
-                    .adi
-                    .as_ref()
-                    .context("no inspector configured for ADI")?;
-
-                let transaction_id = request.tx_id.0.into();
-                let finality: EthereumFinality = request.finality.clone().try_into()?;
-                let extractors: Vec<AdiExtractor> = request
-                    .extractors
-                    .iter()
-                    .cloned()
-                    .map(TryInto::try_into)
-                    .collect::<Result<_, _>>()?;
-                let values = require_extracted(
-                    inspector
-                        .extract_with_quorum(
-                            &quorum,
-                            FOREIGN_CHAIN_INSPECTION_TIMEOUT,
-                            transaction_id,
-                            finality,
-                            extractors,
-                        )
-                        .await?,
-                )?;
-                values.into_iter().map(Into::into).collect()
-            }
-            dtos::ForeignChainRpcRequest::Starknet(request) => {
-                let inspector = self
-                    .inspectors
-                    .starknet
-                    .as_ref()
-                    .context("no inspector configured for Starknet")?;
-
-                let transaction_id = request.tx_id.0.0.into();
-                let finality: StarknetFinality = request.finality.clone().try_into()?;
-                let extractors: Vec<StarknetExtractor> = request
-                    .extractors
-                    .iter()
-                    .cloned()
-                    .map(TryInto::try_into)
-                    .collect::<Result<_, _>>()?;
-
-                let extracted_values = require_extracted(
-                    inspector
-                        .extract_with_quorum(
-                            &quorum,
-                            FOREIGN_CHAIN_INSPECTION_TIMEOUT,
-                            transaction_id,
-                            finality,
-                            extractors,
-                        )
-                        .await?,
-                )?;
-
-                extracted_values.into_iter().map(Into::into).collect()
-            }
-            dtos::ForeignChainRpcRequest::Ton(_request) => {
-                bail!("ForeignChainRpcRequest::Ton is unsupported")
-            }
-            dtos::ForeignChainRpcRequest::Aptos(request) => {
-                let inspector = self
-                    .inspectors
-                    .aptos
-                    .as_ref()
-                    .context("no inspector configured for Aptos")?;
-
-                let tx_id = request.tx_id.0.into();
-                let finality: AptosFinality = request.finality.clone().try_into()?;
-                let extractors: Vec<AptosExtractor> = request
-                    .extractors
-                    .iter()
-                    .cloned()
-                    .map(TryInto::try_into)
-                    .collect::<Result<_, _>>()?;
-
-                let extracted_values = require_extracted(
-                    inspector
-                        .extract_with_quorum(
-                            &quorum,
-                            FOREIGN_CHAIN_INSPECTION_TIMEOUT,
-                            tx_id,
-                            finality,
-                            extractors,
-                        )
-                        .await?,
-                )?;
-
-                extracted_values.into_iter().map(Into::into).collect()
-            }
-            dtos::ForeignChainRpcRequest::Sui(request) => {
-                let inspector = self
-                    .inspectors
-                    .sui
-                    .as_ref()
-                    .context("no inspector configured for Sui")?;
-
-                let tx_id = request.tx_id.0.into();
-                let finality: SuiFinality = request.finality.clone().try_into()?;
-                let extractors: Vec<SuiExtractor> = request
-                    .extractors
-                    .iter()
-                    .cloned()
-                    .map(TryInto::try_into)
-                    .collect::<Result<_, _>>()?;
-
-                let extracted_values = require_extracted(
-                    inspector
-                        .extract_with_quorum(
-                            &quorum,
-                            FOREIGN_CHAIN_INSPECTION_TIMEOUT,
-                            tx_id,
-                            finality,
-                            extractors,
-                        )
-                        .await?,
-                )?;
-
-                extracted_values.into_iter().map(Into::into).collect()
-            }
-            _ => bail!("unsupported foreign chain request"),
-        };
+        let values = inspect_request::inspect_request(&self.inspectors, &quorum, request).await?;
         let payload = match payload_version {
             dtos::ForeignTxPayloadVersion::V1 => {
                 dtos::ForeignTxSignPayload::V1(dtos::ForeignTxSignPayloadV1 {
@@ -631,38 +215,6 @@ impl VerifyForeignTxProvider {
         };
         Ok(payload)
     }
-}
-
-async fn execute_svm_request<Chain>(
-    inspector: &MeasuredFanOut<SvmInspector<HttpClient, Chain>>,
-    quorum: &RpcQuorum,
-    request: &dtos::SvmRpcRequest,
-) -> anyhow::Result<Vec<dtos::ExtractedValue>>
-where
-    Chain: SvmChain + Clone + Send + Sync + 'static,
-{
-    let tx_id = request.tx_id.0.into();
-    let finality: SvmFinality = request.finality.clone().try_into()?;
-    let extractors: Vec<SvmExtractor> = request
-        .extractors
-        .iter()
-        .cloned()
-        .map(TryInto::try_into)
-        .collect::<Result<_, _>>()?;
-
-    let values = require_extracted(
-        inspector
-            .extract_with_quorum(
-                quorum,
-                FOREIGN_CHAIN_INSPECTION_TIMEOUT,
-                tx_id,
-                finality,
-                extractors,
-            )
-            .await?,
-    )?;
-
-    Ok(values.into_iter().map(Into::into).collect())
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -701,12 +253,6 @@ fn ensure_chain_is_available(
             requested: foreign_chain,
         })
     }
-}
-
-fn require_extracted<V>(verdict: Verdict<V>) -> anyhow::Result<Vec<V>> {
-    verdict
-        .into_extracted()
-        .map_err(|failing| anyhow::anyhow!("the transaction failed verification: {failing}"))
 }
 
 #[cfg(test)]
@@ -807,7 +353,7 @@ mod tests {
         expected_payload_hash: Option<dtos::Hash256>,
     ) -> VerifyForeignTxRequest {
         VerifyForeignTxRequest {
-            id: near_indexer_primitives::CryptoHash([1u8; 32]),
+            id: near_indexer_primitives::CryptoHash([1u8; 32]).into(),
             receipt_id: near_indexer_primitives::CryptoHash([2u8; 32]),
             request: bitcoin_request(),
             payload_version: dtos::ForeignTxPayloadVersion::V1,

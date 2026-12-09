@@ -36,7 +36,6 @@ pairing.workspace = true
 rand = { workspace = true, optional = true }
 rand_chacha = { workspace = true, optional = true }
 rand_core.workspace = true
-reddsa.workspace = true
 rmp-serde.workspace = true
 serde.workspace = true
 serde_json.workspace = true
