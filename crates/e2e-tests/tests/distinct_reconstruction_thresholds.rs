@@ -1,8 +1,4 @@
-use crate::common::{
-    DISTINCT_RECONSTRUCTION_THRESHOLDS_PORT_SEED, ckd_domain, generate_ckd_app_public_key,
-    generate_ecdsa_payload, generate_eddsa_payload, must_get_domain, must_setup_cluster,
-    robust_ecdsa_domain, wait_metric_on_nodes,
-};
+use crate::common::{self, DISTINCT_RECONSTRUCTION_THRESHOLDS_PORT_SEED};
 
 use e2e_tests::{CLUSTER_WAIT_TIMEOUT, metrics};
 use near_mpc_contract_interface::types::{
@@ -19,7 +15,7 @@ async fn distinct_reconstruction_thresholds__should_use_per_domain_threshold_whe
     // Given
     let mut rng = StdRng::seed_from_u64(0);
     let (mut cluster, contract_state) =
-        must_setup_cluster(DISTINCT_RECONSTRUCTION_THRESHOLDS_PORT_SEED, |c| {
+        common::must_setup_cluster(DISTINCT_RECONSTRUCTION_THRESHOLDS_PORT_SEED, |c| {
             c.num_nodes = 6;
             c.initial_participant_indices = (0..6).collect();
             c.threshold = 6;
@@ -31,8 +27,8 @@ async fn distinct_reconstruction_thresholds__should_use_per_domain_threshold_whe
                     reconstruction_threshold: ReconstructionThreshold::new(6),
                     purpose: DomainPurpose::Sign,
                 },
-                robust_ecdsa_domain(1, 3),
-                ckd_domain(2, 5),
+                common::robust_ecdsa_domain(1, 3),
+                common::ckd_domain(2, 5),
                 DomainConfig {
                     id: DomainId(3),
                     protocol: Protocol::Frost,
@@ -43,10 +39,10 @@ async fn distinct_reconstruction_thresholds__should_use_per_domain_threshold_whe
         })
         .await;
 
-    let caitsith_domain = must_get_domain(&contract_state, Protocol::CaitSith);
-    let robust_ecdsa_domain = must_get_domain(&contract_state, Protocol::RobustEcdsa);
-    let ckd_domain = must_get_domain(&contract_state, Protocol::ConfidentialKeyDerivation);
-    let frost_domain = must_get_domain(&contract_state, Protocol::Frost);
+    let caitsith_domain = common::must_get_domain(&contract_state, Protocol::CaitSith);
+    let robust_ecdsa_domain = common::must_get_domain(&contract_state, Protocol::RobustEcdsa);
+    let ckd_domain = common::must_get_domain(&contract_state, Protocol::ConfidentialKeyDerivation);
+    let frost_domain = common::must_get_domain(&contract_state, Protocol::Frost);
 
     // When
     cluster.kill_nodes(&[5]).expect("failed to kill node 5");
@@ -55,7 +51,7 @@ async fn distinct_reconstruction_thresholds__should_use_per_domain_threshold_whe
     let outcome = cluster
         .send_sign_request(
             robust_ecdsa_domain.id,
-            generate_ecdsa_payload(&mut rng),
+            common::generate_ecdsa_payload(&mut rng),
             cluster.default_user_account(),
         )
         .await
@@ -70,7 +66,7 @@ async fn distinct_reconstruction_thresholds__should_use_per_domain_threshold_whe
     let outcome = cluster
         .send_ckd_request(
             ckd_domain.id,
-            generate_ckd_app_public_key(&mut rng),
+            common::generate_ckd_app_public_key(&mut rng),
             cluster.default_user_account(),
         )
         .await
@@ -85,7 +81,7 @@ async fn distinct_reconstruction_thresholds__should_use_per_domain_threshold_whe
     let outcome = cluster
         .send_sign_request(
             frost_domain.id,
-            generate_eddsa_payload(&mut rng),
+            common::generate_eddsa_payload(&mut rng),
             cluster.default_user_account(),
         )
         .await
@@ -101,7 +97,7 @@ async fn distinct_reconstruction_thresholds__should_use_per_domain_threshold_whe
     // doomed request against the surviving nodes' timeout counter rather than
     // awaiting it (see `timeout_metric.rs`).
     tokio::select! {
-        res = wait_metric_on_nodes(
+        res = common::wait_metric_on_nodes(
             &cluster,
             &[0, 1, 2, 3, 4],
             metrics::TIMEOUTS_INDEXED,
@@ -114,7 +110,7 @@ async fn distinct_reconstruction_thresholds__should_use_per_domain_threshold_whe
         )),
         _ = cluster.send_sign_request(
             caitsith_domain.id,
-            generate_ecdsa_payload(&mut rng),
+            common::generate_ecdsa_payload(&mut rng),
             cluster.default_user_account(),
         ) => panic!(
             "Cait-Sith sign request returned before the timeout metric — it should be \

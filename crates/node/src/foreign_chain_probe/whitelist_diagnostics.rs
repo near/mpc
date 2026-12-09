@@ -218,7 +218,7 @@ pub(super) fn log_diagnostic(diagnostic: &Diagnostic) {
 #[expect(non_snake_case)]
 mod tests {
     use super::*;
-    use crate::foreign_chain_probe::test_utils::{chain_config, chain_entry, foreign_chains};
+    use crate::foreign_chain_probe::test_utils;
     use mpc_node_config::{AuthConfig, ForeignChainProviderConfig, TokenConfig};
     use near_mpc_contract_interface::types::{AuthScheme, ChainRouting};
     use rstest::rstest;
@@ -246,7 +246,10 @@ mod tests {
     }
 
     fn local_ethereum(providers: &[(&str, ForeignChainProviderConfig)]) -> ForeignChainsConfig {
-        foreign_chains([(dtos::ForeignChain::Ethereum, chain_config(providers))])
+        test_utils::foreign_chains([(
+            dtos::ForeignChain::Ethereum,
+            test_utils::chain_config(providers),
+        )])
     }
 
     fn whitelist_provider(base_url: &str, auth_scheme: AuthScheme) -> ProviderConfig {
@@ -258,7 +261,10 @@ mod tests {
     }
 
     fn ethereum_whitelist(providers: &[(&str, ProviderConfig)]) -> ForeignChainWhitelist {
-        BTreeMap::from([(dtos::ForeignChain::Ethereum, chain_entry(providers, 1))])
+        BTreeMap::from([(
+            dtos::ForeignChain::Ethereum,
+            test_utils::chain_entry(providers, 1),
+        )])
     }
 
     fn alchemy() -> ProviderConfig {

@@ -3,7 +3,7 @@ use crate::ecdsa::ot_based_ecdsa::triples::{TriplePub, TripleShare};
 use crate::ecdsa::{AffinePoint, KeygenOutput, ProjectivePoint, Scalar, Secp256K1Sha256, Tweak};
 use crate::errors::{InitializationError, ProtocolError};
 use crate::participants::{Participant, ParticipantList};
-use crate::protocol::{helpers::recv_from_others, internal::SharedChannel};
+use crate::protocol::{helpers, internal::SharedChannel};
 use zeroize::ZeroizeOnDrop;
 
 type Secp256 = Secp256K1Sha256;
@@ -151,7 +151,7 @@ pub async fn nonce_generation_rounds(
     // Spec 1.3
     let mut e = e_i;
 
-    for (_, e_j) in recv_from_others::<Scalar>(chan, wait0, participants, me).await? {
+    for (_, e_j) in helpers::recv_from_others::<Scalar>(chan, wait0, participants, me).await? {
         if e_j.is_zero().into() {
             return Err(ProtocolError::AssertionFailed(
                 "Received zero share of kd, indicating a triple wasn't available.".to_string(),
@@ -189,7 +189,7 @@ pub async fn nonce_generation_rounds(
     let mut beta = beta_i;
 
     for (_, (alpha_j, beta_j)) in
-        recv_from_others::<(Scalar, Scalar)>(chan, wait1, participants, me).await?
+        helpers::recv_from_others::<(Scalar, Scalar)>(chan, wait1, participants, me).await?
     {
         // Spec 2.4
         alpha += alpha_j;

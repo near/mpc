@@ -25,13 +25,13 @@ mod tests {
 
     use rstest::rstest;
 
-    use crate::test_utils::{fixture_keyset, keyset_without_domains};
+    use crate::test_utils;
 
     #[rstest]
-    #[case::concluded_keyset(Some(fixture_keyset()), Ok(fixture_keyset()))]
+    #[case::concluded_keyset(Some(test_utils::fixture_keyset()), Ok(test_utils::fixture_keyset()))]
     #[case::no_keyset(None, Err(NoKeysetToBackUp::NoConcludedKeyset))]
     #[case::keyset_without_domains(
-        Some(keyset_without_domains()),
+        Some(test_utils::keyset_without_domains()),
         Err(NoKeysetToBackUp::NoKeysGenerated)
     )]
     fn keyset_to_backup__should_return_only_a_concluded_keyset(

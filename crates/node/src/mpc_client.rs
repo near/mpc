@@ -21,7 +21,7 @@ use crate::storage::{
 use crate::tracking::{self, AutoAbortTaskCollection};
 use crate::trait_extensions::convert_to_contract_dto::IntoContractInterfaceType;
 use crate::types::SignatureRequest;
-use crate::types::{CKDRequest, RequestsUpdate, VerifyForeignTxRequest};
+use crate::types::{CKDRequest, RequestId, RequestsUpdate, VerifyForeignTxRequest};
 use crate::web::{DebugRequest, DebugRequestKind};
 use chain_gateway::event_subscriber::recent_blocks_tracker::{AddBlockResult, RecentBlocksTracker};
 use mpc_node_config::ConfigFile;
@@ -35,7 +35,7 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc;
-use tokio::time::{sleep, timeout};
+use tokio::time;
 
 /// A one-time delay before processing requests on startup. This is to prevent the case
 /// where we have not yet connected to all participants, and the signature/ckd request processing code thinks
@@ -74,7 +74,7 @@ fn is_heavy_generation_task(task_id: &MpcTaskId) -> bool {
             EcdsaTaskId::ManyTriples { .. } => true,
             EcdsaTaskId::KeyGeneration { .. }
             | EcdsaTaskId::KeyResharing { .. }
-            | EcdsaTaskId::OnlinePresignSignature { .. } => false,
+            | EcdsaTaskId::Signature { .. } => false,
         },
         MpcTaskId::RobustEcdsaTaskId(id) => match id {
             RobustEcdsaTaskId::KeyGeneration { .. }
@@ -92,7 +92,7 @@ async fn run_led_computation<T>(
     deadline: Duration,
     computation: impl Future<Output = anyhow::Result<T>>,
 ) -> anyhow::Result<T> {
-    let (outcome_label, result) = match timeout(deadline, computation).await {
+    let (outcome_label, result) = match time::timeout(deadline, computation).await {
         Ok(Ok(value)) => (metrics::SUCCEEDED_OUTCOME_LABEL, Ok(value)),
         Ok(Err(error)) => (metrics::FAILED_OUTCOME_LABEL, Err(error)),
         Err(elapsed) => (
@@ -197,7 +197,7 @@ impl MpcClient {
                         return;
                     }
                     metrics::VERIFY_TEE_REQUESTS_SENT.inc();
-                    sleep(TEE_CONTRACT_VERIFICATION_INVOCATION_INTERVAL_DURATION).await;
+                    time::sleep(TEE_CONTRACT_VERIFICATION_INVOCATION_INTERVAL_DURATION).await;
                 }
             })
         };
@@ -257,13 +257,13 @@ impl MpcClient {
     ) {
         let mut tasks = AutoAbortTaskCollection::new();
         let mut pending_signatures =
-            PendingRequests::<SignatureRequest, contract_args::SignatureRespondArgs>::new(
+            PendingRequests::<SignatureRequest, contract_args::SignatureRespondArgs, _>::new(
                 Clock::real(),
                 self.network_client.all_participant_ids(),
                 self.network_client.my_participant_id(),
                 self.network_client.clone(),
             );
-        let mut pending_ckds = PendingRequests::<CKDRequest, contract_args::CKDRespondArgs>::new(
+        let mut pending_ckds = PendingRequests::<CKDRequest, contract_args::CKDRespondArgs, _>::new(
             Clock::real(),
             self.network_client.all_participant_ids(),
             self.network_client.my_participant_id(),
@@ -273,6 +273,7 @@ impl MpcClient {
         let mut pending_verify_foreign_txs = PendingRequests::<
             VerifyForeignTxRequest,
             contract_args::VerifyForeignTransactionRespondArgs,
+            _,
         >::new(
             Clock::real(),
             self.network_client.all_participant_ids(),
@@ -305,7 +306,7 @@ impl MpcClient {
                         &block_update.block,
                         block_status.clone(),
                         block_update.signature_requests,
-                        block_update.completed_signatures,
+                        block_update.completed_signatures.into_iter().map(RequestId::from).collect(),
                     );
 
                     // TODO(#3031): add batch request and unify stores
@@ -320,7 +321,7 @@ impl MpcClient {
                         &block_update.block,
                         block_status.clone(),
                         block_update.ckd_requests,
-                        block_update.completed_ckds
+                        block_update.completed_ckds.into_iter().map(RequestId::from).collect(),
                     );
                     for request in &ckd_requests.requests {
                         self.ckd_request_store.add(request);
@@ -332,7 +333,7 @@ impl MpcClient {
                         &block_update.block,
                         block_status,
                         block_update.verify_foreign_tx_requests,
-                        block_update.completed_verify_foreign_txs
+                        block_update.completed_verify_foreign_txs.into_iter().map(RequestId::from).collect(),
                     );
 
                     for request in &verify_foreign_tx_requests.requests {
@@ -730,7 +731,7 @@ mod tests {
             ),
             // ECDSA: signing and key events stay on the main runtime.
             (
-                EcdsaTaskId::OnlinePresignSignature {
+                EcdsaTaskId::Signature {
                     id: CryptoHash::default(),
                     paired_triple_id: uid(),
                 }

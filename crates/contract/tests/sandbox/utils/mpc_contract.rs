@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use crate::sandbox::utils::sandbox_mpc_contract::SandboxMpcContract;
 use crate::sandbox::utils::transactions::CallMpcContract;
 
-use super::transactions::{all_receipts_successful, execute_async_handle_calls};
+use super::transactions;
 use mpc_primitives::hash::{LauncherImageHash, NodeImageHash, TeeVerifierCodeHash};
 use near_mpc_contract_interface::types::{
     Attestation, Config, Ed25519PublicKey, GovernanceThreshold, NodeInfo, Participants,
@@ -152,7 +152,7 @@ pub async fn vote_for_hash(
         .call_mpc(contract.id())
         .vote_mpc_node_manifest_digest(*image_hash)
         .await?;
-    all_receipts_successful(result)?;
+    transactions::all_receipts_successful(result)?;
     Ok(())
 }
 
@@ -165,7 +165,7 @@ pub async fn vote_add_launcher_hash(
         .call_mpc(contract.id())
         .vote_add_launcher_hash(*launcher_hash)
         .await?;
-    all_receipts_successful(result)?;
+    transactions::all_receipts_successful(result)?;
     Ok(())
 }
 
@@ -177,7 +177,7 @@ pub async fn vote_tee_verifier_change(
     // Arbitrary: the hash only buckets votes (voters must commit to the same
     // value), the contract never compares it to the deployed verifier code.
     let expected_code_hash = TeeVerifierCodeHash::new([7u8; 32]);
-    execute_async_handle_calls(accounts, contract, |handle| {
+    transactions::execute_async_handle_calls(accounts, contract, |handle| {
         let verifier = verifier.clone();
         async move {
             handle

@@ -3,14 +3,14 @@ use std::time::Duration;
 
 use anyhow::Context;
 use rand::rngs::OsRng;
-use tokio::time::timeout;
+use tokio::time;
 
 use near_mpc_contract_interface::types as dtos;
 use threshold_signatures::{
     ReconstructionThreshold,
     confidential_key_derivation::{
-        AppId, ElementG1, ElementG2, KeygenOutput, PublicVerificationKey, VerifyingKey, ckd_pv,
-        protocol::ckd,
+        self, AppId, ElementG1, ElementG2, KeygenOutput, PublicVerificationKey, VerifyingKey,
+        protocol,
     },
     participants::Participant,
 };
@@ -50,9 +50,12 @@ impl CKDProvider {
             )
             .context("Could not choose active participants for a ckd")?;
 
-        let channel = self
-            .client
-            .new_channel_for_task(CKDTaskId::Ckd { id }, participants)?;
+        let channel = self.client.new_channel_for_task(
+            CKDTaskId::Ckd {
+                id: id.yield_receipt_id(),
+            },
+            participants,
+        )?;
 
         let keygen_output = keyshare.keygen_output;
         let public_key = keygen_output.public_key;
@@ -88,7 +91,7 @@ impl CKDProvider {
         id: CKDId,
     ) -> anyhow::Result<()> {
         metrics::MPC_NUM_PASSIVE_CKD_REQUESTS_RECEIVED.inc();
-        let ckd_request = timeout(
+        let ckd_request = time::timeout(
             Duration::from_secs(self.config.ckd.timeout_sec),
             self.ckd_request_store.get(id),
         )
@@ -160,7 +163,7 @@ impl MpcLeaderCentricComputation<Option<(ElementG1, ElementG1)>> for CKDComputat
         let _timer = metrics::MPC_CKD_TIME_ELAPSED.start_timer();
         let result = match self.app_public_key {
             dtos::CKDAppPublicKey::AppPublicKey(pk) => {
-                let protocol = ckd(
+                let protocol = protocol::ckd(
                     cs_participants.as_slice(),
                     leader,
                     my_id,
@@ -174,7 +177,7 @@ impl MpcLeaderCentricComputation<Option<(ElementG1, ElementG1)>> for CKDComputat
             dtos::CKDAppPublicKey::AppPublicKeyPV(pv) => {
                 let pk1 = ElementG1::try_from(&pv.pk1)?;
                 let pk2 = ElementG2::try_from(&pv.pk2)?;
-                let protocol = ckd_pv(
+                let protocol = confidential_key_derivation::ckd_pv(
                     cs_participants.as_slice(),
                     leader,
                     my_id,

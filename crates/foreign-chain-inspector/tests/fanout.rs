@@ -11,7 +11,7 @@ pub mod common;
 
 use std::{assert_matches, pin::Pin, sync::Arc, time::Duration};
 
-use crate::common::{any_single_provider, fan_out_of};
+use crate::common::INSPECTION_TIMEOUT;
 use foreign_chain_inspector::{
     FanOut, ForeignChainInspectionError, ForeignChainInspector, HexBytes, ProviderFailure,
     RpcQuorum, TimeProviderCall, Verdict,
@@ -82,6 +82,10 @@ fn mock_never_answering(asked: mpsc::UnboundedSender<()>) -> MockInspector {
             std::future::pending().await
         })
     }))
+}
+
+fn mock_hanging() -> MockInspector {
+    mock_awaiting(Arc::new(|| Box::pin(std::future::pending())))
 }
 
 /// Strict variant of [`mock_returning`]: the original is cloned exactly once,
@@ -183,7 +187,7 @@ fn measured_fan_out_of(
     mpsc::UnboundedReceiver<ReportedCall>,
 ) {
     let (calls, observed) = mpsc::unbounded_channel();
-    let fan_out = fan_out_of(inspectors).measuring(ReportedCalls(calls));
+    let fan_out = common::fan_out_of(inspectors).measuring(ReportedCalls(calls));
     (fan_out, observed)
 }
 
@@ -196,6 +200,32 @@ fn reported_by_provider(observed: &mut mpsc::UnboundedReceiver<ReportedCall>) ->
     calls
 }
 
+fn quorum(required: usize, whitelisted: &[usize]) -> RpcQuorum {
+    RpcQuorum {
+        required: NonZeroUsize::new(required).unwrap(),
+        whitelisted: whitelisted
+            .iter()
+            .map(|&index| common::provider_id(index))
+            .collect(),
+    }
+}
+
+const TRANSIENT_RPC_ERROR: &str = "connection refused";
+
+fn transient() -> ResponseFn {
+    err(|| ForeignChainInspectionError::RpcRequestFailed(TRANSIENT_RPC_ERROR.to_string()))
+}
+
+fn mock_answering_after(delay: Duration, response: ResponseFn) -> MockInspector {
+    mock_awaiting(Arc::new(move || {
+        let response = Arc::clone(&response);
+        Box::pin(async move {
+            tokio::time::sleep(delay).await;
+            response()
+        })
+    }))
+}
+
 mod measurement {
     use super::*;
 
@@ -203,34 +233,33 @@ mod measurement {
     async fn fan_out_extract__should_report_every_provider_and_only_the_faulty_one_as_failed() {
         // Given
         let answering = mock_returning(ok(vec![1]));
-        let unreachable = mock_returning(err(|| {
-            ForeignChainInspectionError::RpcRequestFailed("connection refused".to_string())
-        }));
+        let unreachable = mock_returning(transient());
         let not_finalized = mock_returning(err(|| ForeignChainInspectionError::NotFinalized));
         let (fan_out, mut observed) =
             measured_fan_out_of(vec![answering, unreachable, not_finalized]);
 
         // When
         fan_out
-            .extract_with_quorum(&any_single_provider(&fan_out), (), (), vec![])
+            .extract_with_quorum(
+                &common::any_single_provider(&fan_out),
+                INSPECTION_TIMEOUT,
+                (),
+                (),
+                vec![],
+            )
             .await
             .unwrap();
 
         // Then
-        let calls = reported_by_provider(&mut observed);
-        let calls: Vec<(&str, CallEnd)> = calls
-            .iter()
-            .map(|(provider, end)| (provider.0.as_str(), *end))
-            .collect();
         assert_eq!(
-            calls,
+            reported_by_provider(&mut observed),
             [
-                ("provider-0", CallEnd::Observed(None)),
+                (common::provider_id(0), CallEnd::Observed(None)),
                 (
-                    "provider-1",
+                    common::provider_id(1),
                     CallEnd::Observed(Some(ProviderFailure::Unreachable))
                 ),
-                ("provider-2", CallEnd::Observed(None)),
+                (common::provider_id(2), CallEnd::Observed(None)),
             ]
         );
     }
@@ -240,8 +269,9 @@ mod measurement {
         // Given
         let (asked, mut was_asked) = mpsc::unbounded_channel();
         let (fan_out, mut observed) = measured_fan_out_of(vec![mock_never_answering(asked)]);
-        let quorum = any_single_provider(&fan_out);
-        let mut extract = Box::pin(fan_out.extract_with_quorum(&quorum, (), (), vec![]));
+        let quorum = common::any_single_provider(&fan_out);
+        let mut extract =
+            Box::pin(fan_out.extract_with_quorum(&quorum, INSPECTION_TIMEOUT, (), (), vec![]));
         tokio::select! {
             _ = &mut extract => panic!("the provider never answers"),
             _ = was_asked.recv() => {}
@@ -253,7 +283,7 @@ mod measurement {
         // Then
         let call = tokio::time::timeout(Duration::from_secs(5), observed.recv())
             .await
-            .expect("the abandoned call must be observed");
+            .expect("the dropped call must be reported");
         assert_matches!(call, Some((_, CallEnd::Dropped)));
     }
 }
@@ -297,11 +327,17 @@ mod agreeing_verdicts {
         #[case] expected: Verdict<u32>,
     ) {
         // Given
-        let fan_out = fan_out_of(responses.into_iter().map(mock_returning).collect());
+        let fan_out = common::fan_out_of(responses.into_iter().map(mock_returning).collect());
 
         // When
         let result = fan_out
-            .extract_with_quorum(&any_single_provider(&fan_out), (), (), vec![])
+            .extract_with_quorum(
+                &common::any_single_provider(&fan_out),
+                INSPECTION_TIMEOUT,
+                (),
+                (),
+                vec![],
+            )
             .await;
 
         // Then
@@ -311,7 +347,7 @@ mod agreeing_verdicts {
     #[tokio::test]
     async fn fan_out__should_query_every_inspector_exactly_once() {
         // Given: strict mocks that panic on Drop if not invoked exactly once.
-        let fan_out = fan_out_of(vec![
+        let fan_out = common::fan_out_of(vec![
             mock_called_once(ok(vec![1, 2])),
             mock_called_once(ok(vec![1, 2])),
             mock_called_once(ok(vec![1, 2])),
@@ -319,7 +355,13 @@ mod agreeing_verdicts {
 
         // When
         let result = fan_out
-            .extract_with_quorum(&any_single_provider(&fan_out), (), (), vec![])
+            .extract_with_quorum(
+                &common::any_single_provider(&fan_out),
+                INSPECTION_TIMEOUT,
+                (),
+                (),
+                vec![],
+            )
             .await;
 
         // Then: mockall verifies call counts on drop.
@@ -346,11 +388,17 @@ mod inspectors_disagree {
         #[case] responses: Vec<ResponseFn>,
     ) {
         // Given
-        let fan_out = fan_out_of(responses.into_iter().map(mock_returning).collect());
+        let fan_out = common::fan_out_of(responses.into_iter().map(mock_returning).collect());
 
         // When
         let result = fan_out
-            .extract_with_quorum(&any_single_provider(&fan_out), (), (), vec![])
+            .extract_with_quorum(
+                &common::any_single_provider(&fan_out),
+                INSPECTION_TIMEOUT,
+                (),
+                (),
+                vec![],
+            )
             .await;
 
         // Then
@@ -378,11 +426,17 @@ mod split_extracted_and_failing {
         let extracting = mock_returning(ok(vec![1]));
         let failing = mock_returning(verdict(move || ruling_out.clone()));
         let erring = mock_returning(err(|| ForeignChainInspectionError::NotFinalized));
-        let fan_out = fan_out_of(vec![extracting, failing, erring]);
+        let fan_out = common::fan_out_of(vec![extracting, failing, erring]);
 
         // When
         let result = fan_out
-            .extract_with_quorum(&any_single_provider(&fan_out), (), (), vec![])
+            .extract_with_quorum(
+                &common::any_single_provider(&fan_out),
+                INSPECTION_TIMEOUT,
+                (),
+                (),
+                vec![],
+            )
             .await;
 
         // Then
@@ -400,11 +454,17 @@ mod all_err {
     async fn fan_out__should_propagate_the_error_when_all_inspectors_fail_the_same_way() {
         // Given
         let make = || mock_returning(err(|| ForeignChainInspectionError::NotFinalized));
-        let fan_out = fan_out_of(vec![make(), make()]);
+        let fan_out = common::fan_out_of(vec![make(), make()]);
 
         // When
         let result = fan_out
-            .extract_with_quorum(&any_single_provider(&fan_out), (), (), vec![])
+            .extract_with_quorum(
+                &common::any_single_provider(&fan_out),
+                INSPECTION_TIMEOUT,
+                (),
+                (),
+                vec![],
+            )
             .await;
 
         // Then
@@ -420,11 +480,17 @@ mod all_err {
         let b = mock_returning(err(|| {
             ForeignChainInspectionError::RpcRequestRejected("HTTP status 401".to_string())
         }));
-        let fan_out = fan_out_of(vec![a, b]);
+        let fan_out = common::fan_out_of(vec![a, b]);
 
         // When
         let result = fan_out
-            .extract_with_quorum(&any_single_provider(&fan_out), (), (), vec![])
+            .extract_with_quorum(
+                &common::any_single_provider(&fan_out),
+                INSPECTION_TIMEOUT,
+                (),
+                (),
+                vec![],
+            )
             .await;
 
         // Then
@@ -443,11 +509,17 @@ mod all_err {
                 ForeignChainInspectionError::MalformedRpcResponse("garbage".to_string())
             }))
         };
-        let fan_out = fan_out_of(vec![make(), make()]);
+        let fan_out = common::fan_out_of(vec![make(), make()]);
 
         // When
         let result = fan_out
-            .extract_with_quorum(&any_single_provider(&fan_out), (), (), vec![])
+            .extract_with_quorum(
+                &common::any_single_provider(&fan_out),
+                INSPECTION_TIMEOUT,
+                (),
+                (),
+                vec![],
+            )
             .await;
 
         // Then
@@ -461,26 +533,11 @@ mod all_err {
 mod quorum {
     use super::*;
 
-    /// `required` of the providers named by `whitelisted` (indices into the fan-out).
-    fn quorum(required: usize, whitelisted: &[usize]) -> RpcQuorum {
-        RpcQuorum {
-            required: NonZeroUsize::new(required).unwrap(),
-            whitelisted: whitelisted
-                .iter()
-                .map(|index| ProviderId(format!("provider-{index}")))
-                .collect(),
-        }
-    }
-
-    fn transient() -> ResponseFn {
-        err(|| ForeignChainInspectionError::RpcRequestFailed("connection refused".to_string()))
-    }
-
     #[tokio::test]
     async fn fan_out__should_accept_the_verdict_when_exactly_the_quorum_of_whitelisted_providers_agree()
      {
         // Given
-        let fan_out = fan_out_of(vec![
+        let fan_out = common::fan_out_of(vec![
             mock_returning(ok(vec![1])),
             mock_returning(ok(vec![1])),
             mock_returning(transient()),
@@ -488,7 +545,7 @@ mod quorum {
 
         // When
         let result = fan_out
-            .extract_with_quorum(&quorum(2, &[0, 1, 2]), (), (), vec![])
+            .extract_with_quorum(&quorum(2, &[0, 1, 2]), INSPECTION_TIMEOUT, (), (), vec![])
             .await;
 
         // Then
@@ -514,11 +571,11 @@ mod quorum {
         #[case] expected_agreeing: usize,
     ) {
         // Given
-        let fan_out = fan_out_of(responses.into_iter().map(mock_returning).collect());
+        let fan_out = common::fan_out_of(responses.into_iter().map(mock_returning).collect());
 
         // When
         let result = fan_out
-            .extract_with_quorum(&required_quorum, (), (), vec![])
+            .extract_with_quorum(&required_quorum, INSPECTION_TIMEOUT, (), (), vec![])
             .await;
 
         // Then
@@ -543,11 +600,11 @@ mod quorum {
         #[case] responses: Vec<ResponseFn>,
     ) {
         // Given
-        let fan_out = fan_out_of(responses.into_iter().map(mock_returning).collect());
+        let fan_out = common::fan_out_of(responses.into_iter().map(mock_returning).collect());
 
         // When
         let result = fan_out
-            .extract_with_quorum(&quorum(2, &[0, 1]), (), (), vec![])
+            .extract_with_quorum(&quorum(2, &[0, 1]), INSPECTION_TIMEOUT, (), (), vec![])
             .await;
 
         // Then
@@ -560,20 +617,132 @@ mod quorum {
     #[tokio::test]
     async fn fan_out__should_propagate_the_provider_error_when_nobody_reaches_a_verdict() {
         // Given
-        let fan_out = fan_out_of(vec![
+        let fan_out = common::fan_out_of(vec![
             mock_returning(transient()),
             mock_returning(transient()),
         ]);
 
         // When
         let result = fan_out
-            .extract_with_quorum(&quorum(1, &[0, 1]), (), (), vec![])
+            .extract_with_quorum(&quorum(1, &[0, 1]), INSPECTION_TIMEOUT, (), (), vec![])
             .await;
 
         // Then
         assert_matches!(
             result,
             Err(ForeignChainInspectionError::RpcRequestFailed(_))
+        );
+    }
+}
+
+mod deadline {
+    use super::*;
+
+    #[rstest]
+    #[case::hanging_provider_is_whitelisted(
+        vec![mock_returning(ok(vec![1])), mock_returning(ok(vec![1])), mock_hanging()],
+        quorum(2, &[0, 1, 2]),
+        Ok(Verdict::Extracted(vec![1])),
+    )]
+    #[case::disagreeing_answer_before_the_deadline_vetoes(
+        vec![
+            mock_returning(ok(vec![1])),
+            mock_returning(ok(vec![1])),
+            mock_answering_after(INSPECTION_TIMEOUT / 2, ok(vec![9])),
+            mock_hanging(),
+        ],
+        quorum(2, &[0, 1]),
+        Err(ForeignChainInspectionError::InspectorResponseMismatch),
+    )]
+    #[case::disagreeing_answer_after_the_deadline_is_ignored(
+        vec![
+            mock_returning(ok(vec![1])),
+            mock_returning(ok(vec![1])),
+            mock_answering_after(INSPECTION_TIMEOUT * 2, ok(vec![9])),
+        ],
+        quorum(2, &[0, 1]),
+        Ok(Verdict::Extracted(vec![1])),
+    )]
+    #[case::whitelisted_provider_misses_the_deadline(
+        vec![mock_returning(ok(vec![1])), mock_hanging()],
+        quorum(2, &[0, 1]),
+        Err(ForeignChainInspectionError::SubQuorum {
+            agreeing: 1,
+            required: NonZeroUsize::new(2).unwrap(),
+        }),
+    )]
+    #[case::every_provider_hangs(
+        vec![mock_hanging(), mock_hanging()],
+        quorum(1, &[0, 1]),
+        Err(ForeignChainInspectionError::Timeout),
+    )]
+    #[case::errored_provider_outranks_the_deadline(
+        vec![mock_returning(transient()), mock_hanging()],
+        quorum(1, &[0, 1]),
+        Err(ForeignChainInspectionError::RpcRequestFailed(TRANSIENT_RPC_ERROR.to_string())),
+    )]
+    #[tokio::test(start_paused = true)]
+    async fn fan_out__should_judge_only_the_answers_that_arrive_before_the_deadline(
+        #[case] inspectors: Vec<MockInspector>,
+        #[case] required_quorum: RpcQuorum,
+        #[case] expected: Result<Verdict<u32>, ForeignChainInspectionError>,
+    ) {
+        // Given
+        let fan_out = common::fan_out_of(inspectors);
+
+        // When
+        let result = fan_out
+            .extract_with_quorum(&required_quorum, INSPECTION_TIMEOUT, (), (), vec![])
+            .await;
+
+        // Then
+        assert_eq!(result, expected);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn fan_out__should_judge_as_soon_as_the_last_provider_returns() {
+        // Given
+        let last_answer = INSPECTION_TIMEOUT / 5;
+        let fan_out = common::fan_out_of(vec![
+            mock_returning(ok(vec![1])),
+            mock_answering_after(last_answer, ok(vec![1])),
+        ]);
+        let start = tokio::time::Instant::now();
+
+        // When
+        let result = fan_out
+            .extract_with_quorum(&quorum(2, &[0, 1]), INSPECTION_TIMEOUT, (), (), vec![])
+            .await;
+
+        // Then
+        assert_eq!(result.unwrap(), Verdict::Extracted(vec![1]));
+        assert_eq!(start.elapsed(), last_answer);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn fan_out__should_judge_at_its_deadline_and_report_the_dropped_call() {
+        // Given
+        let (fan_out, mut observed) =
+            measured_fan_out_of(vec![mock_returning(ok(vec![1])), mock_hanging()]);
+        let start = tokio::time::Instant::now();
+
+        // When
+        let result = tokio::time::timeout(
+            INSPECTION_TIMEOUT * 10,
+            fan_out.extract_with_quorum(&quorum(1, &[0]), INSPECTION_TIMEOUT, (), (), vec![]),
+        )
+        .await
+        .expect("the fan out must judge at its deadline");
+
+        // Then
+        assert_eq!(result.unwrap(), Verdict::Extracted(vec![1]));
+        assert_eq!(start.elapsed(), INSPECTION_TIMEOUT);
+        assert_eq!(
+            reported_by_provider(&mut observed),
+            [
+                (common::provider_id(0), CallEnd::Observed(None)),
+                (common::provider_id(1), CallEnd::Dropped),
+            ]
         );
     }
 }
