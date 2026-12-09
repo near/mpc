@@ -42,9 +42,12 @@ impl RobustEcdsaSignatureProvider {
             .client
             .select_random_active_participants_including_me(num_signers, &running_participants)
             .context("Can't choose active participants for a robust-ecdsa signature")?;
-        let channel = self
-            .client
-            .new_channel_for_task(RobustEcdsaTaskId::Signature { id }, participants.clone())?;
+        let channel = self.client.new_channel_for_task(
+            RobustEcdsaTaskId::Signature {
+                id: id.yield_receipt_id(),
+            },
+            participants.clone(),
+        )?;
 
         let msg_hash = *sign_request
             .payload
