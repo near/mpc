@@ -152,7 +152,7 @@ fn is_in_starknet_field(felt: &StarknetFelt) -> bool {
 #[expect(non_snake_case)]
 mod tests {
     use super::*;
-    use crate::foreign_chain::test_fixtures::{Scheme, domain_public_key, ethereum_request};
+    use crate::foreign_chain::test_fixtures::{domain_public_key, ethereum_request};
     use near_mpc_contract_interface::types::{
         AptosAddress, AptosEvent, AptosExtractedValue, AptosExtractor, AptosFinality,
         AptosRpcRequest, AptosTxId, EvmExtractedValue, EvmExtractor, EvmFinality, EvmRpcRequest,
@@ -182,7 +182,7 @@ mod tests {
     ) -> ReadRpcRequestArgs {
         ReadRpcRequestArgs {
             request,
-            domain_public_key: domain_public_key(Scheme::Ed25519),
+            domain_public_key: domain_public_key(),
             expected_values,
         }
     }

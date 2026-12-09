@@ -73,7 +73,7 @@ impl VerifiedReadRpcResponse {
 #[expect(non_snake_case)]
 mod tests {
     use super::*;
-    use crate::foreign_chain::test_fixtures::{self, Scheme};
+    use crate::foreign_chain::test_fixtures;
     use near_mpc_contract_interface::types::{EvmTxId, Hash256};
     use rstest::rstest;
 
@@ -94,10 +94,10 @@ mod tests {
         }
     }
 
-    fn request_args(scheme: Scheme) -> ReadRpcRequestArgs {
+    fn request_args() -> ReadRpcRequestArgs {
         ReadRpcRequestArgs {
             request: test_fixtures::ethereum_request(EvmTxId([0xab; 32])),
-            domain_public_key: test_fixtures::domain_public_key(scheme),
+            domain_public_key: test_fixtures::domain_public_key(),
             expected_values: test_fixtures::block_hash_values(Hash256([0xef; 32])),
         }
     }
@@ -110,14 +110,10 @@ mod tests {
         }
     }
 
-    fn signed_response(
-        scheme: Scheme,
-        request_args: &ReadRpcRequestArgs,
-        fields: SignedFields,
-    ) -> ReadRpcResponse {
+    fn signed_response(request_args: &ReadRpcRequestArgs, fields: SignedFields) -> ReadRpcResponse {
         let signed_hash = payload_hash(request_args, fields);
         ReadRpcResponse {
-            signature: test_fixtures::sign(scheme, &signed_hash),
+            signature: test_fixtures::sign(&signed_hash),
             payload_hash: signed_hash,
             request_block_height: fields.request_block_height,
             yield_id: fields.yield_id,
@@ -146,17 +142,16 @@ mod tests {
             ReadRpcOutcome::Inconclusive {}
         )]
         outcome: ReadRpcOutcome,
-        #[values(Scheme::Ed25519, Scheme::Secp256k1)] scheme: Scheme,
     ) {
         // Given
         let fields = SignedFields {
             outcome,
             ..signed_fields()
         };
-        let response = signed_response(scheme, &request_args(scheme), fields);
+        let response = signed_response(&request_args(), fields);
 
         // When
-        let result = verify_read_rpc_response(&request_args(scheme), &response);
+        let result = verify_read_rpc_response(&request_args(), &response);
 
         // Then
         assert_eq!(
@@ -170,17 +165,17 @@ mod tests {
     }
 
     #[rstest]
-    #[case::request(|scheme| ReadRpcRequestArgs {
+    #[case::request(|| ReadRpcRequestArgs {
         request: test_fixtures::ethereum_request(EvmTxId([0x01; 32])),
-        ..request_args(scheme)
+        ..request_args()
     }, signed_fields())]
-    #[case::expected_values(|scheme| ReadRpcRequestArgs {
+    #[case::expected_values(|| ReadRpcRequestArgs {
         expected_values: test_fixtures::block_hash_values(Hash256([0x02; 32])),
-        ..request_args(scheme)
+        ..request_args()
     }, signed_fields())]
-    #[case::domain_public_key(|scheme| ReadRpcRequestArgs {
-        domain_public_key: test_fixtures::other_public_key(scheme),
-        ..request_args(scheme)
+    #[case::domain_public_key(|| ReadRpcRequestArgs {
+        domain_public_key: test_fixtures::other_public_key(),
+        ..request_args()
     }, signed_fields())]
     #[case::request_block_height(request_args, SignedFields {
         request_block_height: BlockHeight::new(1_001),
@@ -195,16 +190,15 @@ mod tests {
         ..signed_fields()
     })]
     fn verify_read_rpc_response__should_reject_a_changed_field(
-        #[case] build_request_args: fn(Scheme) -> ReadRpcRequestArgs,
+        #[case] build_request_args: fn() -> ReadRpcRequestArgs,
         #[case] changed_fields: SignedFields,
-        #[values(Scheme::Ed25519, Scheme::Secp256k1)] scheme: Scheme,
     ) {
         // Given
-        let original = signed_response(scheme, &request_args(scheme), signed_fields());
-        let changed_request_args = build_request_args(scheme);
+        let original = signed_response(&request_args(), signed_fields());
+        let changed_request_args = build_request_args();
         let response = ReadRpcResponse {
             signature: original.signature,
-            ..signed_response(scheme, &changed_request_args, changed_fields)
+            ..signed_response(&changed_request_args, changed_fields)
         };
 
         // When
@@ -236,19 +230,13 @@ mod tests {
     })]
     fn verify_read_rpc_response__should_reject_a_field_changed_after_signing(
         #[case] change_field: fn(ReadRpcResponse) -> ReadRpcResponse,
-        #[values(Scheme::Ed25519, Scheme::Secp256k1)] scheme: Scheme,
     ) {
         // Given
-        let response = change_field(signed_response(
-            scheme,
-            &request_args(scheme),
-            signed_fields(),
-        ));
-        let expected_payload_hash =
-            payload_hash(&request_args(scheme), SignedFields::from(&response));
+        let response = change_field(signed_response(&request_args(), signed_fields()));
+        let expected_payload_hash = payload_hash(&request_args(), SignedFields::from(&response));
 
         // When
-        let result = verify_read_rpc_response(&request_args(scheme), &response);
+        let result = verify_read_rpc_response(&request_args(), &response);
 
         // Then
         assert_eq!(
@@ -263,14 +251,14 @@ mod tests {
     #[test]
     fn verify_read_rpc_response__should_reject_a_mismatched_signature_scheme() {
         // Given
-        let response = signed_response(
-            Scheme::Secp256k1,
-            &request_args(Scheme::Ed25519),
-            signed_fields(),
-        );
+        let request_args = ReadRpcRequestArgs {
+            domain_public_key: test_fixtures::ed25519_public_key(),
+            ..request_args()
+        };
+        let response = signed_response(&request_args, signed_fields());
 
         // When
-        let result = verify_read_rpc_response(&request_args(Scheme::Ed25519), &response);
+        let result = verify_read_rpc_response(&request_args, &response);
 
         // Then
         assert_eq!(

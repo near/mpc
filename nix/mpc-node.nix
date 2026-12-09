@@ -64,8 +64,8 @@ let
       # the node's web handler (crates/node/src/web.rs).
       || (lib.hasSuffix "third-party-licenses/licenses.html" path)
       # `include_bytes!` for historical signer contract snapshots
-      # (crates/contract-history/src/lib.rs).
-      || (lib.hasInfix "/crates/contract-history/archive/" path)
+      # (crates/historic-contracts/src/lib.rs).
+      || (lib.hasInfix "/crates/historic-contracts/archive/" path)
       # Every `crates/*/assets/` directory — picked up by various
       # `include_str!` / `include_bytes!` calls across the workspace.
       || (lib.hasInfix "/assets/" path);

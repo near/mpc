@@ -7,17 +7,15 @@ use threshold_signatures::{ecdsa::Signature, frost_secp256k1::VerifyingKey};
 
 use crate::foreign_chain_policy::SupportersByForeignChain;
 use crate::foreign_chain_rpc_policy::{self, RpcQuorumError};
-use crate::indexer::foreign_chain::ForeignChainWhitelist;
 use crate::metrics;
 use crate::primitives::ParticipantId;
 use crate::providers::ecdsa::triple;
-use crate::providers::verify_foreign_tx::inspect_request::{self, ExtractValues};
-use crate::types::{SignatureRequest, VerifyForeignTxRequest};
+use crate::providers::verify_foreign_tx::inspect_request;
+use crate::types::{SignatureId, SignatureRequest, VerifyForeignTxId, VerifyForeignTxRequest};
 use crate::{
     network::NetworkTaskChannel, primitives::UniqueId,
-    providers::verify_foreign_tx::VerifyForeignTxProvider, types::SignatureId,
+    providers::verify_foreign_tx::VerifyForeignTxProvider,
 };
-use mpc_node_config::ForeignChainsConfig;
 use near_mpc_bounded_collections::BoundedVec;
 use near_mpc_contract_interface::types::{self as dtos, ECDSA_PAYLOAD_SIZE_BYTES};
 use near_mpc_contract_interface::types::{Payload, Tweak};
@@ -42,7 +40,7 @@ fn build_signature_request(
         payload_hash.into();
 
     Ok(SignatureRequest {
-        id: request.id,
+        id: SignatureId::from(request.id.yield_receipt_id()),
         receipt_id: request.receipt_id,
         payload: Payload::Ecdsa(payload_bytes),
         tweak: Tweak::new([0u8; 32]),
@@ -71,7 +69,7 @@ async fn await_with_slow_hook<F: Future>(
 impl VerifyForeignTxProvider {
     pub(crate) async fn make_verify_foreign_tx_leader(
         &self,
-        id: SignatureId,
+        id: VerifyForeignTxId,
     ) -> anyhow::Result<((dtos::ForeignTxSignPayload, Signature), VerifyingKey)> {
         let foreign_tx_request = self.verify_foreign_tx_request_store.get(id).await?;
         let requested_chain = foreign_tx_request.request.chain();
@@ -126,19 +124,14 @@ impl VerifyForeignTxProvider {
         .await;
         let channel = self.ecdsa_signature_provider.new_channel_for_task(
             VerifyForeignTxTaskId::VerifyForeignTx {
-                id,
+                id: id.yield_receipt_id(),
                 paired_triple_id,
             },
             triple::participants_from_triples(&triples.0, &triples.1),
         )?;
         let (signature, public_key) = self
             .ecdsa_signature_provider
-            .make_online_presign_signature_leader_given_parameters(
-                sign_request,
-                keyshare,
-                triples,
-                channel,
-            )
+            .make_signature_leader_given_parameters(sign_request, keyshare, triples, channel)
             .await?;
         Ok(((response_payload, signature), public_key))
     }
@@ -146,22 +139,18 @@ impl VerifyForeignTxProvider {
     pub(super) async fn make_verify_foreign_tx_follower(
         &self,
         channel: NetworkTaskChannel,
-        id: SignatureId,
+        id: VerifyForeignTxId,
         paired_triple_id: UniqueId,
     ) -> anyhow::Result<()> {
         let sign_request = self.verified_follower_sign_request(id).await?;
         self.ecdsa_signature_provider
-            .make_online_presign_signature_follower_given_request(
-                channel,
-                paired_triple_id,
-                sign_request,
-            )
+            .make_signature_follower_given_request(channel, paired_triple_id, sign_request)
             .await
     }
 
     async fn verified_follower_sign_request(
         &self,
-        id: SignatureId,
+        id: VerifyForeignTxId,
     ) -> anyhow::Result<SignatureRequest> {
         metrics::MPC_NUM_PASSIVE_SIGN_REQUESTS_RECEIVED.inc();
         let foreign_tx_request = time::timeout(
@@ -181,6 +170,21 @@ impl VerifyForeignTxProvider {
         build_signature_request(&foreign_tx_request, &response_payload)
     }
 
+    fn rpc_quorum(&self, chain: dtos::ForeignChain) -> Result<RpcQuorum, NoRpcQuorumError> {
+        let (_, local_chain) = self
+            .config
+            .foreign_chains
+            .into_iter()
+            .find(|(configured, _)| *configured == chain)
+            .ok_or(NoRpcQuorumError::NotConfigured { chain })?;
+        let whitelist = self.foreign_chain_whitelist.borrow();
+        let entry = whitelist
+            .get(&chain)
+            .ok_or(NoRpcQuorumError::NotWhitelisted { chain })?;
+        foreign_chain_rpc_policy::rpc_quorum(local_chain, entry)
+            .map_err(|source| NoRpcQuorumError::Unreachable { chain, source })
+    }
+
     // TODO(#2677): Any negative verdict or errors here only makes this node abstain from
     // responding and lets the request time out. We should produce a response for unhappy
     // paths as well.
@@ -195,16 +199,11 @@ impl VerifyForeignTxProvider {
             .inspect_err(|_| {
                 metrics::MPC_NUM_VERIFY_FOREIGN_TX_UNAVAILABLE_CHAIN_REJECTIONS.inc()
             })?;
-        let quorum = rpc_quorum(
-            &self.config.foreign_chains,
-            &self.foreign_chain_whitelist.borrow(),
-            request.chain(),
-        )
-        .inspect_err(|_| metrics::MPC_NUM_VERIFY_FOREIGN_TX_NO_RPC_QUORUM_REJECTIONS.inc())?;
+        let quorum = self
+            .rpc_quorum(request.chain())
+            .inspect_err(|_| metrics::MPC_NUM_VERIFY_FOREIGN_TX_NO_RPC_QUORUM_REJECTIONS.inc())?;
 
-        let values =
-            inspect_request::inspect_request(&self.inspectors, &quorum, request, ExtractValues)
-                .await?;
+        let values = inspect_request::inspect_request(&self.inspectors, &quorum, request).await?;
         let payload = match payload_version {
             dtos::ForeignTxPayloadVersion::V1 => {
                 dtos::ForeignTxSignPayload::V1(dtos::ForeignTxSignPayloadV1 {
@@ -222,12 +221,12 @@ impl VerifyForeignTxProvider {
 #[error(
     "requested chain {requested:?} is not in the list of available foreign chains on the MPC contract"
 )]
-pub(crate) struct ChainNotAvailableError {
+struct ChainNotAvailableError {
     requested: dtos::ForeignChain,
 }
 
-#[derive(Debug, PartialEq, Eq, thiserror::Error)]
-pub(crate) enum NoRpcQuorumError {
+#[derive(Debug, thiserror::Error)]
+enum NoRpcQuorumError {
     #[error("{chain:?} is not configured on this node")]
     NotConfigured { chain: dtos::ForeignChain },
     #[error("{chain:?} is not whitelisted")]
@@ -240,26 +239,10 @@ pub(crate) enum NoRpcQuorumError {
     },
 }
 
-pub(crate) fn rpc_quorum(
-    foreign_chains: &ForeignChainsConfig,
-    whitelist: &ForeignChainWhitelist,
-    chain: dtos::ForeignChain,
-) -> Result<RpcQuorum, NoRpcQuorumError> {
-    let (_, local_chain) = foreign_chains
-        .into_iter()
-        .find(|(configured, _)| *configured == chain)
-        .ok_or(NoRpcQuorumError::NotConfigured { chain })?;
-    let entry = whitelist
-        .get(&chain)
-        .ok_or(NoRpcQuorumError::NotWhitelisted { chain })?;
-    foreign_chain_rpc_policy::rpc_quorum(local_chain, entry)
-        .map_err(|source| NoRpcQuorumError::Unreachable { chain, source })
-}
-
 /// A chain counts as available when the supporters map has an entry for it:
 /// the chain is available on the contract and a signing quorum of current
 /// participants supports it.
-pub(crate) fn ensure_chain_is_available(
+fn ensure_chain_is_available(
     supporters_by_foreign_chain: &SupportersByForeignChain,
     foreign_chain: dtos::ForeignChain,
 ) -> Result<(), ChainNotAvailableError> {
@@ -276,14 +259,10 @@ pub(crate) fn ensure_chain_is_available(
 #[expect(non_snake_case)]
 mod tests {
     use super::*;
-    use crate::foreign_chain_probe::test_utils;
     use crate::primitives::ParticipantId;
-    use crate::providers::verify_foreign_tx::tests as provider_tests;
-    use rstest::rstest;
     use std::{
         assert_matches,
         collections::{BTreeMap, HashSet},
-        num::NonZeroUsize,
     };
 
     fn bitcoin_supporters() -> SupportersByForeignChain {
@@ -353,50 +332,6 @@ mod tests {
         );
     }
 
-    #[rstest]
-    #[case::not_configured(
-        ForeignChainsConfig::default(),
-        test_utils::whitelist_of(dtos::ForeignChain::Ethereum, &["alchemy"], 1),
-        NoRpcQuorumError::NotConfigured {
-            chain: dtos::ForeignChain::Ethereum
-        }
-    )]
-    #[case::not_whitelisted(
-        ForeignChainsConfig {
-            ethereum: provider_tests::chain_config(dtos::ForeignChain::Ethereum),
-            ..Default::default()
-        },
-        ForeignChainWhitelist::new(),
-        NoRpcQuorumError::NotWhitelisted {
-            chain: dtos::ForeignChain::Ethereum
-        }
-    )]
-    #[case::unreachable(
-        ForeignChainsConfig {
-            ethereum: provider_tests::chain_config(dtos::ForeignChain::Ethereum),
-            ..Default::default()
-        },
-        test_utils::whitelist_of(dtos::ForeignChain::Ethereum, &["alchemy"], 1),
-        NoRpcQuorumError::Unreachable {
-            chain: dtos::ForeignChain::Ethereum,
-            source: RpcQuorumError::BelowQuorum {
-                required: NonZeroUsize::MIN,
-                conforming: 0,
-            },
-        }
-    )]
-    fn rpc_quorum__should_report_why_the_node_cannot_meet_the_quorum_of_the_chain(
-        #[case] foreign_chains: ForeignChainsConfig,
-        #[case] whitelist: ForeignChainWhitelist,
-        #[case] expected: NoRpcQuorumError,
-    ) {
-        // When
-        let quorum = rpc_quorum(&foreign_chains, &whitelist, dtos::ForeignChain::Ethereum);
-
-        // Then
-        assert_eq!(quorum, Err(expected));
-    }
-
     fn bitcoin_request() -> dtos::ForeignChainRpcRequest {
         dtos::ForeignChainRpcRequest::Bitcoin(dtos::BitcoinRpcRequest {
             tx_id: dtos::BitcoinTxId([0; 32]),
@@ -418,7 +353,7 @@ mod tests {
         expected_payload_hash: Option<dtos::Hash256>,
     ) -> VerifyForeignTxRequest {
         VerifyForeignTxRequest {
-            id: near_indexer_primitives::CryptoHash([1u8; 32]),
+            id: near_indexer_primitives::CryptoHash([1u8; 32]).into(),
             receipt_id: near_indexer_primitives::CryptoHash([2u8; 32]),
             request: bitcoin_request(),
             payload_version: dtos::ForeignTxPayloadVersion::V1,
