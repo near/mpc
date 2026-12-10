@@ -11,7 +11,6 @@ members = [
     "crates/chain-gateway-test-contract",
     "crates/ckd-example-cli",
     "crates/contract",
-    "crates/contract-history",
     "crates/devnet",
     "crates/e2e-tests",
     "crates/foreign-chain-config-tester",
@@ -19,6 +18,7 @@ members = [
     "crates/foreign-chain-inspector",
     "crates/foreign-chain-rpc-factory",
     "crates/foreign-chain-rpc-interfaces",
+    "crates/historic-contracts",
     "crates/include-measurements",
     "crates/launcher-interface",
     "crates/mpc-attestation",
@@ -61,11 +61,11 @@ attestation-types = { path = "crates/attestation-types" }
 blaire-interface = { path = "crates/blaire-interface" }
 chain-gateway = { path = "crates/chain-gateway" }
 chain-gateway-test-contract = { path = "crates/chain-gateway-test-contract" }
-contract-history = { path = "crates/contract-history" }
 foreign-chain-health-check = { path = "crates/foreign-chain-health-check" }
 foreign-chain-inspector = { path = "crates/foreign-chain-inspector" }
 foreign-chain-rpc-factory = { path = "crates/foreign-chain-rpc-factory" }
 foreign-chain-rpc-interfaces = { path = "crates/foreign-chain-rpc-interfaces" }
+historic-contracts = { path = "crates/historic-contracts" }
 include-measurements = { path = "crates/include-measurements" }
 launcher-interface = { path = "crates/launcher-interface" }
 mpc-attestation = { path = "crates/mpc-attestation" }
@@ -217,7 +217,9 @@ serde_repr = "0.1.20"
 serde_with = { version = "3.20.0", features = ["hex"] }
 serial_test = "4.0.1"
 sha2 = "0.10.9"
+sha2-zeroize = { package = "sha2", version = "0.11.0", features = ["zeroize"] }
 sha3 = "0.10.8"
+sha3-zeroize = { package = "sha3", version = "0.11.0", features = ["zeroize"] }
 signature = "2.2.0"
 socket2 = "0.6.3"
 statrs = { version = "0.19.1", default-features = false }
