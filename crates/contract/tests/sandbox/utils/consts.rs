@@ -11,7 +11,4 @@ pub const ALL_PROTOCOLS: &[Protocol; 4] = &[
     Protocol::RobustEcdsa,
 ];
 
-/// Number of blocks until a pending yield times out in the sandbox.
-pub const SIGNATURE_TIMEOUT_BLOCKS: u64 = 200;
-
 pub const DEFAULT_MAX_TIMEOUT_TX_INCLUDED: Duration = Duration::from_secs(3);

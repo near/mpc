@@ -11,13 +11,6 @@ use near_mpc_contract_interface::types as dtos;
 use near_sdk::{CryptoHash, Gas, NearToken, PromiseError, PromiseOrValue, env, log, near, require};
 
 impl MpcContract {
-    pub(crate) fn require_foreign_chain_available(&self, requested: dtos::ForeignChain) {
-        require!(
-            self.get_available_foreign_chains().contains(&requested),
-            InvalidParameters::ForeignChainNotAvailable { requested }.to_string()
-        );
-    }
-
     pub(crate) fn verify_foreign_tx_signature(
         &self,
         domain_id: dtos::DomainId,
@@ -79,7 +72,15 @@ impl MpcContract {
             NearToken::from_yoctonear(SIGN_DEPOSIT_YOCTONEAR),
         );
 
-        self.require_foreign_chain_available(request.request.chain());
+        let requested_chain = request.request.chain();
+        let available_chains = self.get_available_foreign_chains();
+        require!(
+            available_chains.contains(&requested_chain),
+            InvalidParameters::ForeignChainNotAvailable {
+                requested: requested_chain,
+            }
+            .to_string()
+        );
 
         let callback_gas = Gas::from_tgas(
             self.config
@@ -194,6 +195,8 @@ mod tests {
     use crate::api::test_utils::{self, SharedSecretKey};
 
     use dtos::{DomainId, ForeignTxSignPayload, Protocol};
+    use k256::ecdsa::SigningKey;
+    use k256::{self, Secp256k1, elliptic_curve};
 
     use near_mpc_contract_interface::types::{
         BitcoinExtractedValue, BitcoinExtractor, BitcoinRpcRequest, ExtractedValue,
@@ -207,6 +210,26 @@ mod tests {
     use std::str::FromStr;
     use std::{assert_matches, panic};
 
+    /// Whitelists the chains and registers them for all participants, making them available.
+    fn make_chains_available(
+        contract: &mut MpcContract,
+        chains: impl IntoIterator<Item = dtos::ForeignChain>,
+        rng: &mut impl rand::Rng,
+    ) {
+        let chains: Vec<_> = chains.into_iter().collect();
+        for chain in &chains {
+            foreign_chain::test_utils::whitelist_chain(contract, *chain);
+        }
+        for account_id in test_utils::participant_account_ids(contract) {
+            foreign_chain::test_utils::register_foreign_chains_config_for(
+                contract,
+                &account_id,
+                chains.iter().copied(),
+                rng,
+            );
+        }
+    }
+
     #[test]
     fn verify_foreign_transaction__should_queue_duplicates_from_different_callers() {
         // Given: two different callers will submit the same foreign-tx verification request.
@@ -216,11 +239,7 @@ mod tests {
             dtos::DomainPurpose::ForeignTx,
             &mut rng,
         );
-        foreign_chain::test_utils::make_chains_available(
-            &mut contract,
-            [dtos::ForeignChain::Bitcoin],
-            &mut rng,
-        );
+        make_chains_available(&mut contract, [dtos::ForeignChain::Bitcoin], &mut rng);
         let SharedSecretKey::Secp256k1(secret_key) = secret_key else {
             unreachable!();
         };
@@ -279,7 +298,19 @@ mod tests {
                 BitcoinExtractedValue::BlockHash([42u8; 32].into()),
             )],
         });
-        let response = sign_foreign_tx_payload(&secret_key, &payload);
+        let payload_hash_arr = payload.compute_msg_hash().unwrap().0;
+        let secret_key_ec: elliptic_curve::SecretKey<Secp256k1> =
+            elliptic_curve::SecretKey::from_bytes(&secret_key.to_bytes()).unwrap();
+        let signing_key = SigningKey::from_bytes(&secret_key_ec.to_bytes()).unwrap();
+        let (signature, recovery_id) = signing_key
+            .sign_prehash_recoverable(&payload_hash_arr)
+            .unwrap();
+        let response = dtos::VerifyForeignTransactionResponse {
+            payload_hash: payload.compute_msg_hash().unwrap(),
+            signature: dtos::SignatureResponse::Secp256k1(
+                dtos::K256Signature::from_ecdsa_recoverable(&signature, recovery_id),
+            ),
+        };
 
         test_utils::with_active_participant_and_attested_context(&contract);
         contract
@@ -304,11 +335,7 @@ mod tests {
             dtos::DomainPurpose::ForeignTx,
             &mut rng,
         );
-        foreign_chain::test_utils::make_chains_available(
-            &mut contract,
-            [dtos::ForeignChain::Bitcoin],
-            &mut rng,
-        );
+        make_chains_available(&mut contract, [dtos::ForeignChain::Bitcoin], &mut rng);
         testing_env!(context.clone());
         let SharedSecretKey::Secp256k1(secret_key) = secret_key else {
             unreachable!();
@@ -369,11 +396,7 @@ mod tests {
             dtos::DomainPurpose::ForeignTx,
             &mut rng,
         );
-        foreign_chain::test_utils::make_chains_available(
-            &mut contract,
-            [dtos::ForeignChain::Bitcoin],
-            &mut rng,
-        );
+        make_chains_available(&mut contract, [dtos::ForeignChain::Bitcoin], &mut rng);
         testing_env!(context.clone());
         let SharedSecretKey::Secp256k1(secret_key) = secret_key else {
             unreachable!();
@@ -424,11 +447,7 @@ mod tests {
             dtos::DomainPurpose::ForeignTx,
             &mut rng,
         );
-        foreign_chain::test_utils::make_chains_available(
-            &mut contract,
-            [dtos::ForeignChain::Bitcoin],
-            &mut rng,
-        );
+        make_chains_available(&mut contract, [dtos::ForeignChain::Bitcoin], &mut rng);
         testing_env!(context.clone());
         let SharedSecretKey::Secp256k1(secret_key) = secret_key else {
             unreachable!();
@@ -474,11 +493,7 @@ mod tests {
             dtos::DomainPurpose::ForeignTx,
             &mut rng,
         );
-        foreign_chain::test_utils::make_chains_available(
-            &mut contract,
-            [dtos::ForeignChain::Bitcoin],
-            &mut rng,
-        );
+        make_chains_available(&mut contract, [dtos::ForeignChain::Bitcoin], &mut rng);
         testing_env!(context.clone());
         let SharedSecretKey::Secp256k1(secret_key) = secret_key else {
             unreachable!();
@@ -561,10 +576,7 @@ mod tests {
         let SharedSecretKey::Secp256k1(domain_secret_key) = secret_key else {
             unreachable!();
         };
-        let signature = foreign_chain::test_utils::sign_payload_hash(
-            &signing_key(domain_secret_key),
-            &SIGNED_PAYLOAD_HASH,
-        );
+        let signature = sign_payload_hash(&signing_key(domain_secret_key), &SIGNED_PAYLOAD_HASH);
 
         // When
         let result =
@@ -611,11 +623,27 @@ mod tests {
         payload: &ForeignTxSignPayload,
     ) -> dtos::VerifyForeignTransactionResponse {
         let payload_hash = payload.compute_msg_hash().unwrap();
-        let signature = foreign_chain::test_utils::sign_payload_hash(secret_key, &payload_hash);
+        let signature = sign_payload_hash(secret_key, &payload_hash);
         dtos::VerifyForeignTransactionResponse {
             payload_hash,
             signature,
         }
+    }
+
+    fn sign_payload_hash(
+        secret_key: &k256::Scalar,
+        payload_hash: &dtos::Hash256,
+    ) -> dtos::SignatureResponse {
+        let secret_key_ec: elliptic_curve::SecretKey<Secp256k1> =
+            elliptic_curve::SecretKey::from_bytes(&secret_key.to_bytes()).unwrap();
+        let secret_key = SigningKey::from_bytes(&secret_key_ec.to_bytes()).unwrap();
+        let (signature, recovery_id) = secret_key
+            .sign_prehash_recoverable(&payload_hash.0)
+            .unwrap();
+        dtos::SignatureResponse::Secp256k1(dtos::K256Signature::from_ecdsa_recoverable(
+            &signature,
+            recovery_id,
+        ))
     }
 
     #[test]
@@ -627,11 +655,7 @@ mod tests {
             dtos::DomainPurpose::ForeignTx,
             &mut rng,
         );
-        foreign_chain::test_utils::make_chains_available(
-            &mut contract,
-            [dtos::ForeignChain::Bitcoin],
-            &mut rng,
-        );
+        make_chains_available(&mut contract, [dtos::ForeignChain::Bitcoin], &mut rng);
         testing_env!(context.clone());
         let request_args = dtos::VerifyForeignTransactionRequestArgs {
             domain_id: DomainId::default().0.into(),
@@ -700,11 +724,7 @@ mod tests {
             dtos::DomainPurpose::ForeignTx,
             &mut rng,
         );
-        foreign_chain::test_utils::make_chains_available(
-            &mut contract,
-            [dtos::ForeignChain::Solana],
-            &mut rng,
-        );
+        make_chains_available(&mut contract, [dtos::ForeignChain::Solana], &mut rng);
         testing_env!(context.clone());
 
         // When - requesting Bitcoin which is not in the policy
