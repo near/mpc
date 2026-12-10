@@ -1947,7 +1947,6 @@ dependencies = [
  "hkdf",
  "near-mpc-contract-interface",
  "rand 0.10.4",
- "rand_core 0.10.1",
  "rstest",
  "serde",
  "serde_json",

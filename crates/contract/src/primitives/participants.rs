@@ -199,8 +199,10 @@ impl Participants {
 
     pub fn add_random_participants_till_n(&mut self, n: usize, rng: &mut impl rand::RngExt) {
         while self.len() < n {
-            let (account, pinfo) =
-                crate::primitives::test_utils::gen_participant(rng.random::<u64>() as usize, rng);
+            let (account, pinfo) = crate::primitives::test_utils::gen_participant(
+                rng.random_range(0..usize::MAX),
+                rng,
+            );
             self.insert(account, pinfo).unwrap();
         }
     }

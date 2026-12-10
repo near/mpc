@@ -37,7 +37,7 @@ pub fn gen_valid_params_proposal(
         .collect();
     let mut new_ids = BTreeSet::new();
     while new_ids.len() < n_old_participants {
-        let x = rng.random::<u64>() as usize % old_ids.len();
+        let x = rng.random_range(0..old_ids.len());
         let c = *old_ids.iter().nth(x).unwrap();
         new_ids.insert(c);
         old_ids.remove(&c);
@@ -156,8 +156,7 @@ pub fn gen_running_state_with_params(
     let mut keys = Vec::new();
     for domain in domains.domains() {
         let mut attempt = AttemptId::default();
-        let x = rng.random::<u64>() as usize;
-        let x = x % 800;
+        let x = rng.random_range(0..800);
         for _ in 0..x {
             attempt = attempt.next();
         }

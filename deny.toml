@@ -128,5 +128,6 @@ deny = [
 unknown-git = "deny"
 allow-git = [
   "https://github.com/near/nearcore",
+  # TODO(#5597): remove once frost comes from crates.io again
   "https://github.com/ZcashFoundation/frost",
 ]

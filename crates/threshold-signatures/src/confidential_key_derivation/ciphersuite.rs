@@ -5,7 +5,7 @@ use crate::crypto::constants::NEAR_CKD_DOMAIN;
 use blstrs::{G1Affine, G2Affine};
 use elliptic_curve::consts::{U16, U48};
 use elliptic_curve::group::CurveAffine;
-use hash2curve::{ExpandMsgXmd, hash_to_field};
+use hash2curve::ExpandMsgXmd;
 use pairing::{MillerLoopResult as _, MultiMillerLoop as _};
 use rand_core::CryptoRng;
 use sha2::Sha256;
@@ -261,8 +261,11 @@ pub fn hash_to_curve(bytes: &[u8]) -> ElementG1 {
 // From https://github.com/ZcashFoundation/frost/blob/3ffc19d8f473d5bc4e07ed41bc884bdb42d6c29f/frost-secp256k1/src/lib.rs#L161
 fn hash_to_scalar(domain: &[&[u8]], msg: &[u8]) -> Scalar {
     // Security level k = 128 bits (16 bytes), L = 48 bytes per field element.
-    let [u] = hash_to_field::<1, ExpandMsgXmd<Sha256>, U16, ScalarWrapper, U48>(&[msg], domain)
-        .expect("should never return error according to error cases described in ExpandMsgXmd");
+    let [u] = hash2curve::hash_to_field::<1, ExpandMsgXmd<Sha256>, U16, ScalarWrapper, U48>(
+        &[msg],
+        domain,
+    )
+    .expect("should never return error according to error cases described in ExpandMsgXmd");
     u.0
 }
 
@@ -294,6 +297,7 @@ mod tests {
     use elliptic_curve::array::Array;
     use elliptic_curve::ops::Reduce;
     use elliptic_curve::{Field, Group};
+    use frost_core::Ciphersuite as _;
     use rand_core::SeedableRng;
 
     use crate::confidential_key_derivation::Scalar;
@@ -398,5 +402,23 @@ mod tests {
 
         // Then
         assert_eq!(result.unwrap_err(), frost_core::Error::InvalidSignature);
+    }
+
+    /// The DKG proof-of-knowledge challenge must not change across versions, or nodes on
+    /// different versions reject each other's proofs.
+    #[test]
+    #[expect(non_snake_case)]
+    fn hdkg__should_match_fixed_vector() {
+        // Given
+        let message = b"hello world";
+
+        // When
+        let challenge = BLS12381SHA256::HDKG(message).unwrap();
+
+        // Then
+        assert_eq!(
+            format!("{challenge:?}"),
+            "Scalar(0x37b081a5b149e746bc8646a99da5817dbb63cbb3b3dc4d84c037f81e1ce180d6)"
+        );
     }
 }
