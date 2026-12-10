@@ -22,7 +22,6 @@ pub struct ReceiverSecrets {
 impl ReceiverSecrets {
     /// Takes one choice bit per transfer and samples a scalar for each.
     pub fn new(choices: &BitVector, rng: &mut impl CryptoRngCore) -> Self {
-        // Step 1.1
         let r = ScalarVector::random_nonzero(rng);
         Self { b: *choices, r }
     }
@@ -30,7 +29,6 @@ impl ReceiverSecrets {
     /// Round 1 of the receiver: computes the public key of every transfer.
     #[expect(non_snake_case)]
     pub fn public_keys(&self, crs: &Crs) -> Vec<ReceiverPublicKey> {
-        // Step 1.2
         self.r
             .iter()
             .zip(self.b.bits())
@@ -60,7 +58,6 @@ impl ReceiverSecrets {
             let (W0, W1) = (ciphertext.W0.value(), ciphertext.W1.value());
             let U = ProjectivePoint::conditional_select(&U0, &U1, b_i);
             let W = ProjectivePoint::conditional_select(&W0, &W1, b_i);
-            // Step 2.3
             // `V` alone unmasks the chosen message.
             let V = Zeroizing::new(U * r_i);
             let V: &ProjectivePoint = &V;

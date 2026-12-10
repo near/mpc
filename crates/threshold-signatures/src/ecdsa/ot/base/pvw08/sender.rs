@@ -10,48 +10,66 @@ use crate::{
     errors::ProtocolError,
 };
 
-/// Round 1 of the sender: encrypts the two messages of every transfer under
-/// the receiver's keys.
-///
-/// `public_keys` is the message received from the receiver. It is rejected
-/// if it holds the identity.
+/// The points `[U, V]` of both branches of one transfer.
+type Masks = [[ProjectivePoint; 2]; 2];
+
+/// Rejects the receiver's message if a public key holds the identity.
 #[expect(non_snake_case)]
-pub fn encrypt(
+pub fn reject_identity(
+    public_keys: &[ReceiverPublicKey; SECURITY_PARAMETER],
+) -> Result<(), ProtocolError> {
+    let identity = ProjectivePoint::IDENTITY;
+    // The identity pair would send both messages in the clear.
+    let holds_identity = public_keys.iter().any(|public_key| {
+        let (P, Q) = (public_key.P.value(), public_key.Q.value());
+        P == identity || Q == identity
+    });
+    if holds_identity {
+        return Err(ProtocolError::IdentityElement);
+    }
+    Ok(())
+}
+
+/// Samples the points `[U, V]` of both branches of every transfer, under the
+/// receiver's keys. Each `V` masks a message.
+#[expect(non_snake_case)]
+pub fn randomize(
     crs: &Crs,
     public_keys: &[ReceiverPublicKey; SECURITY_PARAMETER],
-    messages: &[[ProjectivePoint; 2]; SECURITY_PARAMETER],
     rng: &mut impl CryptoRngCore,
-) -> Result<Vec<SenderCiphertext>, ProtocolError> {
-    let identity = ProjectivePoint::IDENTITY;
-    public_keys
+) -> Zeroizing<Vec<Masks>> {
+    // A growing buffer would leave unwiped copies of the masks.
+    let mut masks = Zeroizing::new(Vec::with_capacity(SECURITY_PARAMETER));
+    for public_key in public_keys {
+        let (P, Q) = (public_key.P.value(), public_key.Q.value());
+        let mut branch = |b: u8| {
+            let (G, H) = crs.branch(Choice::from(b));
+            // Whoever learns `s` and `t` can unmask the message.
+            let s = Zeroizing::new(Secp256K1ScalarField::random(rng));
+            let t = Zeroizing::new(Secp256K1ScalarField::random(rng));
+            // References avoid unwiped copies of the secrets.
+            let (s, t): (&Scalar, &Scalar) = (&s, &t);
+            [G * s + H * t, P * s + Q * t]
+        };
+        masks.push([branch(0), branch(1)]);
+    }
+    masks
+}
+
+/// Masks the two messages of every transfer into the sender's message.
+#[expect(non_snake_case)]
+pub fn mask_messages(
+    masks: &[Masks],
+    messages: &[[ProjectivePoint; 2]; SECURITY_PARAMETER],
+) -> Vec<SenderCiphertext> {
+    masks
         .iter()
         .zip(messages)
-        .map(|(public_key, [M0, M1])| {
-            let (P, Q) = (public_key.P.value(), public_key.Q.value());
-            // Step 1.5
-            // The identity pair would send both messages in the clear.
-            if P == identity || Q == identity {
-                return Err(ProtocolError::IdentityElement);
-            }
-
-            let mut encrypt = |b: u8, M_b: &ProjectivePoint| {
-                let (G, H) = crs.branch(Choice::from(b));
-                // Step 1.6
-                // Whoever learns `s` and `t` can unmask the message.
-                let s = Zeroizing::new(Secp256K1ScalarField::random(rng));
-                let t = Zeroizing::new(Secp256K1ScalarField::random(rng));
-                // References avoid unwiped copies of the secrets.
-                let (s, t): (&Scalar, &Scalar) = (&s, &t);
-                let U = G * s + H * t;
-                let V = Zeroizing::new(P * s + Q * t);
-                let V: &ProjectivePoint = &V;
-                // Step 1.7
-                let W = V + M_b;
-                (CoefficientCommitment::new(U), CoefficientCommitment::new(W))
-            };
-            let (U0, W0) = encrypt(0, M0);
-            let (U1, W1) = encrypt(1, M1);
-            Ok(SenderCiphertext { U0, W0, U1, W1 })
+        .map(|([[U0, V0], [U1, V1]], [M0, M1])| SenderCiphertext {
+            U0: CoefficientCommitment::new(*U0),
+            W0: CoefficientCommitment::new(V0 + M0),
+            U1: CoefficientCommitment::new(*U1),
+            W1: CoefficientCommitment::new(V1 + M1),
         })
         .collect()
 }

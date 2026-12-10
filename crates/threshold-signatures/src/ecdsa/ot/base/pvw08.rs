@@ -9,7 +9,7 @@ mod sender;
 
 pub use crs::Crs;
 pub use receiver::{ReceiverPublicKey, ReceiverSecrets};
-pub use sender::{SenderCiphertext, encrypt};
+pub use sender::SenderCiphertext;
 
 use rand_core::CryptoRngCore;
 use zeroize::Zeroizing;
@@ -46,15 +46,24 @@ pub async fn batch_ot_receiver(
     choices: &BitVector,
     rng: &mut impl CryptoRngCore,
 ) -> Result<Zeroizing<Vec<ProjectivePoint>>, ProtocolError> {
+    // Step 1.1
     let secrets = ReceiverSecrets::new(choices, rng);
+
+    // Step 1.2
+    let public_keys = secrets.public_keys(crs);
+
     // Step 1.3
     let wait0 = chan.next_waitpoint();
-    chan.send(wait0, &secrets.public_keys(crs))?;
+    chan.send(wait0, &public_keys)?;
 
     // Step 2.1
     let wait1 = chan.next_waitpoint();
     let ciphertexts: Vec<SenderCiphertext> = chan.recv(wait1).await?;
+
+    // Step 2.2
     let ciphertexts = parse_batch(&ciphertexts, chan.to)?;
+
+    // Step 2.3
     Ok(secrets.decrypt(ciphertexts))
 }
 
@@ -70,8 +79,16 @@ pub async fn batch_ot_sender(
     // Step 1.4
     let wait0 = chan.next_waitpoint();
     let public_keys: Vec<ReceiverPublicKey> = chan.recv(wait0).await?;
+
+    // Step 1.5
     let public_keys = parse_batch(&public_keys, chan.to)?;
-    let ciphertexts = encrypt(crs, public_keys, messages, rng)?;
+    sender::reject_identity(public_keys)?;
+
+    // Step 1.6
+    let masks = sender::randomize(crs, public_keys, rng);
+
+    // Step 1.7
+    let ciphertexts = sender::mask_messages(&masks, messages);
 
     // Step 1.8
     let wait1 = chan.next_waitpoint();
@@ -155,7 +172,8 @@ mod test {
         // When
         let public_keys = secrets.public_keys(&CRS);
         let batch = parse_batch(&public_keys, RECEIVER.into()).unwrap();
-        let ciphertexts = encrypt(&CRS, batch, &messages, &mut rng).unwrap();
+        let masks = sender::randomize(&CRS, batch, &mut rng);
+        let ciphertexts = sender::mask_messages(&masks, &messages);
 
         // Then
         // The digest covers both messages of the whole batch.
@@ -191,20 +209,19 @@ mod test {
     #[rstest]
     #[case::first_point(|key: &mut ReceiverPublicKey| key.P = identity())]
     #[case::second_point(|key: &mut ReceiverPublicKey| key.Q = identity())]
-    fn encrypt__should_reject_a_public_key_with_an_identity_point(
+    fn reject_identity__should_reject_a_public_key_with_an_identity_point(
         #[case] set_identity: fn(&mut ReceiverPublicKey),
     ) {
         // Given
         let mut rng = MockCryptoRng::seed_from_u64(42);
         let mut public_keys = random_secrets(&mut rng).public_keys(&CRS);
-        let messages = test::random_pvw08_messages(&mut rng);
         set_identity(&mut public_keys[2]);
         let batch = parse_batch(&public_keys, RECEIVER.into()).unwrap();
 
         // When
-        let result = encrypt(&CRS, batch, &messages, &mut rng);
+        let result = sender::reject_identity(batch);
 
         // Then
-        assert_eq!(result.err(), Some(ProtocolError::IdentityElement));
+        assert_eq!(result, Err(ProtocolError::IdentityElement));
     }
 }
