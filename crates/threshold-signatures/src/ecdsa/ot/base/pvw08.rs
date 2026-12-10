@@ -12,28 +12,32 @@ pub use receiver::{ReceiverPublicKey, ReceiverSecrets};
 pub use sender::SenderCiphertext;
 
 use rand_core::CryptoRngCore;
+use serde::Deserialize;
 use zeroize::Zeroizing;
 
 use crate::{
     crypto::constants::SECURITY_PARAMETER,
     ecdsa::{ProjectivePoint, ot::bits::BitVector},
     errors::ProtocolError,
-    participants::Participant,
     protocol::internal::PrivateChannel,
 };
 
-/// Parses the message received from `from` as one item per transfer.
-fn parse_batch<T>(
-    items: &[T],
-    from: Participant,
-) -> Result<&[T; SECURITY_PARAMETER], ProtocolError> {
-    items
-        .try_into()
-        .map_err(|_| ProtocolError::UnexpectedLength {
-            expected: SECURITY_PARAMETER,
-            actual: items.len(),
-            participant: from,
-        })
+/// A received message: one item per transfer. Deserialization rejects any
+/// other number of items.
+#[derive(Deserialize)]
+#[serde(try_from = "Vec<T>")]
+struct Batch<T>(Box<[T; SECURITY_PARAMETER]>);
+
+impl<T> TryFrom<Vec<T>> for Batch<T> {
+    type Error = String;
+
+    fn try_from(items: Vec<T>) -> Result<Self, Self::Error> {
+        let actual = items.len();
+        let items = items
+            .try_into()
+            .map_err(|_| format!("expected {SECURITY_PARAMETER} items, got {actual}"))?;
+        Ok(Self(items))
+    }
 }
 
 /// Runs the receiver on one choice bit per transfer and returns the chosen
@@ -56,15 +60,12 @@ pub async fn batch_ot_receiver(
     let wait0 = chan.next_waitpoint();
     chan.send(wait0, &public_keys)?;
 
-    // Step 2.1
+    // Steps 2.1 and 2.2
     let wait1 = chan.next_waitpoint();
-    let ciphertexts: Vec<SenderCiphertext> = chan.recv(wait1).await?;
-
-    // Step 2.2
-    let ciphertexts = parse_batch(&ciphertexts, chan.to)?;
+    let ciphertexts: Batch<SenderCiphertext> = chan.recv(wait1).await?;
 
     // Step 2.3
-    Ok(secrets.decrypt(ciphertexts))
+    Ok(secrets.decrypt(&ciphertexts.0))
 }
 
 /// Runs the sender on the two messages of every transfer.
@@ -78,14 +79,13 @@ pub async fn batch_ot_sender(
 ) -> Result<(), ProtocolError> {
     // Step 1.4
     let wait0 = chan.next_waitpoint();
-    let public_keys: Vec<ReceiverPublicKey> = chan.recv(wait0).await?;
+    let public_keys: Batch<ReceiverPublicKey> = chan.recv(wait0).await?;
 
     // Step 1.5
-    let public_keys = parse_batch(&public_keys, chan.to)?;
-    sender::reject_identity(public_keys)?;
+    sender::reject_identity(&public_keys.0)?;
 
     // Step 1.6
-    let masks = sender::randomize(crs, public_keys, rng);
+    let masks = sender::randomize(crs, &public_keys.0, rng);
 
     // Step 1.7
     let ciphertexts = sender::mask_messages(&masks, messages);
@@ -170,36 +170,30 @@ mod test {
         let messages = test::random_pvw08_messages(&mut rng);
 
         // When
-        let public_keys = secrets.public_keys(&CRS);
-        let batch = parse_batch(&public_keys, RECEIVER.into()).unwrap();
-        let masks = sender::randomize(&CRS, batch, &mut rng);
+        let public_keys = Batch::try_from(secrets.public_keys(&CRS)).unwrap();
+        let masks = sender::randomize(&CRS, &public_keys.0, &mut rng);
         let ciphertexts = sender::mask_messages(&masks, &messages);
 
         // Then
         // The digest covers both messages of the whole batch.
-        let digest = hash::hash(&(public_keys, ciphertexts)).unwrap();
+        let digest = hash::hash(&(public_keys.0.as_slice(), ciphertexts)).unwrap();
         insta::assert_snapshot!(hex::encode(digest));
     }
 
     #[rstest]
     #[case::too_short(SECURITY_PARAMETER - 1)]
     #[case::too_long(SECURITY_PARAMETER + 1)]
-    fn parse_batch__should_reject_a_batch_of_the_wrong_length(#[case] length: usize) {
+    fn batch__should_fail_to_deserialize_with_the_wrong_length(#[case] length: usize) {
         // Given
-        let items = vec![0u8; length];
+        let bytes = rmp_serde::to_vec(&vec![0u8; length]).unwrap();
 
         // When
-        let result = parse_batch(&items, SENDER.into());
+        let result = rmp_serde::from_slice::<Batch<u8>>(&bytes);
 
         // Then
-        assert_eq!(
-            result,
-            Err(ProtocolError::UnexpectedLength {
-                expected: SECURITY_PARAMETER,
-                actual: length,
-                participant: SENDER.into(),
-            })
-        );
+        let error = result.err().map(|error| error.to_string());
+        let expected = format!("expected {SECURITY_PARAMETER} items, got {length}");
+        assert_eq!(error, Some(expected));
     }
 
     fn identity() -> CoefficientCommitment {
@@ -216,10 +210,10 @@ mod test {
         let mut rng = MockCryptoRng::seed_from_u64(42);
         let mut public_keys = random_secrets(&mut rng).public_keys(&CRS);
         set_identity(&mut public_keys[2]);
-        let batch = parse_batch(&public_keys, RECEIVER.into()).unwrap();
+        let public_keys = Batch::try_from(public_keys).unwrap();
 
         // When
-        let result = sender::reject_identity(batch);
+        let result = sender::reject_identity(&public_keys.0);
 
         // Then
         assert_eq!(result, Err(ProtocolError::IdentityElement));
