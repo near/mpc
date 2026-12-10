@@ -10,32 +10,6 @@ use near_mpc_contract_interface::method_names;
 use near_mpc_contract_interface::types as dtos;
 use near_sdk::{CryptoHash, Gas, NearToken, PromiseError, PromiseOrValue, env, log, near, require};
 
-impl MpcContract {
-    pub(crate) fn verify_foreign_tx_signature(
-        &self,
-        domain_id: dtos::DomainId,
-        payload_hash: &dtos::Hash256,
-        signature: &dtos::SignatureResponse,
-    ) -> Result<(), Error> {
-        match (signature, self.public_key_extended(domain_id)?) {
-            (
-                dtos::SignatureResponse::Secp256k1(signature),
-                PublicKeyExtended::Secp256k1 { near_public_key },
-            ) => near_mpc_signature_verifier::verify_ecdsa_signature(
-                signature,
-                &payload_hash.0,
-                &near_public_key,
-            )
-            .map_err(|_| RespondError::InvalidSignature.into()),
-            (signature, public_key) => Err(RespondError::SignatureSchemeMismatch {
-                mpc_scheme: Box::new(signature.clone()),
-                user_scheme: Box::new(public_key),
-            }
-            .into()),
-        }
-    }
-}
-
 #[near]
 impl MpcContract {
     fn add_verify_foreign_tx_request(
@@ -127,11 +101,36 @@ impl MpcContract {
             return Err(RespondError::UnexpectedPayloadHash.into());
         }
 
-        self.verify_foreign_tx_signature(
-            request.domain_id,
-            &response.payload_hash,
-            &response.signature,
-        )?;
+        let domain = request.domain_id;
+        let public_key = self.public_key_extended(domain.0.into())?;
+
+        let signature_is_valid = match (&response.signature, public_key) {
+            (
+                dtos::SignatureResponse::Secp256k1(signature_response),
+                PublicKeyExtended::Secp256k1 { near_public_key },
+            ) => {
+                let payload_hash: [u8; 32] = response.payload_hash.0;
+
+                // Check the signature is correct against the root public key
+                near_mpc_signature_verifier::verify_ecdsa_signature(
+                    signature_response,
+                    &payload_hash,
+                    &near_public_key,
+                )
+                .is_ok()
+            }
+            (signature_response, public_key_requested) => {
+                return Err(RespondError::SignatureSchemeMismatch {
+                    mpc_scheme: Box::new(signature_response.clone()),
+                    user_scheme: Box::new(public_key_requested),
+                }
+                .into());
+            }
+        };
+
+        if !signature_is_valid {
+            return Err(RespondError::InvalidSignature.into());
+        }
 
         pending_requests::resolve_yields_for(
             &mut self.pending_verify_foreign_tx_requests,
@@ -387,8 +386,31 @@ mod tests {
         }
     }
 
-    #[test]
-    fn respond_verify_foreign_tx__should_reject_response_with_unexpected_payload_hash() {
+    #[rstest]
+    #[case::unexpected_payload_hash(
+        Some(dtos::Hash256([1u8; 32])),
+        sign_foreign_tx_payload,
+        unexpected_payload_hash
+    )]
+    #[case::signed_with_another_key(None, sign_with_another_key, invalid_signature)]
+    #[case::signed_over_another_payload_hash(
+        None,
+        sign_over_another_payload_hash,
+        invalid_signature
+    )]
+    #[case::ed25519_signature_for_a_secp256k1_domain(
+        None,
+        sign_with_ed25519,
+        ed25519_scheme_mismatch
+    )]
+    fn respond_verify_foreign_tx__should_reject_invalid_response_and_keep_the_request_pending(
+        #[case] expected_payload_hash: Option<dtos::Hash256>,
+        #[case] respond: fn(
+            &k256::Scalar,
+            &ForeignTxSignPayload,
+        ) -> dtos::VerifyForeignTransactionResponse,
+        #[case] expected_error: fn(&MpcContract) -> Error,
+    ) {
         // Given
         let mut rng = rand::rngs::StdRng::from_seed([42u8; 32]);
         let (context, mut contract, secret_key) = test_utils::basic_setup_with_protocol(
@@ -404,7 +426,7 @@ mod tests {
         let request_args = dtos::VerifyForeignTransactionRequestArgs {
             domain_id: DomainId::default().0.into(),
             payload_version: ForeignTxPayloadVersion::V1,
-            expected_payload_hash: Some(dtos::Hash256([1u8; 32])),
+            expected_payload_hash,
             request: dtos::ForeignChainRpcRequest::Bitcoin(BitcoinRpcRequest {
                 tx_id: [7u8; 32].into(),
                 confirmations: 2.into(),
@@ -419,17 +441,14 @@ mod tests {
                 BitcoinExtractedValue::BlockHash([42u8; 32].into()),
             )],
         });
-        let response = sign_foreign_tx_payload(&secret_key, &payload);
+        let response = respond(&secret_key, &payload);
         test_utils::with_active_participant_and_attested_context(&contract);
 
         // When
         let result = contract.respond_verify_foreign_tx(request.clone(), response);
 
         // Then
-        assert_matches!(
-            result.unwrap_err(),
-            Error::Respond(RespondError::UnexpectedPayloadHash)
-        );
+        assert_eq!(result, Err(expected_error(&contract)));
         assert!(
             contract
                 .get_pending_verify_foreign_tx_request(&request)
@@ -539,83 +558,53 @@ mod tests {
         );
     }
 
-    const SIGNED_PAYLOAD_HASH: dtos::Hash256 = dtos::Hash256([1; 32]);
-
-    fn domain_key(domain_secret_key: k256::Scalar) -> k256::Scalar {
-        domain_secret_key
+    fn sign_with_another_key(
+        _secret_key: &k256::Scalar,
+        payload: &ForeignTxSignPayload,
+    ) -> dtos::VerifyForeignTransactionResponse {
+        sign_foreign_tx_payload(&k256::Scalar::from(7u64), payload)
     }
 
-    fn other_key(_domain_secret_key: k256::Scalar) -> k256::Scalar {
-        k256::Scalar::from(7u64)
+    fn sign_over_another_payload_hash(
+        secret_key: &k256::Scalar,
+        payload: &ForeignTxSignPayload,
+    ) -> dtos::VerifyForeignTransactionResponse {
+        dtos::VerifyForeignTransactionResponse {
+            payload_hash: dtos::Hash256([2u8; 32]),
+            ..sign_foreign_tx_payload(secret_key, payload)
+        }
     }
 
-    #[rstest]
-    #[case::domain_key_over_the_payload_hash(domain_key, SIGNED_PAYLOAD_HASH, Ok(()))]
-    #[case::other_key(
-        other_key,
-        SIGNED_PAYLOAD_HASH,
-        Err(RespondError::InvalidSignature.into())
-    )]
-    #[case::other_payload_hash(
-        domain_key,
-        dtos::Hash256([2; 32]),
-        Err(RespondError::InvalidSignature.into())
-    )]
-    fn verify_foreign_tx_signature__should_accept_only_a_domain_key_signature_over_the_payload_hash(
-        #[case] signing_key: fn(k256::Scalar) -> k256::Scalar,
-        #[case] payload_hash: dtos::Hash256,
-        #[case] expected: Result<(), Error>,
-    ) {
-        // Given
-        let mut rng = rand::rngs::StdRng::from_seed([42u8; 32]);
-        let (_context, contract, secret_key) = test_utils::basic_setup_with_protocol(
-            Protocol::CaitSith,
-            dtos::DomainPurpose::ForeignTx,
-            &mut rng,
-        );
-        let SharedSecretKey::Secp256k1(domain_secret_key) = secret_key else {
-            unreachable!();
-        };
-        let signature = sign_payload_hash(&signing_key(domain_secret_key), &SIGNED_PAYLOAD_HASH);
-
-        // When
-        let result =
-            contract.verify_foreign_tx_signature(DomainId::default(), &payload_hash, &signature);
-
-        // Then
-        assert_eq!(result, expected);
+    fn sign_with_ed25519(
+        secret_key: &k256::Scalar,
+        payload: &ForeignTxSignPayload,
+    ) -> dtos::VerifyForeignTransactionResponse {
+        dtos::VerifyForeignTransactionResponse {
+            signature: ed25519_signature(),
+            ..sign_foreign_tx_payload(secret_key, payload)
+        }
     }
 
-    #[test]
-    fn verify_foreign_tx_signature__should_reject_an_ed25519_signature_for_a_secp256k1_domain() {
-        // Given
-        let mut rng = rand::rngs::StdRng::from_seed([42u8; 32]);
-        let (_context, contract, _secret_key) = test_utils::basic_setup_with_protocol(
-            Protocol::CaitSith,
-            dtos::DomainPurpose::ForeignTx,
-            &mut rng,
-        );
-        let signature = dtos::SignatureResponse::Ed25519 {
+    fn ed25519_signature() -> dtos::SignatureResponse {
+        dtos::SignatureResponse::Ed25519 {
             signature: dtos::Ed25519Signature::from([0; 64]),
-        };
-        let domain_public_key = contract.public_key_extended(DomainId::default()).unwrap();
+        }
+    }
 
-        // When
-        let result = contract.verify_foreign_tx_signature(
-            DomainId::default(),
-            &SIGNED_PAYLOAD_HASH,
-            &signature,
-        );
+    fn unexpected_payload_hash(_contract: &MpcContract) -> Error {
+        RespondError::UnexpectedPayloadHash.into()
+    }
 
-        // Then
-        assert_eq!(
-            result,
-            Err(RespondError::SignatureSchemeMismatch {
-                mpc_scheme: Box::new(signature),
-                user_scheme: Box::new(domain_public_key),
-            }
-            .into())
-        );
+    fn invalid_signature(_contract: &MpcContract) -> Error {
+        RespondError::InvalidSignature.into()
+    }
+
+    fn ed25519_scheme_mismatch(contract: &MpcContract) -> Error {
+        RespondError::SignatureSchemeMismatch {
+            mpc_scheme: Box::new(ed25519_signature()),
+            user_scheme: Box::new(contract.public_key_extended(DomainId::default()).unwrap()),
+        }
+        .into()
     }
 
     fn sign_foreign_tx_payload(
@@ -623,27 +612,19 @@ mod tests {
         payload: &ForeignTxSignPayload,
     ) -> dtos::VerifyForeignTransactionResponse {
         let payload_hash = payload.compute_msg_hash().unwrap();
-        let signature = sign_payload_hash(secret_key, &payload_hash);
-        dtos::VerifyForeignTransactionResponse {
-            payload_hash,
-            signature,
-        }
-    }
-
-    fn sign_payload_hash(
-        secret_key: &k256::Scalar,
-        payload_hash: &dtos::Hash256,
-    ) -> dtos::SignatureResponse {
         let secret_key_ec: elliptic_curve::SecretKey<Secp256k1> =
             elliptic_curve::SecretKey::from_bytes(&secret_key.to_bytes()).unwrap();
         let secret_key = SigningKey::from_bytes(&secret_key_ec.to_bytes()).unwrap();
         let (signature, recovery_id) = secret_key
             .sign_prehash_recoverable(&payload_hash.0)
             .unwrap();
-        dtos::SignatureResponse::Secp256k1(dtos::K256Signature::from_ecdsa_recoverable(
-            &signature,
-            recovery_id,
-        ))
+        let signature = dtos::SignatureResponse::Secp256k1(
+            dtos::K256Signature::from_ecdsa_recoverable(&signature, recovery_id),
+        );
+        dtos::VerifyForeignTransactionResponse {
+            payload_hash,
+            signature,
+        }
     }
 
     #[test]
