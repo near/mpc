@@ -1,3 +1,5 @@
+#[cfg(feature = "read-rpc")]
+pub mod read_rpc;
 pub mod requests;
 pub mod support;
 #[cfg(test)]

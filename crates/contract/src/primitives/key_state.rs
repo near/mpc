@@ -55,6 +55,17 @@ impl Keyset {
             .clone())
     }
 
+    #[cfg(feature = "read-rpc")]
+    pub(crate) fn domain_id_of(
+        &self,
+        public_key: &near_mpc_contract_interface::types::PublicKey,
+    ) -> Option<DomainId> {
+        self.domains
+            .iter()
+            .find(|key| key.key == *public_key)
+            .map(|key| key.domain_id)
+    }
+
     #[cfg(feature = "dev-utils")]
     pub fn get_domain_ids(&self) -> Vec<DomainId> {
         self.domains.iter().map(|domain| domain.domain_id).collect()

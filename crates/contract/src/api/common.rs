@@ -14,7 +14,7 @@ const DATA_ID_REGISTER: u64 = 0;
 
 impl MpcContract {
     /// Common preconditions enforced on every user-facing request method (`sign`,
-    /// `request_app_private_key`, `verify_foreign_transaction`):
+    /// `request_app_private_key`, `verify_foreign_transaction`, `read_rpc`):
     ///
     /// 1. The target domain exists and its purpose matches `expected_purpose`.
     /// 2. The caller attached enough prepaid gas to perform the yield/resume flow.
