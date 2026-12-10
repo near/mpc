@@ -446,7 +446,7 @@ OS measurements (MRTD, RTMR0-2, key-provider event digest) identify the CVM envi
 Extract the measurement values from it:
 
 ```bash
-TCB_FILE=crates/mpc-attestation/assets/tcb_info.json  # dstack 0.6.5: tcb_info_dstack_0.6.5.json, dstack 0.5.8: tcb_info_dstack_0.5.8.json
+TCB_FILE=crates/mpc-attestation/assets/tcb_info_dstack_0.6.5.json  # dstack 0.6.7: tcb_info.json, dstack 0.5.8: tcb_info_dstack_0.5.8.json
 MRTD=$(jq -r '.mrtd' $TCB_FILE)
 RTMR0=$(jq -r '.rtmr0' $TCB_FILE)
 RTMR1=$(jq -r '.rtmr1' $TCB_FILE)
