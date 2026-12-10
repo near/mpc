@@ -213,7 +213,7 @@ mod tests {
     fn make_chains_available(
         contract: &mut MpcContract,
         chains: impl IntoIterator<Item = dtos::ForeignChain>,
-        rng: &mut impl rand::Rng,
+        rng: &mut impl rand::RngExt,
     ) {
         let chains: Vec<_> = chains.into_iter().collect();
         for chain in &chains {

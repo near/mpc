@@ -17,18 +17,18 @@ use crate::primitives::{
     },
 };
 use near_account_id::AccountId;
-use rand::Rng;
+use rand::RngExt;
 use std::collections::BTreeMap;
 
 /// Generates a valid resharing proposal from `params` with empty (no-change)
 /// per-domain threshold updates.
 pub fn gen_valid_params_proposal(
     params: &GovernanceThresholdParameters,
-    rng: &mut impl Rng,
+    rng: &mut impl RngExt,
 ) -> ProposedGovernanceThresholdParameters {
     let current_k = params.threshold().value() as usize;
     let current_n = params.participants().len();
-    let n_old_participants: usize = rng.gen_range(current_k..current_n + 1);
+    let n_old_participants: usize = rng.random_range(current_k..current_n + 1);
     let current_participants = params.participants();
     let mut old_ids: BTreeSet<ParticipantId> = current_participants
         .participants()
@@ -37,7 +37,7 @@ pub fn gen_valid_params_proposal(
         .collect();
     let mut new_ids = BTreeSet::new();
     while new_ids.len() < n_old_participants {
-        let x: usize = rng.r#gen::<usize>() % old_ids.len();
+        let x = rng.random::<u64>() as usize % old_ids.len();
         let c = *old_ids.iter().nth(x).unwrap();
         new_ids.insert(c);
         old_ids.remove(&c);
@@ -55,7 +55,7 @@ pub fn gen_valid_params_proposal(
     // and derive how many participants to add from it; this keeps the original
     // `[0, 10)` sampling range and only nudges short draws up.
     const MIN_PARTICIPANTS: usize = 3;
-    let new_n = (n_old_participants + rng.gen_range(0..10)).max(MIN_PARTICIPANTS);
+    let new_n = (n_old_participants + rng.random_range(0..10)).max(MIN_PARTICIPANTS);
     let max_added = new_n - n_old_participants;
     let mut next_id = current_participants.next_id();
     for i in 0..max_added {
@@ -94,7 +94,7 @@ pub fn account_ids(participants: &Participants) -> Vec<AccountId> {
 /// transition into Resharing. (This also tests the transitioning code path.)
 pub fn gen_resharing_state(
     num_domains: usize,
-    rng: &mut impl Rng,
+    rng: &mut impl RngExt,
 ) -> (Environment, ResharingContractState) {
     let mut env = Environment::new(Some(100), None, None, rng);
     let mut running = gen_running_state(num_domains, rng);
@@ -115,7 +115,7 @@ pub fn gen_resharing_state(
 }
 /// Generates a Running state that contains this many domains, with randomly
 /// generated threshold parameters.
-pub fn gen_running_state(num_domains: usize, rng: &mut impl Rng) -> RunningContractState {
+pub fn gen_running_state(num_domains: usize, rng: &mut impl RngExt) -> RunningContractState {
     let max_n = 30;
     let parameters = test_utils::gen_threshold_params(max_n, rng);
     gen_running_state_with_params(
@@ -142,7 +142,7 @@ pub fn gen_running_state_with_params(
         num_participants,
         governance_threshold,
     }: RunningStateParams,
-    rng: &mut impl Rng,
+    rng: &mut impl RngExt,
 ) -> RunningContractState {
     let threshold_parameters = GovernanceThresholdParameters::new(
         test_utils::gen_participants(num_participants, rng),
@@ -150,13 +150,13 @@ pub fn gen_running_state_with_params(
     )
     .expect("valid threshold parameters");
 
-    let epoch_id = EpochId::new(rng.r#gen());
+    let epoch_id = EpochId::new(rng.random());
     let domains = test_utils::gen_domain_registry(num_domains);
 
     let mut keys = Vec::new();
     for domain in domains.domains() {
         let mut attempt = AttemptId::default();
-        let x: usize = rng.r#gen();
+        let x = rng.random::<u64>() as usize;
         let x = x % 800;
         for _ in 0..x {
             attempt = attempt.next();
@@ -177,7 +177,7 @@ pub fn gen_running_state_with_params(
 pub fn gen_initializing_state(
     num_domains: usize,
     num_generated: usize,
-    rng: &mut impl Rng,
+    rng: &mut impl RngExt,
 ) -> (Environment, InitializingContractState) {
     let mut env = Environment::new(None, None, None, rng);
     let running = gen_running_state(num_generated, rng);

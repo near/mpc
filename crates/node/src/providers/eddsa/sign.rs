@@ -7,7 +7,8 @@ use crate::providers::eddsa::EddsaSignatureProvider;
 use crate::types::SignatureId;
 use anyhow::Context;
 use near_mpc_contract_interface::types::Tweak;
-use rand::rngs::OsRng;
+use rand::rand_core::UnwrapErr;
+use rand::rngs::SysRng;
 use std::time::Duration;
 use threshold_signatures::ReconstructionThreshold;
 use threshold_signatures::frost::eddsa::KeygenOutput;
@@ -173,7 +174,7 @@ impl MpcLeaderCentricComputation<Option<(Signature, VerifyingKey)>> for SignComp
             channel.sender().get_leader().into(),
             derived_keygen_output.clone(),
             self.message,
-            OsRng,
+            UnwrapErr(SysRng),
         )?;
 
         let _timer = metrics::MPC_SIGNATURE_TIME_ELAPSED.start_timer();

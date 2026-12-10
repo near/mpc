@@ -3,7 +3,7 @@ mod common;
 
 use std::collections::BTreeMap;
 
-use rand_core::{RngCore as _, SeedableRng as _};
+use rand_core::{Rng as _, SeedableRng as _};
 
 use threshold_signatures::{
     self, MaxMalicious,

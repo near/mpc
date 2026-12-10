@@ -5,7 +5,7 @@ use blstrs::{G1Affine, G2Affine};
 use elliptic_curve::group::prime::PrimeCurveAffine;
 use elliptic_curve::hash2curve::{self, ExpandMsgXmd};
 use pairing::{MillerLoopResult as _, MultiMillerLoop as _};
-use rand_core::{CryptoRng, RngCore};
+use rand_core::CryptoRng;
 use sha2::Sha256;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -107,7 +107,7 @@ impl frost_core::Field for BLS12381ScalarField {
             .ok_or(frost_core::FieldError::InvalidZeroScalar)
     }
 
-    fn random<R: RngCore + CryptoRng>(rng: &mut R) -> Self::Scalar {
+    fn random<R: CryptoRng>(rng: &mut R) -> Self::Scalar {
         Scalar::random(rng)
     }
 

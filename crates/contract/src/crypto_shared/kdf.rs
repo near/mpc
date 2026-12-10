@@ -46,7 +46,7 @@ mod tests {
     use super::*;
     use curve25519_dalek::Scalar;
     use near_mpc_contract_interface::types::kdf;
-    use rand::{Rng, SeedableRng, rngs::StdRng};
+    use rand::{RngExt, SeedableRng, rngs::StdRng};
     use threshold_signatures::frost::eddsa::KeygenOutput;
     use threshold_signatures::frost_core::VerifyingKey;
     use threshold_signatures::frost_core::keys::SigningShare;
@@ -70,7 +70,7 @@ mod tests {
     #[test]
     fn test_derivation() {
         let mut rng = StdRng::seed_from_u64(42);
-        let random_bytes: [u8; 32] = rng.r#gen();
+        let random_bytes: [u8; 32] = rng.random();
 
         let scalar = Scalar::from_bytes_mod_order(random_bytes);
         let private_share = SigningShare::<Ed25519Sha512>::new(scalar);
@@ -113,7 +113,7 @@ mod tests {
     #[test]
     fn test_derive_key_secp256k1_has_not_changed() {
         // given
-        let random_bytes: [u8; 32] = rand::rngs::StdRng::from_seed([42u8; 32]).r#gen();
+        let random_bytes: [u8; 32] = rand::rngs::StdRng::from_seed([42u8; 32]).random();
         let tweak = kdf::derive_tweak(&"hello".parse().unwrap(), "my-path");
         let scalar = k256::Scalar::from_repr(random_bytes.into()).unwrap();
         let public_key_element = k256::ProjectivePoint::GENERATOR * scalar;
@@ -129,7 +129,7 @@ mod tests {
     #[test]
     fn test_derive_public_key_edwards_point_ed25519_has_not_changed() {
         // given
-        let random_bytes: [u8; 32] = rand::rngs::StdRng::from_seed([42u8; 32]).r#gen();
+        let random_bytes: [u8; 32] = rand::rngs::StdRng::from_seed([42u8; 32]).random();
         let tweak = kdf::derive_tweak(&"hello".parse().unwrap(), "my-path");
         let scalar = Scalar::from_bytes_mod_order(random_bytes);
         let public_key_element = Ed25519Group::generator() * scalar;

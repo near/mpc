@@ -88,8 +88,8 @@ mod tests {
     use crate::confidential_key_derivation::scalar_wrapper::ScalarWrapper;
     use crate::test_utils::MockCryptoRng;
     use elliptic_curve::Field;
-    use rand::Rng as _;
-    use rand_core::{RngCore, SeedableRng};
+    use rand::RngExt as _;
+    use rand_core::{Rng, SeedableRng};
     use rstest::rstest;
     use zeroize::Zeroize;
 
@@ -101,7 +101,7 @@ mod tests {
         ScalarWrapper::from_be_bytes_mod_order(&[]);
         let mut rng = MockCryptoRng::seed_from_u64(42);
         for _ in 0..1000 {
-            let len = rng.gen_range(1..10000);
+            let len = rng.random_range(1..10000);
             let mut bytes = vec![0; len];
             rng.fill_bytes(&mut bytes);
             ScalarWrapper::from_be_bytes_mod_order(&bytes);
@@ -130,7 +130,7 @@ mod tests {
         let mut a = u64::MAX - 123;
         let mut rng = MockCryptoRng::seed_from_u64(42);
         // Required to avoid clippy detecting the overflow
-        let b = rng.gen_range(124..10000);
+        let b = rng.random_range(124..10000);
         a += b;
         assert!(a > 0);
     }

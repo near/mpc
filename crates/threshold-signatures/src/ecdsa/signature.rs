@@ -78,12 +78,12 @@ mod test {
     use crate::test_utils::MockCryptoRng;
 
     use elliptic_curve::ops::{Invert, LinearCombination, Reduce};
-    use elliptic_curve::{PrimeField, point::DecompressPoint};
+    use elliptic_curve::{Generate as _, PrimeField, point::DecompressPoint};
     use k256::{
         AffinePoint, ProjectivePoint, Secp256k1,
         ecdsa::{SigningKey, signature::Verifier},
     };
-    use rand::{RngCore, SeedableRng};
+    use rand::{Rng, SeedableRng};
     use sha2::{Digest, Sha256, digest::FixedOutput};
 
     #[test]
@@ -93,7 +93,7 @@ mod test {
         let mut hasher = Sha256::new();
         hasher.update(msg);
 
-        let sk = SigningKey::random(&mut rng);
+        let sk = SigningKey::generate_from_rng(&mut rng);
         let pk = ecdsa::VerifyingKey::from(&sk);
         let (sig, _) = sk.sign_digest_recoverable(hasher.clone()).unwrap();
         assert!(pk.verify(msg, &sig).is_ok());
@@ -141,7 +141,7 @@ mod test {
             // Given
             // generate a pair of ecdsa keys
             let mut rng = MockCryptoRng::seed_from_u64(seed);
-            let signing_key = SigningKey::random(&mut rng);
+            let signing_key = SigningKey::generate_from_rng(&mut rng);
 
             // compute a signature with recovery id
             let mut prehash = [0u8; 32];
@@ -173,8 +173,10 @@ mod test {
     fn recovery_id__should_fail_for_public_key_of_another_signer() {
         // Given
         let mut rng = MockCryptoRng::seed_from_u64(42);
-        let signing_key = SigningKey::random(&mut rng);
-        let other_public_key = *SigningKey::random(&mut rng).verifying_key().as_affine();
+        let signing_key = SigningKey::generate_from_rng(&mut rng);
+        let other_public_key = *SigningKey::generate_from_rng(&mut rng)
+            .verifying_key()
+            .as_affine();
         let prehash = [7u8; 32];
         let (signature, _) = signing_key.sign_prehash_recoverable(&prehash).unwrap();
         let (r, s) = signature.split_scalars();

@@ -45,7 +45,7 @@ mod tests {
     use super::*;
     use ed25519_dalek::Signer;
     use near_mpc_contract_interface::types::{Ed25519Signature, K256Signature, Secp256k1PublicKey};
-    use rand::{Rng, SeedableRng};
+    use rand::{RngExt, SeedableRng};
     use std::assert_matches;
 
     fn make_ecdsa_test_case(
@@ -53,7 +53,7 @@ mod tests {
         message_digest: &[u8; 32],
     ) -> (K256Signature, Secp256k1PublicKey) {
         let mut rng = rand_chacha::ChaCha8Rng::seed_from_u64(key_seed);
-        let key_bytes: [u8; 32] = rng.r#gen();
+        let key_bytes: [u8; 32] = rng.random();
         let signing_key = k256::ecdsa::SigningKey::from_bytes(&key_bytes.into())
             .expect("random 32 bytes should be a valid secp256k1 scalar");
         let (sig, recovery_id) = signing_key
@@ -69,7 +69,7 @@ mod tests {
         message: &[u8; 32],
     ) -> (Ed25519Signature, Ed25519PublicKey) {
         let mut rng = rand_chacha::ChaCha8Rng::seed_from_u64(key_seed);
-        let key_bytes: [u8; 32] = rng.r#gen();
+        let key_bytes: [u8; 32] = rng.random();
         let signing_key = ed25519_dalek::SigningKey::from_bytes(&key_bytes);
         let sig: ed25519_dalek::Signature = signing_key.sign(message);
         let pk = signing_key.verifying_key();
@@ -78,7 +78,7 @@ mod tests {
 
     fn make_message(seed: u64) -> [u8; 32] {
         let mut rng = rand_chacha::ChaCha8Rng::seed_from_u64(seed);
-        rng.r#gen()
+        rng.random()
     }
 
     #[test]

@@ -50,7 +50,7 @@ async fn init_old_contract(
     worker: &Worker<Sandbox>,
     contract: &SandboxMpcContract,
     number_of_participants: usize,
-    rng: &mut impl rand::Rng,
+    rng: &mut impl rand::RngExt,
 ) -> (Vec<Account>, Participants) {
     let (accounts, participants) = common::gen_accounts(worker, number_of_participants, rng).await;
     common::init_contract(contract, common::make_threshold_params(&participants), None).await;

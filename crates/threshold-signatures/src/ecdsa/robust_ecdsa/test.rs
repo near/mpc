@@ -8,8 +8,8 @@ use crate::participants::Participant;
 use crate::test_utils::{self, GenProtocol, MockCryptoRng};
 
 use k256::{PublicKey, ecdsa::VerifyingKey, ecdsa::signature::Verifier};
-use rand::seq::SliceRandom as _;
-use rand_core::{RngCore, SeedableRng};
+use rand::seq::IndexedRandom as _;
+use rand_core::{Rng, SeedableRng};
 
 /// Signs `msg` with every party in `key_packages` under a random tweak and coordinator, and
 /// checks the coordinator's signature against the derived public key.

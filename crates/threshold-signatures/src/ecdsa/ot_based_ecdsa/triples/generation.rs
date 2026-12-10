@@ -1,6 +1,6 @@
 use frost_core::Ciphersuite;
 use frost_core::serialization::SerializableScalar;
-use rand_core::CryptoRngCore;
+use rand_core::CryptoRng;
 use serde::{Deserialize, Serialize};
 
 use crate::participants::{Participant, ParticipantList, ParticipantMap};
@@ -73,7 +73,7 @@ async fn do_generation(
     participants: ParticipantList,
     me: Participant,
     threshold: ReconstructionThreshold,
-    rng: impl CryptoRngCore,
+    rng: impl CryptoRng,
 ) -> Result<TripleGenerationOutput, ProtocolError> {
     let mut triple = do_generation_many(comms, participants, me, threshold, 1, rng).await?;
     if triple.len() != 1 {
@@ -143,7 +143,7 @@ async fn do_generation_many(
     me: Participant,
     threshold: ReconstructionThreshold,
     batch_size: usize,
-    mut rng: impl CryptoRngCore,
+    mut rng: impl CryptoRng,
 ) -> Result<TripleGenerationOutputMany, ProtocolError> {
     if batch_size == 0 {
         return Err(ProtocolError::InvalidInput(
@@ -836,7 +836,7 @@ pub fn generate_triple<T, R>(
 ) -> Result<impl Protocol<Output = TripleGenerationOutput> + use<T, R>, InitializationError>
 where
     T: Into<ReconstructionThreshold>,
-    R: CryptoRngCore + Send + 'static,
+    R: CryptoRng + Send + 'static,
 {
     let (participants, threshold) = validate_triple_inputs(participants, threshold)?;
     let ctx = Comms::with_buffer_capacity(triple_generation_max_incoming_buffer_entries(
@@ -861,7 +861,7 @@ pub fn generate_triple_many<T, R>(
 ) -> Result<impl Protocol<Output = TripleGenerationOutputMany> + use<T, R>, InitializationError>
 where
     T: Into<ReconstructionThreshold>,
-    R: CryptoRngCore + Send + 'static,
+    R: CryptoRng + Send + 'static,
 {
     if batch_size == 0 {
         return Err(InitializationError::BadParameters(
@@ -880,7 +880,7 @@ where
 #[cfg(test)]
 #[expect(non_snake_case)]
 mod test {
-    use rand::{RngCore, SeedableRng};
+    use rand::{Rng, SeedableRng};
     use rstest::rstest;
 
     use crate::{
@@ -922,8 +922,9 @@ mod test {
     ) {
         // Given
         let mut rng = MockCryptoRng::seed_from_u64(42);
-        let scalars: [SerializableScalar<C>; 3] =
-            std::array::from_fn(|_| SerializableScalar::<C>(Scalar::generate_biased(&mut rng)));
+        let scalars: [SerializableScalar<C>; 3] = std::array::from_fn(|_| {
+            SerializableScalar::<C>(Scalar::generate_biased_from_rng(&mut rng))
+        });
         let randomizers: [Randomness; 3] = std::array::from_fn(|_| Randomness::random(&mut rng));
 
         // When
@@ -994,8 +995,8 @@ mod test {
         let commitment =
             PolynomialCommitment::new(&[CoefficientCommitment::new(ProjectivePoint::GENERATOR)])
                 .unwrap();
-        let x = Scalar::generate_biased(&mut *rng);
-        let k = Scalar::generate_biased(&mut *rng);
+        let x = Scalar::generate_biased_from_rng(&mut *rng);
+        let k = Scalar::generate_biased_from_rng(&mut *rng);
         let proof = dlog::prove_with_nonce(
             &mut Transcript::new(b"test"),
             dlog::Statement::<C> {

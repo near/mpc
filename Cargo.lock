@@ -13,6 +13,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "addchain"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6197d231bf46c01da9e5cc6df822fbae247d160dc94bfb1b2034800bdd9038a9"
+dependencies = [
+ "num-bigint 0.4.8",
+ "num-integer",
+ "num-traits",
+]
+
+[[package]]
 name = "addr2line"
 version = "0.26.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1041,7 +1052,7 @@ dependencies = [
  "hex",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.3",
  "tee-verifier-conversions",
  "tee-verifier-interface",
  "test-utils",
@@ -1066,7 +1077,7 @@ dependencies = [
  "reqwest 0.13.5",
  "rstest",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.3",
  "tempfile",
  "test-utils",
  "time",
@@ -1269,7 +1280,7 @@ dependencies = [
  "built",
  "chain-gateway",
  "clap",
- "ed25519-dalek 2.2.0",
+ "ed25519-dalek 3.0.0",
  "libc",
  "mpc-node",
  "near-account-id",
@@ -1277,8 +1288,8 @@ dependencies = [
  "near-kit",
  "near-mpc-contract-interface",
  "prometheus",
- "rand 0.8.8",
- "rand_core 0.6.4",
+ "rand 0.10.4",
+ "rand_core 0.10.1",
  "rstest",
  "serde",
  "serde_json",
@@ -1491,18 +1502,19 @@ dependencies = [
 
 [[package]]
 name = "blstrs"
-version = "0.7.1"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7a8a8ed6fefbeef4a8c7b460e4110e12c5e22a5b7cf32621aae6ad650c4dcf29"
+checksum = "3c5e558a90ba8f7fb926e81756e61aac5e705907e93dcffaeed084a852e18c31"
 dependencies = [
  "blst",
  "byte-slice-cast",
- "ff 0.13.1",
- "group 0.13.0",
+ "ff 0.14.0",
+ "group 0.14.0",
  "pairing",
- "rand_core 0.6.4",
+ "rand_core 0.10.1",
  "serde",
  "subtle",
+ "zeroize",
 ]
 
 [[package]]
@@ -1833,7 +1845,7 @@ dependencies = [
  "chain-gateway",
  "chain-gateway-test-contract",
  "derive_more 2.1.1",
- "ed25519-dalek 2.2.0",
+ "ed25519-dalek 3.0.0",
  "insta",
  "near-account-id",
  "near-async",
@@ -1848,7 +1860,7 @@ dependencies = [
  "near-store",
  "nearcore",
  "prometheus",
- "rand 0.8.8",
+ "rand 0.10.4",
  "rstest",
  "serde_json",
  "tempfile",
@@ -1930,17 +1942,17 @@ dependencies = [
  "blstrs",
  "clap",
  "derive_more 2.1.1",
- "elliptic-curve 0.13.8",
+ "elliptic-curve 0.14.3",
  "hex",
- "hkdf 0.12.4",
+ "hkdf",
  "near-mpc-contract-interface",
- "rand 0.8.8",
- "rand_core 0.6.4",
+ "rand 0.10.4",
+ "rand_core 0.10.1",
  "rstest",
  "serde",
  "serde_json",
- "sha2 0.10.9",
- "sha3 0.10.9",
+ "sha2 0.11.3",
+ "sha3 0.12.0",
 ]
 
 [[package]]
@@ -2030,7 +2042,7 @@ version = "3.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "faf9468729b8cbcea668e36183cb69d317348c2e08e994829fb56ebfdfbaac34"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2596,10 +2608,7 @@ dependencies = [
  "curve25519-dalek-derive",
  "digest 0.10.7",
  "fiat-crypto 0.2.9",
- "group 0.13.0",
- "rand_core 0.6.4",
  "rustc_version 0.4.1",
- "serde",
  "subtle",
  "zeroize",
 ]
@@ -2615,8 +2624,10 @@ dependencies = [
  "curve25519-dalek-derive",
  "digest 0.11.3",
  "fiat-crypto 0.3.0",
+ "group 0.14.0",
  "rand_core 0.10.1",
  "rustc_version 0.4.1",
+ "serde",
  "subtle",
  "zeroize",
 ]
@@ -3195,9 +3206,9 @@ dependencies = [
  "backon",
  "blstrs",
  "bs58 0.5.1",
- "ed25519-dalek 2.2.0",
+ "ed25519-dalek 3.0.0",
  "futures",
- "group 0.13.0",
+ "group 0.14.0",
  "hex",
  "historic-contracts",
  "httpmock",
@@ -3214,7 +3225,7 @@ dependencies = [
  "near-mpc-crypto-types",
  "near-mpc-sdk",
  "near-sandbox",
- "rand 0.8.8",
+ "rand 0.10.4",
  "rcgen",
  "regex",
  "reqwest 0.13.5",
@@ -3261,8 +3272,9 @@ checksum = "c0681a4fc24c767085329728d8dfba959af91228aa4610cca4f8ce317ba46ae0"
 dependencies = [
  "der 0.8.2",
  "digest 0.11.3",
- "elliptic-curve 0.14.1",
+ "elliptic-curve 0.14.3",
  "rfc6979 0.6.0",
+ "serdect 0.4.3",
  "signature 3.0.0",
  "spki 0.8.1",
  "zeroize",
@@ -3275,7 +3287,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "115531babc129696a58c64a4fef0a8bf9e9698629fb97e9e40767d235cfbcd53"
 dependencies = [
  "pkcs8 0.10.2",
- "serde",
  "signature 2.2.0",
 ]
 
@@ -3285,6 +3296,8 @@ version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29fcf32e6c73d1079f83ab4d782de2d81620346a5f38c6237a86a22f8368980a"
 dependencies = [
+ "pkcs8 0.11.0",
+ "serdect 0.4.3",
  "signature 3.0.0",
 ]
 
@@ -3299,7 +3312,6 @@ dependencies = [
  "rand_core 0.6.4",
  "serde",
  "sha2 0.10.9",
- "signature 2.2.0",
  "subtle",
  "zeroize",
 ]
@@ -3313,7 +3325,8 @@ dependencies = [
  "curve25519-dalek 5.1.0",
  "ed25519 3.0.0",
  "rand_core 0.10.1",
- "sha2 0.11.0",
+ "serde",
+ "sha2 0.11.3",
  "signature 3.0.0",
  "subtle",
  "zeroize",
@@ -3362,9 +3375,9 @@ dependencies = [
 
 [[package]]
 name = "elliptic-curve"
-version = "0.14.1"
+version = "0.14.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9d65aa39b3a5c1c9c1b745c9a019234bb7a21b77abcb4f4d266d706e2d577d65"
+checksum = "900f37e7e18d74a2347389af6cd69e3a30d5cc9e697f40004865679aa75e9c7c"
 dependencies = [
  "base16ct 1.0.0",
  "crypto-bigint 0.7.10",
@@ -3376,6 +3389,7 @@ dependencies = [
  "pkcs8 0.11.0",
  "rand_core 0.10.1",
  "sec1 0.8.1",
+ "serdect 0.4.3",
  "subtle",
  "zeroize",
 ]
@@ -3538,7 +3552,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3616,7 +3630,6 @@ version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c0b50bfb653653f9ca9095b427bed08ab8d75a137839d9ad64eb11810d5b6393"
 dependencies = [
- "bitvec",
  "rand_core 0.6.4",
  "subtle",
 ]
@@ -3627,8 +3640,25 @@ version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a1f686ab92a9fb0eaf188f6c6c87b89490baa6fdb0db4544ba4dc47f7942489f"
 dependencies = [
+ "bitvec",
+ "ff_derive",
  "rand_core 0.10.1",
  "subtle",
+]
+
+[[package]]
+name = "ff_derive"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "241afe8c15ffa21933eaefe8a563af36fd9fc98a3e8a044e8f7db52eb1fae3d8"
+dependencies = [
+ "addchain",
+ "num-bigint 0.4.8",
+ "num-integer",
+ "num-traits",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -3910,63 +3940,57 @@ dependencies = [
 [[package]]
 name = "frost-core"
 version = "3.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "81ef2787af391c7e8bedc037a3b9ea03dde803fbd93e778e6bb369547800e5cd"
+source = "git+https://github.com/ZcashFoundation/frost?rev=0966bd1529aa062ad3b621af99e277f976b1c0f0#0966bd1529aa062ad3b621af99e277f976b1c0f0"
 dependencies = [
  "byteorder",
  "const-crc32-nostd",
+ "const-hex",
  "derive-getters",
  "document-features",
- "hex",
- "itertools 0.14.0",
- "rand_core 0.6.4",
+ "rand_core 0.10.1",
  "serde",
  "serdect 0.2.0",
  "thiserror 2.0.21",
  "visibility",
  "zeroize",
- "zeroize_derive",
 ]
 
 [[package]]
 name = "frost-ed25519"
 version = "3.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "df345f704e41812a3ab238331a393126f76996c176d204296e289efe946c57f0"
+source = "git+https://github.com/ZcashFoundation/frost?rev=0966bd1529aa062ad3b621af99e277f976b1c0f0#0966bd1529aa062ad3b621af99e277f976b1c0f0"
 dependencies = [
- "curve25519-dalek 4.1.3",
+ "curve25519-dalek 5.1.0",
  "document-features",
  "frost-core",
  "frost-rerandomized",
- "rand_core 0.6.4",
- "sha2 0.10.9",
+ "rand_core 0.10.1",
+ "sha2 0.11.3",
 ]
 
 [[package]]
 name = "frost-rerandomized"
 version = "3.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8f4c5cedd2426728adef2c0b1720f57676354c473836d1ccc50d0f0d1c91942b"
+source = "git+https://github.com/ZcashFoundation/frost?rev=0966bd1529aa062ad3b621af99e277f976b1c0f0#0966bd1529aa062ad3b621af99e277f976b1c0f0"
 dependencies = [
+ "const-hex",
  "derive-getters",
  "document-features",
  "frost-core",
- "hex",
- "rand_core 0.6.4",
+ "rand_core 0.10.1",
 ]
 
 [[package]]
 name = "frost-secp256k1"
 version = "3.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d69a97ae720bc1f01efd7a87c6c8451582bd00a45383052b01e83ba9c6faa5c5"
+source = "git+https://github.com/ZcashFoundation/frost?rev=0966bd1529aa062ad3b621af99e277f976b1c0f0#0966bd1529aa062ad3b621af99e277f976b1c0f0"
 dependencies = [
  "document-features",
  "frost-core",
  "frost-rerandomized",
- "k256 0.13.4",
- "rand_core 0.6.4",
- "sha2 0.10.9",
+ "k256 0.14.0",
+ "rand_core 0.10.1",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -4228,9 +4252,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f0f9ef7462f7c099f518d754361858f86d8a07af53ba9af0fe635bbccb151a63"
 dependencies = [
  "ff 0.13.1",
- "rand 0.8.8",
  "rand_core 0.6.4",
- "rand_xorshift 0.3.0",
  "subtle",
 ]
 
@@ -4241,7 +4263,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7fd1a1c7a5206c5b7a3f5a0d7ccd3ff85d0c8f5133d62a02680255b0004af5f4"
 dependencies = [
  "ff 0.14.0",
+ "rand 0.10.4",
  "rand_core 0.10.1",
+ "rand_xorshift 0.5.0",
  "subtle",
 ]
 
@@ -4273,6 +4297,16 @@ dependencies = [
  "cfg-if 1.0.5",
  "crunchy",
  "zerocopy",
+]
+
+[[package]]
+name = "hash2curve"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1eaf40612d7d854743e7189228a6d528f0f6e8502cf6a0cb831d28a218b7f3f6"
+dependencies = [
+ "digest 0.11.3",
+ "elliptic-curve 0.14.3",
 ]
 
 [[package]]
@@ -4408,7 +4442,7 @@ dependencies = [
  "idna",
  "ipnet",
  "jni 0.22.4",
- "rand 0.10.3",
+ "rand 0.10.4",
  "thiserror 2.0.21",
  "tinyvec",
  "tokio",
@@ -4428,7 +4462,7 @@ dependencies = [
  "jni 0.22.4",
  "once_cell",
  "prefix-trie",
- "rand 0.10.3",
+ "rand 0.10.4",
  "ring",
  "thiserror 2.0.21",
  "tinyvec",
@@ -4453,7 +4487,7 @@ dependencies = [
  "ndk-context",
  "once_cell",
  "parking_lot 0.12.5",
- "rand 0.10.3",
+ "rand 0.10.4",
  "resolv-conf",
  "smallvec",
  "system-configuration",
@@ -4470,17 +4504,8 @@ dependencies = [
  "reqwest 0.13.5",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.3",
  "tokio",
-]
-
-[[package]]
-name = "hkdf"
-version = "0.12.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7b5f8eb2ad728638ea2c7d47a21db23b7b58a72ed6a38256b8a1849f15fbbdf7"
-dependencies = [
- "hmac 0.12.1",
 ]
 
 [[package]]
@@ -4529,10 +4554,10 @@ dependencies = [
  "aes-gcm",
  "curve25519-dalek 5.1.0",
  "getrandom 0.4.3",
- "hkdf 0.13.0",
+ "hkdf",
  "hybrid-array",
  "rand_core 0.10.1",
- "sha2 0.11.0",
+ "sha2 0.11.3",
  "subtle",
  "x25519-dalek",
  "zeroize",
@@ -5488,7 +5513,6 @@ dependencies = [
  "once_cell",
  "serdect 0.2.0",
  "sha2 0.10.9",
- "signature 2.2.0",
 ]
 
 [[package]]
@@ -5499,9 +5523,12 @@ checksum = "93f50113171a713f4a4231ef82eb26703607139b35dcb56241f0ceab2ae1f7d8"
 dependencies = [
  "cpubits",
  "ecdsa 0.17.0",
- "elliptic-curve 0.14.1",
+ "elliptic-curve 0.14.3",
+ "hash2curve",
  "primeorder 0.14.0",
- "sha2 0.11.0",
+ "serdect 0.4.3",
+ "sha2 0.11.3",
+ "signature 3.0.0",
  "wnaf",
 ]
 
@@ -6005,8 +6032,8 @@ dependencies = [
  "rstest",
  "serde",
  "serde_json",
- "sha2 0.10.9",
- "sha3 0.10.9",
+ "sha2 0.11.3",
+ "sha3 0.12.0",
  "tee-verifier-interface",
  "test-utils",
 ]
@@ -6020,16 +6047,16 @@ dependencies = [
  "blstrs",
  "borsh",
  "cargo-near-build",
- "curve25519-dalek 4.1.3",
+ "curve25519-dalek 5.1.0",
  "derive_more 2.1.1",
- "digest 0.10.7",
- "ecdsa 0.16.9",
- "elliptic-curve 0.13.8",
+ "digest 0.11.3",
+ "ecdsa 0.17.0",
+ "elliptic-curve 0.14.3",
  "futures",
  "hex",
  "historic-contracts",
  "insta",
- "k256 0.13.4",
+ "k256 0.14.0",
  "mpc-attestation",
  "mpc-contract",
  "mpc-primitives",
@@ -6045,14 +6072,14 @@ dependencies = [
  "near-primitives 0.38.1",
  "near-sdk",
  "near-workspaces",
- "rand 0.8.8",
- "rand_core 0.6.4",
+ "rand 0.10.4",
+ "rand_core 0.10.1",
  "rstest",
  "serde",
  "serde_json",
  "serde_yaml",
- "sha2 0.10.9",
- "signature 2.2.0",
+ "sha2 0.11.3",
+ "signature 3.0.0",
  "tee-verifier-interface",
  "test-utils",
  "thiserror 2.0.21",
@@ -6070,10 +6097,10 @@ dependencies = [
  "blstrs",
  "bs58 0.5.1",
  "clap",
- "ed25519-dalek 2.2.0",
+ "ed25519-dalek 3.0.0",
  "flume",
  "futures",
- "group 0.13.0",
+ "group 0.14.0",
  "hex",
  "httpmock",
  "mpc-primitives",
@@ -6088,7 +6115,7 @@ dependencies = [
  "near-primitives 0.38.1",
  "near-sdk",
  "node-types",
- "rand 0.8.8",
+ "rand 0.10.4",
  "reqwest 0.13.5",
  "rstest",
  "serde",
@@ -6118,8 +6145,8 @@ dependencies = [
  "chain-gateway",
  "clap",
  "derive_more 2.1.1",
- "ed25519-dalek 2.2.0",
- "elliptic-curve 0.13.8",
+ "ed25519-dalek 3.0.0",
+ "elliptic-curve 0.14.3",
  "flume",
  "foreign-chain-health-check",
  "foreign-chain-inspector",
@@ -6137,7 +6164,7 @@ dependencies = [
  "insta",
  "itertools 0.15.0",
  "jemalloc_pprof",
- "k256 0.13.4",
+ "k256 0.14.0",
  "launcher-interface",
  "lru 0.19.2",
  "mappings",
@@ -6165,7 +6192,7 @@ dependencies = [
  "pprof",
  "pprof_util",
  "prometheus",
- "rand 0.8.8",
+ "rand 0.10.4",
  "regex",
  "rocksdb",
  "rstest",
@@ -6173,7 +6200,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serial_test",
- "sha3 0.10.9",
+ "sha3 0.12.0",
  "socket2",
  "statrs",
  "subtle",
@@ -6231,7 +6258,7 @@ dependencies = [
  "hex",
  "insta",
  "near-account-id",
- "rand 0.8.8",
+ "rand 0.10.4",
  "schemars 0.8.22",
  "serde",
  "serde_json",
@@ -6244,8 +6271,8 @@ name = "mpc-tls"
 version = "3.20.0"
 dependencies = [
  "anyhow",
- "ed25519-dalek 2.2.0",
- "rand 0.8.8",
+ "ed25519-dalek 3.0.0",
+ "rand 0.10.4",
  "rcgen",
  "rstest",
  "rustls",
@@ -7025,7 +7052,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_with",
- "sha2 0.11.0",
+ "sha2 0.11.3",
  "sha3 0.12.0",
  "thiserror 2.0.21",
 ]
@@ -7073,7 +7100,7 @@ dependencies = [
  "serde_json",
  "serde_repr",
  "serde_with",
- "sha2 0.10.9",
+ "sha2 0.11.3",
  "thiserror 2.0.21",
  "tokio",
 ]
@@ -7085,23 +7112,23 @@ dependencies = [
  "blstrs",
  "borsh",
  "bs58 0.5.1",
- "curve25519-dalek 4.1.3",
+ "curve25519-dalek 5.1.0",
  "derive_more 2.1.1",
- "ed25519-dalek 2.2.0",
- "group 0.13.0",
+ "ed25519-dalek 3.0.0",
+ "group 0.14.0",
  "insta",
- "k256 0.13.4",
+ "k256 0.14.0",
  "mpc-primitives",
  "near-account-id",
  "near-mpc-bounded-collections",
  "near-sdk",
- "rand 0.8.8",
+ "rand 0.10.4",
  "rstest",
  "schemars 0.8.22",
  "serde",
  "serde_json",
  "serde_with",
- "sha3 0.10.9",
+ "sha3 0.12.0",
  "thiserror 2.0.21",
 ]
 
@@ -7112,13 +7139,13 @@ dependencies = [
  "borsh",
  "derive_more 2.1.1",
  "hex",
- "k256 0.13.4",
+ "k256 0.14.0",
  "near-mpc-bounded-collections",
  "near-mpc-contract-interface",
  "near-mpc-signature-verifier",
  "rstest",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.3",
  "test-utils",
  "thiserror 2.0.21",
 ]
@@ -7127,13 +7154,13 @@ dependencies = [
 name = "near-mpc-signature-verifier"
 version = "0.0.1"
 dependencies = [
- "ed25519-dalek 2.2.0",
- "k256 0.13.4",
+ "ed25519-dalek 3.0.0",
+ "k256 0.14.0",
  "near-mpc-contract-interface",
  "near-sdk",
- "rand 0.8.8",
- "rand_chacha 0.3.1",
- "sha2 0.10.9",
+ "rand 0.10.4",
+ "rand_chacha 0.10.0",
+ "sha2 0.11.3",
  "wycheproof",
 ]
 
@@ -7542,7 +7569,7 @@ checksum = "f64b7fc028768cdc30673da68b2787ebe63940e6b5c7c5dfffff66d0cdbb0ef3"
 dependencies = [
  "near-sys",
  "ripemd",
- "sha2 0.11.0",
+ "sha2 0.11.3",
  "sha3 0.11.0",
 ]
 
@@ -7893,7 +7920,7 @@ version = "3.20.0"
 dependencies = [
  "mpc-attestation",
  "near-mpc-crypto-types",
- "rand_chacha 0.3.1",
+ "rand_chacha 0.10.0",
  "serde",
  "serde_json",
 ]
@@ -7923,7 +7950,7 @@ version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
 dependencies = [
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -8128,7 +8155,7 @@ dependencies = [
  "parking_lot 0.12.5",
  "percent-encoding",
  "quick-xml 0.39.4",
- "rand 0.10.3",
+ "rand 0.10.4",
  "reqwest 0.12.28",
  "ring",
  "rustls-pki-types",
@@ -8355,10 +8382,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d2c9239b2dbc807adbbe147e8cf72ea7450c3a0aabe62cb8e75ff4ec22e1f72a"
 dependencies = [
  "ecdsa 0.17.0",
- "elliptic-curve 0.14.1",
+ "elliptic-curve 0.14.3",
  "primefield",
  "primeorder 0.14.0",
- "sha2 0.11.0",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -8373,11 +8400,11 @@ dependencies = [
 
 [[package]]
 name = "pairing"
-version = "0.23.0"
+version = "0.24.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "81fec4625e73cf41ef4bb6846cafa6d44736525f442ba45e407c4a000a13996f"
+checksum = "e2507708d4076d5c62617fbdd8c50e11047d033ac318a437623d7e35385f9b7f"
 dependencies = [
- "group 0.13.0",
+ "group 0.14.0",
 ]
 
 [[package]]
@@ -8832,7 +8859,7 @@ version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5c9f42978c78a00e3d68f69fc03e57a234debae69da4020a4fb588fcdcd07b06"
 dependencies = [
- "elliptic-curve 0.14.1",
+ "elliptic-curve 0.14.3",
  "once_cell",
  "primefield",
  "serdect 0.4.3",
@@ -9154,7 +9181,7 @@ dependencies = [
  "bytes",
  "getrandom 0.4.3",
  "lru-slab",
- "rand 0.10.3",
+ "rand 0.10.4",
  "rand_pcg",
  "ring",
  "rustc-hash",
@@ -9178,7 +9205,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -9233,9 +9260,9 @@ dependencies = [
 
 [[package]]
 name = "rand"
-version = "0.10.3"
+version = "0.10.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "65c9fb96cbc91e3478eaae79a69fcd3f1ae4ad052e471fe6732fff548984b4af"
+checksum = "8f6fa277c67e6ea590466f04c3fe82cb509f0864fe470643e5570de9514a9b11"
 dependencies = [
  "chacha20",
  "getrandom 0.4.3",
@@ -9260,6 +9287,16 @@ checksum = "d3022b5f1df60f26e1ffddd6c66e8aa15de382ae63b3a0c1bfc0e4d3e3f325cb"
 dependencies = [
  "ppv-lite86",
  "rand_core 0.9.5",
+]
+
+[[package]]
+name = "rand_chacha"
+version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3e6af7f3e25ded52c41df4e0b1af2d047e45896c2f3281792ed68a1c243daedb"
+dependencies = [
+ "ppv-lite86",
+ "rand_core 0.10.1",
 ]
 
 [[package]]
@@ -9308,20 +9345,20 @@ dependencies = [
 
 [[package]]
 name = "rand_xorshift"
-version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d25bf25ec5ae4a3f1b92f929810509a2f53d7dca2f50b794ff57e3face536c8f"
-dependencies = [
- "rand_core 0.6.4",
-]
-
-[[package]]
-name = "rand_xorshift"
 version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "513962919efc330f829edb2535844d1b912b0fbe2ca165d613e4e8788bb05a5a"
 dependencies = [
  "rand_core 0.9.5",
+]
+
+[[package]]
+name = "rand_xorshift"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "60aa6af80be32871323012e02e6e65f8a7cc7890931ae421d217ad8fe0df2ccf"
+dependencies = [
+ "rand_core 0.10.1",
 ]
 
 [[package]]
@@ -9888,7 +9925,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -9968,7 +10005,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs 1.0.10",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -10157,6 +10194,7 @@ dependencies = [
  "ctutils",
  "der 0.8.2",
  "hybrid-array",
+ "serdect 0.4.3",
  "subtle",
  "zeroize",
 ]
@@ -10550,9 +10588,9 @@ dependencies = [
 
 [[package]]
 name = "sha2"
-version = "0.11.0"
+version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "446ba717509524cb3f22f17ecc096f10f4822d76ab5c0b9822c5f9c284e825f4"
+checksum = "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c"
 dependencies = [
  "cfg-if 1.0.5",
  "cpufeatures 0.3.1",
@@ -10778,6 +10816,9 @@ name = "sponge-cursor"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a0219bd7d979d58245a4f41f695e1ac9f8befdffadd7f61f1bae9e39abc6620"
+dependencies = [
+ "zeroize",
+]
 
 [[package]]
 name = "stable_deref_trait"
@@ -11128,7 +11169,7 @@ name = "tee-context"
 version = "3.20.0"
 dependencies = [
  "chain-gateway",
- "ed25519-dalek 2.2.0",
+ "ed25519-dalek 3.0.0",
  "mpc-primitives",
  "near-account-id",
  "near-contract-transport",
@@ -11206,10 +11247,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix 1.1.6",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -11273,7 +11314,7 @@ version = "3.20.0"
 dependencies = [
  "blstrs",
  "borsh",
- "elliptic-curve 0.13.8",
+ "elliptic-curve 0.14.3",
  "near-mpc-contract-interface",
  "near-sdk",
  "serde",
@@ -11283,7 +11324,7 @@ dependencies = [
 name = "test-port-allocator"
 version = "3.20.0"
 dependencies = [
- "rand 0.8.8",
+ "rand 0.10.4",
 ]
 
 [[package]]
@@ -11293,7 +11334,7 @@ dependencies = [
  "anyhow",
  "bs58 0.5.1",
  "cargo-near-build",
- "ed25519-dalek 2.2.0",
+ "ed25519-dalek 3.0.0",
  "hex",
  "include-measurements",
  "mpc-attestation",
@@ -11306,7 +11347,7 @@ dependencies = [
  "rstest",
  "serde_json",
  "serde_yaml",
- "sha2 0.10.9",
+ "sha2 0.11.3",
  "tee-verifier-interface",
 ]
 
@@ -11404,31 +11445,31 @@ dependencies = [
  "borsh",
  "criterion",
  "derive_more 2.1.1",
- "digest 0.10.7",
- "ecdsa 0.16.9",
- "elliptic-curve 0.13.8",
+ "digest 0.11.3",
+ "ecdsa 0.17.0",
+ "elliptic-curve 0.14.3",
  "frost-core",
  "frost-ed25519",
  "frost-secp256k1",
  "futures",
+ "hash2curve",
  "hex",
- "hkdf 0.12.4",
+ "hkdf",
  "insta",
  "itertools 0.15.0",
- "k256 0.13.4",
+ "k256 0.14.0",
  "keccak 0.1.6",
  "pairing",
- "rand 0.8.8",
- "rand_chacha 0.3.1",
- "rand_core 0.6.4",
+ "rand 0.10.4",
+ "rand_chacha 0.10.0",
+ "rand_core 0.10.1",
  "rmp-serde",
  "rstest",
  "serde",
  "serde_json",
  "serde_with",
- "sha2 0.10.9",
- "sha2 0.11.0",
- "sha3 0.11.0",
+ "sha2 0.11.3",
+ "shake",
  "statrs",
  "subtle",
  "thiserror 2.0.21",
@@ -11590,7 +11631,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4a129d95275ebf4c493ec53bf0f8cd95f5ac161bc4f381700809a54f595d4470"
 dependencies = [
  "pin-project-lite",
- "rand 0.10.3",
+ "rand 0.10.4",
  "tokio",
 ]
 
@@ -12676,7 +12717,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

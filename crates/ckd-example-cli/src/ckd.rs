@@ -2,7 +2,8 @@ use anyhow::{Context as _, Result, anyhow};
 use blstrs::{G1Affine, G1Projective, G2Affine, G2Projective, Scalar};
 use elliptic_curve::{Field as _, Group as _, group::prime::PrimeCurveAffine as _};
 use hkdf::Hkdf;
-use rand_core::{CryptoRngCore, OsRng};
+use rand::rngs::SysRng;
+use rand_core::{CryptoRng, UnwrapErr};
 use sha2::Sha256;
 use sha3::{Digest, Sha3_256};
 use std::io::{self, Write as _};
@@ -25,13 +26,13 @@ pub fn run(args: Args) -> Result<()> {
     let app_id = derive_app_id(&account_id, &args.derivation_path);
 
     let (ephemeral_private_key, app_public_key) = if args.publicly_verifiable {
-        let (scalar, pk1, pk2) = generate_ephemeral_key_pv(&mut OsRng);
+        let (scalar, pk1, pk2) = generate_ephemeral_key_pv(&mut UnwrapErr(SysRng));
         (
             scalar,
             CKDAppPublicKey::AppPublicKeyPV(CKDAppPublicKeyPV { pk1, pk2 }),
         )
     } else {
-        let (scalar, pk) = generate_ephemeral_key(&mut OsRng);
+        let (scalar, pk) = generate_ephemeral_key(&mut UnwrapErr(SysRng));
         (scalar, CKDAppPublicKey::AppPublicKey(pk))
     };
     let ckd_params = CKDRequestArgs {
@@ -77,14 +78,14 @@ fn read_response() -> Result<CKDResponse> {
     Ok(serde_json::from_str(&json_response)?)
 }
 
-fn generate_ephemeral_key(rng: &mut impl CryptoRngCore) -> (Scalar, Bls12381G1PublicKey) {
+fn generate_ephemeral_key(rng: &mut impl CryptoRng) -> (Scalar, Bls12381G1PublicKey) {
     let x = blstrs::Scalar::random(rng);
     let big_x = blstrs::G1Projective::generator() * x;
     (x, Bls12381G1PublicKey::from(&big_x))
 }
 
 fn generate_ephemeral_key_pv(
-    rng: &mut impl CryptoRngCore,
+    rng: &mut impl CryptoRng,
 ) -> (Scalar, Bls12381G1PublicKey, Bls12381G2PublicKey) {
     let x = blstrs::Scalar::random(rng);
     let pk1 = blstrs::G1Projective::generator() * x;
@@ -189,7 +190,7 @@ mod tests {
         msk: Scalar,
         ephemeral_private_key: Scalar,
         app_id: &CkdAppId,
-        rng: &mut impl CryptoRngCore,
+        rng: &mut impl CryptoRng,
     ) -> (G2Projective, G1Projective, CKDResponse) {
         let mpc_public_key = G2Projective::generator() * msk;
         let hash_input = [mpc_public_key.to_compressed().as_slice(), app_id.as_ref()].concat();

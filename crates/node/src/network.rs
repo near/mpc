@@ -261,7 +261,7 @@ impl MeshNetworkClient {
                 let peer_is_considered = peers_to_consider.contains(p);
                 peer_is_not_me && peer_is_considered
             })
-            .choose_multiple(&mut rand::thread_rng(), total - 1);
+            .sample(&mut rand::rng(), total - 1);
         res.push(me);
 
         anyhow::ensure!(

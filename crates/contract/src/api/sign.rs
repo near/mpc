@@ -232,7 +232,7 @@ mod tests {
     use k256::{Secp256k1, elliptic_curve};
     use near_mpc_contract_interface::types::kdf;
     use near_sdk::AccountId;
-    use rand::{RngCore, SeedableRng, rngs::StdRng};
+    use rand::{Rng, SeedableRng, rngs::StdRng};
     use rstest::rstest;
     use std::{assert_matches, panic};
 

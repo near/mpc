@@ -117,7 +117,7 @@ mod tests {
     use super::*;
     use k256::ecdsa::SigningKey;
     use k256::ecdsa::signature::hazmat::PrehashSigner;
-    use k256::elliptic_curve::Field;
+    use k256::elliptic_curve::{Field, Generate as _};
     use rand::SeedableRng as _;
     use std::assert_matches;
 
@@ -125,7 +125,9 @@ mod tests {
     fn roundtrip_affine_point() {
         // given
         let mut rng = rand::rngs::StdRng::from_seed([42u8; 32]);
-        let point = *k256::SecretKey::random(&mut rng).public_key().as_affine();
+        let point = *k256::SecretKey::generate_from_rng(&mut rng)
+            .public_key()
+            .as_affine();
 
         // when
         let dto = K256AffinePoint::from(point);
@@ -167,7 +169,7 @@ mod tests {
     fn roundtrip_public_key() {
         // given
         let mut rng = rand::rngs::StdRng::from_seed([42u8; 32]);
-        let pk = k256::SecretKey::random(&mut rng).public_key();
+        let pk = k256::SecretKey::generate_from_rng(&mut rng).public_key();
 
         // when
         let dto = Secp256k1PublicKey::from(&pk);
@@ -193,7 +195,7 @@ mod tests {
     fn k256_signature_to_ecdsa_signature() {
         // given
         let mut rng = rand::rngs::StdRng::from_seed([42u8; 32]);
-        let signing_key = SigningKey::random(&mut rng);
+        let signing_key = SigningKey::generate_from_rng(&mut rng);
         let (sig, _recovery_id): (k256::ecdsa::Signature, k256::ecdsa::RecoveryId) =
             signing_key.sign_prehash(&[42u8; 32]).unwrap();
         let r_bytes = sig.r().to_bytes();
@@ -219,7 +221,7 @@ mod tests {
     fn roundtrip_from_ecdsa_recoverable() {
         // given
         let mut rng = rand::rngs::StdRng::from_seed([42u8; 32]);
-        let signing_key = SigningKey::random(&mut rng);
+        let signing_key = SigningKey::generate_from_rng(&mut rng);
         let (sig, recovery_id) = signing_key.sign_prehash_recoverable(&[42u8; 32]).unwrap();
 
         // when
