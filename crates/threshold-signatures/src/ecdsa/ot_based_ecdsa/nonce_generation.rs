@@ -4,6 +4,7 @@ use crate::ecdsa::{AffinePoint, KeygenOutput, ProjectivePoint, Scalar, Secp256K1
 use crate::errors::{InitializationError, ProtocolError};
 use crate::participants::{Participant, ParticipantList};
 use crate::protocol::{helpers, internal::SharedChannel};
+use frost_core::serialization::SerializableScalar;
 use zeroize::ZeroizeOnDrop;
 
 type Secp256 = Secp256K1Sha256;
@@ -145,13 +146,16 @@ pub async fn nonce_generation_rounds(
     // Send ei
     // Spec 1.2
     let wait0 = chan.next_waitpoint();
-    chan.send_many(wait0, &e_i)?;
+    chan.send_many(wait0, &SerializableScalar::<Secp256>(e_i))?;
 
     // Receive ej and compute e = SUM_j ej
     // Spec 1.3
     let mut e = e_i;
 
-    for (_, e_j) in helpers::recv_from_others::<Scalar>(chan, wait0, participants, me).await? {
+    for (_, SerializableScalar(e_j)) in
+        helpers::recv_from_others::<SerializableScalar<Secp256>>(chan, wait0, participants, me)
+            .await?
+    {
         if e_j.is_zero().into() {
             return Err(ProtocolError::AssertionFailed(
                 "Received zero share of kd, indicating a triple wasn't available.".to_string(),
@@ -180,7 +184,13 @@ pub async fn nonce_generation_rounds(
     // Send alphai and betai
     // Spec 2.2
     let wait1 = chan.next_waitpoint();
-    chan.send_many(wait1, &(alpha_i, beta_i))?;
+    chan.send_many(
+        wait1,
+        &(
+            SerializableScalar::<Secp256>(alpha_i),
+            SerializableScalar::<Secp256>(beta_i),
+        ),
+    )?;
 
     // Receive and compute alpha = SUM_j alphaj
     // Receive and compute beta = SUM_j betaj
@@ -188,8 +198,14 @@ pub async fn nonce_generation_rounds(
     let mut alpha = alpha_i;
     let mut beta = beta_i;
 
-    for (_, (alpha_j, beta_j)) in
-        helpers::recv_from_others::<(Scalar, Scalar)>(chan, wait1, participants, me).await?
+    for (_, (SerializableScalar(alpha_j), SerializableScalar(beta_j))) in
+        helpers::recv_from_others::<(SerializableScalar<Secp256>, SerializableScalar<Secp256>)>(
+            chan,
+            wait1,
+            participants,
+            me,
+        )
+        .await?
     {
         // Spec 2.4
         alpha += alpha_j;

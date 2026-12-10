@@ -89,7 +89,6 @@ k256 = { workspace = true, features = [
     "sha256",
     "ecdsa",
     "arithmetic",
-    "expose-field",
 ] }
 mpc-attestation = { workspace = true }
 mpc-primitives = { workspace = true }

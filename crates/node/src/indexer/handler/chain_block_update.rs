@@ -46,18 +46,18 @@ mod test_utils {
     use near_account_id::AccountId;
     use near_indexer_primitives::CryptoHash;
     use near_mpc_contract_interface::types as dtos;
-    use rand::Rng;
+    use rand::RngExt;
 
     impl SignatureRequestFromChain {
         pub fn with_random_ids(
-            rng: &mut impl Rng,
+            rng: &mut impl RngExt,
             predecessor_id: AccountId,
             domain_id: DomainId,
             payload: dtos::Payload,
         ) -> Self {
             Self {
-                signature_id: CryptoHash(rng.r#gen()).into(),
-                receipt_id: CryptoHash(rng.r#gen()),
+                signature_id: CryptoHash(rng.random()).into(),
+                receipt_id: CryptoHash(rng.random()),
                 request: dtos::SignatureRequest::new(
                     domain_id,
                     payload,
@@ -70,13 +70,13 @@ mod test_utils {
 
     impl CKDRequestFromChain {
         pub fn with_random_ids(
-            rng: &mut impl Rng,
+            rng: &mut impl RngExt,
             domain_id: DomainId,
             app_public_key: dtos::CKDAppPublicKey,
         ) -> Self {
             Self {
-                ckd_id: CryptoHash(rng.r#gen()).into(),
-                receipt_id: CryptoHash(rng.r#gen()),
+                ckd_id: CryptoHash(rng.random()).into(),
+                receipt_id: CryptoHash(rng.random()),
                 request: dtos::CKDRequest {
                     app_public_key,
                     domain_id,

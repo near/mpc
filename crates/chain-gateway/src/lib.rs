@@ -11,6 +11,7 @@ pub mod types;
 mod near_internals_wrapper;
 mod nearcore_workarounds;
 mod node_config;
+mod signature_compat;
 
 pub use chain_gateway::{BlockEventStream, ChainGateway, NodeHandle};
 pub use node_config::NodeConfig;

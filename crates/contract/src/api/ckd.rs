@@ -187,14 +187,12 @@ mod tests {
     use near_sdk::test_utils::VMContextBuilder;
     use near_sdk::{AccountId, testing_env};
     use rand::{SeedableRng, rngs::StdRng};
-    use rand_core::CryptoRngCore;
+    use rand_core::CryptoRng;
     use rstest::rstest;
     use std::panic;
     use threshold_signatures::confidential_key_derivation as ckd;
 
-    pub fn new_ckd_pv_app_pk(
-        rng: &mut impl CryptoRngCore,
-    ) -> (ckd::Scalar, dtos::CKDAppPublicKeyPV) {
+    pub fn new_ckd_pv_app_pk(rng: &mut impl CryptoRng) -> (ckd::Scalar, dtos::CKDAppPublicKeyPV) {
         let scalar = ckd::Scalar::random(rng);
         let pk2 = ckd::ElementG2::generator() * scalar;
         let pk1 = ckd::ElementG1::generator() * scalar;
@@ -208,7 +206,7 @@ mod tests {
     pub fn compute_ckd_pv_response(
         msk: &ckd::Scalar,
         request: &CKDRequest,
-        rng: &mut impl CryptoRngCore,
+        rng: &mut impl CryptoRng,
     ) -> CKDResponse {
         let public_key = ckd::ElementG2::generator() * msk;
         let public_key = ckd::VerifyingKey::new(public_key);

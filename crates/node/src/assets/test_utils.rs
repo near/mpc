@@ -24,7 +24,7 @@ use threshold_signatures::ecdsa::ot_based_ecdsa::triples::{
     TripleGenerationOutput, TriplePub, TripleShare,
 };
 
-pub fn random_verifying_key(rng: &mut (impl rand::CryptoRng + rand::RngCore)) -> VerifyingKey {
+pub fn random_verifying_key(rng: &mut impl rand::CryptoRng) -> VerifyingKey {
     let signing_key = SigningKey::generate(rng);
     signing_key.verifying_key()
 }
@@ -42,7 +42,7 @@ pub fn triple_v2_key(t: ReconstructionThreshold, id: UniqueId) -> Vec<u8> {
 /// data, the local participant's ID, and the reconstruction threshold so
 /// callers don't have to restate the magic number alongside the fixture.
 pub fn gen_four_participants(
-    rng: &mut impl rand::Rng,
+    rng: &mut impl rand::RngExt,
 ) -> (EpochData, ParticipantId, ReconstructionThreshold) {
     let reconstruction_threshold = ReconstructionThreshold::new(3);
     let epoch_id = EpochId::new(rng.next_u64());
@@ -83,10 +83,7 @@ pub struct TestContext {
     pub triple_threshold: ReconstructionThreshold,
 }
 
-pub fn make_triple(
-    participants: &[ParticipantId],
-    rng: &mut (impl rand::CryptoRng + rand::RngCore),
-) -> PairedTriple {
+pub fn make_triple(participants: &[ParticipantId], rng: &mut impl rand::CryptoRng) -> PairedTriple {
     let g = Polynomial::generate_polynomial(None, 2 - 1, rng).unwrap();
     let scalar = g.eval_at_zero().unwrap().0;
     let affine_point = (ProjectivePoint::GENERATOR * scalar.invert().unwrap()).to_affine();
@@ -149,11 +146,7 @@ impl TestContext {
         .unwrap()
     }
 
-    pub fn populate(
-        &self,
-        participants: &[ParticipantId],
-        rng: &mut (impl rand::CryptoRng + rand::RngCore),
-    ) {
+    pub fn populate(&self, participants: &[ParticipantId], rng: &mut impl rand::CryptoRng) {
         // Mirror cleanup's view of triples: per-`t` TripleV2 column.
         let store = self.new_store::<PairedTriple>(DBCol::TripleV2, self.triple_prefix());
         let id = store.generate_and_reserve_id();

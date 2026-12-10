@@ -1,6 +1,6 @@
 use k256::Scalar;
-use rand_core::CryptoRngCore;
-use sha2_zeroize::{Digest, Sha256};
+use rand_core::CryptoRng;
+use sha2::{Digest, Sha256};
 use subtle::ConditionallySelectable;
 use zeroize::Zeroizing;
 
@@ -53,7 +53,7 @@ fn hash(
 pub type BatchRandomOTOutputSender = (SquareBitMatrix, SquareBitMatrix);
 
 /// Generates the random values needed in `batch_random_ot_sender`
-pub fn batch_random_ot_sender_helper(rng: &mut impl CryptoRngCore) -> Scalar {
+pub fn batch_random_ot_sender_helper(rng: &mut impl CryptoRng) -> Scalar {
     Secp256K1ScalarField::random(rng)
 }
 
@@ -113,7 +113,7 @@ pub async fn batch_random_ot_sender(
 
 /// Generates the random values needed in `batch_random_ot_receiver`
 pub fn batch_random_ot_receiver_random_helper(
-    rng: &mut impl CryptoRngCore,
+    rng: &mut impl CryptoRng,
 ) -> (BitVector, [Scalar; SEC_PARAM_64 * 64]) {
     let random_delta = BitVector::random(rng);
     let mut random_x = [Scalar::ZERO; SEC_PARAM_64 * 64];

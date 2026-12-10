@@ -178,7 +178,7 @@ mod tests {
     async fn must_make_caller(
         server: &MockServer,
         wait_until: TxExecutionStatus,
-        rng: &mut (impl rand::CryptoRng + rand::RngCore),
+        rng: &mut impl rand::CryptoRng,
     ) -> DevnetCaller {
         let client = Arc::new(
             NearRpcClients::new(vec![RpcConfig {

@@ -263,7 +263,7 @@ mod tests {
     use near_indexer_primitives::CryptoHash;
     use near_mpc_contract_interface::call_args as contract_args;
     use near_mpc_contract_interface::types::{Payload, Tweak};
-    use rand::{Rng, SeedableRng, rngs::StdRng, seq::SliceRandom};
+    use rand::{RngExt, SeedableRng, rngs::StdRng, seq::SliceRandom};
 
     #[test]
     fn completed_requests__should_keep_the_latest_ckd_requests() {
@@ -278,8 +278,8 @@ mod tests {
         for i in indices {
             completed.add_completed_request(CompletedRequest {
                 request: CKDRequest {
-                    id: CryptoHash(rng.r#gen()).into(),
-                    receipt_id: CryptoHash(rng.r#gen()),
+                    id: CryptoHash(rng.random()).into(),
+                    receipt_id: CryptoHash(rng.random()),
                     app_public_key: near_mpc_contract_interface::types::CKDAppPublicKey::AppPublicKey("bls12381g1:6KtVVcAAGacrjNGePN8bp3KV6fYGrw1rFsyc7cVJCqR16Zc2ZFg3HX3hSZxSfv1oH6".parse().unwrap()),
                     app_id: [1u8; 32].into(),
                     timestamp_nanosec: 0,
@@ -287,11 +287,11 @@ mod tests {
                 },
                 progress: Default::default(),
                 indexed_block_height: BlockHeight::new(i),
-                completion_delay: if rng.r#gen::<bool>() {
+                completion_delay: if rng.random::<bool>() {
                     None
                 } else {
                     Some((
-                        BlockCount::new(rng.r#gen::<u64>() % 100),
+                        BlockCount::new(rng.random::<u64>() % 100),
                         near_time::Duration::milliseconds(100),
                     ))
                 },
@@ -324,8 +324,8 @@ mod tests {
         for i in indices {
             completed.add_completed_request(CompletedRequest {
                 request: SignatureRequest {
-                    id: CryptoHash(rng.r#gen()).into(),
-                    receipt_id: CryptoHash(rng.r#gen()),
+                    id: CryptoHash(rng.random()).into(),
+                    receipt_id: CryptoHash(rng.random()),
                     payload: Payload::from_legacy_ecdsa([0; 32]),
                     tweak: Tweak::new([0; 32]),
                     timestamp_nanosec: Default::default(),
@@ -333,11 +333,11 @@ mod tests {
                 },
                 progress: Default::default(),
                 indexed_block_height: BlockHeight::new(i),
-                completion_delay: if rng.r#gen::<bool>() {
+                completion_delay: if rng.random::<bool>() {
                     None
                 } else {
                     Some((
-                        BlockCount::new(rng.r#gen::<u64>() % 100),
+                        BlockCount::new(rng.random::<u64>() % 100),
                         near_time::Duration::milliseconds(100),
                     ))
                 },

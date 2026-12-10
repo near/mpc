@@ -29,10 +29,7 @@ pub struct TestSetup {
     pub _tmpdir: TempDir,
 }
 
-pub async fn setup(
-    ports: TestPorts,
-    rng: &mut (impl rand::CryptoRng + rand::RngCore),
-) -> TestSetup {
+pub async fn setup(ports: TestPorts, rng: &mut impl rand::CryptoRng) -> TestSetup {
     let backup_encryption_key = AesKey256::generate(rng);
     let client_key = SigningKey::generate(rng);
     let server_key = SigningKey::generate(rng);
