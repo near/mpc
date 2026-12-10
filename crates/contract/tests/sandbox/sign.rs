@@ -1,7 +1,7 @@
 use crate::sandbox::{
     common::{self, SandboxTestSetup},
     utils::{
-        consts::ALL_PROTOCOLS,
+        consts::{ALL_PROTOCOLS, SIGNATURE_TIMEOUT_BLOCKS},
         sandbox_mpc_contract::{SandboxMpcContract, SandboxMpcContractExt as _},
         shared_key_utils::SharedSecretKey,
         sign_utils::{self, CKDRequestTest, DomainResponseTest},
@@ -22,7 +22,6 @@ use near_mpc_contract_interface::types::Protocol;
 use near_workspaces::types::NearToken;
 use rand::{SeedableRng, rngs::StdRng};
 
-const SIGNATURE_TIMEOUT_BLOCKS: u64 = 200;
 const NUM_BLOCKS_BETWEEN_REQUESTS: u64 = 2;
 
 #[tokio::test]
