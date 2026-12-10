@@ -83,9 +83,12 @@ impl ReceiverSecrets {
     }
 }
 
-/// A vector of secret scalars, one per transfer of the batch.
+// The batch has one transfer per choice bit.
+const _: () = assert!(BitVector::BITS == SECURITY_PARAMETER);
+
+/// A vector of secret scalars, one per bit of a [`BitVector`].
 #[derive(ZeroizeOnDrop)]
-struct ScalarVector([Scalar; SECURITY_PARAMETER]);
+struct ScalarVector([Scalar; BitVector::BITS]);
 
 impl ScalarVector {
     fn random_nonzero(rng: &mut impl CryptoRngCore) -> Self {
