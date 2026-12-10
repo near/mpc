@@ -1,7 +1,7 @@
 #![allow(clippy::indexing_slicing, clippy::missing_panics_doc)]
 
 use frost_core::Field;
-use rand::RngCore;
+use rand::Rng;
 use rand_core::SeedableRng;
 
 mod bench_utils;

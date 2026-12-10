@@ -284,7 +284,7 @@ const FOREIGN_TX_CLUSTER_SIZE: usize = 4;
 /// triples.
 async fn must_start_foreign_tx_cluster(
     whitelist: fn(&str) -> BTreeMap<ForeignChain, ChainEntry>,
-    rng: &mut (impl rand::CryptoRng + rand::RngCore),
+    rng: &mut impl rand::CryptoRng,
 ) -> ForeignTxCluster {
     const NUM_PARTICIPANTS: usize = FOREIGN_TX_CLUSTER_SIZE;
     const THRESHOLD: usize = 3;

@@ -1,6 +1,6 @@
 use frost_core::Ciphersuite;
 use frost_core::serialization::SerializableScalar;
-use rand_core::CryptoRngCore;
+use rand_core::CryptoRng;
 use serde::{Deserialize, Serialize};
 
 use crate::participants::{Participant, ParticipantList, ParticipantMap};
@@ -73,7 +73,7 @@ async fn do_generation(
     participants: ParticipantList,
     me: Participant,
     threshold: ReconstructionThreshold,
-    rng: impl CryptoRngCore,
+    rng: impl CryptoRng,
 ) -> Result<TripleGenerationOutput, ProtocolError> {
     let mut triple = do_generation_many(comms, participants, me, threshold, 1, rng).await?;
     if triple.len() != 1 {
@@ -143,7 +143,7 @@ async fn do_generation_many(
     me: Participant,
     threshold: ReconstructionThreshold,
     batch_size: usize,
-    mut rng: impl CryptoRngCore,
+    mut rng: impl CryptoRng,
 ) -> Result<TripleGenerationOutputMany, ProtocolError> {
     if batch_size == 0 {
         return Err(ProtocolError::InvalidInput(
@@ -336,8 +336,8 @@ async fn do_generation_many(
             let mut a_i_j_v = vec![];
             let mut b_i_j_v = vec![];
             for (e, f) in e_v.iter().zip(f_v.iter()) {
-                let a_i_j = e.eval_at_participant(p)?.0;
-                let b_i_j = f.eval_at_participant(p)?.0;
+                let a_i_j = e.eval_at_participant(p)?;
+                let b_i_j = f.eval_at_participant(p)?;
                 a_i_j_v.push(a_i_j);
                 b_i_j_v.push(b_i_j);
             }
@@ -638,7 +638,7 @@ async fn do_generation_many(
     for p in participants.others(me) {
         let mut c_i_j_v = Vec::new();
         for l in &mut l_v {
-            let c_i_j = l.eval_at_participant(p)?.0;
+            let c_i_j = l.eval_at_participant(p)?;
             c_i_j_v.push(c_i_j);
         }
         chan.send_private(wait6, p, &c_i_j_v)?;
@@ -836,7 +836,7 @@ pub fn generate_triple<T, R>(
 ) -> Result<impl Protocol<Output = TripleGenerationOutput> + use<T, R>, InitializationError>
 where
     T: Into<ReconstructionThreshold>,
-    R: CryptoRngCore + Send + 'static,
+    R: CryptoRng + Send + 'static,
 {
     let (participants, threshold) = validate_triple_inputs(participants, threshold)?;
     let ctx = Comms::with_buffer_capacity(triple_generation_max_incoming_buffer_entries(
@@ -861,7 +861,7 @@ pub fn generate_triple_many<T, R>(
 ) -> Result<impl Protocol<Output = TripleGenerationOutputMany> + use<T, R>, InitializationError>
 where
     T: Into<ReconstructionThreshold>,
-    R: CryptoRngCore + Send + 'static,
+    R: CryptoRng + Send + 'static,
 {
     if batch_size == 0 {
         return Err(InitializationError::BadParameters(
@@ -880,7 +880,7 @@ where
 #[cfg(test)]
 #[expect(non_snake_case)]
 mod test {
-    use rand::{RngCore, SeedableRng};
+    use rand::{Rng, SeedableRng};
     use rstest::rstest;
 
     use crate::{
@@ -894,7 +894,7 @@ mod test {
         },
         participants::{Participant, ParticipantList},
         protocol::{Protocol, internal},
-        test_utils::{self, MockCryptoRng},
+        test_utils::{self, GenProtocol, MockCryptoRng},
     };
     use frost_core::serialization::SerializableScalar;
     use rmp_serde::config::BytesMode;
@@ -922,8 +922,9 @@ mod test {
     ) {
         // Given
         let mut rng = MockCryptoRng::seed_from_u64(42);
-        let scalars: [SerializableScalar<C>; 3] =
-            std::array::from_fn(|_| SerializableScalar::<C>(Scalar::generate_biased(&mut rng)));
+        let scalars: [SerializableScalar<C>; 3] = std::array::from_fn(|_| {
+            SerializableScalar::<C>(Scalar::generate_biased_from_rng(&mut rng))
+        });
         let randomizers: [Randomness; 3] = std::array::from_fn(|_| Randomness::random(&mut rng));
 
         // When
@@ -994,8 +995,8 @@ mod test {
         let commitment =
             PolynomialCommitment::new(&[CoefficientCommitment::new(ProjectivePoint::GENERATOR)])
                 .unwrap();
-        let x = Scalar::generate_biased(&mut *rng);
-        let k = Scalar::generate_biased(&mut *rng);
+        let x = Scalar::generate_biased_from_rng(&mut *rng);
+        let k = Scalar::generate_biased_from_rng(&mut *rng);
         let proof = dlog::prove_with_nonce(
             &mut Transcript::new(b"test"),
             dlog::Statement::<C> {
@@ -1199,6 +1200,29 @@ mod test {
         insta::assert_json_snapshot!(result);
     }
 
+    /// One batch of triple generation in which `p` sends with `bytes_mode(p)`.
+    fn generation_protocols(
+        participants: &[Participant],
+        threshold: usize,
+        bytes_mode: impl Fn(Participant) -> BytesMode,
+    ) -> GenProtocol<TripleGenerationOutputMany> {
+        let (protocols, _) = test_utils::build_buffer_test(
+            participants,
+            &mut MockCryptoRng::seed_from_u64(42),
+            |comms, participant_list, me, rng| {
+                super::do_generation_many(
+                    comms.clone().with_bytes_mode(bytes_mode(me)),
+                    participant_list,
+                    me,
+                    threshold.into(),
+                    1,
+                    rng,
+                )
+            },
+        );
+        protocols
+    }
+
     #[rstest]
     #[case::one_node(&[0])]
     #[case::two_nodes(&[0, 2])]
@@ -1213,33 +1237,18 @@ mod test {
             .map(|&i| participants[i])
             .collect();
         let threshold: usize = 3;
-        let (expected_protocols, _) = test_utils::build_buffer_test(
-            &participants,
-            &mut MockCryptoRng::seed_from_u64(42),
-            |comms, participant_list, me, rng| {
-                super::do_generation_many(
-                    comms.clone(),
-                    participant_list,
-                    me,
-                    threshold.into(),
-                    1,
-                    rng,
-                )
-            },
-        );
-        let expected = test_utils::run_protocol(expected_protocols).unwrap();
-        let (protocols, _) = test_utils::build_buffer_test(
-            &participants,
-            &mut MockCryptoRng::seed_from_u64(42),
-            |comms, participant_list, me, rng| {
-                let comms = if normal_bytes_mode_nodes.contains(&me) {
-                    comms.clone().with_bytes_mode(BytesMode::Normal)
-                } else {
-                    comms.clone()
-                };
-                super::do_generation_many(comms, participant_list, me, threshold.into(), 1, rng)
-            },
-        );
+        let expected =
+            test_utils::run_protocol(generation_protocols(&participants, threshold, |_| {
+                BytesMode::ForceAll
+            }))
+            .unwrap();
+        let protocols = generation_protocols(&participants, threshold, |me| {
+            if normal_bytes_mode_nodes.contains(&me) {
+                BytesMode::Normal
+            } else {
+                BytesMode::ForceAll
+            }
+        });
 
         // When
         let triples = test_utils::run_protocol(protocols).unwrap();
@@ -1251,25 +1260,40 @@ mod test {
         );
     }
 
+    #[rstest]
+    fn generate_triple_many__should_keep_and_decode_the_messages_each_participant_receives(
+        #[values(BytesMode::Normal, BytesMode::ForceAll)] bytes_mode: BytesMode,
+    ) {
+        // Given
+        let participants = test_utils::generate_participants(2);
+        let threshold: usize = 2;
+        let expected =
+            test_utils::run_protocol(generation_protocols(&participants, threshold, |_| {
+                BytesMode::ForceAll
+            }))
+            .unwrap();
+        let protocols = generation_protocols(&participants, threshold, |_| bytes_mode);
+
+        // When
+        let (triples, messages) = test_utils::run_protocol_and_take_snapshots(protocols).unwrap();
+
+        // Then
+        assert_eq!(
+            serde_json::to_value(triples).unwrap(),
+            serde_json::to_value(expected).unwrap()
+        );
+        insta::assert_snapshot!(
+            format!("received_messages_{bytes_mode:?}"),
+            messages.root_shared_channel_messages(&participants)
+        );
+    }
+
     #[test]
     fn generate_triple_many__should_keep_the_bytes_each_participant_receives() {
         // Given
         let participants = test_utils::generate_participants(3);
         let threshold: usize = 3;
-        let (protocols, _) = test_utils::build_buffer_test(
-            &participants,
-            &mut MockCryptoRng::seed_from_u64(42),
-            |comms, participant_list, me, rng| {
-                super::do_generation_many(
-                    comms.clone(),
-                    participant_list,
-                    me,
-                    threshold.into(),
-                    1,
-                    rng,
-                )
-            },
-        );
+        let protocols = generation_protocols(&participants, threshold, |_| BytesMode::ForceAll);
 
         // When
         let (_, snapshot) = test_utils::run_protocol_and_take_snapshots(protocols).unwrap();

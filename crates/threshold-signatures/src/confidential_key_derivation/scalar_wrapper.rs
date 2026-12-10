@@ -8,10 +8,10 @@
 //! is guaranteed to be cleared.
 
 use core::ptr;
-use digest::consts::U48;
-use digest::generic_array::GenericArray;
 use elliptic_curve::Field;
-use elliptic_curve::hash2curve::FromOkm;
+use elliptic_curve::array::Array;
+use elliptic_curve::consts::U48;
+use elliptic_curve::ops::Reduce;
 use std::sync::atomic;
 use zeroize::Zeroize;
 
@@ -72,11 +72,9 @@ impl ScalarWrapper {
 }
 
 // Follows https://github.com/zkcrypto/bls12_381/blob/6bb96951d5c2035caf4989b6e4a018435379590f/src/hash_to_curve/map_scalar.rs
-impl FromOkm for ScalarWrapper {
-    // ceil(log2(p)) = 255, m = 1, k = 128.
-    type Length = U48;
-
-    fn from_okm(okm: &GenericArray<u8, Self::Length>) -> Self {
+// ceil(log2(p)) = 255, m = 1, k = 128, so L = 48.
+impl Reduce<Array<u8, U48>> for ScalarWrapper {
+    fn reduce(okm: &Array<u8, U48>) -> Self {
         Self::from_be_bytes_mod_order(okm)
     }
 }
@@ -88,8 +86,8 @@ mod tests {
     use crate::confidential_key_derivation::scalar_wrapper::ScalarWrapper;
     use crate::test_utils::MockCryptoRng;
     use elliptic_curve::Field;
-    use rand::Rng as _;
-    use rand_core::{RngCore, SeedableRng};
+    use rand::RngExt as _;
+    use rand_core::{Rng, SeedableRng};
     use rstest::rstest;
     use zeroize::Zeroize;
 
@@ -101,7 +99,7 @@ mod tests {
         ScalarWrapper::from_be_bytes_mod_order(&[]);
         let mut rng = MockCryptoRng::seed_from_u64(42);
         for _ in 0..1000 {
-            let len = rng.gen_range(1..10000);
+            let len = rng.random_range(1..10000);
             let mut bytes = vec![0; len];
             rng.fill_bytes(&mut bytes);
             ScalarWrapper::from_be_bytes_mod_order(&bytes);
@@ -130,7 +128,7 @@ mod tests {
         let mut a = u64::MAX - 123;
         let mut rng = MockCryptoRng::seed_from_u64(42);
         // Required to avoid clippy detecting the overflow
-        let b = rng.gen_range(124..10000);
+        let b = rng.random_range(124..10000);
         a += b;
         assert!(a > 0);
     }

@@ -1,7 +1,7 @@
 #![allow(clippy::indexing_slicing)]
 
 use criterion::{Criterion, criterion_group, criterion_main};
-use rand::Rng;
+use rand::RngExt;
 use rand_core::SeedableRng;
 
 mod bench_utils;
@@ -98,7 +98,7 @@ fn setup_presign_snapshot(num_participants: usize) -> PresignSetup {
         .expect("Running protocol with snapshot should not have issues");
 
     // choose the real_participant at random
-    let index_real_participant = rng.gen_range(0..num_participants);
+    let index_real_participant = rng.random_range(0..num_participants);
     let (real_participant, keygen_out) = preps.key_packages[index_real_participant].clone();
 
     // rebuild the exact rng the real participant used during snapshot capture

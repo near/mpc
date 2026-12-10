@@ -1,6 +1,6 @@
 #![allow(clippy::indexing_slicing, clippy::missing_panics_doc)]
 
-use rand::RngCore;
+use rand::Rng;
 use rand_core::SeedableRng;
 
 use threshold_signatures::{
@@ -154,7 +154,7 @@ fn make_app_params(rng: &mut MockCryptoRng) -> (ckd::AppId, ckd::Scalar) {
     let mut app_id_bytes: [u8; 32] = [0u8; 32];
     rng.fill_bytes(&mut app_id_bytes);
     let app_id = ckd::AppId::try_new(app_id_bytes).expect("cannot fail");
-    let scalar_rng = MockCryptoRng::seed_from_u64(rng.next_u64());
-    let app_sk = ckd::Scalar::random(scalar_rng);
+    let mut scalar_rng = MockCryptoRng::seed_from_u64(rng.next_u64());
+    let app_sk = ckd::Scalar::random(&mut scalar_rng);
     (app_id, app_sk)
 }

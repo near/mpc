@@ -164,7 +164,7 @@ pub mod tests {
     fn test_initializing_contract_state_for(
         num_domains: usize,
         num_already_generated: usize,
-        rng: &mut impl rand::Rng,
+        rng: &mut impl rand::RngExt,
     ) {
         let (mut env, mut state) =
             test_utils::gen_initializing_state(num_domains, num_already_generated, rng);

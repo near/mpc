@@ -970,7 +970,7 @@ mod tests {
         contract: &mut MpcContract,
         account_id: &AccountId,
         signer_pk: near_sdk::PublicKey,
-        rng: &mut impl rand::Rng,
+        rng: &mut impl rand::RngExt,
     ) -> Result<(), Error> {
         let mut env = Environment::new(None, Some(account_id.clone()), None, rng);
         env.set_pk(signer_pk);
