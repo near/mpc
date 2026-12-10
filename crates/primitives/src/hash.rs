@@ -312,7 +312,7 @@ mod tests {
     use alloc::format;
     use borsh::BorshDeserialize;
     use core::assert_matches;
-    use rand::{RngCore, SeedableRng, rngs::StdRng};
+    use rand::{Rng, SeedableRng, rngs::StdRng};
 
     define_hash!(TestHash, 32);
     define_hash!(TestHash48, 48);

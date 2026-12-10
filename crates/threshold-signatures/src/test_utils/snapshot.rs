@@ -153,10 +153,10 @@ mod test {
     use crate::test_utils::{self, GenProtocol, MockCryptoRng};
     use frost_secp256k1::VerifyingKey;
     use k256::ProjectivePoint;
-    use rand::RngCore as _;
-    use rand_core::{CryptoRngCore, SeedableRng};
+    use rand::Rng as _;
+    use rand_core::{CryptoRng, SeedableRng};
 
-    fn generate_random_received_snap(rng: &mut impl CryptoRngCore) -> ReceivedMessageSnapshot {
+    fn generate_random_received_snap(rng: &mut impl CryptoRng) -> ReceivedMessageSnapshot {
         let from = Participant::from(rng.next_u32());
         let mut message: [u8; 32] = [0u8; 32];
         rng.fill_bytes(&mut message);

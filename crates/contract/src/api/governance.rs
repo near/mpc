@@ -290,7 +290,7 @@ mod tests {
         num_participants: usize,
         governance_threshold: GovernanceThreshold,
         reconstruction_threshold: ReconstructionThreshold,
-        rng: &mut impl rand::Rng,
+        rng: &mut impl rand::RngExt,
     ) -> (MpcContract, Participants, AccountId, DomainId) {
         let participants = test_utils::gen_participants(num_participants, rng);
         let first_participant_id = participants.participants()[0].0.clone();
@@ -638,7 +638,7 @@ mod tests {
         contract: &MpcContract,
         participants: &Participants,
         account_id: &AccountId,
-        rng: &mut impl rand::Rng,
+        rng: &mut impl rand::RngExt,
     ) {
         let info = participants.info(account_id).unwrap();
         Environment::new(Some(0), Some(account_id.clone()), None, rng).set_pk(
@@ -649,7 +649,7 @@ mod tests {
     /// Drives a 3-participant Running contract with one domain into Resharing: a threshold of
     /// participants votes `proposal`, a key refresh keeping participants and threshold.
     fn resharing_contract_with_domain(
-        rng: &mut impl rand::Rng,
+        rng: &mut impl rand::RngExt,
     ) -> (
         MpcContract,
         Participants,

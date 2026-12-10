@@ -12,7 +12,7 @@ use mpc_primitives::hash::{LauncherDockerComposeHash, LauncherImageHash, NodeIma
 use near_account_id::AccountId;
 use near_sdk::borsh::{self, BorshDeserialize};
 use near_sdk::{BlockHeight, NearToken, PublicKey, test_utils::VMContextBuilder, testing_env};
-use rand::Rng;
+use rand::RngExt;
 use std::time::Duration;
 
 #[cfg(test)]
@@ -41,10 +41,10 @@ impl Environment {
         block_height: Option<BlockHeight>,
         signer: Option<AccountId>,
         seed: Option<[u8; 32]>,
-        rng: &mut impl Rng,
+        rng: &mut impl RngExt,
     ) -> Self {
         let seed = seed.unwrap_or_else(|| primitives::test_utils::gen_seed(rng));
-        let block_height = block_height.unwrap_or_else(|| rng.r#gen());
+        let block_height = block_height.unwrap_or_else(|| rng.random());
         let signer = signer.unwrap_or_else(|| primitives::test_utils::gen_account_id(rng));
         let env = Environment {
             signer,

@@ -35,7 +35,7 @@ pub(super) fn register_foreign_chains_config_for(
     contract: &mut MpcContract,
     account_id: &AccountId,
     chains: impl IntoIterator<Item = dtos::ForeignChain>,
-    rng: &mut impl rand::Rng,
+    rng: &mut impl rand::RngExt,
 ) {
     let foreign_chains_config: dtos::ForeignChainsConfig =
         chains.into_iter().collect::<BTreeSet<_>>().into();

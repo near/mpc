@@ -93,15 +93,15 @@ mod tests {
 
     use near_account_id::AccountId;
     use near_contract_transport::{FunctionCallArgs, NearGas, NearToken};
-    use rand::{RngCore, SeedableRng, rngs::StdRng};
+    use rand::{Rng as _, SeedableRng, rngs::StdRng};
 
     fn generate_test_call<R>(rng: &mut R) -> (AccountId, FunctionCallArgs)
     where
-        R: rand::Rng,
+        R: rand::RngExt,
     {
-        let suffix: u32 = rng.r#gen();
+        let suffix: u32 = rng.random();
         let receiver_id: AccountId = format!("receiver{suffix}.near").parse().unwrap();
-        let suffix: u32 = rng.r#gen();
+        let suffix: u32 = rng.random();
         let method_name = format!("do_something_{suffix}");
         let mut args = vec![0u8; 16];
         rng.fill(&mut args[..]);

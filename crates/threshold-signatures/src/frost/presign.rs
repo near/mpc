@@ -3,7 +3,7 @@ use frost_core::{
     keys::SigningShare,
     round1::{self, SigningCommitments, SigningNonces},
 };
-use rand_core::CryptoRngCore;
+use rand_core::CryptoRng;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use zeroize::ZeroizeOnDrop;
@@ -54,7 +54,7 @@ pub fn presign<C, R>(
 ) -> Result<impl Protocol<Output = PresignOutput<C>> + use<C, R>, InitializationError>
 where
     C: Ciphersuite,
-    R: CryptoRngCore + Send + 'static,
+    R: CryptoRng + Send + 'static,
 {
     let participants = sign_utils::assert_participant_inputs(participants, args.threshold, me)?;
 
@@ -74,7 +74,7 @@ async fn do_presign<C: Ciphersuite>(
     participants: ParticipantList,
     me: Participant,
     signing_share: SigningShare<C>,
-    mut rng: impl CryptoRngCore,
+    mut rng: impl CryptoRng,
 ) -> Result<PresignOutput<C>, ProtocolError> {
     // --- Round 1
     // * Compute and Receive commitments.

@@ -202,9 +202,9 @@ mod test {
     #[test]
     fn test_valid_proof_verifies() {
         let mut rng = MockCryptoRng::seed_from_u64(42);
-        let x = Scalar::generate_biased(&mut rng);
+        let x = Scalar::generate_biased_from_rng(&mut rng);
 
-        let big_h = ProjectivePoint::GENERATOR * Scalar::generate_biased(&mut rng);
+        let big_h = ProjectivePoint::GENERATOR * Scalar::generate_biased_from_rng(&mut rng);
         let statement = Statement::<Secp256K1Sha256> {
             public0: &(ProjectivePoint::GENERATOR * x),
             generator1: &big_h,
@@ -228,8 +228,8 @@ mod test {
     #[test]
     fn test_prove_with_nonce_fixed_randomness() {
         let mut rng = MockCryptoRng::seed_from_u64(42);
-        let x = Scalar::generate_biased(&mut rng);
-        let h = Scalar::generate_biased(&mut rng);
+        let x = Scalar::generate_biased_from_rng(&mut rng);
+        let h = Scalar::generate_biased_from_rng(&mut rng);
         let big_h = ProjectivePoint::GENERATOR * h;
 
         let statement = Statement::<Secp256K1Sha256> {
@@ -281,7 +281,7 @@ mod test {
     #[test]
     fn test_prove_with_nonce_identity_generator1_fails() {
         let mut rng = MockCryptoRng::seed_from_u64(42);
-        let x = Scalar::generate_biased(&mut rng);
+        let x = Scalar::generate_biased_from_rng(&mut rng);
 
         let statement = Statement::<Secp256K1Sha256> {
             public0: &(ProjectivePoint::GENERATOR * x),
@@ -307,7 +307,7 @@ mod test {
     #[test]
     fn test_verify_with_identity_generator1_fails() {
         let mut rng = MockCryptoRng::seed_from_u64(42);
-        let x = Scalar::generate_biased(&mut rng);
+        let x = Scalar::generate_biased_from_rng(&mut rng);
 
         let statement = Statement::<Secp256K1Sha256> {
             public0: &(ProjectivePoint::GENERATOR * x),

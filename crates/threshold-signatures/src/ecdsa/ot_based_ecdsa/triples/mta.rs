@@ -1,5 +1,5 @@
 use frost_core::{Field, Group, serialization::SerializableScalar};
-use rand_core::CryptoRngCore;
+use rand_core::CryptoRng;
 use serde::{Deserialize, Serialize};
 use std::slice::Iter;
 use subtle::ConditionallySelectable;
@@ -28,7 +28,7 @@ impl MTAScalars {
 }
 
 /// Generates the random values needed in `mta_sender`
-pub(super) fn mta_sender_random_helper(size: usize, rng: &mut impl CryptoRngCore) -> Vec<Scalar> {
+pub(super) fn mta_sender_random_helper(size: usize, rng: &mut impl CryptoRng) -> Vec<Scalar> {
     (0..size)
         .map(|_| <<Secp256 as frost_core::Ciphersuite>::Group as Group>::Field::random(rng))
         .collect()
@@ -80,7 +80,7 @@ pub async fn mta_sender(
 }
 
 /// Generates the random values needed in `mta_receiver`
-pub(super) fn mta_receiver_random_helper(rng: &mut impl CryptoRngCore) -> [u8; 32] {
+pub(super) fn mta_receiver_random_helper(rng: &mut impl CryptoRng) -> [u8; 32] {
     let mut seed = [0u8; 32];
     rng.fill_bytes(&mut seed);
     seed
@@ -152,7 +152,7 @@ mod test {
     use crate::crypto::constants::{BITS, SECURITY_PARAMETER};
     use k256::Scalar;
     use rand::SeedableRng;
-    use rand_core::RngCore;
+    use rand_core::Rng;
     use subtle::Choice;
 
     use crate::errors::ProtocolError;
@@ -195,8 +195,8 @@ mod test {
         let v: Vec<_> = (0..batch_size)
             .map(|_| {
                 (
-                    Scalar::generate_biased(&mut rng),
-                    Scalar::generate_biased(&mut rng),
+                    Scalar::generate_biased_from_rng(&mut rng),
+                    Scalar::generate_biased_from_rng(&mut rng),
                 )
             })
             .collect();
@@ -208,8 +208,8 @@ mod test {
             })
             .collect();
 
-        let a = Scalar::generate_biased(&mut rng);
-        let b = Scalar::generate_biased(&mut rng);
+        let a = Scalar::generate_biased_from_rng(&mut rng);
+        let b = Scalar::generate_biased_from_rng(&mut rng);
         let (alpha, beta) = run_mta((v, a), (tv, b)).unwrap();
 
         assert_eq!(a * b, alpha + beta);

@@ -18,7 +18,8 @@ use mpc_primitives::ReconstructionThreshold;
 use mpc_primitives::domain::{DomainId, Protocol};
 use near_mpc_contract_interface::types::DomainConfig;
 use near_time::Clock;
-use rand::rngs::OsRng;
+use rand::rand_core::UnwrapErr;
+use rand::rngs::SysRng;
 use std::collections::BTreeSet;
 use std::ops::Deref;
 use std::sync::Arc;
@@ -273,7 +274,7 @@ impl MpcLeaderCentricComputation<Vec<PairedTriple>> for ManyTripleGenerationComp
             me.into(),
             self.reconstruction_threshold,
             batch_size,
-            OsRng,
+            UnwrapErr(SysRng),
         )?;
         let _timer = metrics::MPC_TRIPLES_GENERATION_TIME_ELAPSED.start_timer();
         let triples = Self::run(channel, protocol).await?;
