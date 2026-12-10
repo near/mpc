@@ -15,9 +15,10 @@ derive_more = { workspace = true }
 dstack-sdk = { workspace = true }
 hex = { workspace = true }
 launcher-interface = { workspace = true }
-mpc-attestation = { workspace = true, features = ["dstack-conversions", "local-verify"] }
+mpc-attestation = { workspace = true, features = ["local-verify"] }
 near-mpc-bounded-collections = { workspace = true }
 reqwest = { workspace = true }
+rmp-serde = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
@@ -28,7 +29,6 @@ url = { workspace = true }
 x509-parser = { workspace = true }
 
 [dev-dependencies]
-hex = { workspace = true }
 rstest = { workspace = true }
 tempfile = { workspace = true }
 test-utils = { workspace = true }

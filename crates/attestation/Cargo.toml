@@ -10,7 +10,6 @@ borsh-schema = [
     "attestation-types/borsh-schema",
     "tee-verifier-interface/borsh-schema",
 ]
-dstack-conversions = ["attestation-types/dstack-conversions"]
 test-utils = []
 # Pulls in `dcap-qvl` for full local DCAP + post-DCAP verification. Off-chain callers only: the node,
 # the attestation CLI and the TEE authority. The contract verifies through the verifier contract.
@@ -30,17 +29,8 @@ tee-verifier-interface = { workspace = true, features = ["serde"] }
 thiserror = { workspace = true }
 
 [dev-dependencies]
-attestation = { path = ".", features = [
-    "local-verify",
-    "test-utils",
-    "dstack-conversions",
-] }
-dstack-sdk-types = { workspace = true }
+attestation = { path = ".", features = ["local-verify", "test-utils"] }
 test-utils = { workspace = true }
-
-[[test]]
-name = "app_compose"
-required-features = ["dstack-conversions"]
 
 [lints]
 workspace = true

@@ -144,6 +144,7 @@ All steps below assume the current user is `mpc` and the current directory is
 > [Upgrading from dstack 0.5.8 to 0.6.5](#upgrading-from-dstack-058-to-065).
 > If you still need to deploy a dstack 0.5.8 node, use
 > [the guide from release 3.19.0](https://github.com/near/mpc/blob/3.19.0/docs/guide/running-an-mpc-node-in-tdx-external-guide/running-an-mpc-node-in-tdx-external-guide.md).
+> Such a node can only run MPC images from before this release.
 
 1. **Clone dstack:**
 
@@ -2637,7 +2638,7 @@ The new CVM needs a launcher compose rendered from the new template. Check out t
 2. **Migrate the key shares** to the new CVM with the [node migration guide](../node-migration-guide.md), then stop the old CVM.
 3. **Option B only:** stop and disable the 0.5.8 VMM. From now on, wherever this guide says `/opt/mpc/dstack`, `:10000` or `dstack-vmm.service`, use the 0.6.5 ones (`/opt/mpc/dstack-0.6.5`, `:11000`, `dstack-vmm-0.6.5.service`).
 
-> **Don't use dstack 0.5.8 with the new launcher**: it needs a dstack 0.6 guest. Once the contract runs the new launcher template, deploy new CVMs on 0.6.5 only. A 0.5.8 CVM that is already running keeps working with its old launcher, and takes new MPC images on restart.
+> **Don't use dstack 0.5.8 with the new launcher**: it needs a dstack 0.6 guest. Once the contract runs the new launcher template, deploy new CVMs on 0.6.5 only. A 0.5.8 CVM that is already running keeps working with its old launcher and MPC image. MPC images from this release on need a dstack 0.6 guest too, so move the node to 0.6.5 before it takes one.
 
 ### Launcher Image Voting
 
