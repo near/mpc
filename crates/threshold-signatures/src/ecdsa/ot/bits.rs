@@ -370,9 +370,10 @@ impl ChoiceVector {
             )));
         }
 
-        let data = (0..(size / SECURITY_PARAMETER))
-            .map(|_| BitVector::random(rng))
-            .collect();
+        let mut data = vec![BitVector::zero(); size / SECURITY_PARAMETER];
+        for v in &mut data {
+            v.fill_random(rng);
+        }
 
         Ok(Self(data))
     }
