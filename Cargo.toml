@@ -143,6 +143,9 @@ either = "1.16.0"
 elliptic-curve = "0.14.3"
 ethereum-types = "0.16.0"
 flume = "0.12.0"
+# The rev is commit 0966bd1 on frost's `main` branch, from 2026-07-21: the 3.0.0
+# release plus the move to rand_core 0.10 and RustCrypto 0.14, which no crates.io
+# release has yet.
 # TODO(#5597): use a crates.io frost release once one supports rand_core 0.10
 frost-core = { git = "https://github.com/ZcashFoundation/frost", rev = "0966bd1529aa062ad3b621af99e277f976b1c0f0", default-features = false, features = [
     "serde",
