@@ -18,21 +18,24 @@ pub struct ChainBlockUpdate {
     pub completed_verify_foreign_txs: Vec<VerifyForeignTxId>,
 }
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
+#[cfg_attr(test, derive(PartialEq, Eq))]
 pub struct SignatureRequestFromChain {
     pub signature_id: SignatureId,
     pub receipt_id: CryptoHash,
     pub request: dtos::SignatureRequest,
 }
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
+#[cfg_attr(test, derive(PartialEq, Eq))]
 pub struct CKDRequestFromChain {
     pub ckd_id: CKDId,
     pub receipt_id: CryptoHash,
     pub request: dtos::CKDRequest,
 }
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
+#[cfg_attr(test, derive(PartialEq, Eq))]
 pub struct VerifyForeignTxRequestFromChain {
     pub verify_foreign_tx_id: VerifyForeignTxId,
     pub receipt_id: CryptoHash,
