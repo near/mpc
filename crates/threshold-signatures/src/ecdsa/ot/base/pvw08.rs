@@ -77,12 +77,10 @@ pub async fn batch_ot_sender(
     messages: &[[ProjectivePoint; 2]; SECURITY_PARAMETER],
     rng: &mut impl CryptoRngCore,
 ) -> Result<(), ProtocolError> {
-    // Step 1.4
+    // Steps 1.4 and 1.5
+    // Deserialization rejects the identity.
     let wait0 = chan.next_waitpoint();
     let public_keys: Batch<ReceiverPublicKey> = chan.recv(wait0).await?;
-
-    // Step 1.5
-    sender::reject_identity(&public_keys.0)?;
 
     // Step 1.6
     let masks = sender::randomize(crs, &public_keys.0, rng);
@@ -108,7 +106,7 @@ mod test {
     use super::*;
     use crate::{
         crypto::{hash, session_id::SessionId},
-        ecdsa::{CoefficientCommitment, ot::test},
+        ecdsa::ot::test,
         test_utils::MockCryptoRng,
     };
 
@@ -194,28 +192,5 @@ mod test {
         let error = result.err().map(|error| error.to_string());
         let expected = format!("expected {SECURITY_PARAMETER} items, got {length}");
         assert_eq!(error, Some(expected));
-    }
-
-    fn identity() -> CoefficientCommitment {
-        CoefficientCommitment::new(ProjectivePoint::IDENTITY)
-    }
-
-    #[rstest]
-    #[case::first_point(|key: &mut ReceiverPublicKey| key.P = identity())]
-    #[case::second_point(|key: &mut ReceiverPublicKey| key.Q = identity())]
-    fn reject_identity__should_reject_a_public_key_with_an_identity_point(
-        #[case] set_identity: fn(&mut ReceiverPublicKey),
-    ) {
-        // Given
-        let mut rng = MockCryptoRng::seed_from_u64(42);
-        let mut public_keys = random_secrets(&mut rng).public_keys(&CRS);
-        set_identity(&mut public_keys[2]);
-        let public_keys = Batch::try_from(public_keys).unwrap();
-
-        // When
-        let result = sender::reject_identity(&public_keys.0);
-
-        // Then
-        assert_eq!(result, Err(ProtocolError::IdentityElement));
     }
 }

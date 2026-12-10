@@ -7,28 +7,10 @@ use super::{crs::Crs, receiver::ReceiverPublicKey};
 use crate::{
     crypto::constants::SECURITY_PARAMETER,
     ecdsa::{CoefficientCommitment, Field, ProjectivePoint, Scalar, Secp256K1ScalarField},
-    errors::ProtocolError,
 };
 
 /// The points `[U, V]` of both branches of one transfer.
 type Masks = [[ProjectivePoint; 2]; 2];
-
-/// Rejects the receiver's message if a public key holds the identity.
-#[expect(non_snake_case)]
-pub fn reject_identity(
-    public_keys: &[ReceiverPublicKey; SECURITY_PARAMETER],
-) -> Result<(), ProtocolError> {
-    let identity = ProjectivePoint::IDENTITY;
-    // The identity pair would send both messages in the clear.
-    let holds_identity = public_keys.iter().any(|public_key| {
-        let (P, Q) = (public_key.P.value(), public_key.Q.value());
-        P == identity || Q == identity
-    });
-    if holds_identity {
-        return Err(ProtocolError::IdentityElement);
-    }
-    Ok(())
-}
 
 /// Samples the points `[U, V]` of both branches of every transfer, under the
 /// receiver's keys. Each `V` masks a message.
