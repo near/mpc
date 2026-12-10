@@ -1,7 +1,9 @@
+use std::array;
+
 use rand_core::CryptoRngCore;
 use serde::{Deserialize, Serialize};
 use subtle::Choice;
-use zeroize::Zeroizing;
+use zeroize::{ZeroizeOnDrop, Zeroizing};
 
 use super::{crs::Crs, receiver::ReceiverPublicKey};
 use crate::{
@@ -10,6 +12,24 @@ use crate::{
     errors::ProtocolError,
     participants::Participant,
 };
+
+/// The sender's secret scalars `[s, t]` of step 1.6, for both branches of
+/// every transfer. Whoever learns them can unmask the messages.
+#[derive(ZeroizeOnDrop)]
+pub struct SenderRandomness([[[Scalar; 2]; 2]; SECURITY_PARAMETER]);
+
+impl SenderRandomness {
+    /// Samples the scalars of one run. They must not serve a second run.
+    pub fn random(rng: &mut impl CryptoRngCore) -> Self {
+        let mut pair = || {
+            [
+                Secp256K1ScalarField::random(rng),
+                Secp256K1ScalarField::random(rng),
+            ]
+        };
+        Self(array::from_fn(|_| [pair(), pair()]))
+    }
+}
 
 /// Round 1 of the sender: encrypts the two messages of every transfer under
 /// the receiver's keys.
@@ -22,7 +42,7 @@ pub fn encrypt(
     receiver: Participant,
     public_keys: &[ReceiverPublicKey],
     messages: &[[ProjectivePoint; 2]; SECURITY_PARAMETER],
-    rng: &mut impl CryptoRngCore,
+    randomness: &SenderRandomness,
 ) -> Result<Vec<SenderCiphertext>, ProtocolError> {
     if public_keys.len() != SECURITY_PARAMETER {
         return Err(ProtocolError::UnexpectedLength {
@@ -36,7 +56,8 @@ pub fn encrypt(
     public_keys
         .iter()
         .zip(messages)
-        .map(|(public_key, [M0, M1])| {
+        .zip(&randomness.0)
+        .map(|((public_key, [M0, M1]), [st0, st1])| {
             let (P, Q) = (public_key.P.value(), public_key.Q.value());
             // Step 1.5
             // The identity pair would send both messages in the clear.
@@ -44,14 +65,9 @@ pub fn encrypt(
                 return Err(ProtocolError::IdentityElement);
             }
 
-            let mut encrypt = |b: u8, M_b: &ProjectivePoint| {
+            let encrypt = |b: u8, M_b: &ProjectivePoint, [s, t]: &[Scalar; 2]| {
                 let (G, H) = crs.branch(Choice::from(b));
                 // Step 1.6
-                // Whoever learns `s` and `t` can unmask the message.
-                let s = Zeroizing::new(Secp256K1ScalarField::random(rng));
-                let t = Zeroizing::new(Secp256K1ScalarField::random(rng));
-                // References avoid unwiped copies of the secrets.
-                let (s, t): (&Scalar, &Scalar) = (&s, &t);
                 let U = G * s + H * t;
                 let V = Zeroizing::new(P * s + Q * t);
                 let V: &ProjectivePoint = &V;
@@ -59,8 +75,8 @@ pub fn encrypt(
                 let W = V + M_b;
                 (CoefficientCommitment::new(U), CoefficientCommitment::new(W))
             };
-            let (U0, W0) = encrypt(0, M0);
-            let (U1, W1) = encrypt(1, M1);
+            let (U0, W0) = encrypt(0, M0, st0);
+            let (U1, W1) = encrypt(1, M1, st1);
             Ok(SenderCiphertext { U0, W0, U1, W1 })
         })
         .collect()

@@ -9,7 +9,61 @@ mod sender;
 
 pub use crs::Crs;
 pub use receiver::{ReceiverPublicKey, ReceiverSecrets};
-pub use sender::{SenderCiphertext, encrypt};
+pub use sender::{SenderCiphertext, SenderRandomness, encrypt};
+
+use zeroize::Zeroizing;
+
+use crate::{
+    crypto::{constants::SECURITY_PARAMETER, session_id::SessionId},
+    ecdsa::ProjectivePoint,
+    errors::ProtocolError,
+    participants::Participant,
+    protocol::internal::PrivateChannel,
+};
+
+/// Runs the receiver `me` and returns the chosen message of every transfer.
+///
+/// Both parties must pass the same `sid`.
+pub async fn batch_ot_receiver(
+    mut chan: PrivateChannel,
+    sid: &SessionId,
+    me: Participant,
+    secrets: &ReceiverSecrets,
+) -> Result<Zeroizing<Vec<ProjectivePoint>>, ProtocolError> {
+    let sender = chan.to;
+    let crs = Crs::derive(sid, sender, me)?;
+    // Step 1.3
+    let wait0 = chan.next_waitpoint();
+    chan.send(wait0, &secrets.public_keys(&crs))?;
+
+    // Step 2.1
+    let wait1 = chan.next_waitpoint();
+    let ciphertexts: Vec<SenderCiphertext> = chan.recv(wait1).await?;
+    secrets.decrypt(sender, &ciphertexts)
+}
+
+/// Runs the sender `me` on the two messages of every transfer.
+///
+/// Both parties must pass the same `sid`. `randomness` must be fresh.
+pub async fn batch_ot_sender(
+    mut chan: PrivateChannel,
+    sid: &SessionId,
+    me: Participant,
+    messages: &[[ProjectivePoint; 2]; SECURITY_PARAMETER],
+    randomness: &SenderRandomness,
+) -> Result<(), ProtocolError> {
+    let receiver = chan.to;
+    let crs = Crs::derive(sid, me, receiver)?;
+    // Step 1.4
+    let wait0 = chan.next_waitpoint();
+    let public_keys: Vec<ReceiverPublicKey> = chan.recv(wait0).await?;
+    let ciphertexts = encrypt(&crs, receiver, &public_keys, messages, randomness)?;
+
+    // Step 1.8
+    let wait1 = chan.next_waitpoint();
+    chan.send(wait1, &ciphertexts)?;
+    Ok(())
+}
 
 #[cfg(test)]
 #[expect(non_snake_case)]
@@ -19,18 +73,15 @@ mod test {
     use rand::SeedableRng;
     use rand_core::CryptoRngCore;
     use rstest::rstest;
-    use serde::{Serialize, de::DeserializeOwned};
     use subtle::ConditionallySelectable;
 
     use super::*;
     use crate::{
-        crypto::{constants::SECURITY_PARAMETER, hash},
+        crypto::hash,
         ecdsa::{
-            CoefficientCommitment, Field, ProjectivePoint, Secp256K1ScalarField,
-            ot::bits::BitVector,
+            CoefficientCommitment, Field, Secp256K1ScalarField,
+            ot::{bits::BitVector, test},
         },
-        errors::ProtocolError,
-        participants::Participant,
         test_utils::MockCryptoRng,
     };
 
@@ -42,9 +93,12 @@ mod test {
         Participant::from(1u32)
     }
 
+    fn session_id(label: &str) -> SessionId {
+        hash::hash(&label).unwrap().into()
+    }
+
     fn crs() -> Crs {
-        let sid = hash::hash(&"session").unwrap().into();
-        Crs::derive(&sid, sender(), receiver()).unwrap()
+        Crs::derive(&session_id("session"), sender(), receiver()).unwrap()
     }
 
     fn random_secrets(rng: &mut impl CryptoRngCore) -> ReceiverSecrets {
@@ -56,27 +110,13 @@ mod test {
         array::from_fn(|_| [point(), point()])
     }
 
-    /// Serializes and deserializes `message`, as sending it to the other party does.
-    fn over_the_wire<T: Serialize + DeserializeOwned>(message: &T) -> T {
-        let bytes = rmp_serde::to_vec(message).unwrap();
-        rmp_serde::from_slice(&bytes).unwrap()
-    }
-
     #[test]
-    fn pvw08__should_output_the_chosen_messages() {
+    fn batch_ot__should_output_the_chosen_messages() {
         // Given
-        let mut rng = MockCryptoRng::seed_from_u64(42);
-        let crs = crs();
-        let choices = BitVector::random(&mut rng);
-        let messages = random_messages(&mut rng);
+        let sid = session_id("session");
 
         // When
-        let secrets = ReceiverSecrets::new(&choices, &mut rng);
-        let public_keys = over_the_wire(&secrets.public_keys(&crs));
-        let ciphertexts = encrypt(&crs, receiver(), &public_keys, &messages, &mut rng).unwrap();
-        let output = secrets
-            .decrypt(sender(), &over_the_wire(&ciphertexts))
-            .unwrap();
+        let (messages, (choices, output)) = test::run_pvw08_batch_ot(sid, sid).unwrap();
 
         // Then
         let expected: Vec<_> = messages
@@ -88,16 +128,35 @@ mod test {
     }
 
     #[test]
+    fn batch_ot__should_output_none_of_the_messages_when_the_sids_differ() {
+        // Given
+        let sender_sid = session_id("session");
+        let receiver_sid = session_id("another session");
+
+        // When
+        let (messages, (_, output)) = test::run_pvw08_batch_ot(sender_sid, receiver_sid).unwrap();
+
+        // Then
+        let leaked: Vec<_> = output
+            .iter()
+            .zip(&messages)
+            .filter(|(message, pair)| pair.contains(message))
+            .collect();
+        assert_eq!(leaked, vec![]);
+    }
+
+    #[test]
     fn pvw08__should_match_snapshot() {
         // Given
         let mut rng = MockCryptoRng::seed_from_u64(42);
         let crs = crs();
         let secrets = random_secrets(&mut rng);
         let messages = random_messages(&mut rng);
+        let randomness = SenderRandomness::random(&mut rng);
 
         // When
         let public_keys = secrets.public_keys(&crs);
-        let ciphertexts = encrypt(&crs, receiver(), &public_keys, &messages, &mut rng).unwrap();
+        let ciphertexts = encrypt(&crs, receiver(), &public_keys, &messages, &randomness).unwrap();
 
         // Then
         // The digest covers both messages of the whole batch.
@@ -112,10 +171,11 @@ mod test {
         let crs = crs();
         let mut public_keys = random_secrets(&mut rng).public_keys(&crs);
         let messages = random_messages(&mut rng);
+        let randomness = SenderRandomness::random(&mut rng);
         public_keys.pop();
 
         // When
-        let result = encrypt(&crs, receiver(), &public_keys, &messages, &mut rng);
+        let result = encrypt(&crs, receiver(), &public_keys, &messages, &randomness);
 
         // Then
         assert_eq!(
@@ -143,10 +203,11 @@ mod test {
         let crs = crs();
         let mut public_keys = random_secrets(&mut rng).public_keys(&crs);
         let messages = random_messages(&mut rng);
+        let randomness = SenderRandomness::random(&mut rng);
         set_identity(&mut public_keys[2]);
 
         // When
-        let result = encrypt(&crs, receiver(), &public_keys, &messages, &mut rng);
+        let result = encrypt(&crs, receiver(), &public_keys, &messages, &randomness);
 
         // Then
         assert_eq!(result.err(), Some(ProtocolError::IdentityElement));
@@ -160,7 +221,9 @@ mod test {
         let secrets = random_secrets(&mut rng);
         let public_keys = secrets.public_keys(&crs);
         let messages = random_messages(&mut rng);
-        let mut ciphertexts = encrypt(&crs, receiver(), &public_keys, &messages, &mut rng).unwrap();
+        let randomness = SenderRandomness::random(&mut rng);
+        let mut ciphertexts =
+            encrypt(&crs, receiver(), &public_keys, &messages, &randomness).unwrap();
         ciphertexts.pop();
 
         // When
