@@ -5,7 +5,7 @@ use rand_core::CryptoRngCore;
 use zeroize::Zeroizing;
 
 use super::base::co15::BatchRandomOTOutputSender;
-use super::base::pvw08::{self, ReceiverSecrets, SenderRandomness};
+use super::base::pvw08::{self, Crs, ReceiverSecrets, SenderRandomness};
 use super::bits::{BitVector, SquareBitMatrix};
 
 use crate::test_utils::MockCryptoRng;
@@ -54,9 +54,9 @@ pub fn random_pvw08_messages(rng: &mut impl CryptoRngCore) -> Pvw08Messages {
     array::from_fn(|_| [point(), point()])
 }
 
-/// Run the PVW08 batch OT protocol between two parties, each with its own
-/// session identifier. Returns the sender's messages, the receiver's choice
-/// bits and the receiver's output.
+/// Run the PVW08 batch OT protocol between two parties, each with the string
+/// of its own session identifier. Returns the sender's messages, the
+/// receiver's choice bits and the receiver's output.
 pub fn run_pvw08_batch_ot(
     sender_sid: SessionId,
     receiver_sid: SessionId,
@@ -72,12 +72,13 @@ pub fn run_pvw08_batch_ot(
     let choices = BitVector::random(&mut rng);
     let secrets = ReceiverSecrets::new(&choices, &mut rng);
 
+    let crs_s = Crs::derive(&sender_sid, s, r)?;
+    let crs_r = Crs::derive(&receiver_sid, s, r)?;
     let chan_s = comms_s.private_channel(s, r);
     let chan_r = comms_r.private_channel(r, s);
     let sender =
-        async move { pvw08::batch_ot_sender(chan_s, &sender_sid, s, &messages, &randomness).await };
-    let receiver =
-        async move { pvw08::batch_ot_receiver(chan_r, &receiver_sid, r, &secrets).await };
+        async move { pvw08::batch_ot_sender(chan_s, &crs_s, &messages, &randomness).await };
+    let receiver = async move { pvw08::batch_ot_receiver(chan_r, &crs_r, &secrets).await };
 
     let ((), output) = test_utils::run_two_party_protocol(
         s,

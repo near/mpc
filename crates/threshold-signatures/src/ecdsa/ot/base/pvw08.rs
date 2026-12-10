@@ -14,50 +14,42 @@ pub use sender::{SenderCiphertext, SenderRandomness, encrypt};
 use zeroize::Zeroizing;
 
 use crate::{
-    crypto::{constants::SECURITY_PARAMETER, session_id::SessionId},
-    ecdsa::ProjectivePoint,
-    errors::ProtocolError,
-    participants::Participant,
+    crypto::constants::SECURITY_PARAMETER, ecdsa::ProjectivePoint, errors::ProtocolError,
     protocol::internal::PrivateChannel,
 };
 
-/// Runs the receiver `me` and returns the chosen message of every transfer.
+/// Runs the receiver and returns the chosen message of every transfer.
 ///
-/// Both parties must pass the same `sid`.
+/// `crs` is the string of this pair of parties. It may serve many runs.
 pub async fn batch_ot_receiver(
     mut chan: PrivateChannel,
-    sid: &SessionId,
-    me: Participant,
+    crs: &Crs,
     secrets: &ReceiverSecrets,
 ) -> Result<Zeroizing<Vec<ProjectivePoint>>, ProtocolError> {
-    let sender = chan.to;
-    let crs = Crs::derive(sid, sender, me)?;
     // Step 1.3
     let wait0 = chan.next_waitpoint();
-    chan.send(wait0, &secrets.public_keys(&crs))?;
+    chan.send(wait0, &secrets.public_keys(crs))?;
 
     // Step 2.1
     let wait1 = chan.next_waitpoint();
     let ciphertexts: Vec<SenderCiphertext> = chan.recv(wait1).await?;
-    secrets.decrypt(sender, &ciphertexts)
+    secrets.decrypt(chan.to, &ciphertexts)
 }
 
-/// Runs the sender `me` on the two messages of every transfer.
+/// Runs the sender on the two messages of every transfer.
 ///
-/// Both parties must pass the same `sid`. `randomness` must be fresh.
+/// `crs` is the string of this pair of parties. It may serve many runs.
+/// `randomness` must be fresh.
 pub async fn batch_ot_sender(
     mut chan: PrivateChannel,
-    sid: &SessionId,
-    me: Participant,
+    crs: &Crs,
     messages: &[[ProjectivePoint; 2]; SECURITY_PARAMETER],
     randomness: &SenderRandomness,
 ) -> Result<(), ProtocolError> {
-    let receiver = chan.to;
-    let crs = Crs::derive(sid, me, receiver)?;
     // Step 1.4
     let wait0 = chan.next_waitpoint();
     let public_keys: Vec<ReceiverPublicKey> = chan.recv(wait0).await?;
-    let ciphertexts = encrypt(&crs, receiver, &public_keys, messages, randomness)?;
+    let ciphertexts = encrypt(crs, chan.to, &public_keys, messages, randomness)?;
 
     // Step 1.8
     let wait1 = chan.next_waitpoint();
@@ -77,7 +69,7 @@ mod test {
 
     use super::*;
     use crate::{
-        crypto::hash,
+        crypto::{hash, session_id::SessionId},
         ecdsa::{
             CoefficientCommitment,
             ot::{bits::BitVector, test},
