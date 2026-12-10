@@ -68,6 +68,8 @@ pub async fn batch_ot_sender(
 #[cfg(test)]
 #[expect(non_snake_case)]
 mod test {
+    use std::sync::LazyLock;
+
     use rand::SeedableRng;
     use rand_core::CryptoRngCore;
     use rstest::rstest;
@@ -90,9 +92,9 @@ mod test {
         hash::hash(&label).unwrap().into()
     }
 
-    fn crs() -> Crs {
+    static CRS: LazyLock<Crs> = LazyLock::new(|| {
         Crs::derive(&session_id("session"), SENDER.into(), RECEIVER.into()).unwrap()
-    }
+    });
 
     fn random_secrets(rng: &mut impl CryptoRngCore) -> ReceiverSecrets {
         ReceiverSecrets::new(&BitVector::random(rng), rng)
@@ -137,15 +139,14 @@ mod test {
     fn pvw08__should_match_snapshot() {
         // Given
         let mut rng = MockCryptoRng::seed_from_u64(42);
-        let crs = crs();
         let secrets = random_secrets(&mut rng);
         let messages = test::random_pvw08_messages(&mut rng);
         let randomness = SenderRandomness::random(&mut rng);
 
         // When
-        let public_keys = secrets.public_keys(&crs);
+        let public_keys = secrets.public_keys(&CRS);
         let ciphertexts =
-            encrypt(&crs, RECEIVER.into(), &public_keys, &messages, &randomness).unwrap();
+            encrypt(&CRS, RECEIVER.into(), &public_keys, &messages, &randomness).unwrap();
 
         // Then
         // The digest covers both messages of the whole batch.
@@ -157,14 +158,13 @@ mod test {
     fn encrypt__should_reject_a_batch_of_the_wrong_length() {
         // Given
         let mut rng = MockCryptoRng::seed_from_u64(42);
-        let crs = crs();
-        let mut public_keys = random_secrets(&mut rng).public_keys(&crs);
+        let mut public_keys = random_secrets(&mut rng).public_keys(&CRS);
         let messages = test::random_pvw08_messages(&mut rng);
         let randomness = SenderRandomness::random(&mut rng);
         public_keys.pop();
 
         // When
-        let result = encrypt(&crs, RECEIVER.into(), &public_keys, &messages, &randomness);
+        let result = encrypt(&CRS, RECEIVER.into(), &public_keys, &messages, &randomness);
 
         // Then
         assert_eq!(
@@ -189,14 +189,13 @@ mod test {
     ) {
         // Given
         let mut rng = MockCryptoRng::seed_from_u64(42);
-        let crs = crs();
-        let mut public_keys = random_secrets(&mut rng).public_keys(&crs);
+        let mut public_keys = random_secrets(&mut rng).public_keys(&CRS);
         let messages = test::random_pvw08_messages(&mut rng);
         let randomness = SenderRandomness::random(&mut rng);
         set_identity(&mut public_keys[2]);
 
         // When
-        let result = encrypt(&crs, RECEIVER.into(), &public_keys, &messages, &randomness);
+        let result = encrypt(&CRS, RECEIVER.into(), &public_keys, &messages, &randomness);
 
         // Then
         assert_eq!(result.err(), Some(ProtocolError::IdentityElement));
@@ -206,13 +205,12 @@ mod test {
     fn decrypt__should_reject_a_batch_of_the_wrong_length() {
         // Given
         let mut rng = MockCryptoRng::seed_from_u64(42);
-        let crs = crs();
         let secrets = random_secrets(&mut rng);
-        let public_keys = secrets.public_keys(&crs);
+        let public_keys = secrets.public_keys(&CRS);
         let messages = test::random_pvw08_messages(&mut rng);
         let randomness = SenderRandomness::random(&mut rng);
         let mut ciphertexts =
-            encrypt(&crs, RECEIVER.into(), &public_keys, &messages, &randomness).unwrap();
+            encrypt(&CRS, RECEIVER.into(), &public_keys, &messages, &randomness).unwrap();
         ciphertexts.pop();
 
         // When
