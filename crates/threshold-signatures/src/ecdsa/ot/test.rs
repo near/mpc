@@ -1,11 +1,11 @@
 use std::array;
 
 use rand::SeedableRng;
-use rand_core::CryptoRngCore;
+use rand_core::{CryptoRngCore, RngCore};
 use zeroize::Zeroizing;
 
 use super::base::co15::BatchRandomOTOutputSender;
-use super::base::pvw08::{self, Crs, ReceiverSecrets, SenderRandomness};
+use super::base::pvw08::{self, Crs};
 use super::bits::{BitVector, SquareBitMatrix};
 
 use crate::test_utils::MockCryptoRng;
@@ -68,17 +68,17 @@ pub fn run_pvw08_batch_ot(
     let comms_r = Comms::with_buffer_capacity(usize::MAX);
 
     let messages = random_pvw08_messages(&mut rng);
-    let randomness = SenderRandomness::random(&mut rng);
     let choices = BitVector::random(&mut rng);
-    let secrets = ReceiverSecrets::new(&choices, &mut rng);
+    let mut rng_s = MockCryptoRng::seed_from_u64(rng.next_u64());
+    let mut rng_r = MockCryptoRng::seed_from_u64(rng.next_u64());
 
     let crs_s = Crs::derive(&sender_sid, s, r)?;
     let crs_r = Crs::derive(&receiver_sid, s, r)?;
     let chan_s = comms_s.private_channel(s, r);
     let chan_r = comms_r.private_channel(r, s);
-    let sender =
-        async move { pvw08::batch_ot_sender(chan_s, &crs_s, &messages, &randomness).await };
-    let receiver = async move { pvw08::batch_ot_receiver(chan_r, &crs_r, &secrets).await };
+    let sender = async move { pvw08::batch_ot_sender(chan_s, &crs_s, &messages, &mut rng_s).await };
+    let receiver =
+        async move { pvw08::batch_ot_receiver(chan_r, &crs_r, &choices, &mut rng_r).await };
 
     let ((), output) = test_utils::run_two_party_protocol(
         s,

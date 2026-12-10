@@ -9,13 +9,17 @@ mod sender;
 
 pub use crs::Crs;
 pub use receiver::{ReceiverPublicKey, ReceiverSecrets};
-pub use sender::{SenderCiphertext, SenderRandomness, encrypt};
+pub use sender::{SenderCiphertext, encrypt};
 
+use rand_core::CryptoRngCore;
 use zeroize::Zeroizing;
 
 use crate::{
-    crypto::constants::SECURITY_PARAMETER, ecdsa::ProjectivePoint, errors::ProtocolError,
-    participants::Participant, protocol::internal::PrivateChannel,
+    crypto::constants::SECURITY_PARAMETER,
+    ecdsa::{ProjectivePoint, ot::bits::BitVector},
+    errors::ProtocolError,
+    participants::Participant,
+    protocol::internal::PrivateChannel,
 };
 
 /// Parses the message received from `from` as one item per transfer.
@@ -32,14 +36,17 @@ fn parse_batch<T>(
         })
 }
 
-/// Runs the receiver and returns the chosen message of every transfer.
+/// Runs the receiver on one choice bit per transfer and returns the chosen
+/// message of every transfer.
 ///
 /// `crs` is the string of this pair of parties. It may serve many runs.
 pub async fn batch_ot_receiver(
     mut chan: PrivateChannel,
     crs: &Crs,
-    secrets: &ReceiverSecrets,
+    choices: &BitVector,
+    rng: &mut impl CryptoRngCore,
 ) -> Result<Zeroizing<Vec<ProjectivePoint>>, ProtocolError> {
+    let secrets = ReceiverSecrets::new(choices, rng);
     // Step 1.3
     let wait0 = chan.next_waitpoint();
     chan.send(wait0, &secrets.public_keys(crs))?;
@@ -54,18 +61,17 @@ pub async fn batch_ot_receiver(
 /// Runs the sender on the two messages of every transfer.
 ///
 /// `crs` is the string of this pair of parties. It may serve many runs.
-/// `randomness` must be fresh.
 pub async fn batch_ot_sender(
     mut chan: PrivateChannel,
     crs: &Crs,
     messages: &[[ProjectivePoint; 2]; SECURITY_PARAMETER],
-    randomness: &SenderRandomness,
+    rng: &mut impl CryptoRngCore,
 ) -> Result<(), ProtocolError> {
     // Step 1.4
     let wait0 = chan.next_waitpoint();
     let public_keys: Vec<ReceiverPublicKey> = chan.recv(wait0).await?;
     let public_keys = parse_batch(&public_keys, chan.to)?;
-    let ciphertexts = encrypt(crs, public_keys, messages, randomness)?;
+    let ciphertexts = encrypt(crs, public_keys, messages, rng)?;
 
     // Step 1.8
     let wait1 = chan.next_waitpoint();
@@ -79,17 +85,13 @@ mod test {
     use std::sync::LazyLock;
 
     use rand::SeedableRng;
-    use rand_core::CryptoRngCore;
     use rstest::rstest;
     use subtle::ConditionallySelectable;
 
     use super::*;
     use crate::{
         crypto::{hash, session_id::SessionId},
-        ecdsa::{
-            CoefficientCommitment,
-            ot::{bits::BitVector, test},
-        },
+        ecdsa::{CoefficientCommitment, ot::test},
         test_utils::MockCryptoRng,
     };
 
@@ -149,12 +151,11 @@ mod test {
         let mut rng = MockCryptoRng::seed_from_u64(42);
         let secrets = random_secrets(&mut rng);
         let messages = test::random_pvw08_messages(&mut rng);
-        let randomness = SenderRandomness::random(&mut rng);
 
         // When
         let public_keys = secrets.public_keys(&CRS);
         let batch = parse_batch(&public_keys, RECEIVER.into()).unwrap();
-        let ciphertexts = encrypt(&CRS, batch, &messages, &randomness).unwrap();
+        let ciphertexts = encrypt(&CRS, batch, &messages, &mut rng).unwrap();
 
         // Then
         // The digest covers both messages of the whole batch.
@@ -197,12 +198,11 @@ mod test {
         let mut rng = MockCryptoRng::seed_from_u64(42);
         let mut public_keys = random_secrets(&mut rng).public_keys(&CRS);
         let messages = test::random_pvw08_messages(&mut rng);
-        let randomness = SenderRandomness::random(&mut rng);
         set_identity(&mut public_keys[2]);
         let batch = parse_batch(&public_keys, RECEIVER.into()).unwrap();
 
         // When
-        let result = encrypt(&CRS, batch, &messages, &randomness);
+        let result = encrypt(&CRS, batch, &messages, &mut rng);
 
         // Then
         assert_eq!(result.err(), Some(ProtocolError::IdentityElement));
