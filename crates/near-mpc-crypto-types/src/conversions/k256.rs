@@ -1,7 +1,7 @@
 use k256::elliptic_curve::{
     PrimeField as _,
     group::GroupEncoding as _,
-    sec1::{FromEncodedPoint as _, ToEncodedPoint as _},
+    sec1::{FromSec1Point as _, ToSec1Point as _},
 };
 
 use super::CryptoConversionError;
@@ -11,7 +11,7 @@ use crate::primitives::{K256AffinePoint, K256Scalar, K256Signature};
 impl From<k256::AffinePoint> for K256AffinePoint {
     fn from(point: k256::AffinePoint) -> Self {
         let bytes: [u8; 33] = point
-            .to_encoded_point(true)
+            .to_sec1_point(true)
             .as_bytes()
             .try_into()
             .expect("compressed encoded point is always 33 bytes");
@@ -60,7 +60,7 @@ impl From<&k256::PublicKey> for Secp256k1PublicKey {
     fn from(pk: &k256::PublicKey) -> Self {
         let mut bytes = [0u8; 64];
         // Uncompressed encoded point is 65 bytes (0x04 prefix + 64 bytes)
-        bytes.copy_from_slice(&pk.to_encoded_point(false).as_bytes()[1..]);
+        bytes.copy_from_slice(&pk.to_sec1_point(false).as_bytes()[1..]);
         Secp256k1PublicKey::from(bytes)
     }
 }
@@ -71,9 +71,9 @@ impl TryFrom<&Secp256k1PublicKey> for k256::PublicKey {
         let mut bytes = [0u8; 65];
         bytes[0] = 0x04; // uncompressed prefix
         bytes[1..].copy_from_slice(&dto.0);
-        let point = k256::EncodedPoint::from_bytes(bytes)
+        let point = k256::Sec1Point::from_bytes(bytes)
             .map_err(|_| CryptoConversionError::InvalidPublicKey)?;
-        k256::PublicKey::from_encoded_point(&point)
+        k256::PublicKey::from_sec1_point(&point)
             .into_option()
             .ok_or(CryptoConversionError::InvalidPublicKey)
     }
@@ -105,9 +105,10 @@ impl TryFrom<&K256Signature> for k256::ecdsa::Signature {
     type Error = CryptoConversionError;
     fn try_from(dto: &K256Signature) -> Result<Self, Self::Error> {
         // r is the x-coordinate from the compressed R point (bytes [1..33])
-        let r = k256::FieldBytes::from_slice(&dto.big_r.affine_point[1..]);
-        let s = k256::FieldBytes::from_slice(&dto.s.scalar);
-        k256::ecdsa::Signature::from_scalars(*r, *s)
+        let r = k256::FieldBytes::try_from(&dto.big_r.affine_point[1..])
+            .map_err(|_| CryptoConversionError::InvalidSignature)?;
+        let s = k256::FieldBytes::from(dto.s.scalar);
+        k256::ecdsa::Signature::from_scalars(r, s)
             .map_err(|_| CryptoConversionError::InvalidSignature)
     }
 }
@@ -222,7 +223,7 @@ mod tests {
         // given
         let mut rng = rand::rngs::StdRng::from_seed([42u8; 32]);
         let signing_key = SigningKey::generate_from_rng(&mut rng);
-        let (sig, recovery_id) = signing_key.sign_prehash_recoverable(&[42u8; 32]).unwrap();
+        let (sig, recovery_id) = signing_key.sign_prehash_recoverable(&[42u8; 32]);
 
         // when
         let dto = K256Signature::from_ecdsa_recoverable(&sig, recovery_id);

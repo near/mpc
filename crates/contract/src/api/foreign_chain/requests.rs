@@ -301,9 +301,7 @@ mod tests {
         let secret_key_ec: elliptic_curve::SecretKey<Secp256k1> =
             elliptic_curve::SecretKey::from_bytes(&secret_key.to_bytes()).unwrap();
         let signing_key = SigningKey::from_bytes(&secret_key_ec.to_bytes()).unwrap();
-        let (signature, recovery_id) = signing_key
-            .sign_prehash_recoverable(&payload_hash_arr)
-            .unwrap();
+        let (signature, recovery_id) = signing_key.sign_prehash_recoverable(&payload_hash_arr);
         let response = dtos::VerifyForeignTransactionResponse {
             payload_hash: payload.compute_msg_hash().unwrap(),
             signature: dtos::SignatureResponse::Secp256k1(
@@ -546,9 +544,7 @@ mod tests {
         let secret_key_ec: elliptic_curve::SecretKey<Secp256k1> =
             elliptic_curve::SecretKey::from_bytes(&secret_key.to_bytes()).unwrap();
         let secret_key = SigningKey::from_bytes(&secret_key_ec.to_bytes()).unwrap();
-        let (signature, recovery_id) = secret_key
-            .sign_prehash_recoverable(&payload_hash.0)
-            .unwrap();
+        let (signature, recovery_id) = secret_key.sign_prehash_recoverable(&payload_hash.0);
         let signature = dtos::SignatureResponse::Secp256k1(
             dtos::K256Signature::from_ecdsa_recoverable(&signature, recovery_id),
         );

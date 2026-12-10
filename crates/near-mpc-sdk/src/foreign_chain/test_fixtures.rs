@@ -16,9 +16,8 @@ pub(crate) fn other_public_key() -> PublicKey {
 }
 
 pub(crate) fn sign(payload_hash: &Hash256) -> SignatureResponse {
-    let (signature, recovery_id) = signing_key(DOMAIN_KEY_SEED)
-        .sign_prehash_recoverable(payload_hash.as_slice())
-        .unwrap();
+    let (signature, recovery_id) =
+        signing_key(DOMAIN_KEY_SEED).sign_prehash_recoverable(payload_hash.as_slice());
     SignatureResponse::Secp256k1(K256Signature::from_ecdsa_recoverable(
         &signature,
         recovery_id,

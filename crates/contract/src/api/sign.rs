@@ -238,7 +238,7 @@ mod tests {
 
     pub fn derive_secret_key(secret_key: &k256::SecretKey, tweak: &Tweak) -> k256::SecretKey {
         let tweak = k256::Scalar::from_repr(tweak.as_bytes().into()).unwrap();
-        k256::SecretKey::new((tweak + secret_key.to_nonzero_scalar().as_ref()).into())
+        k256::SecretKey::from_scalar(tweak + secret_key.to_nonzero_scalar().as_ref()).unwrap()
     }
 
     /// Builds the valid secp256k1 signature for `payload` under the domain key derived
@@ -256,9 +256,8 @@ mod tests {
             elliptic_curve::SecretKey::from_bytes(&secret_key.to_bytes()).unwrap();
         let derived_secret_key = derive_secret_key(&secret_key_ec, &derivation_path);
         let signing_key = SigningKey::from_bytes(&derived_secret_key.to_bytes()).unwrap();
-        let (signature, recovery_id) = signing_key
-            .sign_prehash_recoverable(payload.as_ecdsa().unwrap())
-            .unwrap();
+        let (signature, recovery_id) =
+            signing_key.sign_prehash_recoverable(payload.as_ecdsa().unwrap());
         dtos::K256Signature::from_ecdsa_recoverable(&signature, recovery_id)
     }
 

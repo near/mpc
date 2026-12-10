@@ -56,9 +56,7 @@ mod tests {
         let key_bytes: [u8; 32] = rng.random();
         let signing_key = k256::ecdsa::SigningKey::from_bytes(&key_bytes.into())
             .expect("random 32 bytes should be a valid secp256k1 scalar");
-        let (sig, recovery_id) = signing_key
-            .sign_prehash_recoverable(message_digest)
-            .unwrap();
+        let (sig, recovery_id) = signing_key.sign_prehash_recoverable(message_digest);
         let signature = K256Signature::from_ecdsa_recoverable(&sig, recovery_id);
         let pk = k256::PublicKey::from(signing_key.verifying_key());
         (signature, Secp256k1PublicKey::from(&pk))

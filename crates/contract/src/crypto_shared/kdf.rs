@@ -37,8 +37,8 @@ pub fn x_coordinate(
     point: &<Secp256k1 as CurveArithmetic>::AffinePoint,
 ) -> <Secp256k1 as CurveArithmetic>::Scalar {
     <<Secp256k1 as CurveArithmetic>::Scalar as k256::elliptic_curve::ops::Reduce<
-        <k256::Secp256k1 as k256::elliptic_curve::Curve>::Uint,
-    >>::reduce_bytes(&point.x())
+        k256::FieldBytes,
+    >>::reduce(&point.x())
 }
 
 #[cfg(test)]

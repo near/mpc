@@ -1,4 +1,4 @@
-use elliptic_curve::bigint::U512;
+use k256::WideBytes;
 use rand_core::{CryptoRng, Rng};
 use sha2::{Digest, Sha256};
 use subtle::{Choice, ConditionallySelectable, ConstantTimeEq};
@@ -34,7 +34,7 @@ fn hash_to_scalar(i: usize, v: &BitVector) -> Scalar {
 
     let mut data = Zeroizing::new([0u8; 64]);
     TranscriptRng::new(&seed).fill_bytes(data.as_mut_slice());
-    <Scalar as Reduce<U512>>::reduce_bytes(&(*data).into())
+    <Scalar as Reduce<WideBytes>>::reduce(&(*data).into())
 }
 
 fn adjust_size(size: usize) -> usize {

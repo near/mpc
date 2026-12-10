@@ -27,7 +27,6 @@ use near_workspaces::{Account, Worker, network::Sandbox, operations::Transaction
 use rand::RngExt;
 use rand_core::CryptoRng;
 use sha2::Sha256;
-use signature::DigestSigner;
 use threshold_signatures::{
     KeygenOutput,
     confidential_key_derivation::{self as ckd, BLS12381SHA256},
@@ -429,7 +428,7 @@ pub fn create_response_secp256k1(
     let signing_key =
         k256::ecdsa::SigningKey::from_bytes(&derived_sk.private_share.to_scalar().into()).unwrap();
 
-    let (sig, recovery_id) = signing_key.try_sign_digest(digest).unwrap();
+    let (sig, recovery_id) = signing_key.sign_digest_recoverable(digest);
 
     let signature = K256Signature::from_ecdsa_recoverable(&sig, recovery_id);
     let respond_req = SignatureRequest::new(domain_id, payload.clone(), predecessor_id, path);
@@ -483,7 +482,7 @@ pub fn create_response_ed25519(
 /// Process the message, creating the same hash with type of [`Digest`] and [`Payload`]
 fn process_message(msg: &str) -> (impl Digest + use<>, Payload) {
     let msg = msg.as_bytes();
-    let digest = <k256::Secp256k1 as ecdsa::hazmat::DigestPrimitive>::Digest::new_with_prefix(msg);
+    let digest = <k256::Secp256k1 as ecdsa::DigestAlgorithm>::Digest::new_with_prefix(msg);
     let bytes: FieldBytes = digest.clone().finalize_fixed();
 
     let payload_hash = Payload::from_legacy_ecdsa(bytes.into());

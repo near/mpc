@@ -1,6 +1,6 @@
 use anyhow::{Context as _, Result, anyhow};
 use blstrs::{G1Affine, G1Projective, G2Affine, G2Projective, Scalar};
-use elliptic_curve::{Field as _, Group as _, group::prime::PrimeCurveAffine as _};
+use elliptic_curve::{Field as _, Group as _, group::CurveAffine as _};
 use hkdf::Hkdf;
 use rand::rngs::SysRng;
 use rand_core::{CryptoRng, UnwrapErr};
