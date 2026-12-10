@@ -15,16 +15,17 @@ use crate::{
     participants::Participant,
 };
 
-/// Common reference string `(g0, h0, g1, h1)` of the dual-mode cryptosystem.
+/// Common reference string `(G0, H0, G1, H1)` of the dual-mode cryptosystem.
 ///
 /// The only constructor is [`Crs::derive`], so nobody knows the discrete
 /// logarithms relating the four points and the string is in messy mode except
 /// with negligible probability.
+#[expect(non_snake_case)]
 pub struct Crs {
-    g0: ProjectivePoint,
-    h0: ProjectivePoint,
-    g1: ProjectivePoint,
-    h1: ProjectivePoint,
+    G0: ProjectivePoint,
+    H0: ProjectivePoint,
+    G1: ProjectivePoint,
+    H1: ProjectivePoint,
 }
 
 impl Crs {
@@ -49,18 +50,18 @@ impl Crs {
             Ok(point)
         };
         Ok(Self {
-            g0: point(0)?,
-            h0: point(1)?,
-            g1: point(2)?,
-            h1: point(3)?,
+            G0: point(0)?,
+            H0: point(1)?,
+            G1: point(2)?,
+            H1: point(3)?,
         })
     }
 
-    /// Returns `(g0, h0)` if `choice` is 0 and `(g1, h1)` otherwise, in constant time.
+    /// Returns `(G0, H0)` if `choice` is 0 and `(G1, H1)` otherwise, in constant time.
     pub fn branch(&self, choice: Choice) -> (ProjectivePoint, ProjectivePoint) {
         (
-            ProjectivePoint::conditional_select(&self.g0, &self.g1, choice),
-            ProjectivePoint::conditional_select(&self.h0, &self.h1, choice),
+            ProjectivePoint::conditional_select(&self.G0, &self.G1, choice),
+            ProjectivePoint::conditional_select(&self.H0, &self.H1, choice),
         )
     }
 }
@@ -94,7 +95,7 @@ mod test {
     }
 
     fn points(crs: &Crs) -> [ProjectivePoint; 4] {
-        [crs.g0, crs.h0, crs.g1, crs.h1]
+        [crs.G0, crs.H0, crs.G1, crs.H1]
     }
 
     /// Vector of [RFC 9380, Appendix J.8.1](https://www.rfc-editor.org/rfc/rfc9380.html#appendix-J.8.1)
@@ -200,7 +201,7 @@ mod test {
         let branch1 = crs.branch(Choice::from(1));
 
         // Then
-        assert_eq!(branch0, (crs.g0, crs.h0));
-        assert_eq!(branch1, (crs.g1, crs.h1));
+        assert_eq!(branch0, (crs.G0, crs.H0));
+        assert_eq!(branch1, (crs.G1, crs.H1));
     }
 }
