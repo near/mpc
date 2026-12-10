@@ -18,14 +18,14 @@ use crate::{
 #[derive(ZeroizeOnDrop)]
 pub struct ReceiverSecrets {
     b: BitVector,
-    r: [Scalar; SECURITY_PARAMETER],
+    r: ScalarVector,
 }
 
 impl ReceiverSecrets {
     /// Takes one choice bit per transfer and samples a scalar for each.
     pub fn new(choices: &BitVector, rng: &mut impl CryptoRngCore) -> Self {
         // Step 1.1
-        let r = array::from_fn(|_| frost_core::random_nonzero::<Secp256K1Sha256, _>(rng));
+        let r = ScalarVector::random_nonzero(rng);
         Self { b: *choices, r }
     }
 
@@ -80,6 +80,22 @@ impl ReceiverSecrets {
             W - V
         }));
         Ok(M)
+    }
+}
+
+/// A vector of secret scalars, one per transfer of the batch.
+#[derive(ZeroizeOnDrop)]
+struct ScalarVector([Scalar; SECURITY_PARAMETER]);
+
+impl ScalarVector {
+    fn random_nonzero(rng: &mut impl CryptoRngCore) -> Self {
+        Self(array::from_fn(|_| {
+            frost_core::random_nonzero::<Secp256K1Sha256, _>(rng)
+        }))
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &Scalar> {
+        self.0.iter()
     }
 }
 
