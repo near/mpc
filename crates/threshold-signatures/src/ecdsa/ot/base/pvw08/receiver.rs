@@ -55,18 +55,17 @@ impl ReceiverSecrets {
         // A growing buffer would leave unwiped copies of the messages.
         let mut M = Zeroizing::new(Vec::with_capacity(SECURITY_PARAMETER));
         let transfers = self.r.iter().zip(self.b.bits()).zip(ciphertexts);
-        // Step 2.3
-        M.extend(transfers.map(|((r_i, b_i), ciphertext)| {
-            let select = |c0: &CoefficientCommitment, c1: &CoefficientCommitment| {
-                ProjectivePoint::conditional_select(&c0.value(), &c1.value(), b_i)
-            };
-            let U = select(&ciphertext.U0, &ciphertext.U1);
-            let W = select(&ciphertext.W0, &ciphertext.W1);
+        for ((r_i, b_i), ciphertext) in transfers {
+            let (U0, U1) = (ciphertext.U0.value(), ciphertext.U1.value());
+            let (W0, W1) = (ciphertext.W0.value(), ciphertext.W1.value());
+            let U = ProjectivePoint::conditional_select(&U0, &U1, b_i);
+            let W = ProjectivePoint::conditional_select(&W0, &W1, b_i);
+            // Step 2.3
             // `V` alone unmasks the chosen message.
             let V = Zeroizing::new(U * r_i);
             let V: &ProjectivePoint = &V;
-            W - V
-        }));
+            M.push(W - V);
+        }
         M
     }
 }
