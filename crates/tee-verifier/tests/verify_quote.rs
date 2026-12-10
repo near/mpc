@@ -16,7 +16,7 @@ use tee_verifier_interface::{
     VerificationResult, VerificationResultWithCollateralDates, VerifiedReport, VerifierError,
 };
 use test_utils::attestation::{
-    self, AttestationFixture, DSTACK_0_5_8, DSTACK_0_6_5, VALID_ATTESTATION_TIMESTAMP,
+    self, AttestationFixture, DSTACK_0_5_8, DSTACK_0_6_5, DSTACK_0_6_7, VALID_ATTESTATION_TIMESTAMP,
 };
 
 fn make_quote_bytes() -> QuoteBytes {
@@ -55,9 +55,9 @@ fn verify_quote__should_return_verified_td10_report_for_valid_fixture() {
         status: "UpToDate".to_string(),
         advisory_ids: vec![],
         report: Report::TD10(TDReport10 {
-            tee_tcb_svn: hex_arr("0b010400000000000000000000000000"),
+            tee_tcb_svn: hex_arr("0d010400000000000000000000000000"),
             mr_seam: hex_arr(
-                "7bf063280e94fb051f5dd7b1fc59ce9aac42bb961df8d44b709c9b0ff87a7b4df648657ba6d1189589feab1d5a3c9a9d",
+                "489e585f1c54bc5a02066c8c6ec21619ff0334ec6f21e07e2a35202c59183789c8057e7d97dd591bb08314b185819e72",
             ),
             mr_signer_seam: hex_arr(
                 "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
@@ -69,7 +69,7 @@ fn verify_quote__should_return_verified_td10_report_for_valid_fixture() {
                 "2a674327c50218dba880066b349b8d559d749ed68dce33fd651c184a877d084b07a9e583767a7ad5da13ed91deec2b70",
             ),
             mr_config_id: hex_arr(
-                "014d4e66730a5ec377c6a62f6f625357eef218eb13c6d454eb1dbb6126d3f0d11c000000000000000000000000000000",
+                "01c68b3eb2bd473d2ecc1c59cd36c7ee4355f39e09a64551807738a5e2f1bd9a55000000000000000000000000000000",
             ),
             mr_owner: hex_arr(
                 "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
@@ -81,19 +81,19 @@ fn verify_quote__should_return_verified_td10_report_for_valid_fixture() {
                 "e673be2f70beefb70b48a6109eed4715d7270d4683b3bf356fa25fafbf1aa76e39e9127e6e688ccda98bdab1d4d47f46",
             ),
             rt_mr1: hex_arr(
-                "2f72a4db2f7de90adeabe55607b0c1cf209fc243bc773f5862d1b00d3bb198e835e99d502e90a24005f0d1368dd24f29",
+                "21d36d7a206505748362d8d6621add7d1ffd286f9f0621a9186f78f4cf83d7534453349f8ba88e4855e43c083628c33a",
             ),
             rt_mr2: hex_arr(
-                "3d9910a33a26a769c5146dea31bea0d2924a7746ad09e121dabe709eddd5c647716f4d89279e0e24d8dbb93f9cdb605b",
+                "d234c5ee806a40c0290470f72eba805ef56d002a03b671b663370d9567a4fde7e0e9b16860a12bf4c5bbafa75f5a85a6",
             ),
             rt_mr3: hex_arr(
-                "cf69f48b11123559a95c95995fb69df9a6517da84624939f2cf5083d04edf8e5a7939f230bd63b4f8ac221dc0bddd0cf",
+                "50fcca806fb4a0d68aa3f3798907617feca7588781fe58a0b3140be474e7b1d52a85ee7e7570b90ed7c2c0e229fdb1d5",
             ),
             report_data: hex_arr(
-                "0001fb43a45339ebed05bfa22d423b773a32ed03242d69ee41775183f4848b39effba439103a1215d8c15213def5d029b1c20000000000000000000000000000",
+                "0001a1d165c3101fd5ca588339b974f91a7adb5d197e813db3992b4fcbc607209260110e2eb646dbe5c329f8b41932579a690000000000000000000000000000",
             ),
         }),
-        ppid: hex::decode("d208dfb1002346ae1bb4ef2a3c055292").unwrap(),
+        ppid: hex::decode("a42b7611aad3146d0fe359411503cb8e").unwrap(),
         qe_status: TcbStatusWithAdvisory {
             status: TcbStatus::UpToDate,
             advisory_ids: vec![],
@@ -108,7 +108,7 @@ fn verify_quote__should_return_verified_td10_report_for_valid_fixture() {
 
 #[rstest]
 fn verify_quote__should_verify_the_fixture_at_its_valid_timestamp(
-    #[values(&DSTACK_0_5_8, &DSTACK_0_6_5)] fixture: &AttestationFixture,
+    #[values(&DSTACK_0_5_8, &DSTACK_0_6_5, &DSTACK_0_6_7)] fixture: &AttestationFixture,
 ) {
     // Given
     set_timestamp_context(Duration::from_secs(fixture.valid_timestamp));
@@ -213,7 +213,7 @@ fn verify_quote_with_collateral_dates__should_return_verify_quote_report_and_fix
 
 #[rstest]
 fn verify_quote_with_collateral_dates__should_give_the_same_expiry_as_verify_locally(
-    #[values(&DSTACK_0_5_8, &DSTACK_0_6_5)] fixture: &AttestationFixture,
+    #[values(&DSTACK_0_5_8, &DSTACK_0_6_5, &DSTACK_0_6_7)] fixture: &AttestationFixture,
 ) {
     // Given
     set_timestamp_context(Duration::from_secs(fixture.valid_timestamp));
@@ -263,11 +263,11 @@ fn verify_quote_with_collateral_dates__should_give_the_same_expiry_as_verify_loc
 fn fixture_collateral_dates() -> CollateralDates {
     CollateralDates {
         earliest_issue_date: 1_526_899_510,
-        latest_issue_date: 1_794_961_869,
-        earliest_expiration_date: 1_797_553_190,
+        latest_issue_date: 1_796_862_425,
+        earliest_expiration_date: 1_799_452_673,
         qe_iden_earliest_issue_date: 1_526_899_510,
-        qe_iden_latest_issue_date: 1_794_961_268,
-        qe_iden_earliest_expiration_date: 1_797_553_268,
+        qe_iden_latest_issue_date: 1_796_860_673,
+        qe_iden_earliest_expiration_date: 1_799_452_673,
     }
 }
 
