@@ -68,8 +68,6 @@ pub async fn batch_ot_sender(
 #[cfg(test)]
 #[expect(non_snake_case)]
 mod test {
-    use std::array;
-
     use rand::SeedableRng;
     use rand_core::CryptoRngCore;
     use rstest::rstest;
@@ -79,35 +77,25 @@ mod test {
     use crate::{
         crypto::hash,
         ecdsa::{
-            CoefficientCommitment, Field, Secp256K1ScalarField,
+            CoefficientCommitment,
             ot::{bits::BitVector, test},
         },
         test_utils::MockCryptoRng,
     };
 
-    fn sender() -> Participant {
-        Participant::from(0u32)
-    }
-
-    fn receiver() -> Participant {
-        Participant::from(1u32)
-    }
+    const SENDER: u32 = 0;
+    const RECEIVER: u32 = 1;
 
     fn session_id(label: &str) -> SessionId {
         hash::hash(&label).unwrap().into()
     }
 
     fn crs() -> Crs {
-        Crs::derive(&session_id("session"), sender(), receiver()).unwrap()
+        Crs::derive(&session_id("session"), SENDER.into(), RECEIVER.into()).unwrap()
     }
 
     fn random_secrets(rng: &mut impl CryptoRngCore) -> ReceiverSecrets {
         ReceiverSecrets::new(&BitVector::random(rng), rng)
-    }
-
-    fn random_messages(rng: &mut impl CryptoRngCore) -> [[ProjectivePoint; 2]; SECURITY_PARAMETER] {
-        let mut point = || ProjectivePoint::GENERATOR * Secp256K1ScalarField::random(rng);
-        array::from_fn(|_| [point(), point()])
     }
 
     #[test]
@@ -116,7 +104,7 @@ mod test {
         let sid = session_id("session");
 
         // When
-        let (messages, (choices, output)) = test::run_pvw08_batch_ot(sid, sid).unwrap();
+        let (messages, choices, output) = test::run_pvw08_batch_ot(sid, sid).unwrap();
 
         // Then
         let expected: Vec<_> = messages
@@ -134,7 +122,7 @@ mod test {
         let receiver_sid = session_id("another session");
 
         // When
-        let (messages, (_, output)) = test::run_pvw08_batch_ot(sender_sid, receiver_sid).unwrap();
+        let (messages, _, output) = test::run_pvw08_batch_ot(sender_sid, receiver_sid).unwrap();
 
         // Then
         let leaked: Vec<_> = output
@@ -151,12 +139,13 @@ mod test {
         let mut rng = MockCryptoRng::seed_from_u64(42);
         let crs = crs();
         let secrets = random_secrets(&mut rng);
-        let messages = random_messages(&mut rng);
+        let messages = test::random_pvw08_messages(&mut rng);
         let randomness = SenderRandomness::random(&mut rng);
 
         // When
         let public_keys = secrets.public_keys(&crs);
-        let ciphertexts = encrypt(&crs, receiver(), &public_keys, &messages, &randomness).unwrap();
+        let ciphertexts =
+            encrypt(&crs, RECEIVER.into(), &public_keys, &messages, &randomness).unwrap();
 
         // Then
         // The digest covers both messages of the whole batch.
@@ -170,12 +159,12 @@ mod test {
         let mut rng = MockCryptoRng::seed_from_u64(42);
         let crs = crs();
         let mut public_keys = random_secrets(&mut rng).public_keys(&crs);
-        let messages = random_messages(&mut rng);
+        let messages = test::random_pvw08_messages(&mut rng);
         let randomness = SenderRandomness::random(&mut rng);
         public_keys.pop();
 
         // When
-        let result = encrypt(&crs, receiver(), &public_keys, &messages, &randomness);
+        let result = encrypt(&crs, RECEIVER.into(), &public_keys, &messages, &randomness);
 
         // Then
         assert_eq!(
@@ -183,7 +172,7 @@ mod test {
             Some(ProtocolError::UnexpectedLength {
                 expected: SECURITY_PARAMETER,
                 actual: SECURITY_PARAMETER - 1,
-                participant: receiver(),
+                participant: RECEIVER.into(),
             })
         );
     }
@@ -202,12 +191,12 @@ mod test {
         let mut rng = MockCryptoRng::seed_from_u64(42);
         let crs = crs();
         let mut public_keys = random_secrets(&mut rng).public_keys(&crs);
-        let messages = random_messages(&mut rng);
+        let messages = test::random_pvw08_messages(&mut rng);
         let randomness = SenderRandomness::random(&mut rng);
         set_identity(&mut public_keys[2]);
 
         // When
-        let result = encrypt(&crs, receiver(), &public_keys, &messages, &randomness);
+        let result = encrypt(&crs, RECEIVER.into(), &public_keys, &messages, &randomness);
 
         // Then
         assert_eq!(result.err(), Some(ProtocolError::IdentityElement));
@@ -220,14 +209,14 @@ mod test {
         let crs = crs();
         let secrets = random_secrets(&mut rng);
         let public_keys = secrets.public_keys(&crs);
-        let messages = random_messages(&mut rng);
+        let messages = test::random_pvw08_messages(&mut rng);
         let randomness = SenderRandomness::random(&mut rng);
         let mut ciphertexts =
-            encrypt(&crs, receiver(), &public_keys, &messages, &randomness).unwrap();
+            encrypt(&crs, RECEIVER.into(), &public_keys, &messages, &randomness).unwrap();
         ciphertexts.pop();
 
         // When
-        let result = secrets.decrypt(sender(), &ciphertexts);
+        let result = secrets.decrypt(SENDER.into(), &ciphertexts);
 
         // Then
         assert_eq!(
@@ -235,7 +224,7 @@ mod test {
             Some(ProtocolError::UnexpectedLength {
                 expected: SECURITY_PARAMETER,
                 actual: SECURITY_PARAMETER - 1,
-                participant: sender(),
+                participant: SENDER.into(),
             })
         );
     }

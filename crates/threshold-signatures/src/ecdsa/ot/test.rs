@@ -1,6 +1,7 @@
 use std::array;
 
 use rand::SeedableRng;
+use rand_core::CryptoRngCore;
 use zeroize::Zeroizing;
 
 use super::base::co15::BatchRandomOTOutputSender;
@@ -47,40 +48,42 @@ pub fn run_batch_random_ot()
 pub type Pvw08Messages = [[ProjectivePoint; 2]; SECURITY_PARAMETER];
 pub type Pvw08Output = Zeroizing<Vec<ProjectivePoint>>;
 
+/// Samples the sender's two messages of every transfer.
+pub fn random_pvw08_messages(rng: &mut impl CryptoRngCore) -> Pvw08Messages {
+    let mut point = || ProjectivePoint::GENERATOR * Secp256K1ScalarField::random(rng);
+    array::from_fn(|_| [point(), point()])
+}
+
 /// Run the PVW08 batch OT protocol between two parties, each with its own
-/// session identifier. Returns the sender's messages, then the receiver's
-/// choice bits and output.
+/// session identifier. Returns the sender's messages, the receiver's choice
+/// bits and the receiver's output.
 pub fn run_pvw08_batch_ot(
     sender_sid: SessionId,
     receiver_sid: SessionId,
-) -> Result<(Pvw08Messages, (BitVector, Pvw08Output)), ProtocolError> {
+) -> Result<(Pvw08Messages, BitVector, Pvw08Output), ProtocolError> {
     let mut rng = MockCryptoRng::seed_from_u64(42);
     let s = Participant::from(0u32);
     let r = Participant::from(1u32);
     let comms_s = Comms::with_buffer_capacity(usize::MAX);
     let comms_r = Comms::with_buffer_capacity(usize::MAX);
 
-    test_utils::run_two_party_protocol(
+    let messages = random_pvw08_messages(&mut rng);
+    let randomness = SenderRandomness::random(&mut rng);
+    let choices = BitVector::random(&mut rng);
+    let secrets = ReceiverSecrets::new(&choices, &mut rng);
+
+    let chan_s = comms_s.private_channel(s, r);
+    let chan_r = comms_r.private_channel(r, s);
+    let sender =
+        async move { pvw08::batch_ot_sender(chan_s, &sender_sid, s, &messages, &randomness).await };
+    let receiver =
+        async move { pvw08::batch_ot_receiver(chan_r, &receiver_sid, r, &secrets).await };
+
+    let ((), output) = test_utils::run_two_party_protocol(
         s,
         r,
-        &mut internal::make_protocol(comms_s.clone(), {
-            let mut point = || ProjectivePoint::GENERATOR * Secp256K1ScalarField::random(&mut rng);
-            let messages: Pvw08Messages = array::from_fn(|_| [point(), point()]);
-            let randomness = SenderRandomness::random(&mut rng);
-            let chan = comms_s.private_channel(s, r);
-            async move {
-                pvw08::batch_ot_sender(chan, &sender_sid, s, &messages, &randomness).await?;
-                Ok(messages)
-            }
-        }),
-        &mut internal::make_protocol(comms_r.clone(), {
-            let choices = BitVector::random(&mut rng);
-            let secrets = ReceiverSecrets::new(&choices, &mut rng);
-            let chan = comms_r.private_channel(r, s);
-            async move {
-                let output = pvw08::batch_ot_receiver(chan, &receiver_sid, r, &secrets).await?;
-                Ok((choices, output))
-            }
-        }),
-    )
+        &mut internal::make_protocol(comms_s, sender),
+        &mut internal::make_protocol(comms_r, receiver),
+    )?;
+    Ok((messages, choices, output))
 }
