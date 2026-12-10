@@ -1105,7 +1105,7 @@ pub mod testing {
     use crate::primitives::ParticipantId;
     use ed25519_dalek::SigningKey;
     use near_account_id::AccountId;
-    use rand::Rng;
+    use rand::RngExt;
     pub use test_port_allocator::{NodeTestPorts, TestPorts};
 
     /// Each place that passes a port seed into [`generate_test_p2p_configs`] or
@@ -1164,7 +1164,7 @@ pub mod testing {
         // this is a hack to make sure that when tests run in parallel, they don't
         // collide on the same port.
         ports: &TestPorts,
-        rng: &mut (impl rand::CryptoRng + rand::RngCore),
+        rng: &mut impl rand::CryptoRng,
     ) -> anyhow::Result<Vec<(MpcConfig, SigningKey)>> {
         let p2p_keypairs = participant_accounts
             .iter()
@@ -1177,7 +1177,7 @@ pub mod testing {
             .enumerate()
         {
             participants.push(ParticipantInfo {
-                id: ParticipantId::from_raw(rng.r#gen()),
+                id: ParticipantId::from_raw(rng.random()),
                 address: "127.0.0.1".to_string(),
                 port: ports.p2p_port(i),
                 p2p_public_key: p2p_signing_key.verifying_key(),
@@ -1233,7 +1233,7 @@ mod tests {
     use futures::FutureExt;
     use mpc_primitives::{AttemptId, EpochId, KeyEventId, domain::DomainId};
     use mpc_tls::tls;
-    use rand::{Rng, SeedableRng, rngs::StdRng};
+    use rand::{RngExt, SeedableRng, rngs::StdRng};
     use rstest::rstest;
     use rustls::ClientConfig;
     use std::{collections::BTreeMap, sync::Arc, time::Duration};
@@ -1278,9 +1278,9 @@ mod tests {
 
             for _ in 0..100 {
                 // TODO: adjust test
-                let domain_id = rng.r#gen();
-                let epoch_id = rng.r#gen();
-                let n_attempts = rng.r#gen::<usize>() % 100;
+                let domain_id = rng.random();
+                let epoch_id = rng.random();
+                let n_attempts = rng.random::<u64>() % 100;
                 let mut attempt_id = AttemptId::new();
                 for _ in 0..n_attempts {
                     attempt_id = attempt_id.next();

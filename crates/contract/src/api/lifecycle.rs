@@ -223,7 +223,7 @@ mod tests {
     use dtos::{DomainConfig, DomainId, DomainPurpose, Protocol, ReconstructionThreshold};
     use rand::{SeedableRng, rngs::StdRng};
 
-    fn parameters(rng: &mut impl rand::Rng) -> GovernanceThresholdParameters {
+    fn parameters(rng: &mut impl rand::RngExt) -> GovernanceThresholdParameters {
         GovernanceThresholdParameters::new(
             test_utils::gen_participants(3, rng),
             GovernanceThreshold::new(2),

@@ -922,7 +922,7 @@ mod tests {
     fn make_request(
         participants: &[ParticipantId],
         desired_leader_order: &[usize],
-        rng: &mut impl rand::Rng,
+        rng: &mut impl rand::RngExt,
     ) -> TestRequest {
         let desired_leader_order = desired_leader_order
             .iter()
@@ -930,7 +930,7 @@ mod tests {
             .collect::<Vec<_>>();
         loop {
             let request = SignatureRequest {
-                id: CryptoHash(rng.r#gen()).into(),
+                id: CryptoHash(rng.random()).into(),
                 // All other fields are irrelevant for the test.
                 receipt_id: CryptoHash([0; 32]),
                 payload: Payload::from_legacy_ecdsa([0; 32]),
@@ -1042,7 +1042,7 @@ mod tests {
 
         fn add_request_follower(&mut self) -> TestRequest {
             let n = self.participant_ids.len();
-            let r = <rand::rngs::StdRng as rand::Rng>::gen_range(&mut self.rng, 0..n - 1);
+            let r = <rand::rngs::StdRng as rand::RngExt>::random_range(&mut self.rng, 0..n - 1);
             let leader_idx = if r >= TestSetup::MY_INDEX { r + 1 } else { r };
             let request = make_request(&self.participant_ids, &[leader_idx], &mut self.rng);
             self.requests_to_submit.push(request.clone());

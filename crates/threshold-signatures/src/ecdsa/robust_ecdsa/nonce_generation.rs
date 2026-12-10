@@ -8,7 +8,7 @@ use crate::{
     protocol::{helpers, internal::SharedChannel},
 };
 use frost_secp256k1::{Group, Secp256K1Group};
-use rand_core::CryptoRngCore;
+use rand_core::CryptoRng;
 use zeroize::ZeroizeOnDrop;
 
 type C = Secp256K1Sha256;
@@ -128,7 +128,7 @@ pub async fn nonce_generation_round(
     participants: &ParticipantList,
     me: Participant,
     args: SignArguments,
-    mut rng: impl CryptoRngCore,
+    mut rng: impl CryptoRng,
 ) -> Result<NonceGenerationOutput, ProtocolError> {
     let k_me = frost_core::random_nonzero::<C, _>(&mut rng);
     let wait_round_1 = chan.next_waitpoint();

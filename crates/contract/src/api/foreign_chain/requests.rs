@@ -213,7 +213,7 @@ mod tests {
     fn make_chains_available(
         contract: &mut MpcContract,
         chains: impl IntoIterator<Item = dtos::ForeignChain>,
-        rng: &mut impl rand::Rng,
+        rng: &mut impl rand::RngExt,
     ) {
         let chains: Vec<_> = chains.into_iter().collect();
         for chain in &chains {
@@ -534,9 +534,7 @@ mod tests {
         let secret_key_ec: elliptic_curve::SecretKey<Secp256k1> =
             elliptic_curve::SecretKey::from_bytes(&secret_key.to_bytes()).unwrap();
         let secret_key = SigningKey::from_bytes(&secret_key_ec.to_bytes()).unwrap();
-        let (signature, recovery_id) = secret_key
-            .sign_prehash_recoverable(&payload_hash.0)
-            .unwrap();
+        let (signature, recovery_id) = secret_key.sign_prehash_recoverable(&payload_hash.0);
         let signature = dtos::SignatureResponse::Secp256k1(
             dtos::K256Signature::from_ecdsa_recoverable(&signature, recovery_id),
         );

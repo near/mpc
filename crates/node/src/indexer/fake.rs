@@ -59,7 +59,7 @@ pub struct FakeMpcContractState {
 }
 
 impl FakeMpcContractState {
-    pub fn new(rng: &mut impl rand::Rng) -> Self {
+    pub fn new(rng: &mut impl rand::RngExt) -> Self {
         let state = ProtocolContractState::NotInitialized;
         let config = dtos::InitConfig {
             key_event_timeout_blocks: Some(dtos::BlockCount::from(10)),
@@ -1023,7 +1023,7 @@ impl FakeIndexerManager {
         clock: Clock,
         txn_delay_blocks: u64,
         block_time: std::time::Duration,
-        rng: &mut impl rand::Rng,
+        rng: &mut impl rand::RngExt,
     ) -> Self {
         let (txn_sender, txn_receiver) = mpsc::unbounded_channel();
         let (state_change_sender, _) = broadcast::channel(1000);

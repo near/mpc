@@ -5,7 +5,8 @@ use near_contract_transport::{NearKitCaller, PollInterval};
 use near_kit::Near;
 use near_mpc_contract_interface::client::MpcContractHandle;
 use near_mpc_contract_interface::types as contract_types;
-use rand_core::OsRng;
+use rand::rngs::SysRng;
+use rand_core::UnwrapErr;
 use std::{
     path::{Path, PathBuf},
     str::FromStr,
@@ -257,7 +258,7 @@ fn spawn_shutdown_on_signal(shutdown: CancellationToken) {
 }
 
 pub async fn generate_secrets(secrets_storage: &impl ports::SecretsRepository) {
-    let persistent_secrets = PersistentSecrets::generate(&mut OsRng);
+    let persistent_secrets = PersistentSecrets::generate(&mut UnwrapErr(SysRng));
     secrets_storage
         .store_secrets(&persistent_secrets)
         .await

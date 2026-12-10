@@ -1,4 +1,4 @@
-use rand_core::CryptoRngCore;
+use rand_core::CryptoRng;
 
 use crate::ReconstructionThreshold;
 use crate::ecdsa::ot_based_ecdsa::triples::{TriplePub, TripleShare};
@@ -10,7 +10,7 @@ use crate::participants::Participant;
 ///
 /// Only for tests: whoever runs this learns the triple's secrets.
 pub fn deal_triple(
-    rng: &mut impl CryptoRngCore,
+    rng: &mut impl CryptoRng,
     participants: &[Participant],
     threshold: ReconstructionThreshold,
 ) -> Result<(TriplePub, Vec<TripleShare>), ProtocolError> {

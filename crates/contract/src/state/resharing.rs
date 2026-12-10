@@ -230,7 +230,7 @@ pub mod tests {
     use rstest::rstest;
     use std::collections::{BTreeMap, BTreeSet};
 
-    fn test_resharing_contract_state_for(num_domains: usize, rng: &mut impl rand::Rng) {
+    fn test_resharing_contract_state_for(num_domains: usize, rng: &mut impl rand::RngExt) {
         println!("Testing with {} domains", num_domains);
         let (mut env, mut state) = test_utils::gen_resharing_state(num_domains, rng);
         let candidates: BTreeSet<AccountId> = state

@@ -1,11 +1,5 @@
-use k256::{
-    Secp256k1,
-    elliptic_curve::{
-        Group as _,
-        hash2curve::{ExpandMsgXmd, GroupDigest},
-    },
-};
-use sha2::Sha256;
+use hash2curve::GroupDigest;
+use k256::{Secp256k1, elliptic_curve::Group as _};
 use subtle::{Choice, ConditionallySelectable};
 
 use crate::{
@@ -69,15 +63,14 @@ impl Crs {
 /// Hashes the concatenation of `msg` with the RFC 9380 suite
 /// `secp256k1_XMD:SHA-256_SSWU_RO_`.
 fn hash_to_curve(dst: &[u8], msg: &[&[u8]]) -> Result<ProjectivePoint, ProtocolError> {
-    Secp256k1::hash_from_bytes::<ExpandMsgXmd<Sha256>>(msg, &[dst])
-        .map_err(|_| ProtocolError::HashingError)
+    Secp256k1::hash_from_bytes(msg, &[dst]).map_err(|_| ProtocolError::HashingError)
 }
 
 #[cfg(test)]
 #[expect(non_snake_case)]
 mod test {
     use frost_core::Group;
-    use k256::elliptic_curve::sec1::ToEncodedPoint;
+    use k256::elliptic_curve::sec1::ToSec1Point;
     use rstest::rstest;
 
     use super::*;
@@ -109,7 +102,7 @@ mod test {
         let point = hash_to_curve(dst, &[b""]).unwrap();
 
         // Then
-        let encoded = point.to_affine().to_encoded_point(false);
+        let encoded = point.to_affine().to_sec1_point(false);
         let (x, y) = (encoded.x().unwrap(), encoded.y().unwrap());
         assert_eq!(
             [hex::encode(x), hex::encode(y)],

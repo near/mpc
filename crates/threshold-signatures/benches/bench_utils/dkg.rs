@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use rand_core::{CryptoRngCore, SeedableRng};
+use rand_core::{CryptoRng, SeedableRng};
 
 use threshold_signatures::{
     Ciphersuite, KeygenOutput, ReconstructionThreshold,
@@ -10,7 +10,7 @@ use threshold_signatures::{
 };
 
 /// Used to prepare DKG keygen protocols for benchmarking
-pub fn prepare_dkg<C: Ciphersuite, R: CryptoRngCore + SeedableRng + Send + 'static>(
+pub fn prepare_dkg<C: Ciphersuite, R: CryptoRng + SeedableRng + Send + 'static>(
     num_participants: usize,
     threshold: ReconstructionThreshold,
     rng: &mut R,
