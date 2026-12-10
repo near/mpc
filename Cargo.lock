@@ -3193,6 +3193,7 @@ version = "3.20.0"
 dependencies = [
  "anyhow",
  "backon",
+ "base64 0.23.1",
  "blstrs",
  "bs58 0.5.1",
  "ed25519-dalek 2.2.0",

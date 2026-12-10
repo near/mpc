@@ -270,8 +270,8 @@ keeps parallel tests from colliding. If a test crashes and leaves an orphan
 
 ### 6. Foreign chain mocks
 
-`foreign_chain_mock.rs` exposes `setup_bitcoin_mock`, `setup_evm_mock`, and
-`setup_starknet_mock`. Each takes an `httpmock::MockServer` and attaches a
+`foreign_chain_mock.rs` exposes `setup_bitcoin_mock`, `setup_evm_mock`,
+`setup_starknet_mock`, and `setup_svm_mock`. Each takes an `httpmock::MockServer` and attaches a
 POST `/` handler that returns hardcoded JSON-RPC responses for the methods
 the MPC nodes call during `verify_foreign_transaction`. Tests own the
 `MockServer`s directly (rather than a wrapping struct) so they can wire the
