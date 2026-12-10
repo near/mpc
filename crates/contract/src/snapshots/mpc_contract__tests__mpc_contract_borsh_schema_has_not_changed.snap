@@ -624,6 +624,10 @@ BorshSchemaContainer {
                         "add_domains_votes",
                         "AddDomainsVotes",
                     ),
+                    (
+                        "pending_read_rpc_requests",
+                        "PendingReadRpcRequests",
+                    ),
                 ],
             ),
         },
@@ -739,6 +743,20 @@ BorshSchemaContainer {
                     (
                         "participants",
                         "Vec<(AccountId, ParticipantId, ParticipantInfo)>",
+                    ),
+                ],
+            ),
+        },
+        "PendingReadRpcRequests": Struct {
+            fields: NamedFields(
+                [
+                    (
+                        "next_yield_counter",
+                        "u64",
+                    ),
+                    (
+                        "by_yield_id",
+                        "LookupMap",
                     ),
                 ],
             ),

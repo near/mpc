@@ -20,6 +20,7 @@ pub mod v3_19_0_state;
 #[cfg(feature = "bench-contract-methods")]
 mod bench;
 mod dto_mapping;
+mod pending_read_rpc_requests;
 mod pending_requests;
 #[cfg(feature = "sandbox-test-methods")]
 mod sandbox_test_methods;
@@ -30,7 +31,8 @@ mod sandbox_test_methods;
 pub use crate::pending_requests::MAX_PENDING_REQUEST_FAN_OUT;
 
 use crate::{
-    foreign_chains_metadata::ForeignChainsMetadata, primitives::domain::AddDomainsVotes,
+    foreign_chains_metadata::ForeignChainsMetadata,
+    pending_read_rpc_requests::PendingReadRpcRequests, primitives::domain::AddDomainsVotes,
     primitives::threshold_votes::GovernanceThresholdParametersVotes, tee::tee_state::TeeState,
     tee::verifier_votes::TeeVerifierVotes, update::ContractUpdateVotes,
 };
@@ -79,6 +81,7 @@ pub struct MpcContract {
     genesis_hash: Option<GenesisHash>,
     /// Pending votes to add domains; storage-backed, so kept outside [`ProtocolContractState`].
     add_domains_votes: AddDomainsVotes,
+    pending_read_rpc_requests: PendingReadRpcRequests,
 }
 
 impl Default for MpcContract {
