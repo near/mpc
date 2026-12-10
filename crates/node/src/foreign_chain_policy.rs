@@ -10,7 +10,7 @@ use crate::indexer::foreign_chain::ForeignChainSupporters;
 use crate::primitives::ParticipantId;
 use crate::requests::queue::RefineEligibleLeaders;
 use crate::tracking::{self, AutoAbortTask};
-use crate::types::VerifyForeignTxRequest;
+use crate::types::Request;
 
 /// Participants supporting each available foreign chain; chains without a
 /// signing quorum are omitted.
@@ -133,11 +133,11 @@ fn resolve_participant_ids(
         .collect()
 }
 
-/// Narrows verify-foreign-tx leader selection to the participants supporting the
-/// request's chain, always reading the freshest supporters snapshot. A leader is
-/// only elected when a quorum of supporters is eligible, so an under-quorum
-/// request parks instead of burning attempts that cannot find a compatible
-/// triple pair.
+/// Narrows leader selection to the participants supporting the request's
+/// foreign chain, always reading the freshest supporters snapshot. A leader is
+/// only elected when a quorum of supporters is eligible, so a request below
+/// quorum parks instead of burning attempts that cannot find a compatible
+/// triple pair. A request without a foreign chain gets no leader.
 pub(crate) struct ForeignChainLeadersRefiner {
     supporters_receiver: watch::Receiver<SupportersByForeignChain>,
     /// [`foreign_tx_required_active_signers`] of the running domains, `None`
@@ -157,24 +157,25 @@ impl ForeignChainLeadersRefiner {
     }
 }
 
-impl RefineEligibleLeaders<VerifyForeignTxRequest> for ForeignChainLeadersRefiner {
+impl<ForeignChainRequest: Request> RefineEligibleLeaders<ForeignChainRequest>
+    for ForeignChainLeadersRefiner
+{
     fn refine(
         &self,
-        request: &VerifyForeignTxRequest,
+        request: &ForeignChainRequest,
         eligible: &HashSet<ParticipantId>,
     ) -> HashSet<ParticipantId> {
-        let refined = match self
-            .supporters_receiver
-            .borrow()
-            .get(&request.request.chain())
-        {
+        let Some(chain) = request.get_foreign_chain() else {
+            return HashSet::new();
+        };
+        let refined = match self.supporters_receiver.borrow().get(&chain) {
             Some(supporters) => supporters & eligible,
             None => return HashSet::new(),
         };
         match self.quorum {
             None => {
                 tracing::error!(
-                    chain = ?request.request.chain(),
+                    ?chain,
                     "chain has supporters but there is no ForeignTx domain, this should never happen"
                 );
                 refined
@@ -195,6 +196,7 @@ impl RefineEligibleLeaders<VerifyForeignTxRequest> for ForeignChainLeadersRefine
 mod tests {
     use super::*;
     use crate::config::{ParticipantInfo, ParticipantsConfig};
+    use crate::types::{SignatureRequest, VerifyForeignTxRequest};
     use ed25519_dalek::SigningKey;
     use std::time::Duration;
 
@@ -510,6 +512,31 @@ mod tests {
 
         // Then
         assert_eq!(refined, participant_set(&[1, 2]));
+    }
+
+    #[test]
+    fn foreign_chain_leaders_refiner__should_allow_nobody_when_request_has_no_foreign_chain() {
+        // Given
+        let supporters = SupportersByForeignChain::from([(
+            dtos::ForeignChain::Ethereum,
+            participant_set(&[0, 1]),
+        )]);
+        let (_sender, receiver) = watch::channel(supporters);
+        let refiner = ForeignChainLeadersRefiner::new(receiver, Some(1));
+        let request = SignatureRequest {
+            id: near_indexer_primitives::CryptoHash([1; 32]).into(),
+            receipt_id: near_indexer_primitives::CryptoHash([2; 32]),
+            payload: dtos::Payload::from_legacy_ecdsa([3; 32]),
+            tweak: dtos::Tweak::new([4; 32]),
+            timestamp_nanosec: 0,
+            domain: mpc_primitives::domain::DomainId(0),
+        };
+
+        // When
+        let refined = refiner.refine(&request, &participant_set(&[0, 1]));
+
+        // Then
+        assert_eq!(refined, HashSet::new());
     }
 
     #[test]
