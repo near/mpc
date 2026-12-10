@@ -126,10 +126,10 @@ pub trait PermanentKeyStorageBackend: Send + Sync {
 /// When we generate or reshare a key, that key goes into temporary key storage first,
 /// and only when we transition to Running do we move it to permanent key storage.
 ///
-/// Keysets older than the latest one are deleted, since a share of an earlier epoch still counts
-/// towards reconstructing the key. The exceptions are the newest keyset of an earlier epoch, kept
-/// as a fallback should the keys of the latest epoch prove unusable, and any keyset with more
-/// domains than the latest one, which holds shares the latest one lacks.
+/// Keysets that the latest one replaces are deleted, since a share of an earlier epoch still
+/// counts towards reconstructing the key. The exception is the newest of them from an earlier
+/// epoch, kept as a fallback should the keys of the latest epoch prove unusable. An older keyset
+/// with more domains is kept with a warning, since it means the stored keysets are inconsistent.
 pub struct PermanentKeyStorage<B> {
     backend: B,
 }
@@ -150,8 +150,8 @@ impl<B: PermanentKeyStorageBackend> PermanentKeyStorage<B> {
         Ok(data.map(|data| serde_json::from_slice(&data)).transpose()?)
     }
 
-    /// Deletes the keysets older than the stored one, except the newest one of an earlier epoch
-    /// and those with more domains than the stored one. Deletes nothing when no keyset is stored.
+    /// Deletes the keysets that the stored one replaces, except the newest of them from an
+    /// earlier epoch. Deletes nothing when no keyset is stored.
     pub async fn prune(&self) -> anyhow::Result<()> {
         // Without a stored keyset, the files may be the only copies left.
         let Some(stored) = self.load().await? else {
@@ -162,6 +162,18 @@ impl<B: PermanentKeyStorageBackend> PermanentKeyStorage<B> {
 
     async fn delete_outdated(&self, current: StorageIdentifier) -> anyhow::Result<()> {
         let stored = self.backend.list().await?;
+        let not_replaced: Vec<String> = stored
+            .range(..current)
+            .filter(|id| current.replaces(**id) == Replacement::MustNotReplace)
+            .map(ToString::to_string)
+            .collect();
+        if !not_replaced.is_empty() {
+            tracing::warn!(
+                %current,
+                ?not_replaced,
+                "keeping older permanent keysets that the current one does not replace"
+            );
+        }
         self.backend
             .delete(identifiers_to_delete(current, &stored))
             .await
@@ -170,9 +182,8 @@ impl<B: PermanentKeyStorageBackend> PermanentKeyStorage<B> {
     /// Attempts to store the given [`PermanentKeyshareData`] in persistent storage,
     /// replacing existing data only if the new keyset is considered valid.
     ///
-    /// The keysets stored before it are deleted, except the newest one of an earlier epoch and
-    /// those with more domains than it, so only call this with the keyset the contract is Running
-    /// in, or Resharing from.
+    /// The keysets it replaces are deleted, except the newest of them from an earlier epoch, so
+    /// only call this with the keyset the contract is Running in, or Resharing from.
     ///
     /// Validation is performed against the latest stored keyset to prevent
     /// accidental downgrades or mismatches.
@@ -242,15 +253,17 @@ impl<B: PermanentKeyStorageBackend> PermanentKeyStorage<B> {
 }
 
 /// Returns the identifiers in `stored` of the keysets that `current` replaces, except the newest
-/// keyset in `stored` of an earlier epoch.
+/// of them from an earlier epoch.
 fn identifiers_to_delete(
     current: StorageIdentifier,
     stored: &BTreeSet<StorageIdentifier>,
 ) -> BTreeSet<StorageIdentifier> {
-    let previous = stored.iter().rfind(|id| id.epoch_id < current.epoch_id);
-    stored
+    let replaced = stored
         .iter()
-        .filter(|id| current.replaces(**id) == Replacement::Replaces && Some(*id) != previous)
+        .filter(|id| current.replaces(**id) == Replacement::Replaces);
+    let previous = replaced.clone().rfind(|id| id.epoch_id < current.epoch_id);
+    replaced
+        .filter(|id| Some(*id) != previous)
         .copied()
         .collect()
 }
@@ -537,14 +550,14 @@ mod tests {
         ],
         &[id("epoch_0_with_1_domains")],
     )]
-    #[case::the_older_keysets_of_the_previous_epoch(
+    #[case::not_the_older_keysets_of_the_previous_epoch_when_it_has_more_domains(
         id("epoch_2_with_1_domains"),
         &[
             id("epoch_1_with_1_domains"),
             id("epoch_1_with_2_domains"),
             id("epoch_2_with_1_domains"),
         ],
-        &[id("epoch_1_with_1_domains")],
+        &[],
     )]
     #[case::the_older_keysets_of_the_previous_epoch_when_it_has_as_many_domains(
         id("epoch_2_with_2_domains"),
@@ -584,14 +597,14 @@ mod tests {
         ],
         &[],
     )]
-    #[case::the_epochs_before_the_previous_one_when_it_has_more_domains(
+    #[case::not_the_epochs_before_the_previous_one_when_it_has_more_domains(
         id("epoch_3_with_1_domains"),
         &[
             id("epoch_1_with_1_domains"),
             id("epoch_2_with_2_domains"),
             id("epoch_3_with_1_domains"),
         ],
-        &[id("epoch_1_with_1_domains")],
+        &[],
     )]
     fn identifiers_to_delete__should_return_only_older_keysets_except_the_newest_of_an_earlier_epoch(
         #[case] current: StorageIdentifier,
