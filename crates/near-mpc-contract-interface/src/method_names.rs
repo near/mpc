@@ -7,11 +7,13 @@
 pub const SIGN: &str = "sign";
 pub const REQUEST_APP_PRIVATE_KEY: &str = "request_app_private_key";
 pub const VERIFY_FOREIGN_TRANSACTION: &str = "verify_foreign_transaction";
+pub const READ_RPC: &str = "read_rpc";
 
 // Node response methods
 pub const RESPOND: &str = "respond";
 pub const RESPOND_CKD: &str = "respond_ckd";
 pub const RESPOND_VERIFY_FOREIGN_TX: &str = "respond_verify_foreign_tx";
+pub const RESPOND_READ_RPC: &str = "respond_read_rpc";
 
 // Vote methods
 pub const VOTE_PK: &str = "vote_pk";
