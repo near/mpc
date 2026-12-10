@@ -2,10 +2,9 @@ use std::array;
 
 use rand::SeedableRng;
 use rand_core::{CryptoRngCore, RngCore};
-use zeroize::Zeroizing;
 
 use super::base::co15::BatchRandomOTOutputSender;
-use super::base::pvw08::{self, Crs};
+use super::base::pvw08::{self, ChosenMessages, Crs};
 use super::bits::{BitVector, SquareBitMatrix};
 
 use crate::test_utils::MockCryptoRng;
@@ -46,7 +45,6 @@ pub fn run_batch_random_ot()
 }
 
 pub type Pvw08Messages = [[ProjectivePoint; 2]; SECURITY_PARAMETER];
-pub type Pvw08Output = Zeroizing<Vec<ProjectivePoint>>;
 
 /// Samples the sender's two messages of every transfer.
 pub fn random_pvw08_messages(rng: &mut impl CryptoRngCore) -> Pvw08Messages {
@@ -60,7 +58,7 @@ pub fn random_pvw08_messages(rng: &mut impl CryptoRngCore) -> Pvw08Messages {
 pub fn run_pvw08_batch_ot(
     sender_sid: SessionId,
     receiver_sid: SessionId,
-) -> Result<(Pvw08Messages, BitVector, Pvw08Output), ProtocolError> {
+) -> Result<(Pvw08Messages, BitVector, ChosenMessages), ProtocolError> {
     let mut rng = MockCryptoRng::seed_from_u64(42);
     let s = Participant::from(0u32);
     let r = Participant::from(1u32);

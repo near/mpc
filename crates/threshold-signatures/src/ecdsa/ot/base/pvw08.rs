@@ -8,12 +8,11 @@ mod receiver;
 mod sender;
 
 pub use crs::Crs;
-pub use receiver::{ReceiverPublicKey, ReceiverSecrets};
+pub use receiver::{ChosenMessages, ReceiverPublicKey, ReceiverSecrets};
 pub use sender::SenderCiphertext;
 
 use rand_core::CryptoRngCore;
 use serde::Deserialize;
-use zeroize::Zeroizing;
 
 use crate::{
     crypto::constants::SECURITY_PARAMETER,
@@ -49,7 +48,7 @@ pub async fn batch_ot_receiver(
     crs: &Crs,
     choices: &BitVector,
     rng: &mut impl CryptoRngCore,
-) -> Result<Zeroizing<Vec<ProjectivePoint>>, ProtocolError> {
+) -> Result<ChosenMessages, ProtocolError> {
     // Step 1.1
     let secrets = ReceiverSecrets::new(choices, rng);
 
@@ -101,6 +100,7 @@ mod test {
 
     use rand::SeedableRng;
     use rstest::rstest;
+    use serde::{Serialize, de::DeserializeOwned};
     use subtle::ConditionallySelectable;
 
     use super::*;
@@ -121,8 +121,28 @@ mod test {
         Crs::derive(&session_id("session"), SENDER.into(), RECEIVER.into()).unwrap()
     });
 
-    fn random_secrets(rng: &mut impl CryptoRngCore) -> ReceiverSecrets {
-        ReceiverSecrets::new(&BitVector::random(rng), rng)
+    /// The two messages of an honest run: the public keys and the ciphertexts.
+    fn wire_messages() -> (Batch<ReceiverPublicKey>, Vec<SenderCiphertext>) {
+        let mut rng = MockCryptoRng::seed_from_u64(42);
+        let secrets = ReceiverSecrets::new(&BitVector::random(&mut rng), &mut rng);
+        let messages = test::random_pvw08_messages(&mut rng);
+        let public_keys = Batch::try_from(secrets.public_keys(&CRS)).unwrap();
+        let masks = sender::randomize(&CRS, &public_keys.0, &mut rng);
+        let ciphertexts = sender::mask_messages(&masks, &messages);
+        (public_keys, ciphertexts)
+    }
+
+    /// Decodes `batch` after zeroing the first point of its first item.
+    fn decode_with_a_malformed_point<T>(batch: &[T]) -> Option<String>
+    where
+        T: Serialize + DeserializeOwned,
+    {
+        let bytes = rmp_serde::to_vec(batch).unwrap();
+        let mut items: Vec<Vec<Vec<u8>>> = rmp_serde::from_slice(&bytes).unwrap();
+        items[0][0].fill(0);
+        let bytes = rmp_serde::to_vec(&items).unwrap();
+        let result = rmp_serde::from_slice::<Batch<T>>(&bytes);
+        result.err().map(|error| error.to_string())
     }
 
     #[test]
@@ -139,7 +159,7 @@ mod test {
             .zip(choices.bits())
             .map(|([m0, m1], choice)| ProjectivePoint::conditional_select(m0, m1, choice))
             .collect();
-        assert_eq!(*output, expected);
+        assert_eq!(output.as_slice(), expected);
     }
 
     #[test]
@@ -153,6 +173,7 @@ mod test {
 
         // Then
         let leaked: Vec<_> = output
+            .as_slice()
             .iter()
             .zip(&messages)
             .filter(|(message, pair)| pair.contains(message))
@@ -163,19 +184,29 @@ mod test {
     #[test]
     fn pvw08__should_match_snapshot() {
         // Given
-        let mut rng = MockCryptoRng::seed_from_u64(42);
-        let secrets = random_secrets(&mut rng);
-        let messages = test::random_pvw08_messages(&mut rng);
+        let (public_keys, ciphertexts) = wire_messages();
 
         // When
-        let public_keys = Batch::try_from(secrets.public_keys(&CRS)).unwrap();
-        let masks = sender::randomize(&CRS, &public_keys.0, &mut rng);
-        let ciphertexts = sender::mask_messages(&masks, &messages);
+        let digest = hash::hash(&(public_keys.0.as_slice(), ciphertexts)).unwrap();
 
         // Then
-        // The digest covers both messages of the whole batch.
-        let digest = hash::hash(&(public_keys.0.as_slice(), ciphertexts)).unwrap();
         insta::assert_snapshot!(hex::encode(digest));
+    }
+
+    #[test]
+    fn batch__should_fail_to_deserialize_with_a_malformed_point() {
+        // Given
+        let (public_keys, ciphertexts) = wire_messages();
+
+        // When
+        let errors = [
+            decode_with_a_malformed_point(public_keys.0.as_slice()),
+            decode_with_a_malformed_point(&ciphertexts),
+        ];
+
+        // Then
+        let malformed = Some("Malformed group element encoding.".to_string());
+        assert_eq!(errors, [malformed.clone(), malformed]);
     }
 
     #[rstest]

@@ -1,7 +1,7 @@
 use rand_core::CryptoRngCore;
 use serde::{Deserialize, Serialize};
 use subtle::Choice;
-use zeroize::Zeroizing;
+use zeroize::{ZeroizeOnDrop, Zeroizing};
 
 use super::{crs::Crs, receiver::ReceiverPublicKey};
 use crate::{
@@ -9,20 +9,22 @@ use crate::{
     ecdsa::{CoefficientCommitment, Field, ProjectivePoint, Scalar, Secp256K1ScalarField},
 };
 
-/// The points `[U, V]` of both branches of one transfer.
-type Masks = [[ProjectivePoint; 2]; 2];
+/// The points `[U, V]` of both branches of every transfer. Each `V` masks a
+/// message.
+#[derive(ZeroizeOnDrop)]
+pub struct Masks(Box<[[[ProjectivePoint; 2]; 2]]>);
 
 /// Samples the points `[U, V]` of both branches of every transfer, under the
-/// receiver's keys. Each `V` masks a message.
+/// receiver's keys.
 #[expect(non_snake_case)]
 pub fn randomize(
     crs: &Crs,
     public_keys: &[ReceiverPublicKey; SECURITY_PARAMETER],
     rng: &mut impl CryptoRngCore,
-) -> Zeroizing<Vec<Masks>> {
-    // A growing buffer would leave unwiped copies of the masks.
-    let mut masks = Zeroizing::new(Vec::with_capacity(SECURITY_PARAMETER));
-    for public_key in public_keys {
+) -> Masks {
+    let identity = ProjectivePoint::IDENTITY;
+    let mut masks = Masks(vec![[[identity; 2]; 2]; SECURITY_PARAMETER].into_boxed_slice());
+    for (mask, public_key) in masks.0.iter_mut().zip(public_keys) {
         let (P, Q) = (public_key.P.value(), public_key.Q.value());
         let mut branch = |b: u8| {
             let (G, H) = crs.branch(Choice::from(b));
@@ -33,7 +35,7 @@ pub fn randomize(
             let (s, t): (&Scalar, &Scalar) = (&s, &t);
             [G * s + H * t, P * s + Q * t]
         };
-        masks.push([branch(0), branch(1)]);
+        *mask = [branch(0), branch(1)];
     }
     masks
 }
@@ -41,10 +43,11 @@ pub fn randomize(
 /// Masks the two messages of every transfer into the sender's message.
 #[expect(non_snake_case)]
 pub fn mask_messages(
-    masks: &[Masks],
+    masks: &Masks,
     messages: &[[ProjectivePoint; 2]; SECURITY_PARAMETER],
 ) -> Vec<SenderCiphertext> {
     masks
+        .0
         .iter()
         .zip(messages)
         .map(|([[U0, V0], [U1, V1]], [M0, M1])| SenderCiphertext {
