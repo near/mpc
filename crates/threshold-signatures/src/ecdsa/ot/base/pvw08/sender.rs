@@ -10,7 +10,6 @@ use crate::{
     crypto::constants::SECURITY_PARAMETER,
     ecdsa::{CoefficientCommitment, Field, ProjectivePoint, Scalar, Secp256K1ScalarField},
     errors::ProtocolError,
-    participants::Participant,
 };
 
 /// The sender's secret scalars `[s, t]` of step 1.6, for both branches of
@@ -34,24 +33,15 @@ impl SenderRandomness {
 /// Round 1 of the sender: encrypts the two messages of every transfer under
 /// the receiver's keys.
 ///
-/// `public_keys` is the message received from `receiver`. It is rejected
-/// if it does not hold one key per transfer, or holds the identity.
+/// `public_keys` is the message received from the receiver. It is rejected
+/// if it holds the identity.
 #[expect(non_snake_case)]
 pub fn encrypt(
     crs: &Crs,
-    receiver: Participant,
-    public_keys: &[ReceiverPublicKey],
+    public_keys: &[ReceiverPublicKey; SECURITY_PARAMETER],
     messages: &[[ProjectivePoint; 2]; SECURITY_PARAMETER],
     randomness: &SenderRandomness,
 ) -> Result<Vec<SenderCiphertext>, ProtocolError> {
-    if public_keys.len() != SECURITY_PARAMETER {
-        return Err(ProtocolError::UnexpectedLength {
-            expected: SECURITY_PARAMETER,
-            actual: public_keys.len(),
-            participant: receiver,
-        });
-    }
-
     let identity = ProjectivePoint::IDENTITY;
     public_keys
         .iter()

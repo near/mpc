@@ -15,8 +15,22 @@ use zeroize::Zeroizing;
 
 use crate::{
     crypto::constants::SECURITY_PARAMETER, ecdsa::ProjectivePoint, errors::ProtocolError,
-    protocol::internal::PrivateChannel,
+    participants::Participant, protocol::internal::PrivateChannel,
 };
+
+/// Parses the message received from `from` as one item per transfer.
+fn parse_batch<T>(
+    items: &[T],
+    from: Participant,
+) -> Result<&[T; SECURITY_PARAMETER], ProtocolError> {
+    items
+        .try_into()
+        .map_err(|_| ProtocolError::UnexpectedLength {
+            expected: SECURITY_PARAMETER,
+            actual: items.len(),
+            participant: from,
+        })
+}
 
 /// Runs the receiver and returns the chosen message of every transfer.
 ///
@@ -33,7 +47,8 @@ pub async fn batch_ot_receiver(
     // Step 2.1
     let wait1 = chan.next_waitpoint();
     let ciphertexts: Vec<SenderCiphertext> = chan.recv(wait1).await?;
-    secrets.decrypt(chan.to, &ciphertexts)
+    let ciphertexts = parse_batch(&ciphertexts, chan.to)?;
+    Ok(secrets.decrypt(ciphertexts))
 }
 
 /// Runs the sender on the two messages of every transfer.
@@ -49,7 +64,8 @@ pub async fn batch_ot_sender(
     // Step 1.4
     let wait0 = chan.next_waitpoint();
     let public_keys: Vec<ReceiverPublicKey> = chan.recv(wait0).await?;
-    let ciphertexts = encrypt(crs, chan.to, &public_keys, messages, randomness)?;
+    let public_keys = parse_batch(&public_keys, chan.to)?;
+    let ciphertexts = encrypt(crs, public_keys, messages, randomness)?;
 
     // Step 1.8
     let wait1 = chan.next_waitpoint();
@@ -137,8 +153,8 @@ mod test {
 
         // When
         let public_keys = secrets.public_keys(&CRS);
-        let ciphertexts =
-            encrypt(&CRS, RECEIVER.into(), &public_keys, &messages, &randomness).unwrap();
+        let batch = parse_batch(&public_keys, RECEIVER.into()).unwrap();
+        let ciphertexts = encrypt(&CRS, batch, &messages, &randomness).unwrap();
 
         // Then
         // The digest covers both messages of the whole batch.
@@ -146,25 +162,23 @@ mod test {
         insta::assert_snapshot!(hex::encode(digest));
     }
 
-    #[test]
-    fn encrypt__should_reject_a_batch_of_the_wrong_length() {
+    #[rstest]
+    #[case::too_short(SECURITY_PARAMETER - 1)]
+    #[case::too_long(SECURITY_PARAMETER + 1)]
+    fn parse_batch__should_reject_a_batch_of_the_wrong_length(#[case] length: usize) {
         // Given
-        let mut rng = MockCryptoRng::seed_from_u64(42);
-        let mut public_keys = random_secrets(&mut rng).public_keys(&CRS);
-        let messages = test::random_pvw08_messages(&mut rng);
-        let randomness = SenderRandomness::random(&mut rng);
-        public_keys.pop();
+        let items = vec![0u8; length];
 
         // When
-        let result = encrypt(&CRS, RECEIVER.into(), &public_keys, &messages, &randomness);
+        let result = parse_batch(&items, SENDER.into());
 
         // Then
         assert_eq!(
-            result.err(),
-            Some(ProtocolError::UnexpectedLength {
+            result,
+            Err(ProtocolError::UnexpectedLength {
                 expected: SECURITY_PARAMETER,
-                actual: SECURITY_PARAMETER - 1,
-                participant: RECEIVER.into(),
+                actual: length,
+                participant: SENDER.into(),
             })
         );
     }
@@ -185,37 +199,12 @@ mod test {
         let messages = test::random_pvw08_messages(&mut rng);
         let randomness = SenderRandomness::random(&mut rng);
         set_identity(&mut public_keys[2]);
+        let batch = parse_batch(&public_keys, RECEIVER.into()).unwrap();
 
         // When
-        let result = encrypt(&CRS, RECEIVER.into(), &public_keys, &messages, &randomness);
+        let result = encrypt(&CRS, batch, &messages, &randomness);
 
         // Then
         assert_eq!(result.err(), Some(ProtocolError::IdentityElement));
-    }
-
-    #[test]
-    fn decrypt__should_reject_a_batch_of_the_wrong_length() {
-        // Given
-        let mut rng = MockCryptoRng::seed_from_u64(42);
-        let secrets = random_secrets(&mut rng);
-        let public_keys = secrets.public_keys(&CRS);
-        let messages = test::random_pvw08_messages(&mut rng);
-        let randomness = SenderRandomness::random(&mut rng);
-        let mut ciphertexts =
-            encrypt(&CRS, RECEIVER.into(), &public_keys, &messages, &randomness).unwrap();
-        ciphertexts.pop();
-
-        // When
-        let result = secrets.decrypt(SENDER.into(), &ciphertexts);
-
-        // Then
-        assert_eq!(
-            result.err(),
-            Some(ProtocolError::UnexpectedLength {
-                expected: SECURITY_PARAMETER,
-                actual: SECURITY_PARAMETER - 1,
-                participant: SENDER.into(),
-            })
-        );
     }
 }

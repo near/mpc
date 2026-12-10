@@ -9,8 +9,6 @@ use super::{crs::Crs, sender::SenderCiphertext};
 use crate::{
     crypto::constants::SECURITY_PARAMETER,
     ecdsa::{CoefficientCommitment, ProjectivePoint, Scalar, Secp256K1Sha256, ot::bits::BitVector},
-    errors::ProtocolError,
-    participants::Participant,
 };
 
 /// The receiver's choice bits `b` and secret scalars `r`, one of each for
@@ -48,22 +46,12 @@ impl ReceiverSecrets {
 
     /// Round 2 of the receiver: recovers the chosen message of every transfer.
     ///
-    /// `ciphertexts` is the message received from `sender`. It is rejected
-    /// if it does not hold one ciphertext per transfer.
+    /// `ciphertexts` is the message received from the sender.
     #[expect(non_snake_case)]
     pub fn decrypt(
         &self,
-        sender: Participant,
-        ciphertexts: &[SenderCiphertext],
-    ) -> Result<Zeroizing<Vec<ProjectivePoint>>, ProtocolError> {
-        if ciphertexts.len() != SECURITY_PARAMETER {
-            return Err(ProtocolError::UnexpectedLength {
-                expected: SECURITY_PARAMETER,
-                actual: ciphertexts.len(),
-                participant: sender,
-            });
-        }
-
+        ciphertexts: &[SenderCiphertext; SECURITY_PARAMETER],
+    ) -> Zeroizing<Vec<ProjectivePoint>> {
         // A growing buffer would leave unwiped copies of the messages.
         let mut M = Zeroizing::new(Vec::with_capacity(SECURITY_PARAMETER));
         let transfers = self.r.iter().zip(self.b.bits()).zip(ciphertexts);
@@ -79,7 +67,7 @@ impl ReceiverSecrets {
             let V: &ProjectivePoint = &V;
             W - V
         }));
-        Ok(M)
+        M
     }
 }
 
