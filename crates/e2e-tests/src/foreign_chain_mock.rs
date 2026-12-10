@@ -10,7 +10,7 @@ use base64::Engine as _;
 use httpmock::When;
 use httpmock::prelude::*;
 use httpmock::{HttpMockRequest, HttpMockResponse};
-use near_mpc_contract_interface::types::{SvmAccount, SvmAddress, SvmInnerInstruction};
+use near_mpc_contract_interface::types::{SvmAccount, SvmAddress, SvmInnerInstruction, SvmTxId};
 
 /// Client credentials a mock server requires, mirroring the node's
 /// [`AuthConfig`](mpc_node_config::AuthConfig) kinds.
@@ -309,11 +309,21 @@ pub fn setup_svm_mock(server: &MockServer, auth: MockAuthExpectation) -> usize {
                 let result = match method {
                     "getTransaction" => {
                         let signature = body["params"][0].as_str().expect("signature param");
-                        svm_transaction_result(signature)
+                        let signature: [u8; 64] = bs58::decode(signature)
+                            .into_vec()
+                            .expect("base58 signature")
+                            .try_into()
+                            .expect("64-byte signature");
+                        svm_transaction_result(SvmTxId(signature))
                     }
                     "getAccountInfo" => {
                         let pubkey = body["params"][0].as_str().expect("pubkey param");
-                        svm_account_info_result(pubkey)
+                        let pubkey: [u8; 32] = bs58::decode(pubkey)
+                            .into_vec()
+                            .expect("base58 pubkey")
+                            .try_into()
+                            .expect("32-byte pubkey");
+                        svm_account_info_result(SvmAddress(pubkey))
                     }
                     other => return jsonrpc_error(id, other),
                 };
@@ -336,7 +346,7 @@ pub fn setup_svm_mock(server: &MockServer, auth: MockAuthExpectation) -> usize {
     mock_id
 }
 
-fn svm_transaction_result(signature: &str) -> serde_json::Value {
+fn svm_transaction_result(tx_id: SvmTxId) -> serde_json::Value {
     let instruction = mock_svm_inner_instruction();
     let account_keys: Vec<String> = iter::once(&instruction.program_id)
         .chain(&instruction.accounts)
@@ -346,7 +356,7 @@ fn svm_transaction_result(signature: &str) -> serde_json::Value {
     serde_json::json!({
         "slot": MOCK_SVM_SLOT,
         "transaction": {
-            "signatures": [signature],
+            "signatures": [bs58::encode(tx_id.0).into_string()],
             "message": { "accountKeys": account_keys },
         },
         "meta": {
@@ -363,8 +373,8 @@ fn svm_transaction_result(signature: &str) -> serde_json::Value {
     })
 }
 
-fn svm_account_info_result(pubkey: &str) -> serde_json::Value {
-    let value = (pubkey == bs58::encode(MOCK_SVM_ACCOUNT_PUBKEY.0).into_string()).then(|| {
+fn svm_account_info_result(pubkey: SvmAddress) -> serde_json::Value {
+    let value = (pubkey == MOCK_SVM_ACCOUNT_PUBKEY).then(|| {
         let account = mock_svm_account();
         serde_json::json!({
             "owner": bs58::encode(account.owner.0).into_string(),
