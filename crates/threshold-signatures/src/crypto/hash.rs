@@ -31,9 +31,10 @@ impl ConstantTimeEq for HashOutput {
 /// Hash some value to produce a short digest as follows
 /// `SHA256(HASH_LABEL` || msgpack(value))
 pub fn hash<T: Serialize>(val: &T) -> Result<HashOutput, ProtocolError> {
+    let encoded = rmp_serde::encode::to_vec(val).map_err(|_| ProtocolError::ErrorEncoding)?;
     let mut hasher = Sha256::new();
     hasher.update(NEAR_HASH_LABEL);
-    rmp_serde::encode::write(&mut hasher, val).map_err(|_| ProtocolError::ErrorEncoding)?;
+    hasher.update(encoded);
     Ok(HashOutput(hasher.finalize().into()))
 }
 

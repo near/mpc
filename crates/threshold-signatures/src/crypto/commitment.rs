@@ -27,11 +27,12 @@ impl Commitment {
     /// Computes the commitment using a randomizer as follows
     /// `SHA256(COMMIT_LABEL` || randomness || `START_LABEL` || msgpack(value))
     fn compute<T: Serialize>(val: &T, r: &Randomness) -> Result<Self, ProtocolError> {
+        let encoded = rmp_serde::encode::to_vec(val).map_err(|_| ProtocolError::ErrorEncoding)?;
         let mut hasher = Sha256::new();
         hasher.update(NEAR_COMMIT_LABEL);
         hasher.update(r.as_ref());
         hasher.update(START_LABEL);
-        rmp_serde::encode::write(&mut hasher, val).map_err(|_| ProtocolError::ErrorEncoding)?;
+        hasher.update(encoded);
         Ok(Self(hasher.finalize().into()))
     }
 
