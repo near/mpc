@@ -320,9 +320,10 @@ pub fn default_measurements() -> ExpectedMeasurements {
 }
 
 /// Returns the compiled-in TCB measurements of every production OS image that nodes may run.
-pub fn production_measurements() -> [ExpectedMeasurements; 2] {
+pub fn production_measurements() -> [ExpectedMeasurements; 3] {
     [
         default_measurements(),
+        include_measurements!("assets/tcb_info_dstack_0.6.5.json"),
         // TODO(#5237): drop dstack 0.5.8 once every node runs dstack 0.6.
         include_measurements!("assets/tcb_info_dstack_0.5.8.json"),
     ]
