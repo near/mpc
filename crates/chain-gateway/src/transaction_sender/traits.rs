@@ -93,7 +93,7 @@ mod tests {
 
     use near_account_id::AccountId;
     use near_contract_transport::{FunctionCallArgs, NearGas, NearToken};
-    use rand::{SeedableRng, rngs::StdRng};
+    use rand::{RngCore, SeedableRng, rngs::StdRng};
 
     fn generate_test_call<R>(rng: &mut R) -> (AccountId, FunctionCallArgs)
     where
@@ -155,8 +155,9 @@ mod tests {
         const SEED: u64 = 42;
         let mut rng = StdRng::seed_from_u64(SEED);
         let (receiver_id, call) = generate_test_call(&mut rng);
-        let signer = TransactionSigner::from_rng(&mut rng.clone());
-        let signer_clone = TransactionSigner::from_rng(&mut rng);
+        let signer_seed = rng.next_u64();
+        let signer = TransactionSigner::from_rng(&mut StdRng::seed_from_u64(signer_seed));
+        let signer_clone = TransactionSigner::from_rng(&mut StdRng::seed_from_u64(signer_seed));
 
         let info = LatestFinalBlockInfo {
             observed_at: 13290.into(),
@@ -197,7 +198,7 @@ mod tests {
         const SEED: u64 = 42;
         let mut rng = StdRng::seed_from_u64(SEED);
         let (receiver_id, call) = generate_test_call(&mut rng);
-        let signer = TransactionSigner::from_rng(&mut StdRng::seed_from_u64(SEED));
+        let signer = TransactionSigner::from_rng(&mut rng);
 
         let info = LatestFinalBlockInfo {
             observed_at: 13290.into(),
