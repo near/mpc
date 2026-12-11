@@ -138,8 +138,8 @@ impl MpcContract {
                 .clean_invalid_attestations(RESHARE_CLEAN_INVALID_ATTESTATIONS_MAX_SCAN)
                 .detach();
             // The next two calls handle the most data (a provider-vote row per voter and chain, a
-            // node-migration entry per account) and ran out of their static gas on mainnet. The
-            // static gas is a minimum: they also split the unused gas of this call.
+            // node-migration entry per account), so their static gas is only a minimum: they also
+            // split the unused gas of this call.
             Self::ext_self()
                 .with_static_gas(Gas::from_tgas(
                     self.config.cleanup_orphaned_node_migrations_tera_gas,
