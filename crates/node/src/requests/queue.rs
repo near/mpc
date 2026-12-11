@@ -10,8 +10,10 @@ use near_contract_transport::{BlockCount, BlockHeight};
 use near_indexer_primitives::CryptoHash;
 use near_time::Duration;
 use sha3::Digest;
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Debug;
+use std::iter;
 use std::sync::{Arc, Mutex, Weak};
 use time::ext::InstantExt as _;
 
@@ -77,6 +79,7 @@ pub struct PendingRequests<LeaderReader, IndexerHeightReader> {
     /// Map from request ID to the request. Successful and expired requests are removed
     /// from this map. This is the "queue".
     pub(super) requests: HashMap<RequestId, QueuedRequest>,
+    request_count_per_type: HashMap<RequestType, u64>,
 
     pub(super) leader_reader: LeaderReader,
     pub(super) indexer_height_reader: IndexerHeightReader,
@@ -529,6 +532,7 @@ impl<LeaderReader, IndexerHeightReader> PendingRequests<LeaderReader, IndexerHei
             all_participants,
             my_participant_id,
             requests: HashMap::new(),
+            request_count_per_type: count_per_type(iter::empty()),
             leader_reader,
             indexer_height_reader,
             recently_completed_requests: CompletedRequests::default(),
@@ -570,16 +574,22 @@ where
         }
         let now = self.clock.now();
         for request in requests {
-            self.requests
-                .entry(request.get_id())
-                .or_insert(QueuedRequest::new(
-                    &self.clock,
-                    request.clone(),
-                    block_height,
-                    block_status.clone(),
-                    &self.all_participants,
-                    now,
-                ));
+            let Entry::Vacant(vacant_entry) = self.requests.entry(request.get_id()) else {
+                continue;
+            };
+            vacant_entry.insert(QueuedRequest::new(
+                &self.clock,
+                request.clone(),
+                block_height,
+                block_status.clone(),
+                &self.all_participants,
+                now,
+            ));
+            let request_count = self
+                .request_count_per_type
+                .entry(request.get_type())
+                .or_default();
+            *request_count = request_count.saturating_add(1);
         }
         let indexed_respond_tx = IndexedRespondTx {
             block_status: block_status.clone(),
@@ -721,6 +731,11 @@ where
         }
         for (id, removal) in requests_to_remove {
             if let Some(request) = self.requests.remove(&id) {
+                let request_count = self
+                    .request_count_per_type
+                    .entry(request.request.get_type())
+                    .or_default();
+                *request_count = request_count.saturating_sub(1);
                 let completion_delay = match removal {
                     Removal::Dropped => None,
                     Removal::Resolved {
@@ -737,14 +752,10 @@ where
                     });
             }
         }
-        for (request_type, queue_size) in count_per_type(
-            self.requests
-                .values()
-                .map(|queued_request| queued_request.request.get_type()),
-        ) {
+        for (request_type, request_count) in &self.request_count_per_type {
             metrics::MPC_PENDING_REQUESTS_QUEUE_SIZE
                 .with_label_values(&[request_type.to_string().as_str()])
-                .set(i64::try_from(queue_size).unwrap_or(i64::MAX));
+                .set(i64::try_from(*request_count).unwrap_or(i64::MAX));
         }
         for (request_type, attempts_generated) in
             count_per_type(result.iter().map(|attempt| attempt.request.get_type()))
