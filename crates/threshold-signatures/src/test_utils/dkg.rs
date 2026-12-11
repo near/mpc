@@ -1,5 +1,5 @@
 use rand::SeedableRng;
-use rand_core::CryptoRngCore;
+use rand_core::CryptoRng;
 use zeroize::Zeroizing;
 
 use frost_core::{Field, Group, keys::SigningShare};
@@ -19,7 +19,7 @@ type DKGGenProtocol<C> = GenProtocol<KeygenOutput<C>>;
 /// If the protocol succeeds, returns a sorted vector based on participants id
 /// Runs distributed keygen
 /// If the protocol succeeds, returns a sorted vector based on participants id
-pub fn run_keygen<C: Ciphersuite, R: CryptoRngCore + SeedableRng + Send + 'static>(
+pub fn run_keygen<C: Ciphersuite, R: CryptoRng + SeedableRng + Send + 'static>(
     participants: &[Participant],
     threshold: impl Into<ReconstructionThreshold> + Copy + Send + 'static,
     rng: &mut R,
@@ -40,7 +40,7 @@ pub fn deal_keygen_outputs<C: Ciphersuite>(
     secret: Scalar<C>,
     participants: &[Participant],
     threshold: impl Into<ReconstructionThreshold>,
-    rng: &mut impl CryptoRngCore,
+    rng: &mut impl CryptoRng,
 ) -> GenOutput<C> {
     let degree = threshold.into().value() - 1;
     let (f, pk) = generate_test_keys_with_secret(secret, degree, rng);
@@ -52,7 +52,7 @@ pub fn deal_keygen_outputs<C: Ciphersuite>(
 
 /// Runs distributed refresh
 /// If the protocol succeeds, returns a sorted vector based on participants id
-pub fn run_refresh<C: Ciphersuite, R: CryptoRngCore + SeedableRng + Send + 'static>(
+pub fn run_refresh<C: Ciphersuite, R: CryptoRng + SeedableRng + Send + 'static>(
     participants: &[Participant],
     keys: &[(Participant, KeygenOutput<C>)],
     threshold: impl Into<ReconstructionThreshold> + Copy + Send + 'static,
@@ -79,7 +79,7 @@ pub fn run_refresh<C: Ciphersuite, R: CryptoRngCore + SeedableRng + Send + 'stat
 
 /// Runs distributed reshare
 /// If the protocol succeeds, returns a sorted vector based on participants id
-pub fn run_reshare<C: Ciphersuite, R: CryptoRngCore + SeedableRng + Send + 'static>(
+pub fn run_reshare<C: Ciphersuite, R: CryptoRng + SeedableRng + Send + 'static>(
     participants: &[Participant],
     pub_key: &VerifyingKey<C>,
     keys: &[(Participant, KeygenOutput<C>)],
@@ -145,7 +145,7 @@ pub fn assert_public_key_invariant<C: Ciphersuite>(
 /// derivation) and the verifying key.
 pub fn generate_test_keys<C: Ciphersuite>(
     degree: usize,
-    rng: &mut impl CryptoRngCore,
+    rng: &mut impl CryptoRng,
 ) -> (Polynomial<C>, VerifyingKey<C>) {
     let secret = <C::Group as Group>::Field::random(rng);
     generate_test_keys_with_secret(secret, degree, rng)
@@ -156,7 +156,7 @@ pub fn generate_test_keys<C: Ciphersuite>(
 pub fn generate_test_keys_with_secret<C: Ciphersuite>(
     secret: Scalar<C>,
     degree: usize,
-    rng: &mut impl CryptoRngCore,
+    rng: &mut impl CryptoRng,
 ) -> (Polynomial<C>, VerifyingKey<C>) {
     let f = Polynomial::<C>::generate_polynomial(Some(secret), degree, rng).unwrap();
     (
@@ -184,7 +184,7 @@ pub fn make_keygen_output<C: Ciphersuite>(
 pub fn build_frost_key_packages_with_dealer<C: Ciphersuite>(
     max_signers: u16,
     min_signers: u16,
-    rng: &mut impl CryptoRngCore,
+    rng: &mut impl CryptoRng,
 ) -> GenOutput<C> {
     let participants =
         participants::generate_participants_with_random_ids(max_signers as usize, rng);

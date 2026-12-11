@@ -3,7 +3,7 @@ use elliptic_curve::{Field as _, Group as _};
 use near_mpc_contract_interface::types::ProtocolContractState;
 use near_mpc_contract_interface::types::{
     EDDSA_PAYLOAD_SIZE_UPPER_BOUND_BYTES, EvmExtractor, EvmFinality, EvmRpcRequest, EvmTxId,
-    ForeignChainRpcRequest, ForeignTxPayloadVersion, VerifyForeignTransactionRequestArgs,
+    ForeignChainRpcRequest, ForeignTxPayloadVersion, VerifyForeignTransactionRequest,
 };
 use std::{
     assert_matches,
@@ -18,8 +18,7 @@ use crate::db::SecretDB;
 use crate::indexer::IndexerAPI;
 use crate::indexer::fake::FakeIndexerManager;
 use crate::indexer::handler::{
-    CKDArgs, CKDRequestFromChain, SignArgs, SignatureRequestFromChain,
-    VerifyForeignTxRequestFromChain,
+    CKDRequestFromChain, SignatureRequestFromChain, VerifyForeignTxRequestFromChain,
 };
 use crate::keyshare::{KeyStorageConfig, Keyshare};
 use crate::metrics::{
@@ -46,7 +45,7 @@ use near_mpc_bounded_collections::UpperBoundedVec;
 use near_mpc_contract_interface::types::DomainConfig;
 use near_mpc_contract_interface::types::Payload;
 use near_time::Clock;
-use rand::Rng;
+use rand::RngExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use tokio::time;
@@ -198,7 +197,7 @@ impl IntegrationTestSetup {
         txn_delay_blocks: u64,
         ports: TestPorts,
         block_time: std::time::Duration,
-        rng: &mut (impl rand::CryptoRng + rand::RngCore),
+        rng: &mut impl rand::CryptoRng,
     ) -> IntegrationTestSetup {
         let p2p_configs = testing::generate_test_p2p_configs(
             &participant_accounts,
@@ -289,7 +288,7 @@ pub async fn request_signature_and_await_response(
     user: &str,
     domain: &DomainConfig,
     timeout_sec: std::time::Duration,
-    rng: &mut impl Rng,
+    rng: &mut impl RngExt,
 ) -> Option<std::time::Duration> {
     let payload = match domain.protocol {
         Protocol::CaitSith | Protocol::RobustEcdsa => {
@@ -299,7 +298,7 @@ pub async fn request_signature_and_await_response(
             Payload::Ecdsa(payload.into())
         }
         Protocol::Frost => {
-            let len = rng.gen_range(0..=EDDSA_PAYLOAD_SIZE_UPPER_BOUND_BYTES);
+            let len = rng.random_range(0..=EDDSA_PAYLOAD_SIZE_UPPER_BOUND_BYTES);
             let mut payload = vec![0; len];
             rng.fill_bytes(payload.as_mut());
 
@@ -310,16 +309,8 @@ pub async fn request_signature_and_await_response(
         }
         Protocol::ConfidentialKeyDerivation => unreachable!(),
     };
-    let request = SignatureRequestFromChain {
-        signature_id: CryptoHash(rng.r#gen()),
-        receipt_id: CryptoHash(rng.r#gen()),
-        predecessor_id: user.parse().unwrap(),
-        request: SignArgs {
-            domain_id: domain.id,
-            path: "m/44'/60'/0'/0/0".to_string(),
-            payload,
-        },
-    };
+    let request =
+        SignatureRequestFromChain::with_random_ids(rng, user.parse().unwrap(), domain.id, payload);
     tracing::info!(
         "Sending signature request from user {}, payload {:?}",
         user,
@@ -372,7 +363,7 @@ pub async fn request_ckd_and_await_response(
     user: &str,
     domain: &DomainConfig,
     timeout_sec: std::time::Duration,
-    rng: &mut impl Rng,
+    rng: &mut impl RngExt,
 ) -> Option<std::time::Duration> {
     let app_public_key = near_mpc_contract_interface::types::CKDAppPublicKey::AppPublicKey(
         "bls12381g1:6KtVVcAAGacrjNGePN8bp3KV6fYGrw1rFsyc7cVJCqR16Zc2ZFg3HX3hSZxSfv1oH6"
@@ -389,7 +380,7 @@ pub async fn request_ckd_pv_and_await_response(
     user: &str,
     domain: &DomainConfig,
     timeout_sec: std::time::Duration,
-    rng: &mut impl Rng,
+    rng: &mut impl RngExt,
 ) -> Option<std::time::Duration> {
     let app_sk = Scalar::random(&mut *rng);
     let pk1 = G1Projective::generator() * app_sk;
@@ -409,22 +400,14 @@ async fn do_request_ckd_and_await_response(
     domain: &DomainConfig,
     timeout_sec: std::time::Duration,
     app_public_key: near_mpc_contract_interface::types::CKDAppPublicKey,
-    rng: &mut impl Rng,
+    rng: &mut impl RngExt,
 ) -> Option<std::time::Duration> {
     assert_matches!(
         Curve::from(domain.protocol),
         Curve::Bls12381,
         "`request_ckd_and_await_response` must be called with a compatible domain",
     );
-    let request = CKDRequestFromChain {
-        ckd_id: CryptoHash(rng.r#gen()),
-        receipt_id: CryptoHash(rng.r#gen()),
-        request: CKDArgs {
-            app_public_key,
-            domain_id: domain.id,
-            app_id: [1u8; 32].into(),
-        },
-    };
+    let request = CKDRequestFromChain::with_random_ids(rng, domain.id, app_public_key);
     tracing::info!(
         "Sending ckd request from user {}, app_id {:?}, app_public_key {:?}",
         user,
@@ -491,7 +474,7 @@ pub async fn request_verify_foreign_tx_and_await_response(
     domain: &DomainConfig,
     tx_id: [u8; 32],
     timeout_sec: std::time::Duration,
-    rng: &mut impl Rng,
+    rng: &mut impl RngExt,
 ) -> Option<std::time::Duration> {
     assert_matches!(
         Curve::from(domain.protocol),
@@ -499,9 +482,9 @@ pub async fn request_verify_foreign_tx_and_await_response(
         "`request_verify_foreign_tx_and_await_response` must be called with a compatible domain",
     );
     let request = VerifyForeignTxRequestFromChain {
-        verify_foreign_tx_id: CryptoHash(rng.r#gen()),
-        receipt_id: CryptoHash(rng.r#gen()),
-        request: VerifyForeignTransactionRequestArgs {
+        verify_foreign_tx_id: CryptoHash(rng.random()).into(),
+        receipt_id: CryptoHash(rng.random()),
+        request: VerifyForeignTransactionRequest {
             request: ForeignChainRpcRequest::Ethereum(EvmRpcRequest {
                 tx_id: EvmTxId(tx_id),
                 extractors: [EvmExtractor::BlockHash].into(),

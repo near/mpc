@@ -253,7 +253,7 @@ mod test {
     use frost_core::keys::CoefficientCommitment;
     use frost_secp256k1::{Secp256K1Group, Secp256K1ScalarField, Secp256K1Sha256};
     use k256::Scalar;
-    use rand_core::{RngCore, SeedableRng};
+    use rand_core::{Rng, SeedableRng};
     type C = Secp256K1Sha256;
 
     #[test]
@@ -747,7 +747,7 @@ mod test {
             .map(Participant::scalar::<C>)
             .collect::<Vec<_>>();
         let mut result = Secp256K1ScalarField::zero();
-        let target_point = Scalar::generate_biased(&mut rng);
+        let target_point = Scalar::generate_biased_from_rng(&mut rng);
         for point in &points {
             let coefficient =
                 compute_lagrange_coefficient::<C>(&points, point, Some(&target_point))
@@ -763,7 +763,7 @@ mod test {
         let mut rng = MockCryptoRng::seed_from_u64(42);
         let one = Scalar::ONE;
         let zero = Scalar::ZERO;
-        let target_point = Scalar::generate_biased(&mut rng);
+        let target_point = Scalar::generate_biased_from_rng(&mut rng);
 
         // coefficients computed manually
         assert_eq!(
@@ -780,8 +780,8 @@ mod test {
         );
 
         // target point is None should be treated as 0
-        let random_point1 = Scalar::generate_biased(&mut rng);
-        let random_point2 = Scalar::generate_biased(&mut rng);
+        let random_point1 = Scalar::generate_biased_from_rng(&mut rng);
+        let random_point2 = Scalar::generate_biased_from_rng(&mut rng);
         assert_eq!(
             compute_lagrange_coefficient::<C>(
                 &[random_point1, random_point2],

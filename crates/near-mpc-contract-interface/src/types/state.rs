@@ -19,6 +19,7 @@ use super::primitives::DomainId;
 
 pub use mpc_primitives::{
     AttemptId, EpochId, GovernanceThreshold, ParticipantCount, ReconstructionThreshold,
+    SigningThreshold,
 };
 pub use near_block_primitives::{BlockCount, BlockHeight};
 

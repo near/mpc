@@ -102,7 +102,7 @@ impl TeeState {
     #[cfg(test)]
     pub(crate) fn with_mocked_participant_attestations(
         participants: &Participants,
-        rng: &mut impl rand::Rng,
+        rng: &mut impl rand::RngExt,
     ) -> Self {
         let mut tee_state = Self::default();
 

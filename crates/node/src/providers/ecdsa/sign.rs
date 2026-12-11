@@ -32,22 +32,17 @@ impl EcdsaSignatureProvider {
             .take_owned()
             .await;
         let channel = self.new_channel_for_task(
-            EcdsaTaskId::OnlinePresignSignature {
-                id,
+            EcdsaTaskId::Signature {
+                id: id.yield_receipt_id(),
                 paired_triple_id,
             },
             triple::participants_from_triples(&triples.0, &triples.1),
         )?;
-        self.make_online_presign_signature_leader_given_parameters(
-            sign_request,
-            keyshare,
-            triples,
-            channel,
-        )
-        .await
+        self.make_signature_leader_given_parameters(sign_request, keyshare, triples, channel)
+            .await
     }
 
-    pub(crate) async fn make_online_presign_signature_leader_given_parameters(
+    pub(crate) async fn make_signature_leader_given_parameters(
         &self,
         sign_request: SignatureRequest,
         keyshare: EcdsaKeyshare,
@@ -58,7 +53,7 @@ impl EcdsaSignatureProvider {
             keyshare.reconstruction_threshold.value().try_into()?;
         let participants = channel.participants().to_vec();
 
-        let (signature, public_key) = OnlinePresignSignComputation {
+        let (signature, public_key) = SignComputation {
             keygen_out: keyshare.keygen_output,
             reconstruction_threshold: ReconstructionThreshold::from(reconstruction_threshold),
             triples,
@@ -87,7 +82,7 @@ impl EcdsaSignatureProvider {
         ))
     }
 
-    pub(crate) async fn make_online_presign_signature_follower(
+    pub(crate) async fn make_signature_follower(
         &self,
         channel: NetworkTaskChannel,
         id: SignatureId,
@@ -101,15 +96,11 @@ impl EcdsaSignatureProvider {
         .await??;
         metrics::MPC_NUM_PASSIVE_SIGN_REQUESTS_LOOKUP_SUCCEEDED.inc();
 
-        self.make_online_presign_signature_follower_given_request(
-            channel,
-            paired_triple_id,
-            sign_request,
-        )
-        .await
+        self.make_signature_follower_given_request(channel, paired_triple_id, sign_request)
+            .await
     }
 
-    pub(crate) async fn make_online_presign_signature_follower_given_request(
+    pub(crate) async fn make_signature_follower_given_request(
         &self,
         channel: NetworkTaskChannel,
         paired_triple_id: UniqueId,
@@ -123,13 +114,13 @@ impl EcdsaSignatureProvider {
             paired_triple_id,
             channel.participants().len(),
             reconstruction_threshold,
-            &metrics::MPC_NUM_BAD_PEER_ONLINE_PRESIGN_REQUESTS,
+            &metrics::MPC_NUM_BAD_PEER_SIGNATURE_REQUESTS,
             sign_request.domain,
         )?;
         let triple_store = self.triple_store_for_t(keyshare.reconstruction_threshold)?;
 
         let participants = channel.participants().to_vec();
-        OnlinePresignFollowerSignComputation {
+        FollowerSignComputation {
             keygen_out: keyshare.keygen_output,
             reconstruction_threshold: ReconstructionThreshold::from(reconstruction_threshold),
             paired_triple_id,
@@ -157,7 +148,7 @@ impl EcdsaSignatureProvider {
     }
 }
 
-pub struct OnlinePresignSignComputation {
+pub struct SignComputation {
     pub keygen_out: KeygenOutput,
     pub reconstruction_threshold: ReconstructionThreshold,
     pub triples: PairedTriple,
@@ -165,12 +156,12 @@ pub struct OnlinePresignSignComputation {
     pub tweak: Tweak,
 }
 
-impl NamedProtocol for OnlinePresignSignComputation {
-    const NAME: &'static str = "online presign cait-sith";
+impl NamedProtocol for SignComputation {
+    const NAME: &'static str = "sign cait-sith";
 }
 
 #[async_trait::async_trait]
-impl MpcLeaderCentricComputation<(SignatureOption, VerifyingKey)> for OnlinePresignSignComputation {
+impl MpcLeaderCentricComputation<(SignatureOption, VerifyingKey)> for SignComputation {
     async fn compute(
         self,
         channel: &mut NetworkTaskChannel,
@@ -207,7 +198,7 @@ impl MpcLeaderCentricComputation<(SignatureOption, VerifyingKey)> for OnlinePres
             tweak,
             msg_hash,
         )?;
-        let _timer = metrics::MPC_ONLINE_PRESIGN_SIGNATURE_TIME_ELAPSED.start_timer();
+        let _timer = metrics::MPC_ECDSA_SIGNATURE_TIME_ELAPSED.start_timer();
         let signature = Self::run(channel, protocol).await?;
         Ok((signature, derived_public_key))
     }
@@ -217,9 +208,9 @@ impl MpcLeaderCentricComputation<(SignatureOption, VerifyingKey)> for OnlinePres
     }
 }
 
-/// [`OnlinePresignSignComputation`] as a follower, which first has to look up its shares of the
+/// [`SignComputation`] as a follower, which first has to look up its shares of the
 /// leader's triple pair; that may fail.
-pub struct OnlinePresignFollowerSignComputation {
+pub struct FollowerSignComputation {
     pub keygen_out: KeygenOutput,
     pub reconstruction_threshold: ReconstructionThreshold,
     pub paired_triple_id: UniqueId,
@@ -229,10 +220,10 @@ pub struct OnlinePresignFollowerSignComputation {
 }
 
 #[async_trait::async_trait]
-impl MpcLeaderCentricComputation<()> for OnlinePresignFollowerSignComputation {
+impl MpcLeaderCentricComputation<()> for FollowerSignComputation {
     async fn compute(self, channel: &mut NetworkTaskChannel) -> anyhow::Result<()> {
         let triples = self.triple_store.take_unowned(self.paired_triple_id)?;
-        OnlinePresignSignComputation {
+        SignComputation {
             keygen_out: self.keygen_out,
             reconstruction_threshold: self.reconstruction_threshold,
             triples,
@@ -252,7 +243,7 @@ impl MpcLeaderCentricComputation<()> for OnlinePresignFollowerSignComputation {
 #[cfg(test)]
 #[expect(non_snake_case)]
 mod tests {
-    use super::OnlinePresignSignComputation;
+    use super::SignComputation;
     use crate::network;
     use crate::network::computation::MpcLeaderCentricComputation;
     use crate::primitives::{ParticipantId, UniqueId};
@@ -309,8 +300,7 @@ mod tests {
     }
 
     #[test_log::test(tokio::test(flavor = "multi_thread"))]
-    async fn online_presign_sign_computation__should_produce_a_signature_verifiable_under_the_derived_key()
-     {
+    async fn sign_computation__should_produce_a_signature_verifiable_under_the_derived_key() {
         testing::start_root_task_with_periodic_dump(async {
             // Given
             const THRESHOLD: usize = 3;
@@ -330,7 +320,7 @@ mod tests {
                     async move {
                         let me = client.my_participant_id();
                         let (keygen_out, triples) = shares[&me].clone();
-                        let computation = OnlinePresignSignComputation {
+                        let computation = SignComputation {
                             keygen_out,
                             reconstruction_threshold: TSReconstructionThreshold::from(THRESHOLD),
                             triples,
@@ -339,7 +329,7 @@ mod tests {
                         };
                         let channel = if me == leader {
                             client.new_channel_for_task(
-                                EcdsaTaskId::OnlinePresignSignature {
+                                EcdsaTaskId::Signature {
                                     id: CryptoHash::default(),
                                     paired_triple_id: UniqueId::new(leader, 1, 0),
                                 },

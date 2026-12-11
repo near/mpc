@@ -5,6 +5,7 @@ use crate::db::{DBCol, SecretDB};
 use crate::metrics;
 use crate::metrics::tokio_task_metrics::ECDSA_TASK_MONITORS;
 use crate::network::computation::MpcLeaderCentricComputation;
+use crate::network::liveness::ReadAllAliveParticipants;
 use crate::network::wire_format::EcdsaTaskId;
 use crate::network::{MeshNetworkClient, NetworkTaskChannel};
 use crate::primitives::{ParticipantId, UniqueId};
@@ -17,7 +18,8 @@ use mpc_primitives::ReconstructionThreshold;
 use mpc_primitives::domain::{DomainId, Protocol};
 use near_mpc_contract_interface::types::DomainConfig;
 use near_time::Clock;
-use rand::rngs::OsRng;
+use rand::rand_core::UnwrapErr;
+use rand::rngs::SysRng;
 use std::collections::BTreeSet;
 use std::ops::Deref;
 use std::sync::Arc;
@@ -66,7 +68,7 @@ impl TripleStorage {
             reconstruction_threshold.value().to_be_bytes().to_vec(),
             client.my_participant_id(),
             |participants, pair| pair.is_subset_of_active_participants(participants),
-            Arc::new(move || client.all_alive_participant_ids()),
+            Arc::new(move || client.read_alive_participants().into_iter().collect()),
         )?))
     }
 }
@@ -272,7 +274,7 @@ impl MpcLeaderCentricComputation<Vec<PairedTriple>> for ManyTripleGenerationComp
             me.into(),
             self.reconstruction_threshold,
             batch_size,
-            OsRng,
+            UnwrapErr(SysRng),
         )?;
         let _timer = metrics::MPC_TRIPLES_GENERATION_TIME_ELAPSED.start_timer();
         let triples = Self::run(channel, protocol).await?;
@@ -417,7 +419,7 @@ mod tests {
             paired_triple_id,
             num_participants,
             reconstruction_threshold,
-            &metrics::MPC_NUM_BAD_PEER_ONLINE_PRESIGN_REQUESTS,
+            &metrics::MPC_NUM_BAD_PEER_SIGNATURE_REQUESTS,
             DomainId(0),
         );
 

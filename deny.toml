@@ -27,7 +27,6 @@ ignore = [
   "RUSTSEC-2022-0054", # wee_alloc is unmaintained
   "RUSTSEC-2024-0436", # paste is unmaintained
   "RUSTSEC-2024-0384", # instant is unmaintained
-  "RUSTSEC-2023-0089", # atomic-polyfill is unmaintained
   # Pulled in by serde_yaml, which nearcore's near-parameters also depends on.
   "RUSTSEC-2024-0449", # unsafe-libyaml is unmaintained
   # TODO(#3732): remove once quick-xml dependency is >= 0.41.0
@@ -61,13 +60,11 @@ ignore = [
   # and `wasmtime-wasi-http`, which are not in the tree. near-vm-runner keeps wasmtime's default
   # `Config`, which leaves the threads proposal 0567 needs disabled. Preparation always exports the
   # memory and near-vm-runner resolves it right after instantiation, so host functions never reach
-  # the `Caller::get_module_export` lookup that panics in 0569. The workspace builds wasmtime
-  # without its `gc` feature, so there is no GC heap for 0573.
+  # the `Caller::get_module_export` lookup that panics in 0569.
   "RUSTSEC-2026-0566", # wasmtime-wasi unbounded memory growth via empty `AsyncWriteStream` writes
   "RUSTSEC-2026-0567", # wasmtime aborts on wait/notify in builds without the `threads` feature
   "RUSTSEC-2026-0569", # wasmtime `Caller::get_module_export` panics when not called from Wasm
   "RUSTSEC-2026-0571", # wasmtime-wasi-http unbounded heap usage from empty HTTP/2 body writes
-  "RUSTSEC-2026-0573", # wasmtime aborts when a GC heap reservation is not page-aligned
   ## TEMPORARY, TODO(#4957): near-global-contracts 0.3 (via near-sdk 5.30 and near-kit 0.20) needs ##
   ## proc-macro-error3 >= 3.0.2, while alloy-sol-macro 1.7.3 (via dstack-sdk) caps it at 3.0.1, so
   ## cargo falls back to alloy-sol 1.6, which uses proc-macro-error2. A build time proc macro, no
@@ -91,30 +88,46 @@ ignore = [
   # The advisory assumes humantime wraps chrono, but humantime has no dependencies. Used by
   # mpc-node and nearcore's object_store.
   "RUSTSEC-2026-0542", # humantime is unmaintained
-  # heapless 0.7 comes only from postcard 1.1.3's default `heapless-cas` feature, which frost-core
-  # 3.0.0 enables; no postcard release depends on heapless >= 0.9.4. postcard uses only
-  # `heapless::Vec` and `heapless::String`, and never calls the flagged methods on them; frost-core
-  # and wasmtime use postcard's `alloc` API. The other flagged types are unused.
-  "RUSTSEC-2026-0574", # heapless `FindMutView::pop` use after free
-  "RUSTSEC-2026-0575", # heapless `Spsc::peek` uses `Relaxed` ordering
-  "RUSTSEC-2026-0576", # heapless `IndexMap::truncate` leaves stale indices
-  "RUSTSEC-2026-0577", # heapless panicking `Drop` breaks invariants
-  "RUSTSEC-2026-0578", # heapless `SortedLinkedList::zeroize` leaves an inconsistent list
-  "RUSTSEC-2026-0579", # heapless `Deque::try_from` with a full array
-  "RUSTSEC-2026-0580", # heapless treiber stack race
-  "RUSTSEC-2026-0581", # heapless `Deque::make_contiguous` breaks invariants
-  "RUSTSEC-2026-0582", # heapless `IndexMap::insert` on a map of `u16::MAX` entries
-  # Fixed in curve25519-dalek >= 5.1.0, with no patched 4.x release. frost-ed25519 pins 4.1.3, and
-  # near-sdk and nearcore still use 4.x. 4.x picks the AVX-512 backend only when built with a
+  # Fixed in curve25519-dalek >= 5.1.0, with no patched 4.x release. near-sdk and nearcore still
+  # use 4.x. 4.x picks the AVX-512 backend only when built with a
   # nightly compiler, and the workspace builds on stable
   "RUSTSEC-2026-0620", # curve25519-dalek AVX-512 backend miscomputes scalar multiplication
+  # Fixed in wasmtime >= 48.0.11, with no patched 45.x release. 0633, 0646 and 0648 are in the
+  # component model and 0640 in the GC host API, none of which the workspace builds. near-vm-runner
+  # never enables fuel (0638) and never calls into Wasm from a host function (0642). Release and CI
+  # builds target x86_64, where near-vm-runner compiles contracts with Winch, which doesn't use the
+  # Cranelift register allocator that 0634 is in. 0639 lets a guest read memory through a cache side
+  # channel only if it can read a precise timer, and contracts have no clock
+  "RUSTSEC-2026-0633", # wasmtime memory corruption instantiating a component's non-exported module
+  "RUSTSEC-2026-0634", # wasmtime Cranelift spillslot offsets wrap for very large function frames
+  "RUSTSEC-2026-0638", # wasmtime Cranelift LICM makes execution time superlinear in fuel use
+  "RUSTSEC-2026-0639", # wasmtime `memory.copy` and `memory.fill` lack Spectre guards
+  "RUSTSEC-2026-0640", # wasmtime `OwnedRooted` struct/array downcasts return invalid roots
+  "RUSTSEC-2026-0642", # wasmtime stale stack limit on cross-thread re-entry
+  "RUSTSEC-2026-0646", # wasmtime component self-instantiation with resources panics
+  "RUSTSEC-2026-0648", # wasmtime lists of zero-sized types consume no hostcall fuel
+  # TODO(#5542): remove once nearcore pins a wasmtime release with the fix. Winch emits code through
+  # Cranelift's code buffer, and upstream says code size limits don't reliably prevent the bug
+  "RUSTSEC-2026-0637", # wasmtime Cranelift jump offsets overflow at the ends of their ranges
 ]
 
 [bans]
 multiple-versions = "allow"
+deny = [
+  { crate = "serde_yaml", reason = "deprecated upstream", wrappers = [
+    "foreign-chain-config-tester",
+    "mpc-contract",
+    "mpc-devnet",
+    "mpc-node-config",
+    "near-parameters",
+    "test-utils",
+  ] },
+]
 
 [sources]
 unknown-git = "deny"
 allow-git = [
   "https://github.com/near/nearcore",
+  # TODO(#5597): remove once frost comes from crates.io again
+  "https://github.com/ZcashFoundation/frost",
 ]

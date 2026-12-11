@@ -13,6 +13,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "addchain"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6197d231bf46c01da9e5cc6df822fbae247d160dc94bfb1b2034800bdd9038a9"
+dependencies = [
+ "num-bigint 0.4.8",
+ "num-integer",
+ "num-traits",
+]
+
+[[package]]
 name = "addr2line"
 version = "0.26.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1023,15 +1034,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "atomic-polyfill"
-version = "1.0.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8cf2bce30dfe09ef0bfaef228b9d414faaf7e563035494d7fe092dba54b300f4"
-dependencies = [
- "critical-section",
-]
-
-[[package]]
 name = "atomic-waker"
 version = "1.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1050,7 +1052,7 @@ dependencies = [
  "hex",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.3",
  "tee-verifier-conversions",
  "tee-verifier-interface",
  "test-utils",
@@ -1075,7 +1077,7 @@ dependencies = [
  "reqwest 0.13.5",
  "rstest",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.3",
  "tempfile",
  "test-utils",
  "time",
@@ -1278,7 +1280,7 @@ dependencies = [
  "built",
  "chain-gateway",
  "clap",
- "ed25519-dalek 2.2.0",
+ "ed25519-dalek 3.0.0",
  "libc",
  "mpc-node",
  "near-account-id",
@@ -1286,8 +1288,8 @@ dependencies = [
  "near-kit",
  "near-mpc-contract-interface",
  "prometheus",
- "rand 0.8.8",
- "rand_core 0.6.4",
+ "rand 0.10.4",
+ "rand_core 0.10.1",
  "rstest",
  "serde",
  "serde_json",
@@ -1458,16 +1460,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "blake2b_simd"
-version = "1.0.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3560a7b1951efe814fcd721938313adc56753ca39f4b23847d7e9a2402f5dbff"
-dependencies = [
- "arrayvec",
- "constant_time_eq",
-]
-
-[[package]]
 name = "block-buffer"
 version = "0.10.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1483,6 +1475,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d2f6c7dbe95a6ed67ad9f18e57daf93a2f034c524b99fd2b76d18fdfeb6660aa"
 dependencies = [
  "hybrid-array",
+ "zeroize",
 ]
 
 [[package]]
@@ -1493,17 +1486,6 @@ checksum = "b872f3528eeeb4370ee73b51194dc1cd93680c2d0eb6c7a223889038d2c1a167"
 dependencies = [
  "quote",
  "syn 1.0.109",
-]
-
-[[package]]
-name = "bls12_381"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d7bc6d6292be3a19e6379786dac800f551e5865a5bb51ebbe3064ab80433f403"
-dependencies = [
- "ff 0.13.1",
- "rand_core 0.6.4",
- "subtle",
 ]
 
 [[package]]
@@ -1520,18 +1502,19 @@ dependencies = [
 
 [[package]]
 name = "blstrs"
-version = "0.7.1"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7a8a8ed6fefbeef4a8c7b460e4110e12c5e22a5b7cf32621aae6ad650c4dcf29"
+checksum = "3c5e558a90ba8f7fb926e81756e61aac5e705907e93dcffaeed084a852e18c31"
 dependencies = [
  "blst",
  "byte-slice-cast",
- "ff 0.13.1",
- "group 0.13.0",
+ "ff 0.14.0",
+ "group 0.14.0",
  "pairing",
- "rand_core 0.6.4",
+ "rand_core 0.10.1",
  "serde",
  "subtle",
+ "zeroize",
 ]
 
 [[package]]
@@ -1862,22 +1845,22 @@ dependencies = [
  "chain-gateway",
  "chain-gateway-test-contract",
  "derive_more 2.1.1",
- "ed25519-dalek 2.2.0",
+ "ed25519-dalek 3.0.0",
  "insta",
  "near-account-id",
  "near-async",
  "near-client",
  "near-contract-transport",
- "near-crypto 2.15.0-rc.1",
+ "near-crypto 2.15.0",
  "near-indexer",
- "near-indexer-primitives 2.15.0-rc.1",
+ "near-indexer-primitives 2.15.0",
  "near-mpc-bounded-collections",
  "near-o11y",
  "near-sdk",
  "near-store",
  "nearcore",
  "prometheus",
- "rand 0.8.8",
+ "rand 0.10.4",
  "rstest",
  "serde_json",
  "tempfile",
@@ -1959,17 +1942,16 @@ dependencies = [
  "blstrs",
  "clap",
  "derive_more 2.1.1",
- "elliptic-curve 0.13.8",
+ "elliptic-curve 0.14.3",
  "hex",
- "hkdf 0.12.4",
+ "hkdf",
  "near-mpc-contract-interface",
- "rand 0.8.8",
- "rand_core 0.6.4",
+ "rand 0.10.4",
  "rstest",
  "serde",
  "serde_json",
- "sha2 0.10.9",
- "sha3 0.10.9",
+ "sha2 0.11.3",
+ "sha3 0.12.0",
 ]
 
 [[package]]
@@ -2166,24 +2148,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "unicode-xid",
-]
-
-[[package]]
-name = "constant_time_eq"
-version = "0.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3d52eff69cd5e647efe296129160853a42795992097e8af39800e1060caeea9b"
-
-[[package]]
-name = "contract-history"
-version = "3.20.0"
-dependencies = [
- "bs58 0.5.1",
- "reqwest 0.13.5",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tokio",
 ]
 
 [[package]]
@@ -2643,10 +2607,7 @@ dependencies = [
  "curve25519-dalek-derive",
  "digest 0.10.7",
  "fiat-crypto 0.2.9",
- "group 0.13.0",
- "rand_core 0.6.4",
  "rustc_version 0.4.1",
- "serde",
  "subtle",
  "zeroize",
 ]
@@ -2662,8 +2623,10 @@ dependencies = [
  "curve25519-dalek-derive",
  "digest 0.11.3",
  "fiat-crypto 0.3.0",
+ "group 0.14.0",
  "rand_core 0.10.1",
  "rustc_version 0.4.1",
+ "serde",
  "subtle",
  "zeroize",
 ]
@@ -3109,6 +3072,7 @@ dependencies = [
  "const-oid 0.10.2",
  "crypto-common 0.2.2",
  "ctutils",
+ "zeroize",
 ]
 
 [[package]]
@@ -3239,13 +3203,14 @@ version = "3.20.0"
 dependencies = [
  "anyhow",
  "backon",
+ "base64 0.23.1",
  "blstrs",
  "bs58 0.5.1",
- "contract-history",
- "ed25519-dalek 2.2.0",
+ "ed25519-dalek 3.0.0",
  "futures",
- "group 0.13.0",
+ "group 0.14.0",
  "hex",
+ "historic-contracts",
  "httpmock",
  "launcher-interface",
  "libc",
@@ -3253,14 +3218,14 @@ dependencies = [
  "mpc-primitives",
  "near-account-id",
  "near-contract-transport",
- "near-indexer-primitives 2.15.0-rc.1",
+ "near-indexer-primitives 2.15.0",
  "near-kit",
  "near-mpc-bounded-collections",
  "near-mpc-contract-interface",
  "near-mpc-crypto-types",
  "near-mpc-sdk",
  "near-sandbox",
- "rand 0.8.8",
+ "rand 0.10.4",
  "rcgen",
  "regex",
  "reqwest 0.13.5",
@@ -3307,8 +3272,9 @@ checksum = "c0681a4fc24c767085329728d8dfba959af91228aa4610cca4f8ce317ba46ae0"
 dependencies = [
  "der 0.8.2",
  "digest 0.11.3",
- "elliptic-curve 0.14.1",
+ "elliptic-curve 0.14.3",
  "rfc6979 0.6.0",
+ "serdect 0.4.3",
  "signature 3.0.0",
  "spki 0.8.1",
  "zeroize",
@@ -3321,7 +3287,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "115531babc129696a58c64a4fef0a8bf9e9698629fb97e9e40767d235cfbcd53"
 dependencies = [
  "pkcs8 0.10.2",
- "serde",
  "signature 2.2.0",
 ]
 
@@ -3331,6 +3296,8 @@ version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29fcf32e6c73d1079f83ab4d782de2d81620346a5f38c6237a86a22f8368980a"
 dependencies = [
+ "pkcs8 0.11.0",
+ "serdect 0.4.3",
  "signature 3.0.0",
 ]
 
@@ -3345,7 +3312,6 @@ dependencies = [
  "rand_core 0.6.4",
  "serde",
  "sha2 0.10.9",
- "signature 2.2.0",
  "subtle",
  "zeroize",
 ]
@@ -3359,7 +3325,8 @@ dependencies = [
  "curve25519-dalek 5.1.0",
  "ed25519 3.0.0",
  "rand_core 0.10.1",
- "sha2 0.11.0",
+ "serde",
+ "sha2 0.11.3",
  "signature 3.0.0",
  "subtle",
  "zeroize",
@@ -3408,9 +3375,9 @@ dependencies = [
 
 [[package]]
 name = "elliptic-curve"
-version = "0.14.1"
+version = "0.14.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9d65aa39b3a5c1c9c1b745c9a019234bb7a21b77abcb4f4d266d706e2d577d65"
+checksum = "900f37e7e18d74a2347389af6cd69e3a30d5cc9e697f40004865679aa75e9c7c"
 dependencies = [
  "base16ct 1.0.0",
  "crypto-bigint 0.7.10",
@@ -3422,6 +3389,7 @@ dependencies = [
  "pkcs8 0.11.0",
  "rand_core 0.10.1",
  "sec1 0.8.1",
+ "serdect 0.4.3",
  "subtle",
  "zeroize",
 ]
@@ -3662,7 +3630,6 @@ version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c0b50bfb653653f9ca9095b427bed08ab8d75a137839d9ad64eb11810d5b6393"
 dependencies = [
- "bitvec",
  "rand_core 0.6.4",
  "subtle",
 ]
@@ -3673,8 +3640,25 @@ version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a1f686ab92a9fb0eaf188f6c6c87b89490baa6fdb0db4544ba4dc47f7942489f"
 dependencies = [
+ "bitvec",
+ "ff_derive",
  "rand_core 0.10.1",
  "subtle",
+]
+
+[[package]]
+name = "ff_derive"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "241afe8c15ffa21933eaefe8a563af36fd9fc98a3e8a044e8f7db52eb1fae3d8"
+dependencies = [
+ "addchain",
+ "num-bigint 0.4.8",
+ "num-integer",
+ "num-traits",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -3956,64 +3940,57 @@ dependencies = [
 [[package]]
 name = "frost-core"
 version = "3.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "81ef2787af391c7e8bedc037a3b9ea03dde803fbd93e778e6bb369547800e5cd"
+source = "git+https://github.com/ZcashFoundation/frost?rev=0966bd1529aa062ad3b621af99e277f976b1c0f0#0966bd1529aa062ad3b621af99e277f976b1c0f0"
 dependencies = [
  "byteorder",
  "const-crc32-nostd",
+ "const-hex",
  "derive-getters",
  "document-features",
- "hex",
- "itertools 0.14.0",
- "postcard",
- "rand_core 0.6.4",
+ "rand_core 0.10.1",
  "serde",
  "serdect 0.2.0",
  "thiserror 2.0.21",
  "visibility",
  "zeroize",
- "zeroize_derive",
 ]
 
 [[package]]
 name = "frost-ed25519"
 version = "3.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "df345f704e41812a3ab238331a393126f76996c176d204296e289efe946c57f0"
+source = "git+https://github.com/ZcashFoundation/frost?rev=0966bd1529aa062ad3b621af99e277f976b1c0f0#0966bd1529aa062ad3b621af99e277f976b1c0f0"
 dependencies = [
- "curve25519-dalek 4.1.3",
+ "curve25519-dalek 5.1.0",
  "document-features",
  "frost-core",
  "frost-rerandomized",
- "rand_core 0.6.4",
- "sha2 0.10.9",
+ "rand_core 0.10.1",
+ "sha2 0.11.3",
 ]
 
 [[package]]
 name = "frost-rerandomized"
 version = "3.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8f4c5cedd2426728adef2c0b1720f57676354c473836d1ccc50d0f0d1c91942b"
+source = "git+https://github.com/ZcashFoundation/frost?rev=0966bd1529aa062ad3b621af99e277f976b1c0f0#0966bd1529aa062ad3b621af99e277f976b1c0f0"
 dependencies = [
+ "const-hex",
  "derive-getters",
  "document-features",
  "frost-core",
- "hex",
- "rand_core 0.6.4",
+ "rand_core 0.10.1",
 ]
 
 [[package]]
 name = "frost-secp256k1"
 version = "3.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d69a97ae720bc1f01efd7a87c6c8451582bd00a45383052b01e83ba9c6faa5c5"
+source = "git+https://github.com/ZcashFoundation/frost?rev=0966bd1529aa062ad3b621af99e277f976b1c0f0#0966bd1529aa062ad3b621af99e277f976b1c0f0"
 dependencies = [
  "document-features",
  "frost-core",
  "frost-rerandomized",
- "k256 0.13.4",
- "rand_core 0.6.4",
- "sha2 0.10.9",
+ "k256 0.14.0",
+ "rand_core 0.10.1",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -4275,9 +4252,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f0f9ef7462f7c099f518d754361858f86d8a07af53ba9af0fe635bbccb151a63"
 dependencies = [
  "ff 0.13.1",
- "rand 0.8.8",
  "rand_core 0.6.4",
- "rand_xorshift 0.3.0",
  "subtle",
 ]
 
@@ -4288,7 +4263,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7fd1a1c7a5206c5b7a3f5a0d7ccd3ff85d0c8f5133d62a02680255b0004af5f4"
 dependencies = [
  "ff 0.14.0",
+ "rand 0.10.4",
  "rand_core 0.10.1",
+ "rand_xorshift 0.5.0",
  "subtle",
 ]
 
@@ -4323,12 +4300,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "hash32"
-version = "0.2.1"
+name = "hash2curve"
+version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b0c35f58762feb77d74ebe43bdbc3210f09be9fe6742234d573bacc26ed92b67"
+checksum = "1eaf40612d7d854743e7189228a6d528f0f6e8502cf6a0cb831d28a218b7f3f6"
 dependencies = [
- "byteorder",
+ "digest 0.11.3",
+ "elliptic-curve 0.14.3",
 ]
 
 [[package]]
@@ -4398,20 +4376,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "heapless"
-version = "0.7.17"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cdc6457c0eb62c71aac4bc17216026d8410337c4126773b9c5daba343f17964f"
-dependencies = [
- "atomic-polyfill",
- "hash32",
- "rustc_version 0.4.1",
- "serde",
- "spin 0.9.9",
- "stable_deref_trait",
-]
-
-[[package]]
 name = "heck"
 version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4478,7 +4442,7 @@ dependencies = [
  "idna",
  "ipnet",
  "jni 0.22.4",
- "rand 0.10.3",
+ "rand 0.10.4",
  "thiserror 2.0.21",
  "tinyvec",
  "tokio",
@@ -4498,7 +4462,7 @@ dependencies = [
  "jni 0.22.4",
  "once_cell",
  "prefix-trie",
- "rand 0.10.3",
+ "rand 0.10.4",
  "ring",
  "thiserror 2.0.21",
  "tinyvec",
@@ -4523,7 +4487,7 @@ dependencies = [
  "ndk-context",
  "once_cell",
  "parking_lot 0.12.5",
- "rand 0.10.3",
+ "rand 0.10.4",
  "resolv-conf",
  "smallvec",
  "system-configuration",
@@ -4533,12 +4497,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "hkdf"
-version = "0.12.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7b5f8eb2ad728638ea2c7d47a21db23b7b58a72ed6a38256b8a1849f15fbbdf7"
+name = "historic-contracts"
+version = "3.20.0"
 dependencies = [
- "hmac 0.12.1",
+ "bs58 0.5.1",
+ "reqwest 0.13.5",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
 ]
 
 [[package]]
@@ -4587,10 +4554,10 @@ dependencies = [
  "aes-gcm",
  "curve25519-dalek 5.1.0",
  "getrandom 0.4.3",
- "hkdf 0.13.0",
+ "hkdf",
  "hybrid-array",
  "rand_core 0.10.1",
- "sha2 0.11.0",
+ "sha2 0.11.3",
  "subtle",
  "x25519-dalek",
  "zeroize",
@@ -4703,9 +4670,9 @@ dependencies = [
 
 [[package]]
 name = "hyper"
-version = "1.12.0"
+version = "1.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2c3e324da4c95177d6291d4c8730197c0d1822f8a9766814a4a44fa5ab797c9c"
+checksum = "0b4103e2402359816f712c8d94e2258d6a1af36030e67bdec27448b22526eb0c"
 dependencies = [
  "atomic-waker",
  "bytes",
@@ -5535,20 +5502,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "jubjub"
-version = "0.10.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8499f7a74008aafbecb2a2e608a3e13e4dd3e84df198b604451efe93f2de6e61"
-dependencies = [
- "bitvec",
- "bls12_381",
- "ff 0.13.1",
- "group 0.13.0",
- "rand_core 0.6.4",
- "subtle",
-]
-
-[[package]]
 name = "k256"
 version = "0.13.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5560,7 +5513,6 @@ dependencies = [
  "once_cell",
  "serdect 0.2.0",
  "sha2 0.10.9",
- "signature 2.2.0",
 ]
 
 [[package]]
@@ -5571,9 +5523,12 @@ checksum = "93f50113171a713f4a4231ef82eb26703607139b35dcb56241f0ceab2ae1f7d8"
 dependencies = [
  "cpubits",
  "ecdsa 0.17.0",
- "elliptic-curve 0.14.1",
+ "elliptic-curve 0.14.3",
+ "hash2curve",
  "primeorder 0.14.0",
- "sha2 0.11.0",
+ "serdect 0.4.3",
+ "sha2 0.11.3",
+ "signature 3.0.0",
  "wnaf",
 ]
 
@@ -6077,8 +6032,8 @@ dependencies = [
  "rstest",
  "serde",
  "serde_json",
- "sha2 0.10.9",
- "sha3 0.10.9",
+ "sha2 0.11.3",
+ "sha3 0.12.0",
  "tee-verifier-interface",
  "test-utils",
 ]
@@ -6092,16 +6047,16 @@ dependencies = [
  "blstrs",
  "borsh",
  "cargo-near-build",
- "contract-history",
- "curve25519-dalek 4.1.3",
+ "curve25519-dalek 5.1.0",
  "derive_more 2.1.1",
- "digest 0.10.7",
- "ecdsa 0.16.9",
- "elliptic-curve 0.13.8",
+ "digest 0.11.3",
+ "ecdsa 0.17.0",
+ "elliptic-curve 0.14.3",
  "futures",
  "hex",
+ "historic-contracts",
  "insta",
- "k256 0.13.4",
+ "k256 0.14.0",
  "mpc-attestation",
  "mpc-contract",
  "mpc-primitives",
@@ -6117,14 +6072,14 @@ dependencies = [
  "near-primitives 0.38.1",
  "near-sdk",
  "near-workspaces",
- "rand 0.8.8",
- "rand_core 0.6.4",
+ "rand 0.10.4",
+ "rand_core 0.10.1",
  "rstest",
  "serde",
  "serde_json",
  "serde_yaml",
- "sha2 0.10.9",
- "signature 2.2.0",
+ "sha2 0.11.3",
+ "signature 3.0.0",
  "tee-verifier-interface",
  "test-utils",
  "thiserror 2.0.21",
@@ -6142,10 +6097,10 @@ dependencies = [
  "blstrs",
  "bs58 0.5.1",
  "clap",
- "ed25519-dalek 2.2.0",
+ "ed25519-dalek 3.0.0",
  "flume",
  "futures",
- "group 0.13.0",
+ "group 0.14.0",
  "hex",
  "httpmock",
  "mpc-primitives",
@@ -6160,7 +6115,7 @@ dependencies = [
  "near-primitives 0.38.1",
  "near-sdk",
  "node-types",
- "rand 0.8.8",
+ "rand 0.10.4",
  "reqwest 0.13.5",
  "rstest",
  "serde",
@@ -6190,8 +6145,8 @@ dependencies = [
  "chain-gateway",
  "clap",
  "derive_more 2.1.1",
- "ed25519-dalek 2.2.0",
- "elliptic-curve 0.13.8",
+ "ed25519-dalek 3.0.0",
+ "elliptic-curve 0.14.3",
  "flume",
  "foreign-chain-health-check",
  "foreign-chain-inspector",
@@ -6209,7 +6164,7 @@ dependencies = [
  "insta",
  "itertools 0.15.0",
  "jemalloc_pprof",
- "k256 0.13.4",
+ "k256 0.14.0",
  "launcher-interface",
  "lru 0.19.2",
  "mappings",
@@ -6221,23 +6176,23 @@ dependencies = [
  "mpc-tls",
  "near-account-id",
  "near-async",
- "near-config-utils 2.15.0-rc.1",
+ "near-config-utils 2.15.0",
  "near-contract-transport",
- "near-crypto 2.15.0-rc.1",
+ "near-crypto 2.15.0",
  "near-indexer",
- "near-indexer-primitives 2.15.0-rc.1",
+ "near-indexer-primitives 2.15.0",
  "near-mpc-bounded-collections",
  "near-mpc-contract-interface",
  "near-mpc-crypto-types",
  "near-sdk",
  "near-store",
- "near-time 2.15.0-rc.1",
+ "near-time 2.15.0",
  "node-types",
  "num_enum",
  "pprof",
  "pprof_util",
  "prometheus",
- "rand 0.8.8",
+ "rand 0.10.4",
  "regex",
  "rocksdb",
  "rstest",
@@ -6245,7 +6200,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serial_test",
- "sha3 0.10.9",
+ "sha3 0.12.0",
  "socket2",
  "statrs",
  "subtle",
@@ -6281,7 +6236,7 @@ dependencies = [
  "http",
  "launcher-interface",
  "near-account-id",
- "near-indexer-primitives 2.15.0-rc.1",
+ "near-indexer-primitives 2.15.0",
  "near-mpc-bounded-collections",
  "near-mpc-contract-interface",
  "rstest",
@@ -6303,7 +6258,7 @@ dependencies = [
  "hex",
  "insta",
  "near-account-id",
- "rand 0.8.8",
+ "rand 0.10.4",
  "schemars 0.8.22",
  "serde",
  "serde_json",
@@ -6316,9 +6271,10 @@ name = "mpc-tls"
 version = "3.20.0"
 dependencies = [
  "anyhow",
- "ed25519-dalek 2.2.0",
- "rand 0.8.8",
+ "ed25519-dalek 3.0.0",
+ "rand 0.10.4",
  "rcgen",
+ "rstest",
  "rustls",
  "x509-parser 0.18.1",
 ]
@@ -6430,14 +6386,14 @@ dependencies = [
 
 [[package]]
 name = "near-async"
-version = "2.15.0-rc.1"
-source = "git+https://github.com/near/nearcore?tag=2.15.0-rc.1#e51199ed00b4a916e02cac7f54d062cffb2a62b7"
+version = "2.15.0"
+source = "git+https://github.com/near/nearcore?tag=2.15.0#ea59f603db8e9d5abcca78a1c653bd57d1dc50de"
 dependencies = [
  "crossbeam-channel",
  "futures",
  "near-async-derive",
  "near-o11y",
- "near-time 2.15.0-rc.1",
+ "near-time 2.15.0",
  "parking_lot 0.12.5",
  "rayon",
  "serde",
@@ -6451,8 +6407,8 @@ dependencies = [
 
 [[package]]
 name = "near-async-derive"
-version = "2.15.0-rc.1"
-source = "git+https://github.com/near/nearcore?tag=2.15.0-rc.1#e51199ed00b4a916e02cac7f54d062cffb2a62b7"
+version = "2.15.0"
+source = "git+https://github.com/near/nearcore?tag=2.15.0#ea59f603db8e9d5abcca78a1c653bd57d1dc50de"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -6472,8 +6428,8 @@ dependencies = [
 
 [[package]]
 name = "near-cache"
-version = "2.15.0-rc.1"
-source = "git+https://github.com/near/nearcore?tag=2.15.0-rc.1#e51199ed00b4a916e02cac7f54d062cffb2a62b7"
+version = "2.15.0"
+source = "git+https://github.com/near/nearcore?tag=2.15.0#ea59f603db8e9d5abcca78a1c653bd57d1dc50de"
 dependencies = [
  "lru 0.18.5",
  "parking_lot 0.12.5",
@@ -6481,8 +6437,8 @@ dependencies = [
 
 [[package]]
 name = "near-chain"
-version = "2.15.0-rc.1"
-source = "git+https://github.com/near/nearcore?tag=2.15.0-rc.1#e51199ed00b4a916e02cac7f54d062cffb2a62b7"
+version = "2.15.0"
+source = "git+https://github.com/near/nearcore?tag=2.15.0#ea59f603db8e9d5abcca78a1c653bd57d1dc50de"
 dependencies = [
  "anyhow",
  "borsh",
@@ -6495,20 +6451,20 @@ dependencies = [
  "lru 0.18.5",
  "near-async",
  "near-cache",
- "near-chain-configs 2.15.0-rc.1",
+ "near-chain-configs 2.15.0",
  "near-chain-primitives",
  "near-client-primitives",
- "near-crypto 2.15.0-rc.1",
+ "near-crypto 2.15.0",
  "near-epoch-manager",
  "near-network",
  "near-o11y",
- "near-parameters 2.15.0-rc.1",
+ "near-parameters 2.15.0",
  "near-pool",
- "near-primitives 2.15.0-rc.1",
+ "near-primitives 2.15.0",
  "near-runtime",
- "near-schema-checker-lib 2.15.0-rc.1",
+ "near-schema-checker-lib 2.15.0",
  "near-store",
- "near-vm-runner 2.15.0-rc.1",
+ "near-vm-runner 2.15.0",
  "num-rational 0.3.2",
  "parking_lot 0.12.5",
  "rand 0.8.8",
@@ -6551,19 +6507,19 @@ dependencies = [
 
 [[package]]
 name = "near-chain-configs"
-version = "2.15.0-rc.1"
-source = "git+https://github.com/near/nearcore?tag=2.15.0-rc.1#e51199ed00b4a916e02cac7f54d062cffb2a62b7"
+version = "2.15.0"
+source = "git+https://github.com/near/nearcore?tag=2.15.0#ea59f603db8e9d5abcca78a1c653bd57d1dc50de"
 dependencies = [
  "anyhow",
  "bytesize",
  "chrono",
  "derive_more 2.1.1",
- "near-config-utils 2.15.0-rc.1",
- "near-crypto 2.15.0-rc.1",
+ "near-config-utils 2.15.0",
+ "near-crypto 2.15.0",
  "near-o11y",
- "near-parameters 2.15.0-rc.1",
- "near-primitives 2.15.0-rc.1",
- "near-time 2.15.0-rc.1",
+ "near-parameters 2.15.0",
+ "near-primitives 2.15.0",
+ "near-time 2.15.0",
  "num-rational 0.3.2",
  "parking_lot 0.12.5",
  "serde",
@@ -6576,33 +6532,33 @@ dependencies = [
 
 [[package]]
 name = "near-chain-primitives"
-version = "2.15.0-rc.1"
-source = "git+https://github.com/near/nearcore?tag=2.15.0-rc.1#e51199ed00b4a916e02cac7f54d062cffb2a62b7"
+version = "2.15.0"
+source = "git+https://github.com/near/nearcore?tag=2.15.0#ea59f603db8e9d5abcca78a1c653bd57d1dc50de"
 dependencies = [
- "near-crypto 2.15.0-rc.1",
- "near-primitives 2.15.0-rc.1",
- "near-time 2.15.0-rc.1",
+ "near-crypto 2.15.0",
+ "near-primitives 2.15.0",
+ "near-time 2.15.0",
  "thiserror 2.0.21",
  "tracing",
 ]
 
 [[package]]
 name = "near-chunks"
-version = "2.15.0-rc.1"
-source = "git+https://github.com/near/nearcore?tag=2.15.0-rc.1#e51199ed00b4a916e02cac7f54d062cffb2a62b7"
+version = "2.15.0"
+source = "git+https://github.com/near/nearcore?tag=2.15.0#ea59f603db8e9d5abcca78a1c653bd57d1dc50de"
 dependencies = [
  "itertools 0.14.0",
  "lru 0.18.5",
  "near-async",
  "near-chain",
- "near-chain-configs 2.15.0-rc.1",
+ "near-chain-configs 2.15.0",
  "near-chunks-primitives",
- "near-crypto 2.15.0-rc.1",
+ "near-crypto 2.15.0",
  "near-epoch-manager",
  "near-network",
  "near-o11y",
  "near-pool",
- "near-primitives 2.15.0-rc.1",
+ "near-primitives 2.15.0",
  "near-store",
  "parking_lot 0.12.5",
  "rand 0.8.8",
@@ -6614,17 +6570,17 @@ dependencies = [
 
 [[package]]
 name = "near-chunks-primitives"
-version = "2.15.0-rc.1"
-source = "git+https://github.com/near/nearcore?tag=2.15.0-rc.1#e51199ed00b4a916e02cac7f54d062cffb2a62b7"
+version = "2.15.0"
+source = "git+https://github.com/near/nearcore?tag=2.15.0#ea59f603db8e9d5abcca78a1c653bd57d1dc50de"
 dependencies = [
  "near-chain-primitives",
- "near-primitives 2.15.0-rc.1",
+ "near-primitives 2.15.0",
 ]
 
 [[package]]
 name = "near-client"
-version = "2.15.0-rc.1"
-source = "git+https://github.com/near/nearcore?tag=2.15.0-rc.1#e51199ed00b4a916e02cac7f54d062cffb2a62b7"
+version = "2.15.0"
+source = "git+https://github.com/near/nearcore?tag=2.15.0#ea59f603db8e9d5abcca78a1c653bd57d1dc50de"
 dependencies = [
  "anyhow",
  "borsh",
@@ -6635,24 +6591,24 @@ dependencies = [
  "near-async",
  "near-cache",
  "near-chain",
- "near-chain-configs 2.15.0-rc.1",
+ "near-chain-configs 2.15.0",
  "near-chain-primitives",
  "near-chunks",
  "near-client-primitives",
- "near-crypto 2.15.0-rc.1",
+ "near-crypto 2.15.0",
  "near-dyn-configs",
  "near-epoch-manager",
  "near-external-storage",
- "near-indexer-primitives 2.15.0-rc.1",
+ "near-indexer-primitives 2.15.0",
  "near-network",
  "near-o11y",
- "near-parameters 2.15.0-rc.1",
+ "near-parameters 2.15.0",
  "near-pool",
- "near-primitives 2.15.0-rc.1",
+ "near-primitives 2.15.0",
  "near-runtime",
  "near-store",
  "near-telemetry",
- "near-vm-runner 2.15.0-rc.1",
+ "near-vm-runner 2.15.0",
  "num-rational 0.3.2",
  "parking_lot 0.12.5",
  "rand 0.8.8",
@@ -6675,14 +6631,14 @@ dependencies = [
 
 [[package]]
 name = "near-client-primitives"
-version = "2.15.0-rc.1"
-source = "git+https://github.com/near/nearcore?tag=2.15.0-rc.1#e51199ed00b4a916e02cac7f54d062cffb2a62b7"
+version = "2.15.0"
+source = "git+https://github.com/near/nearcore?tag=2.15.0#ea59f603db8e9d5abcca78a1c653bd57d1dc50de"
 dependencies = [
  "near-chain-primitives",
  "near-chunks-primitives",
- "near-crypto 2.15.0-rc.1",
- "near-primitives 2.15.0-rc.1",
- "near-time 2.15.0-rc.1",
+ "near-crypto 2.15.0",
+ "near-primitives 2.15.0",
+ "near-time 2.15.0",
  "serde",
  "strum 0.24.1",
  "thiserror 2.0.21",
@@ -6703,8 +6659,8 @@ dependencies = [
 
 [[package]]
 name = "near-config-utils"
-version = "2.15.0-rc.1"
-source = "git+https://github.com/near/nearcore?tag=2.15.0-rc.1#e51199ed00b4a916e02cac7f54d062cffb2a62b7"
+version = "2.15.0"
+source = "git+https://github.com/near/nearcore?tag=2.15.0#ea59f603db8e9d5abcca78a1c653bd57d1dc50de"
 dependencies = [
  "anyhow",
  "json_comments",
@@ -6761,8 +6717,8 @@ dependencies = [
 
 [[package]]
 name = "near-crypto"
-version = "2.15.0-rc.1"
-source = "git+https://github.com/near/nearcore?tag=2.15.0-rc.1#e51199ed00b4a916e02cac7f54d062cffb2a62b7"
+version = "2.15.0"
+source = "git+https://github.com/near/nearcore?tag=2.15.0#ea59f603db8e9d5abcca78a1c653bd57d1dc50de"
 dependencies = [
  "aws-lc-rs",
  "blake2",
@@ -6773,9 +6729,9 @@ dependencies = [
  "ed25519-dalek 2.2.0",
  "hex",
  "near-account-id",
- "near-config-utils 2.15.0-rc.1",
- "near-schema-checker-lib 2.15.0-rc.1",
- "near-stdx 2.15.0-rc.1",
+ "near-config-utils 2.15.0",
+ "near-schema-checker-lib 2.15.0",
+ "near-stdx 2.15.0",
  "primitive-types 0.10.1",
  "rand 0.8.8",
  "secp256k1 0.27.0",
@@ -6806,14 +6762,14 @@ dependencies = [
 
 [[package]]
 name = "near-dyn-configs"
-version = "2.15.0-rc.1"
-source = "git+https://github.com/near/nearcore?tag=2.15.0-rc.1#e51199ed00b4a916e02cac7f54d062cffb2a62b7"
+version = "2.15.0"
+source = "git+https://github.com/near/nearcore?tag=2.15.0#ea59f603db8e9d5abcca78a1c653bd57d1dc50de"
 dependencies = [
  "anyhow",
- "near-chain-configs 2.15.0-rc.1",
+ "near-chain-configs 2.15.0",
  "near-o11y",
- "near-primitives 2.15.0-rc.1",
- "near-time 2.15.0-rc.1",
+ "near-primitives 2.15.0",
+ "near-time 2.15.0",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
@@ -6821,18 +6777,18 @@ dependencies = [
 
 [[package]]
 name = "near-epoch-manager"
-version = "2.15.0-rc.1"
-source = "git+https://github.com/near/nearcore?tag=2.15.0-rc.1#e51199ed00b4a916e02cac7f54d062cffb2a62b7"
+version = "2.15.0"
+source = "git+https://github.com/near/nearcore?tag=2.15.0#ea59f603db8e9d5abcca78a1c653bd57d1dc50de"
 dependencies = [
  "borsh",
  "itertools 0.14.0",
  "near-cache",
- "near-chain-configs 2.15.0-rc.1",
+ "near-chain-configs 2.15.0",
  "near-chain-primitives",
- "near-crypto 2.15.0-rc.1",
+ "near-crypto 2.15.0",
  "near-o11y",
- "near-primitives 2.15.0-rc.1",
- "near-schema-checker-lib 2.15.0-rc.1",
+ "near-primitives 2.15.0",
+ "near-schema-checker-lib 2.15.0",
  "near-store",
  "num-bigint 0.3.3",
  "num-rational 0.3.2",
@@ -6846,12 +6802,12 @@ dependencies = [
 
 [[package]]
 name = "near-external-storage"
-version = "2.15.0-rc.1"
-source = "git+https://github.com/near/nearcore?tag=2.15.0-rc.1#e51199ed00b4a916e02cac7f54d062cffb2a62b7"
+version = "2.15.0"
+source = "git+https://github.com/near/nearcore?tag=2.15.0#ea59f603db8e9d5abcca78a1c653bd57d1dc50de"
 dependencies = [
  "anyhow",
  "futures",
- "near-chain-configs 2.15.0-rc.1",
+ "near-chain-configs 2.15.0",
  "object_store",
  "percent-encoding",
  "reqwest 0.13.5",
@@ -6872,10 +6828,10 @@ dependencies = [
 
 [[package]]
 name = "near-fmt"
-version = "2.15.0-rc.1"
-source = "git+https://github.com/near/nearcore?tag=2.15.0-rc.1#e51199ed00b4a916e02cac7f54d062cffb2a62b7"
+version = "2.15.0"
+source = "git+https://github.com/near/nearcore?tag=2.15.0#ea59f603db8e9d5abcca78a1c653bd57d1dc50de"
 dependencies = [
- "near-primitives-core 2.15.0-rc.1",
+ "near-primitives-core 2.15.0",
 ]
 
 [[package]]
@@ -6913,20 +6869,20 @@ dependencies = [
 
 [[package]]
 name = "near-indexer"
-version = "2.15.0-rc.1"
-source = "git+https://github.com/near/nearcore?tag=2.15.0-rc.1#e51199ed00b4a916e02cac7f54d062cffb2a62b7"
+version = "2.15.0"
+source = "git+https://github.com/near/nearcore?tag=2.15.0#ea59f603db8e9d5abcca78a1c653bd57d1dc50de"
 dependencies = [
  "anyhow",
  "near-async",
- "near-chain-configs 2.15.0-rc.1",
+ "near-chain-configs 2.15.0",
  "near-client",
  "near-client-primitives",
- "near-config-utils 2.15.0-rc.1",
+ "near-config-utils 2.15.0",
  "near-dyn-configs",
  "near-epoch-manager",
- "near-indexer-primitives 2.15.0-rc.1",
+ "near-indexer-primitives 2.15.0",
  "near-o11y",
- "near-primitives 2.15.0-rc.1",
+ "near-primitives 2.15.0",
  "near-store",
  "nearcore",
  "rocksdb",
@@ -6946,34 +6902,34 @@ dependencies = [
 
 [[package]]
 name = "near-indexer-primitives"
-version = "2.15.0-rc.1"
-source = "git+https://github.com/near/nearcore?tag=2.15.0-rc.1#e51199ed00b4a916e02cac7f54d062cffb2a62b7"
+version = "2.15.0"
+source = "git+https://github.com/near/nearcore?tag=2.15.0#ea59f603db8e9d5abcca78a1c653bd57d1dc50de"
 dependencies = [
- "near-primitives 2.15.0-rc.1",
+ "near-primitives 2.15.0",
  "serde",
 ]
 
 [[package]]
 name = "near-jsonrpc"
-version = "2.15.0-rc.1"
-source = "git+https://github.com/near/nearcore?tag=2.15.0-rc.1#e51199ed00b4a916e02cac7f54d062cffb2a62b7"
+version = "2.15.0"
+source = "git+https://github.com/near/nearcore?tag=2.15.0#ea59f603db8e9d5abcca78a1c653bd57d1dc50de"
 dependencies = [
  "axum",
  "bs58 0.4.0",
  "easy-ext",
  "futures",
  "near-async",
- "near-chain-configs 2.15.0-rc.1",
+ "near-chain-configs 2.15.0",
  "near-chain-primitives",
  "near-client",
  "near-client-primitives",
  "near-epoch-manager",
- "near-indexer-primitives 2.15.0-rc.1",
+ "near-indexer-primitives 2.15.0",
  "near-jsonrpc-client-internal",
- "near-jsonrpc-primitives 2.15.0-rc.1",
+ "near-jsonrpc-primitives 2.15.0",
  "near-network",
  "near-o11y",
- "near-primitives 2.15.0-rc.1",
+ "near-primitives 2.15.0",
  "near-store",
  "parking_lot 0.12.5",
  "serde",
@@ -7005,12 +6961,12 @@ dependencies = [
 
 [[package]]
 name = "near-jsonrpc-client-internal"
-version = "2.15.0-rc.1"
-source = "git+https://github.com/near/nearcore?tag=2.15.0-rc.1#e51199ed00b4a916e02cac7f54d062cffb2a62b7"
+version = "2.15.0"
+source = "git+https://github.com/near/nearcore?tag=2.15.0#ea59f603db8e9d5abcca78a1c653bd57d1dc50de"
 dependencies = [
  "futures",
- "near-jsonrpc-primitives 2.15.0-rc.1",
- "near-primitives 2.15.0-rc.1",
+ "near-jsonrpc-primitives 2.15.0",
+ "near-primitives 2.15.0",
  "reqwest 0.13.5",
  "serde",
  "serde_json",
@@ -7038,17 +6994,17 @@ dependencies = [
 
 [[package]]
 name = "near-jsonrpc-primitives"
-version = "2.15.0-rc.1"
-source = "git+https://github.com/near/nearcore?tag=2.15.0-rc.1#e51199ed00b4a916e02cac7f54d062cffb2a62b7"
+version = "2.15.0"
+source = "git+https://github.com/near/nearcore?tag=2.15.0#ea59f603db8e9d5abcca78a1c653bd57d1dc50de"
 dependencies = [
  "arbitrary",
- "near-chain-configs 2.15.0-rc.1",
+ "near-chain-configs 2.15.0",
  "near-client-primitives",
- "near-crypto 2.15.0-rc.1",
- "near-indexer-primitives 2.15.0-rc.1",
- "near-primitives 2.15.0-rc.1",
- "near-schema-checker-lib 2.15.0-rc.1",
- "near-time 2.15.0-rc.1",
+ "near-crypto 2.15.0",
+ "near-indexer-primitives 2.15.0",
+ "near-primitives 2.15.0",
+ "near-schema-checker-lib 2.15.0",
+ "near-time 2.15.0",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -7057,9 +7013,9 @@ dependencies = [
 
 [[package]]
 name = "near-kit"
-version = "0.33.1"
+version = "0.34.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b4847594b307f2c2ea0d69ba6108eddb24dce57845436f10c687f7a97ba6aafd"
+checksum = "7380787ae63b5ed6306ba1e58bb37c7894df3ad2761fce4f6b408bcdde8b8f14"
 dependencies = [
  "base64 0.23.1",
  "borsh",
@@ -7075,9 +7031,9 @@ dependencies = [
 
 [[package]]
 name = "near-kit-primitives"
-version = "0.33.1"
+version = "0.34.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5e12b198c30908d510b7c29dc854b81dea2f9b46dc62949fae52ddc210b48f4f"
+checksum = "31fe0a6014c8d89c1d9a6e4bd3cfa7e32dd27e8f0276fed355c9650faf8c5dff"
 dependencies = [
  "base64 0.23.1",
  "borsh",
@@ -7096,17 +7052,17 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_with",
- "sha2 0.11.0",
+ "sha2 0.11.3",
  "sha3 0.12.0",
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "near-mainnet-res"
-version = "2.15.0-rc.1"
-source = "git+https://github.com/near/nearcore?tag=2.15.0-rc.1#e51199ed00b4a916e02cac7f54d062cffb2a62b7"
+version = "2.15.0"
+source = "git+https://github.com/near/nearcore?tag=2.15.0#ea59f603db8e9d5abcca78a1c653bd57d1dc50de"
 dependencies = [
- "near-chain-configs 2.15.0-rc.1",
+ "near-chain-configs 2.15.0",
  "serde_json",
 ]
 
@@ -7144,7 +7100,7 @@ dependencies = [
  "serde_json",
  "serde_repr",
  "serde_with",
- "sha2 0.10.9",
+ "sha2 0.11.3",
  "thiserror 2.0.21",
  "tokio",
 ]
@@ -7156,23 +7112,23 @@ dependencies = [
  "blstrs",
  "borsh",
  "bs58 0.5.1",
- "curve25519-dalek 4.1.3",
+ "curve25519-dalek 5.1.0",
  "derive_more 2.1.1",
- "ed25519-dalek 2.2.0",
- "group 0.13.0",
+ "ed25519-dalek 3.0.0",
+ "group 0.14.0",
  "insta",
- "k256 0.13.4",
+ "k256 0.14.0",
  "mpc-primitives",
  "near-account-id",
  "near-mpc-bounded-collections",
  "near-sdk",
- "rand 0.8.8",
+ "rand 0.10.4",
  "rstest",
  "schemars 0.8.22",
  "serde",
  "serde_json",
  "serde_with",
- "sha3 0.10.9",
+ "sha3 0.12.0",
  "thiserror 2.0.21",
 ]
 
@@ -7183,11 +7139,13 @@ dependencies = [
  "borsh",
  "derive_more 2.1.1",
  "hex",
+ "k256 0.14.0",
  "near-mpc-bounded-collections",
  "near-mpc-contract-interface",
  "near-mpc-signature-verifier",
+ "rstest",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.3",
  "test-utils",
  "thiserror 2.0.21",
 ]
@@ -7196,20 +7154,20 @@ dependencies = [
 name = "near-mpc-signature-verifier"
 version = "0.0.1"
 dependencies = [
- "ed25519-dalek 2.2.0",
- "k256 0.13.4",
+ "ed25519-dalek 3.0.0",
+ "k256 0.14.0",
  "near-mpc-contract-interface",
  "near-sdk",
- "rand 0.8.8",
- "rand_chacha 0.3.1",
- "sha2 0.10.9",
+ "rand 0.10.4",
+ "rand_chacha 0.10.0",
+ "sha2 0.11.3",
  "wycheproof",
 ]
 
 [[package]]
 name = "near-network"
-version = "2.15.0-rc.1"
-source = "git+https://github.com/near/nearcore?tag=2.15.0-rc.1#e51199ed00b4a916e02cac7f54d062cffb2a62b7"
+version = "2.15.0"
+source = "git+https://github.com/near/nearcore?tag=2.15.0#ea59f603db8e9d5abcca78a1c653bd57d1dc50de"
 dependencies = [
  "anyhow",
  "arc-swap",
@@ -7225,12 +7183,12 @@ dependencies = [
  "lru 0.18.5",
  "named-lock",
  "near-async",
- "near-chain-configs 2.15.0-rc.1",
- "near-crypto 2.15.0-rc.1",
- "near-fmt 2.15.0-rc.1",
+ "near-chain-configs 2.15.0",
+ "near-crypto 2.15.0",
+ "near-fmt 2.15.0",
  "near-o11y",
- "near-primitives 2.15.0-rc.1",
- "near-schema-checker-lib 2.15.0-rc.1",
+ "near-primitives 2.15.0",
+ "near-schema-checker-lib 2.15.0",
  "near-store",
  "opentelemetry",
  "parking_lot 0.12.5",
@@ -7251,13 +7209,13 @@ dependencies = [
 
 [[package]]
 name = "near-o11y"
-version = "2.15.0-rc.1"
-source = "git+https://github.com/near/nearcore?tag=2.15.0-rc.1#e51199ed00b4a916e02cac7f54d062cffb2a62b7"
+version = "2.15.0"
+source = "git+https://github.com/near/nearcore?tag=2.15.0#ea59f603db8e9d5abcca78a1c653bd57d1dc50de"
 dependencies = [
  "base64 0.21.7",
  "clap",
- "near-crypto 2.15.0-rc.1",
- "near-primitives-core 2.15.0-rc.1",
+ "near-crypto 2.15.0",
+ "near-primitives-core 2.15.0",
  "opentelemetry",
  "opentelemetry-otlp",
  "opentelemetry-semantic-conventions",
@@ -7293,14 +7251,14 @@ dependencies = [
 
 [[package]]
 name = "near-parameters"
-version = "2.15.0-rc.1"
-source = "git+https://github.com/near/nearcore?tag=2.15.0-rc.1#e51199ed00b4a916e02cac7f54d062cffb2a62b7"
+version = "2.15.0"
+source = "git+https://github.com/near/nearcore?tag=2.15.0#ea59f603db8e9d5abcca78a1c653bd57d1dc50de"
 dependencies = [
  "borsh",
  "enum-map",
  "near-account-id",
- "near-primitives-core 2.15.0-rc.1",
- "near-schema-checker-lib 2.15.0-rc.1",
+ "near-primitives-core 2.15.0",
+ "near-schema-checker-lib 2.15.0",
  "num-rational 0.3.2",
  "serde",
  "serde_repr",
@@ -7311,13 +7269,13 @@ dependencies = [
 
 [[package]]
 name = "near-pool"
-version = "2.15.0-rc.1"
-source = "git+https://github.com/near/nearcore?tag=2.15.0-rc.1#e51199ed00b4a916e02cac7f54d062cffb2a62b7"
+version = "2.15.0"
+source = "git+https://github.com/near/nearcore?tag=2.15.0#ea59f603db8e9d5abcca78a1c653bd57d1dc50de"
 dependencies = [
  "borsh",
- "near-crypto 2.15.0-rc.1",
+ "near-crypto 2.15.0",
  "near-o11y",
- "near-primitives 2.15.0-rc.1",
+ "near-primitives 2.15.0",
  "rand 0.8.8",
 ]
 
@@ -7366,8 +7324,8 @@ dependencies = [
 
 [[package]]
 name = "near-primitives"
-version = "2.15.0-rc.1"
-source = "git+https://github.com/near/nearcore?tag=2.15.0-rc.1#e51199ed00b4a916e02cac7f54d062cffb2a62b7"
+version = "2.15.0"
+source = "git+https://github.com/near/nearcore?tag=2.15.0#ea59f603db8e9d5abcca78a1c653bd57d1dc50de"
 dependencies = [
  "arbitrary",
  "base64 0.21.7",
@@ -7381,13 +7339,13 @@ dependencies = [
  "enum-map",
  "hex",
  "itertools 0.14.0",
- "near-crypto 2.15.0-rc.1",
- "near-fmt 2.15.0-rc.1",
- "near-parameters 2.15.0-rc.1",
- "near-primitives-core 2.15.0-rc.1",
- "near-schema-checker-lib 2.15.0-rc.1",
- "near-stdx 2.15.0-rc.1",
- "near-time 2.15.0-rc.1",
+ "near-crypto 2.15.0",
+ "near-fmt 2.15.0",
+ "near-parameters 2.15.0",
+ "near-primitives-core 2.15.0",
+ "near-schema-checker-lib 2.15.0",
+ "near-stdx 2.15.0",
+ "near-time 2.15.0",
  "num-rational 0.3.2",
  "ordered-float 4.6.0",
  "primitive-types 0.10.1",
@@ -7432,8 +7390,8 @@ dependencies = [
 
 [[package]]
 name = "near-primitives-core"
-version = "2.15.0-rc.1"
-source = "git+https://github.com/near/nearcore?tag=2.15.0-rc.1#e51199ed00b4a916e02cac7f54d062cffb2a62b7"
+version = "2.15.0"
+source = "git+https://github.com/near/nearcore?tag=2.15.0#ea59f603db8e9d5abcca78a1c653bd57d1dc50de"
 dependencies = [
  "arbitrary",
  "base64 0.21.7",
@@ -7443,7 +7401,7 @@ dependencies = [
  "enum-map",
  "near-account-id",
  "near-gas",
- "near-schema-checker-lib 2.15.0-rc.1",
+ "near-schema-checker-lib 2.15.0",
  "near-token",
  "num-rational 0.3.2",
  "serde",
@@ -7454,8 +7412,8 @@ dependencies = [
 
 [[package]]
 name = "near-runtime"
-version = "2.15.0-rc.1"
-source = "git+https://github.com/near/nearcore?tag=2.15.0-rc.1#e51199ed00b4a916e02cac7f54d062cffb2a62b7"
+version = "2.15.0"
+source = "git+https://github.com/near/nearcore?tag=2.15.0#ea59f603db8e9d5abcca78a1c653bd57d1dc50de"
 dependencies = [
  "ahash 0.8.12",
  "borsh",
@@ -7463,13 +7421,13 @@ dependencies = [
  "dashmap",
  "itertools 0.14.0",
  "near-async",
- "near-crypto 2.15.0-rc.1",
+ "near-crypto 2.15.0",
  "near-o11y",
- "near-parameters 2.15.0-rc.1",
- "near-primitives 2.15.0-rc.1",
- "near-primitives-core 2.15.0-rc.1",
+ "near-parameters 2.15.0",
+ "near-primitives 2.15.0",
+ "near-primitives-core 2.15.0",
  "near-store",
- "near-vm-runner 2.15.0-rc.1",
+ "near-vm-runner 2.15.0",
  "parking_lot 0.12.5",
  "rand 0.8.8",
  "rand_chacha 0.3.1",
@@ -7509,8 +7467,8 @@ checksum = "6cab07deeea6db21f26c9b390e90239370e52261458da8939b7e41a83e03e6e1"
 
 [[package]]
 name = "near-schema-checker-core"
-version = "2.15.0-rc.1"
-source = "git+https://github.com/near/nearcore?tag=2.15.0-rc.1#e51199ed00b4a916e02cac7f54d062cffb2a62b7"
+version = "2.15.0"
+source = "git+https://github.com/near/nearcore?tag=2.15.0#ea59f603db8e9d5abcca78a1c653bd57d1dc50de"
 
 [[package]]
 name = "near-schema-checker-lib"
@@ -7524,11 +7482,11 @@ dependencies = [
 
 [[package]]
 name = "near-schema-checker-lib"
-version = "2.15.0-rc.1"
-source = "git+https://github.com/near/nearcore?tag=2.15.0-rc.1#e51199ed00b4a916e02cac7f54d062cffb2a62b7"
+version = "2.15.0"
+source = "git+https://github.com/near/nearcore?tag=2.15.0#ea59f603db8e9d5abcca78a1c653bd57d1dc50de"
 dependencies = [
- "near-schema-checker-core 2.15.0-rc.1",
- "near-schema-checker-macro 2.15.0-rc.1",
+ "near-schema-checker-core 2.15.0",
+ "near-schema-checker-macro 2.15.0",
 ]
 
 [[package]]
@@ -7539,8 +7497,8 @@ checksum = "5443816b87b37431216e7469ac57ede56518d74d0888b03ad4d53c4c54429060"
 
 [[package]]
 name = "near-schema-checker-macro"
-version = "2.15.0-rc.1"
-source = "git+https://github.com/near/nearcore?tag=2.15.0-rc.1#e51199ed00b4a916e02cac7f54d062cffb2a62b7"
+version = "2.15.0"
+source = "git+https://github.com/near/nearcore?tag=2.15.0#ea59f603db8e9d5abcca78a1c653bd57d1dc50de"
 
 [[package]]
 name = "near-sdk"
@@ -7611,7 +7569,7 @@ checksum = "f64b7fc028768cdc30673da68b2787ebe63940e6b5c7c5dfffff66d0cdbb0ef3"
 dependencies = [
  "near-sys",
  "ripemd",
- "sha2 0.11.0",
+ "sha2 0.11.3",
  "sha3 0.11.0",
 ]
 
@@ -7640,13 +7598,13 @@ checksum = "151c6744cc44e22e3f86f2a7e7da9f645e05ee0c3a8df2565cc91326f5e56518"
 
 [[package]]
 name = "near-stdx"
-version = "2.15.0-rc.1"
-source = "git+https://github.com/near/nearcore?tag=2.15.0-rc.1#e51199ed00b4a916e02cac7f54d062cffb2a62b7"
+version = "2.15.0"
+source = "git+https://github.com/near/nearcore?tag=2.15.0#ea59f603db8e9d5abcca78a1c653bd57d1dc50de"
 
 [[package]]
 name = "near-store"
-version = "2.15.0-rc.1"
-source = "git+https://github.com/near/nearcore?tag=2.15.0-rc.1#e51199ed00b4a916e02cac7f54d062cffb2a62b7"
+version = "2.15.0"
+source = "git+https://github.com/near/nearcore?tag=2.15.0#ea59f603db8e9d5abcca78a1c653bd57d1dc50de"
 dependencies = [
  "ahash 0.8.12",
  "anyhow",
@@ -7663,18 +7621,18 @@ dependencies = [
  "itoa",
  "lru 0.18.5",
  "near-async",
- "near-chain-configs 2.15.0-rc.1",
+ "near-chain-configs 2.15.0",
  "near-chain-primitives",
- "near-crypto 2.15.0-rc.1",
+ "near-crypto 2.15.0",
  "near-external-storage",
- "near-fmt 2.15.0-rc.1",
+ "near-fmt 2.15.0",
  "near-o11y",
- "near-parameters 2.15.0-rc.1",
- "near-primitives 2.15.0-rc.1",
- "near-primitives-core 2.15.0-rc.1",
- "near-schema-checker-lib 2.15.0-rc.1",
- "near-stdx 2.15.0-rc.1",
- "near-time 2.15.0-rc.1",
+ "near-parameters 2.15.0",
+ "near-primitives 2.15.0",
+ "near-primitives-core 2.15.0",
+ "near-schema-checker-lib 2.15.0",
+ "near-stdx 2.15.0",
+ "near-time 2.15.0",
  "num_cpus",
  "parking_lot 0.12.5",
  "rand 0.8.8",
@@ -7702,8 +7660,8 @@ checksum = "ecead5f7bc42aa4011ff46560b807a231d99da0a881095d5fa3c56682c5b3c70"
 
 [[package]]
 name = "near-telemetry"
-version = "2.15.0-rc.1"
-source = "git+https://github.com/near/nearcore?tag=2.15.0-rc.1#e51199ed00b4a916e02cac7f54d062cffb2a62b7"
+version = "2.15.0"
+source = "git+https://github.com/near/nearcore?tag=2.15.0#ea59f603db8e9d5abcca78a1c653bd57d1dc50de"
 dependencies = [
  "futures",
  "near-async",
@@ -7727,8 +7685,8 @@ dependencies = [
 
 [[package]]
 name = "near-time"
-version = "2.15.0-rc.1"
-source = "git+https://github.com/near/nearcore?tag=2.15.0-rc.1#e51199ed00b4a916e02cac7f54d062cffb2a62b7"
+version = "2.15.0"
+source = "git+https://github.com/near/nearcore?tag=2.15.0#ea59f603db8e9d5abcca78a1c653bd57d1dc50de"
 dependencies = [
  "parking_lot 0.12.5",
  "serde",
@@ -7783,8 +7741,8 @@ dependencies = [
 
 [[package]]
 name = "near-vm-runner"
-version = "2.15.0-rc.1"
-source = "git+https://github.com/near/nearcore?tag=2.15.0-rc.1#e51199ed00b4a916e02cac7f54d062cffb2a62b7"
+version = "2.15.0"
+source = "git+https://github.com/near/nearcore?tag=2.15.0#ea59f603db8e9d5abcca78a1c653bd57d1dc50de"
 dependencies = [
  "anyhow",
  "blst",
@@ -7797,12 +7755,12 @@ dependencies = [
  "landlock",
  "libc",
  "lru 0.18.5",
- "near-crypto 2.15.0-rc.1",
+ "near-crypto 2.15.0",
  "near-o11y",
- "near-parameters 2.15.0-rc.1",
- "near-primitives-core 2.15.0-rc.1",
- "near-schema-checker-lib 2.15.0-rc.1",
- "near-stdx 2.15.0-rc.1",
+ "near-parameters 2.15.0",
+ "near-primitives-core 2.15.0",
+ "near-schema-checker-lib 2.15.0",
+ "near-stdx 2.15.0",
  "num-rational 0.3.2",
  "object 0.39.1",
  "p256 0.14.0",
@@ -7890,8 +7848,8 @@ dependencies = [
 
 [[package]]
 name = "nearcore"
-version = "2.15.0-rc.1"
-source = "git+https://github.com/near/nearcore?tag=2.15.0-rc.1#e51199ed00b4a916e02cac7f54d062cffb2a62b7"
+version = "2.15.0"
+source = "git+https://github.com/near/nearcore?tag=2.15.0#ea59f603db8e9d5abcca78a1c653bd57d1dc50de"
 dependencies = [
  "anyhow",
  "borsh",
@@ -7904,28 +7862,28 @@ dependencies = [
  "itertools 0.14.0",
  "near-async",
  "near-chain",
- "near-chain-configs 2.15.0-rc.1",
+ "near-chain-configs 2.15.0",
  "near-chain-primitives",
  "near-chunks",
  "near-client",
  "near-client-primitives",
- "near-config-utils 2.15.0-rc.1",
- "near-crypto 2.15.0-rc.1",
+ "near-config-utils 2.15.0",
+ "near-crypto 2.15.0",
  "near-dyn-configs",
  "near-epoch-manager",
  "near-external-storage",
  "near-jsonrpc",
- "near-jsonrpc-primitives 2.15.0-rc.1",
+ "near-jsonrpc-primitives 2.15.0",
  "near-mainnet-res",
  "near-network",
  "near-o11y",
- "near-parameters 2.15.0-rc.1",
+ "near-parameters 2.15.0",
  "near-pool",
- "near-primitives 2.15.0-rc.1",
+ "near-primitives 2.15.0",
  "near-runtime",
  "near-store",
  "near-telemetry",
- "near-vm-runner 2.15.0-rc.1",
+ "near-vm-runner 2.15.0",
  "num-rational 0.3.2",
  "parking_lot 0.12.5",
  "rand 0.8.8",
@@ -7962,7 +7920,7 @@ version = "3.20.0"
 dependencies = [
  "mpc-attestation",
  "near-mpc-crypto-types",
- "rand_chacha 0.3.1",
+ "rand_chacha 0.10.0",
  "serde",
  "serde_json",
 ]
@@ -8197,7 +8155,7 @@ dependencies = [
  "parking_lot 0.12.5",
  "percent-encoding",
  "quick-xml 0.39.4",
- "rand 0.10.3",
+ "rand 0.10.4",
  "reqwest 0.12.28",
  "ring",
  "rustls-pki-types",
@@ -8424,10 +8382,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d2c9239b2dbc807adbbe147e8cf72ea7450c3a0aabe62cb8e75ff4ec22e1f72a"
 dependencies = [
  "ecdsa 0.17.0",
- "elliptic-curve 0.14.1",
+ "elliptic-curve 0.14.3",
  "primefield",
  "primeorder 0.14.0",
- "sha2 0.11.0",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -8442,11 +8400,11 @@ dependencies = [
 
 [[package]]
 name = "pairing"
-version = "0.23.0"
+version = "0.24.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "81fec4625e73cf41ef4bb6846cafa6d44736525f442ba45e407c4a000a13996f"
+checksum = "e2507708d4076d5c62617fbdd8c50e11047d033ac318a437623d7e35385f9b7f"
 dependencies = [
- "group 0.13.0",
+ "group 0.14.0",
 ]
 
 [[package]]
@@ -8523,19 +8481,6 @@ dependencies = [
  "redox_syscall 0.5.18",
  "smallvec",
  "windows-link",
-]
-
-[[package]]
-name = "pasta_curves"
-version = "0.5.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3437083215c505e867eea5478371feba43d7689d6d15ec0a209eb46fb0d4cda6"
-dependencies = [
- "ff 0.13.1",
- "group 0.13.0",
- "rand 0.8.8",
- "static_assertions",
- "subtle",
 ]
 
 [[package]]
@@ -8661,9 +8606,9 @@ dependencies = [
 
 [[package]]
 name = "pin-project-lite"
-version = "0.2.17"
+version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
+checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pin-utils"
@@ -8761,7 +8706,6 @@ dependencies = [
  "cobs",
  "embedded-io 0.4.0",
  "embedded-io 0.6.1",
- "heapless",
  "serde",
 ]
 
@@ -8915,7 +8859,7 @@ version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5c9f42978c78a00e3d68f69fc03e57a234debae69da4020a4fb588fcdcd07b06"
 dependencies = [
- "elliptic-curve 0.14.1",
+ "elliptic-curve 0.14.3",
  "once_cell",
  "primefield",
  "serdect 0.4.3",
@@ -9237,7 +9181,7 @@ dependencies = [
  "bytes",
  "getrandom 0.4.3",
  "lru-slab",
- "rand 0.10.3",
+ "rand 0.10.4",
  "rand_pcg",
  "ring",
  "rustc-hash",
@@ -9316,9 +9260,9 @@ dependencies = [
 
 [[package]]
 name = "rand"
-version = "0.10.3"
+version = "0.10.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "65c9fb96cbc91e3478eaae79a69fcd3f1ae4ad052e471fe6732fff548984b4af"
+checksum = "8f6fa277c67e6ea590466f04c3fe82cb509f0864fe470643e5570de9514a9b11"
 dependencies = [
  "chacha20",
  "getrandom 0.4.3",
@@ -9343,6 +9287,16 @@ checksum = "d3022b5f1df60f26e1ffddd6c66e8aa15de382ae63b3a0c1bfc0e4d3e3f325cb"
 dependencies = [
  "ppv-lite86",
  "rand_core 0.9.5",
+]
+
+[[package]]
+name = "rand_chacha"
+version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3e6af7f3e25ded52c41df4e0b1af2d047e45896c2f3281792ed68a1c243daedb"
+dependencies = [
+ "ppv-lite86",
+ "rand_core 0.10.1",
 ]
 
 [[package]]
@@ -9391,20 +9345,20 @@ dependencies = [
 
 [[package]]
 name = "rand_xorshift"
-version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d25bf25ec5ae4a3f1b92f929810509a2f53d7dca2f50b794ff57e3face536c8f"
-dependencies = [
- "rand_core 0.6.4",
-]
-
-[[package]]
-name = "rand_xorshift"
 version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "513962919efc330f829edb2535844d1b912b0fbe2ca165d613e4e8788bb05a5a"
 dependencies = [
  "rand_core 0.9.5",
+]
+
+[[package]]
+name = "rand_xorshift"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "60aa6af80be32871323012e02e6e65f8a7cc7890931ae421d217ad8fe0df2ccf"
+dependencies = [
+ "rand_core 0.10.1",
 ]
 
 [[package]]
@@ -9456,22 +9410,6 @@ dependencies = [
  "rustls-pki-types",
  "time",
  "yasna",
-]
-
-[[package]]
-name = "reddsa"
-version = "0.5.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4784b85c8bfd17b36b86e664e6e504ecdb586001086ee23749e4a633bbb84832"
-dependencies = [
- "blake2b_simd",
- "byteorder",
- "frost-rerandomized",
- "group 0.13.0",
- "hex",
- "jubjub",
- "pasta_curves",
- "rand_core 0.6.4",
 ]
 
 [[package]]
@@ -10256,6 +10194,7 @@ dependencies = [
  "ctutils",
  "der 0.8.2",
  "hybrid-array",
+ "serdect 0.4.3",
  "subtle",
  "zeroize",
 ]
@@ -10373,9 +10312,9 @@ dependencies = [
 
 [[package]]
 name = "serde"
-version = "1.0.229"
+version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba"
+checksum = "8437a8b4601ee770ce0c773480d21c760ee62f8fd64acfa662c4ab70a984f7a9"
 dependencies = [
  "serde_core",
  "serde_derive",
@@ -10426,18 +10365,18 @@ dependencies = [
 
 [[package]]
 name = "serde_core"
-version = "1.0.229"
+version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "67dca2c9c51e58a4791a4b1ed58308b39c64224d349a935ab5039aa360942a48"
+checksum = "10d1b8f4d9b0d838d1d99669695e4f1624eee663c864b8082bf19e9ee97d9d28"
 dependencies = [
  "serde_derive",
 ]
 
 [[package]]
 name = "serde_derive"
-version = "1.0.229"
+version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7a5d71263a5a7d47b41f6b3f06ba276f10cc18b0931f1799f710578e2309348"
+checksum = "b0ae7ca74a3d1f19b1f0505dd53c9be96d8f4b54175516764124da7422cfb85e"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -10467,9 +10406,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.154"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "foldhash 0.2.0",
  "indexmap 2.14.2",
@@ -10649,9 +10588,9 @@ dependencies = [
 
 [[package]]
 name = "sha2"
-version = "0.11.0"
+version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "446ba717509524cb3f22f17ecc096f10f4822d76ab5c0b9822c5f9c284e825f4"
+checksum = "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c"
 dependencies = [
  "cfg-if 1.0.5",
  "cpufeatures 0.3.1",
@@ -10877,6 +10816,9 @@ name = "sponge-cursor"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a0219bd7d979d58245a4f41f695e1ac9f8befdffadd7f61f1bae9e39abc6620"
+dependencies = [
+ "zeroize",
+]
 
 [[package]]
 name = "stable_deref_trait"
@@ -11227,7 +11169,7 @@ name = "tee-context"
 version = "3.20.0"
 dependencies = [
  "chain-gateway",
- "ed25519-dalek 2.2.0",
+ "ed25519-dalek 3.0.0",
  "mpc-primitives",
  "near-account-id",
  "near-contract-transport",
@@ -11372,7 +11314,7 @@ version = "3.20.0"
 dependencies = [
  "blstrs",
  "borsh",
- "elliptic-curve 0.13.8",
+ "elliptic-curve 0.14.3",
  "near-mpc-contract-interface",
  "near-sdk",
  "serde",
@@ -11382,7 +11324,7 @@ dependencies = [
 name = "test-port-allocator"
 version = "3.20.0"
 dependencies = [
- "rand 0.8.8",
+ "rand 0.10.4",
 ]
 
 [[package]]
@@ -11392,7 +11334,7 @@ dependencies = [
  "anyhow",
  "bs58 0.5.1",
  "cargo-near-build",
- "ed25519-dalek 2.2.0",
+ "ed25519-dalek 3.0.0",
  "hex",
  "include-measurements",
  "mpc-attestation",
@@ -11405,7 +11347,7 @@ dependencies = [
  "rstest",
  "serde_json",
  "serde_yaml",
- "sha2 0.10.9",
+ "sha2 0.11.3",
  "tee-verifier-interface",
 ]
 
@@ -11503,31 +11445,31 @@ dependencies = [
  "borsh",
  "criterion",
  "derive_more 2.1.1",
- "digest 0.10.7",
- "ecdsa 0.16.9",
- "elliptic-curve 0.13.8",
+ "digest 0.11.3",
+ "ecdsa 0.17.0",
+ "elliptic-curve 0.14.3",
  "frost-core",
  "frost-ed25519",
  "frost-secp256k1",
  "futures",
+ "hash2curve",
  "hex",
- "hkdf 0.12.4",
+ "hkdf",
  "insta",
  "itertools 0.15.0",
- "k256 0.13.4",
+ "k256 0.14.0",
  "keccak 0.1.6",
  "pairing",
- "rand 0.8.8",
- "rand_chacha 0.3.1",
- "rand_core 0.6.4",
- "reddsa",
+ "rand 0.10.4",
+ "rand_chacha 0.10.0",
+ "rand_core 0.10.1",
  "rmp-serde",
  "rstest",
  "serde",
  "serde_json",
  "serde_with",
- "sha2 0.10.9",
- "sha3 0.10.9",
+ "sha2 0.11.3",
+ "shake",
  "statrs",
  "subtle",
  "thiserror 2.0.21",
@@ -11689,7 +11631,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4a129d95275ebf4c493ec53bf0f8cd95f5ac161bc4f381700809a54f595d4470"
 dependencies = [
  "pin-project-lite",
- "rand 0.10.3",
+ "rand 0.10.4",
  "tokio",
 ]
 
@@ -13391,27 +13333,27 @@ checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 
 [[package]]
 name = "zstd"
-version = "0.14.4"
+version = "0.14.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ad5020ab8f27bfc0024ad0a07aed6bf022a16208f479686fbed4fdd0c85eb0b3"
+checksum = "465cb081cac3a28a84ef547702dba1fe0f4a9f22e4e57a0b675ceee028c2af80"
 dependencies = [
  "zstd-safe",
 ]
 
 [[package]]
 name = "zstd-safe"
-version = "8.3.0"
+version = "8.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5a9ea9cc2576c2fcc104e9cec04f46e3ede564f4fbc206831e4ef7e859a4140d"
+checksum = "9b09bddd92c53b91833f4df03e0ea07e02d8367cfcd15a3b9acda94fc273f793"
 dependencies = [
  "zstd-sys",
 ]
 
 [[package]]
 name = "zstd-sys"
-version = "2.1.3+zstd.1.5.7"
+version = "2.2.0+zstd.1.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f729a06d0257428fd9d997ac8db7e1407bd0262ab016b085b36bc52957c0052d"
+checksum = "c3f4089cda6dda4dc43c43dd9f8964140064fd2f752f3da46c3a483c3c175160"
 dependencies = [
  "cc",
  "pkg-config",

@@ -1,6 +1,6 @@
 use elliptic_curve::scalar::IsHigh;
 use frost_core::serialization::SerializableScalar;
-use rand_core::CryptoRngCore;
+use rand_core::CryptoRng;
 use subtle::ConditionallySelectable;
 
 use crate::ecdsa::robust_ecdsa::nonce_generation::{self, NonceGenerationOutput, SignArguments};
@@ -37,7 +37,7 @@ pub fn sign<R>(
     rng: R,
 ) -> Result<impl Protocol<Output = SignatureOption> + use<R>, InitializationError>
 where
-    R: CryptoRngCore + Send + 'static,
+    R: CryptoRng + Send + 'static,
 {
     let participants = nonce_generation::validate_sign_arguments(participants, me, &args)?;
 
@@ -77,7 +77,7 @@ async fn do_sign(
     args: SignArguments,
     tweak: Tweak,
     msg_hash: Scalar,
-    rng: impl CryptoRngCore,
+    rng: impl CryptoRng,
 ) -> Result<SignatureOption, ProtocolError> {
     let derived_public_key = tweak
         .derive_verifying_key(&args.keygen_out.public_key)
@@ -205,8 +205,8 @@ mod test {
     use crate::ecdsa::{Field, KeygenOutput, Polynomial, ProjectivePoint, Secp256K1ScalarField};
     use crate::test_utils::{self, GenProtocol, MockCryptoRng};
     use k256::{PublicKey, ecdsa::VerifyingKey, ecdsa::signature::Verifier};
-    use rand::seq::SliceRandom as _;
-    use rand_core::{RngCore, SeedableRng};
+    use rand::seq::IndexedRandom as _;
+    use rand_core::{Rng, SeedableRng};
     use rstest::rstest;
     use std::{assert_matches, error::Error};
 
@@ -437,7 +437,7 @@ mod test {
         nonce_packages: Vec<(Participant, NonceGenerationOutput)>,
         public_key: ProjectivePoint,
         msg: &[u8],
-        rng: &mut impl CryptoRngCore,
+        rng: &mut impl CryptoRng,
     ) -> Result<(Participant, Signature), Box<dyn Error>> {
         let msg_hash = test::scalar_hash_secp256k1(msg);
         let coordinator = nonce_packages
@@ -480,7 +480,7 @@ mod test {
 
     fn simulate_nonce_generation(
         max_malicious: impl Into<MaxMalicious>,
-        rng: &mut impl CryptoRngCore,
+        rng: &mut impl CryptoRng,
     ) -> NonceSimulationOutput {
         let max_malicious = max_malicious.into().value();
         // the removed scheme's nonce generation requires 5 different polynomials
@@ -510,7 +510,7 @@ mod test {
     fn simulate_sign_inputs(
         participants: &[Participant],
         max_malicious: usize,
-        rng: &mut impl CryptoRngCore,
+        rng: &mut impl CryptoRng,
     ) -> (ProjectivePoint, Vec<(Participant, NonceGenerationOutput)>) {
         let fx = Polynomial::generate_polynomial(None, max_malicious, rng).unwrap();
         let x = fx.eval_at_zero().unwrap().0;

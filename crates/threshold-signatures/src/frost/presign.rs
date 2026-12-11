@@ -3,7 +3,7 @@ use frost_core::{
     keys::SigningShare,
     round1::{self, SigningCommitments, SigningNonces},
 };
-use rand_core::CryptoRngCore;
+use rand_core::CryptoRng;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use zeroize::ZeroizeOnDrop;
@@ -45,7 +45,7 @@ impl_secret_debug!({C: Ciphersuite} PresignOutput<C> { show: [commitments_map], 
 /// Maximum incoming buffer entries for the FROST presign protocol.
 const FROST_PRESIGN_MAX_INCOMING_BUFFER_ENTRIES: usize = 1;
 
-/// Runs Presigning of either `EdDSA` or `RedDSA`
+/// Runs FROST presigning
 pub fn presign<C, R>(
     participants: &[Participant],
     me: Participant,
@@ -54,7 +54,7 @@ pub fn presign<C, R>(
 ) -> Result<impl Protocol<Output = PresignOutput<C>> + use<C, R>, InitializationError>
 where
     C: Ciphersuite,
-    R: CryptoRngCore + Send + 'static,
+    R: CryptoRng + Send + 'static,
 {
     let participants = sign_utils::assert_participant_inputs(participants, args.threshold, me)?;
 
@@ -74,7 +74,7 @@ async fn do_presign<C: Ciphersuite>(
     participants: ParticipantList,
     me: Participant,
     signing_share: SigningShare<C>,
-    mut rng: impl CryptoRngCore,
+    mut rng: impl CryptoRng,
 ) -> Result<PresignOutput<C>, ProtocolError> {
     // --- Round 1
     // * Compute and Receive commitments.

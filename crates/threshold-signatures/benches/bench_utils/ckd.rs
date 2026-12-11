@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
-use rand::Rng;
-use rand_core::{CryptoRngCore, SeedableRng};
+use rand::RngExt;
+use rand_core::{CryptoRng, SeedableRng};
 
 use threshold_signatures::{
     ReconstructionThreshold,
@@ -16,7 +16,7 @@ use threshold_signatures::{
 
 use super::MAX_MALICIOUS;
 
-pub fn prepare_ckd<R: CryptoRngCore + SeedableRng + Send + 'static>(
+pub fn prepare_ckd<R: CryptoRng + SeedableRng + Send + 'static>(
     threshold: ReconstructionThreshold,
     rng: &mut R,
 ) -> PreparedCkdPackage {
@@ -26,7 +26,7 @@ pub fn prepare_ckd<R: CryptoRngCore + SeedableRng + Send + 'static>(
     let key_packages = test_utils::run_keygen(&participants, *MAX_MALICIOUS + 1, rng);
 
     // choose a coordinator at random
-    let coordinator_index = rng.gen_range(0..num_participants);
+    let coordinator_index = rng.random_range(0..num_participants);
     let coordinator = participants[coordinator_index];
 
     let mut protocols = Vec::with_capacity(participants.len());
@@ -36,8 +36,8 @@ pub fn prepare_ckd<R: CryptoRngCore + SeedableRng + Send + 'static>(
     rng.fill_bytes(&mut app_id);
     let app_id = ckd::AppId::try_new(app_id).expect("cannot fail");
 
-    let scalar_rng = MockCryptoRng::seed_from_u64(rng.next_u64());
-    let app_sk = ckd::Scalar::random(scalar_rng);
+    let mut scalar_rng = MockCryptoRng::seed_from_u64(rng.next_u64());
+    let app_sk = ckd::Scalar::random(&mut scalar_rng);
     let app_pk = ckd::ElementG1::generator() * app_sk;
 
     for (p, keygen_out) in &key_packages {

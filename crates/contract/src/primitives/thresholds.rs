@@ -157,7 +157,9 @@ impl GovernanceThresholdParameters {
                         }
                         .into());
                     }
-                    n_old += 1;
+                    n_old = n_old
+                        .checked_add(1)
+                        .expect("n_old counts a subset of the proposal's participants");
                 }
                 None => {
                     if let Some(existing_account) = old_by_id.get(new_id) {
@@ -185,13 +187,21 @@ impl GovernanceThresholdParameters {
             .checked_sub(n_old)
             .expect("n_old counts a subset of the proposal's participants");
         if n_new > 0 {
-            if n_new - 1 != (new_max_id - new_min_id) as u64 {
+            let count = u64::from(
+                new_max_id
+                    .checked_sub(new_min_id)
+                    .expect("max_id should be at least min_id"),
+            )
+            .checked_add(1)
+            .expect("ID span + 1 should fit in u64");
+
+            if count != n_new {
                 return Err(InvalidCandidateSet::NewParticipantIdsNotContiguous.into());
             }
             if new_min_id != self.participants().next_id().get() {
                 return Err(InvalidCandidateSet::NewParticipantIdsNotContiguous.into());
             }
-            if new_max_id + 1 != proposal.participants().next_id().get() {
+            if new_max_id.checked_add(1) != Some(proposal.participants().next_id().get()) {
                 return Err(InvalidCandidateSet::NewParticipantIdsTooHigh.into());
             }
         }
@@ -305,14 +315,14 @@ mod tests {
         state::test_utils,
     };
     use near_mpc_contract_interface::types::{DomainId, ParticipantCount, ReconstructionThreshold};
-    use rand::{Rng, SeedableRng, rngs::StdRng};
+    use rand::{RngExt, SeedableRng, rngs::StdRng};
     use std::{assert_matches, collections::BTreeMap};
 
     #[test]
     fn test_threshold() {
         let mut rng = StdRng::seed_from_u64(42);
         for _ in 0..20 {
-            let v = rng.r#gen::<u64>();
+            let v = rng.random::<u64>();
             let x = GovernanceThreshold::new(v);
             assert_eq!(v, x.value());
         }
@@ -320,7 +330,7 @@ mod tests {
 
     #[test]
     fn test_validate_governance_threshold() {
-        let n = StdRng::seed_from_u64(42).gen_range(2..600u64);
+        let n = StdRng::seed_from_u64(42).random_range(2..600u64);
         let min_threshold = thresholds::governance_threshold_lower_relative_bound(n);
         let max_threshold = thresholds::governance_threshold_upper_relative_bound(n);
         for k in 0..min_threshold {
@@ -350,7 +360,7 @@ mod tests {
     #[test]
     fn test_threshold_parameters_constructor() {
         let mut rng = StdRng::seed_from_u64(42);
-        let n: usize = rng.gen_range(2..600);
+        let n: usize = rng.random_range(2..600);
         let min_threshold =
             thresholds::governance_threshold_lower_relative_bound(n as u64) as usize;
         let max_threshold =

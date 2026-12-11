@@ -1,5 +1,5 @@
-use elliptic_curve::bigint::U512;
-use rand_core::{CryptoRngCore, RngCore};
+use k256::WideBytes;
+use rand_core::{CryptoRng, Rng};
 use sha2::{Digest, Sha256};
 use subtle::{Choice, ConditionallySelectable, ConstantTimeEq};
 
@@ -23,7 +23,6 @@ use crate::crypto::constants::NEAR_RANDOM_OT_EXTENSION_HASH_CTX;
 const YIELD_EVERY: usize = 64;
 
 fn hash_to_scalar(i: usize, v: &BitVector) -> Scalar {
-    // TODO(#5370): Wipe the hasher state on drop.
     let mut hasher = Sha256::new();
     let i64 = u64::try_from(i).expect("failed to convert usize to u64");
 
@@ -35,7 +34,7 @@ fn hash_to_scalar(i: usize, v: &BitVector) -> Scalar {
 
     let mut data = Zeroizing::new([0u8; 64]);
     TranscriptRng::new(&seed).fill_bytes(data.as_mut_slice());
-    <Scalar as Reduce<U512>>::reduce_bytes(&(*data).into())
+    <Scalar as Reduce<WideBytes>>::reduce(&(*data).into())
 }
 
 fn adjust_size(size: usize) -> usize {
@@ -121,7 +120,7 @@ impl FromIterator<(Choice, Scalar)> for RandomOTExtensionReceiverOut {
 }
 
 /// Generates the random values needed in `random_ot_extension_sender`
-pub fn random_ot_extension_sender_helper(rng: &mut impl CryptoRngCore) -> [u8; 32] {
+pub fn random_ot_extension_sender_helper(rng: &mut impl CryptoRng) -> [u8; 32] {
     let mut transcript_seed = [0u8; 32];
     rng.fill_bytes(&mut transcript_seed);
     transcript_seed
@@ -213,7 +212,7 @@ pub async fn random_ot_extension_sender(
 /// Generates the random values needed in `random_ot_extension_receiver`
 pub fn random_ot_extension_receiver_helper(
     batch_size: usize,
-    rng: &mut impl CryptoRngCore,
+    rng: &mut impl CryptoRng,
 ) -> Result<ChoiceVector, ProtocolError> {
     // This must coincide with the `adjusted_size` value computed in `random_ot_extension_receiver`
     let adjusted_size = adjust_size(batch_size);
@@ -308,7 +307,7 @@ mod test {
     use std::assert_matches;
 
     /// Run the random OT protocol between two parties
-    fn run_random_ot<R: CryptoRngCore + SeedableRng + Send + 'static>(
+    fn run_random_ot<R: CryptoRng + SeedableRng + Send + 'static>(
         (delta, k): (BitVector, SquareBitMatrix),
         (k0, k1): (SquareBitMatrix, SquareBitMatrix),
         sid: Vec<u8>,

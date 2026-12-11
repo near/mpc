@@ -2,6 +2,7 @@ use crate::crypto::{
     ciphersuite::Ciphersuite,
     hash::{self, DomainSeparator, HashOutput},
     polynomials::{Polynomial, PolynomialCommitment},
+    session_id::SessionId,
 };
 
 use crate::errors::{InitializationError, ProtocolError};
@@ -15,7 +16,7 @@ use frost_core::keys::{
 use frost_core::{
     Challenge, Element, Error, Field, Group, Scalar, Signature, SigningKey, VerifyingKey,
 };
-use rand_core::CryptoRngCore;
+use rand_core::CryptoRng;
 use zeroize::Zeroizing;
 
 /// This function prevents calling keyshare function with inproper inputs
@@ -77,7 +78,7 @@ fn generate_coefficient_commitment<C: Ciphersuite>(
 /// H(`domain_separator`, id, g^{secret} , R)
 fn challenge<C: Ciphersuite>(
     domain_separator: &mut DomainSeparator,
-    session_id: &HashOutput,
+    session_id: &SessionId,
     id: Scalar<C>,
     vk_share: &CoefficientCommitment<C>,
     big_r: &Element<C>,
@@ -121,12 +122,12 @@ fn challenge<C: Ciphersuite>(
 /// Compute mu = k + `a_0` * H(id, `context_string`, `g^{a_0`} , R)
 /// Output (R, mu)
 fn proof_of_knowledge<C: Ciphersuite>(
-    session_id: &HashOutput,
+    session_id: &SessionId,
     domain_separator: &mut DomainSeparator,
     me: Participant,
     coefficients: &Polynomial<C>,
     coefficient_commitment: &PolynomialCommitment<C>,
-    rng: &mut impl CryptoRngCore,
+    rng: &mut impl CryptoRng,
 ) -> Result<Signature<C>, ProtocolError> {
     // creates an identifier for the participant
     let id = me.scalar::<C>();
@@ -148,7 +149,7 @@ fn proof_of_knowledge<C: Ciphersuite>(
 /// Verifies the proof of knowledge of the secret coefficients used to generate the
 /// public secret sharing commitment.
 fn internal_verify_proof_of_knowledge<C: Ciphersuite>(
-    session_id: &HashOutput,
+    session_id: &SessionId,
     domain_separator: &mut DomainSeparator,
     participant: Participant,
     commitment: &VerifiableSecretSharingCommitment<C>,
@@ -175,7 +176,7 @@ fn internal_verify_proof_of_knowledge<C: Ciphersuite>(
 /// if the proof of knowledge is none then make sure that the participant is
 /// performing reshare and does not exist in the set of old participants
 fn verify_proof_of_knowledge<C: Ciphersuite>(
-    session_id: &HashOutput,
+    session_id: &SessionId,
     domain_separator: &mut DomainSeparator,
     threshold: ReconstructionThreshold,
     participant: Participant,
@@ -225,7 +226,7 @@ fn verify_proof_of_knowledge<C: Ciphersuite>(
 /// Takes a commitment and a commitment hash and checks that
 /// H(commitment) = `commitment_hash`
 fn verify_commitment_hash<C: Ciphersuite>(
-    session_id: &HashOutput,
+    session_id: &SessionId,
     participant: Participant,
     domain_separator: &mut DomainSeparator,
     commitment: &VerifiableSecretSharingCommitment<C>,
@@ -313,7 +314,7 @@ async fn broadcast_success(
     chan: &mut SharedChannel,
     participants: &ParticipantList,
     me: Participant,
-    session_id: HashOutput,
+    session_id: SessionId,
 ) -> Result<(), ProtocolError> {
     // broadcast node me succeded
     let vote_list =
@@ -352,7 +353,7 @@ async fn do_keyshare<C: Ciphersuite>(
     threshold: ReconstructionThreshold,
     secret: Zeroizing<SigningShare<C>>,
     old_reshare_package: Option<(VerifyingKey<C>, ParticipantList)>,
-    rng: &mut impl CryptoRngCore,
+    rng: &mut impl CryptoRng,
 ) -> Result<KeygenOutput<C>, ProtocolError> {
     let mut all_full_commitments = ParticipantMap::new(&participants);
     let mut domain_separator = DomainSeparator::new();
@@ -374,7 +375,8 @@ async fn do_keyshare<C: Ciphersuite>(
     // because the library does not allow serializing the zero and identity term,
     // this function does not add the zero coefficient
     // Step 2.2
-    let session_id = hash::domain_separate_hash(&mut domain_separator, &session_ids)?;
+    let session_id: SessionId =
+        hash::domain_separate_hash(&mut domain_separator, &session_ids)?.into();
     // Step 2.3
     // the degree of the polynomial is threshold - 1
     let degree = threshold
@@ -553,7 +555,7 @@ pub async fn do_keygen<C: Ciphersuite>(
     participants: ParticipantList,
     me: Participant,
     threshold: impl Into<ReconstructionThreshold>,
-    mut rng: impl CryptoRngCore,
+    mut rng: impl CryptoRng,
 ) -> Result<KeygenOutput<C>, ProtocolError> {
     let threshold = threshold.into();
     // pick share at random
@@ -618,7 +620,7 @@ pub async fn do_reshare<C: Ciphersuite>(
     old_signing_key: Option<Zeroizing<SigningShare<C>>>,
     old_public_key: VerifyingKey<C>,
     old_participants: ParticipantList,
-    mut rng: impl CryptoRngCore,
+    mut rng: impl CryptoRng,
 ) -> Result<KeygenOutput<C>, ProtocolError> {
     let threshold = threshold.into();
     let intersection = old_participants.intersection(&participants);
@@ -694,7 +696,7 @@ pub mod test {
     use crate::test_utils::{self, GenOutput};
     use crate::{KeygenOutput, ReconstructionThreshold};
     use frost_core::{Field, Group};
-    use rand_core::{CryptoRngCore, SeedableRng};
+    use rand_core::{CryptoRng, SeedableRng};
     use rstest::rstest;
     use zeroize::Zeroizing;
 
@@ -728,7 +730,7 @@ pub mod test {
         x
     }
 
-    pub fn test_keygen<C: Ciphersuite, R: CryptoRngCore + SeedableRng + Send + 'static>(
+    pub fn test_keygen<C: Ciphersuite, R: CryptoRng + SeedableRng + Send + 'static>(
         participants: &[Participant],
         threshold: impl Into<ReconstructionThreshold> + Copy + Send + 'static,
         rng: &mut R,
@@ -749,7 +751,7 @@ pub mod test {
     #[allow(non_snake_case)]
     pub fn keygen__should_fail_if_threshold_is_below_limit<
         C: Ciphersuite,
-        R: CryptoRngCore + SeedableRng + Send + 'static,
+        R: CryptoRng + SeedableRng + Send + 'static,
     >(
         rng: &mut R,
     ) where
@@ -771,7 +773,7 @@ pub mod test {
         test_keygen::<C, _>(&participants, 2, rng);
     }
 
-    pub fn test_refresh<C: Ciphersuite, R: CryptoRngCore + SeedableRng + Send + 'static>(
+    pub fn test_refresh<C: Ciphersuite, R: CryptoRng + SeedableRng + Send + 'static>(
         participants: &[Participant],
         threshold: impl Into<ReconstructionThreshold> + Copy + Send + 'static,
         rng: &mut R,
@@ -791,7 +793,7 @@ pub mod test {
         result1
     }
 
-    pub fn test_reshare<C: Ciphersuite, R: CryptoRngCore + SeedableRng + Send + 'static>(
+    pub fn test_reshare<C: Ciphersuite, R: CryptoRng + SeedableRng + Send + 'static>(
         participants: &[Participant],
         threshold0: impl Into<ReconstructionThreshold> + Copy + Send + 'static,
         threshold1: impl Into<ReconstructionThreshold> + Copy + Send + 'static,
@@ -827,7 +829,7 @@ pub mod test {
     #[allow(non_snake_case)]
     pub fn reshare__should_fail_if_threshold_is_below_limit<
         C: Ciphersuite,
-        R: CryptoRngCore + SeedableRng + Send + 'static,
+        R: CryptoRng + SeedableRng + Send + 'static,
     >(
         rng: &mut R,
     ) where

@@ -49,6 +49,7 @@ mod tests {
     use super::AccountCaller;
     use crate::errors::{ChainGatewayError, ChainGatewayOp};
     use crate::mock::{MockChainStateBuilder, MockError};
+    use crate::signature_compat;
     use crate::transaction_sender::TransactionSigner;
     use crate::types::LatestFinalBlockInfo;
     use ed25519_dalek::{SigningKey, Verifier, VerifyingKey};
@@ -67,12 +68,8 @@ mod tests {
     }
 
     fn signed_by(tx: &SignedTransaction, verifying_key: &VerifyingKey) -> bool {
-        match &tx.signature {
-            near_crypto::Signature::ED25519(sig) => {
-                verifying_key.verify(&tx.get_hash().0, sig).is_ok()
-            }
-            _ => false,
-        }
+        signature_compat::from_near_crypto(&tx.signature)
+            .is_some_and(|signature| verifying_key.verify(&tx.get_hash().0, &signature).is_ok())
     }
 
     #[tokio::test]

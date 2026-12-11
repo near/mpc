@@ -12,6 +12,7 @@ use crate::providers::eddsa::EddsaSignatureProvider;
 use crate::providers::robust_ecdsa::RobustEcdsaSignatureProvider;
 use crate::providers::verify_foreign_tx::VerifyForeignTxProvider;
 use crate::providers::{EcdsaSignatureProvider, SignatureProvider};
+use crate::requests::leader_selection::LeaderCandidateReader;
 use crate::requests::queue::{
     CHECK_EACH_REQUEST_INTERVAL, PendingRequests, REQUEST_EXPIRATION_BLOCKS,
 };
@@ -21,7 +22,7 @@ use crate::storage::{
 use crate::tracking::{self, AutoAbortTaskCollection};
 use crate::trait_extensions::convert_to_contract_dto::IntoContractInterfaceType;
 use crate::types::SignatureRequest;
-use crate::types::{CKDRequest, RequestsUpdate, VerifyForeignTxRequest};
+use crate::types::{CKDRequest, RequestId, RequestsUpdate, VerifyForeignTxRequest};
 use crate::web::{DebugRequest, DebugRequestKind};
 use chain_gateway::event_subscriber::recent_blocks_tracker::{AddBlockResult, RecentBlocksTracker};
 use mpc_node_config::ConfigFile;
@@ -51,6 +52,7 @@ const TEE_CONTRACT_VERIFICATION_INVOCATION_INTERVAL_DURATION: Duration =
 pub struct MpcClient {
     config: Arc<ConfigFile>,
     network_client: Arc<MeshNetworkClient>,
+    leader_candidate_reader: LeaderCandidateReader<Arc<MeshNetworkClient>>,
     sign_request_store: Arc<SignRequestStorage>,
     ckd_request_store: Arc<CKDRequestStorage>,
     verify_foreign_tx_request_store: Arc<VerifyForeignTransactionRequestStorage>,
@@ -74,7 +76,7 @@ fn is_heavy_generation_task(task_id: &MpcTaskId) -> bool {
             EcdsaTaskId::ManyTriples { .. } => true,
             EcdsaTaskId::KeyGeneration { .. }
             | EcdsaTaskId::KeyResharing { .. }
-            | EcdsaTaskId::OnlinePresignSignature { .. } => false,
+            | EcdsaTaskId::Signature { .. } => false,
         },
         MpcTaskId::RobustEcdsaTaskId(id) => match id {
             RobustEcdsaTaskId::KeyGeneration { .. }
@@ -112,6 +114,7 @@ impl MpcClient {
     pub fn new(
         config: Arc<ConfigFile>,
         network_client: Arc<MeshNetworkClient>,
+        leader_candidate_reader: LeaderCandidateReader<Arc<MeshNetworkClient>>,
         sign_request_store: Arc<SignRequestStorage>,
         ckd_request_store: Arc<CKDRequestStorage>,
         verify_foreign_tx_request_store: Arc<VerifyForeignTransactionRequestStorage>,
@@ -126,6 +129,7 @@ impl MpcClient {
         Self {
             config,
             network_client,
+            leader_candidate_reader,
             sign_request_store,
             ckd_request_store,
             verify_foreign_tx_request_store,
@@ -257,31 +261,33 @@ impl MpcClient {
     ) {
         let mut tasks = AutoAbortTaskCollection::new();
         let mut pending_signatures =
-            PendingRequests::<SignatureRequest, contract_args::SignatureRespondArgs>::new(
+            PendingRequests::<SignatureRequest, contract_args::SignatureRespondArgs, _, _>::new(
                 Clock::real(),
                 self.network_client.all_participant_ids(),
                 self.network_client.my_participant_id(),
+                self.leader_candidate_reader.clone(),
                 self.network_client.clone(),
             );
-        let mut pending_ckds = PendingRequests::<CKDRequest, contract_args::CKDRespondArgs>::new(
-            Clock::real(),
-            self.network_client.all_participant_ids(),
-            self.network_client.my_participant_id(),
-            self.network_client.clone(),
-        );
+        let mut pending_ckds =
+            PendingRequests::<CKDRequest, contract_args::CKDRespondArgs, _, _>::new(
+                Clock::real(),
+                self.network_client.all_participant_ids(),
+                self.network_client.my_participant_id(),
+                self.leader_candidate_reader.clone(),
+                self.network_client.clone(),
+            );
 
         let mut pending_verify_foreign_txs = PendingRequests::<
             VerifyForeignTxRequest,
             contract_args::VerifyForeignTransactionRespondArgs,
+            _,
+            _,
         >::new(
             Clock::real(),
             self.network_client.all_participant_ids(),
             self.network_client.my_participant_id(),
+            self.leader_candidate_reader.clone(),
             self.network_client.clone(),
-        )
-        .with_eligible_leaders_refiner(
-            self.verify_foreign_tx_provider
-                .new_eligible_leaders_refiner(),
         );
 
         let mut recent_blocks = RecentBlocksTracker::new(REQUEST_EXPIRATION_BLOCKS);
@@ -305,7 +311,7 @@ impl MpcClient {
                         &block_update.block,
                         block_status.clone(),
                         block_update.signature_requests,
-                        block_update.completed_signatures,
+                        block_update.completed_signatures.into_iter().map(RequestId::from).collect(),
                     );
 
                     // TODO(#3031): add batch request and unify stores
@@ -320,7 +326,7 @@ impl MpcClient {
                         &block_update.block,
                         block_status.clone(),
                         block_update.ckd_requests,
-                        block_update.completed_ckds
+                        block_update.completed_ckds.into_iter().map(RequestId::from).collect(),
                     );
                     for request in &ckd_requests.requests {
                         self.ckd_request_store.add(request);
@@ -332,7 +338,7 @@ impl MpcClient {
                         &block_update.block,
                         block_status,
                         block_update.verify_foreign_tx_requests,
-                        block_update.completed_verify_foreign_txs
+                        block_update.completed_verify_foreign_txs.into_iter().map(RequestId::from).collect(),
                     );
 
                     for request in &verify_foreign_tx_requests.requests {
@@ -730,7 +736,7 @@ mod tests {
             ),
             // ECDSA: signing and key events stay on the main runtime.
             (
-                EcdsaTaskId::OnlinePresignSignature {
+                EcdsaTaskId::Signature {
                     id: CryptoHash::default(),
                     paired_triple_id: uid(),
                 }

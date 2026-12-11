@@ -89,7 +89,6 @@ k256 = { workspace = true, features = [
     "sha256",
     "ecdsa",
     "arithmetic",
-    "expose-field",
 ] }
 mpc-attestation = { workspace = true }
 mpc-primitives = { workspace = true }
@@ -120,10 +119,10 @@ near-account-id = { workspace = true, features = [
 [dev-dependencies]
 anyhow = { workspace = true }
 cargo-near-build = { workspace = true }
-contract-history = { workspace = true }
 digest = { workspace = true }
 ecdsa = { workspace = true }
 futures = { workspace = true }
+historic-contracts = { workspace = true }
 insta = { workspace = true }
 mpc-contract = { workspace = true, features = [
     "sandbox-test-methods",

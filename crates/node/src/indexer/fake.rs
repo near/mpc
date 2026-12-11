@@ -59,7 +59,7 @@ pub struct FakeMpcContractState {
 }
 
 impl FakeMpcContractState {
-    pub fn new(rng: &mut impl rand::Rng) -> Self {
+    pub fn new(rng: &mut impl rand::RngExt) -> Self {
         let state = ProtocolContractState::NotInitialized;
         let config = dtos::InitConfig {
             key_event_timeout_blocks: Some(dtos::BlockCount::from(10)),
@@ -154,7 +154,7 @@ impl FakeMpcContractState {
     }
 
     /// Mirrors the real contract's recomputation: a whitelisted chain is available
-    /// once the max required active signers across ForeignTx domains is reached.
+    /// once the max signing threshold across ForeignTx domains is reached.
     fn recompute_available_foreign_chains(&mut self) {
         let parameters = match &self.state {
             ProtocolContractState::Running(state) => &state.parameters,
@@ -163,20 +163,18 @@ impl FakeMpcContractState {
         };
         // TODO(#3973): revisit threshold calculation for several ForeignTx
         // domains with different thresholds.
-        let Some(required_active_signers) =
-            self.state.domain_registry().ok().and_then(|registry| {
-                registry
-                    .domains()
-                    .iter()
-                    .filter(|domain| domain.purpose == dtos::DomainPurpose::ForeignTx)
-                    .map(|domain| {
-                        domain
-                            .protocol
-                            .required_active_signers(domain.reconstruction_threshold)
-                    })
-                    .max()
-            })
-        else {
+        let Some(signing_threshold) = self.state.domain_registry().ok().and_then(|registry| {
+            registry
+                .domains()
+                .iter()
+                .filter(|domain| domain.purpose == dtos::DomainPurpose::ForeignTx)
+                .map(|domain| {
+                    domain
+                        .protocol
+                        .signing_threshold(domain.reconstruction_threshold)
+                })
+                .max()
+        }) else {
             return;
         };
         let mut supporters_count: BTreeMap<dtos::ForeignChain, u64> = BTreeMap::new();
@@ -191,7 +189,7 @@ impl FakeMpcContractState {
         self.available_foreign_chains = supporters_count
             .into_iter()
             .filter(|(chain, _)| self.foreign_chain_whitelist.contains_key(chain))
-            .filter(|(_, count)| *count >= required_active_signers)
+            .filter(|(_, count)| signing_threshold.is_met_by(dtos::ParticipantCount::new(*count)))
             .map(|(chain, _)| chain)
             .collect::<BTreeSet<_>>()
             .into();
@@ -1023,7 +1021,7 @@ impl FakeIndexerManager {
         clock: Clock,
         txn_delay_blocks: u64,
         block_time: std::time::Duration,
-        rng: &mut impl rand::Rng,
+        rng: &mut impl rand::RngExt,
     ) -> Self {
         let (txn_sender, txn_receiver) = mpsc::unbounded_channel();
         let (state_change_sender, _) = broadcast::channel(1000);
