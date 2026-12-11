@@ -1,7 +1,7 @@
 use crate::network::wire_format::VerifyForeignTxTaskId;
 use std::collections::HashSet;
 
-use anyhow::bail;
+use anyhow::{Context, bail};
 use foreign_chain_inspector::RpcQuorum;
 use threshold_signatures::{ecdsa::Signature, frost_secp256k1::VerifyingKey};
 
@@ -73,10 +73,11 @@ impl VerifyForeignTxProvider {
     ) -> anyhow::Result<((dtos::ForeignTxSignPayload, Signature), VerifyingKey)> {
         let foreign_tx_request = self.verify_foreign_tx_request_store.get(id).await?;
         let requested_chain = foreign_tx_request.request.chain();
+        let signing_threshold = self.signing_threshold(foreign_tx_request.domain_id)?;
 
         let chain_supporters: HashSet<ParticipantId> = {
             let snapshot = self.supporters_by_foreign_chain.borrow().clone();
-            ensure_chain_is_available(&snapshot, foreign_tx_request.request.chain()).inspect_err(
+            ensure_chain_is_available(&snapshot, requested_chain, signing_threshold).inspect_err(
                 |_| metrics::MPC_NUM_VERIFY_FOREIGN_TX_UNAVAILABLE_CHAIN_REJECTIONS.inc(),
             )?;
             snapshot.get(&requested_chain).cloned().unwrap_or_default()
@@ -98,6 +99,7 @@ impl VerifyForeignTxProvider {
             .execute_foreign_chain_request(
                 &foreign_tx_request.request,
                 foreign_tx_request.payload_version,
+                signing_threshold,
             )
             .await?;
 
@@ -160,14 +162,26 @@ impl VerifyForeignTxProvider {
         .await??;
         metrics::MPC_NUM_PASSIVE_SIGN_REQUESTS_LOOKUP_SUCCEEDED.inc();
 
+        let signing_threshold = self.signing_threshold(foreign_tx_request.domain_id)?;
         let response_payload = self
             .execute_foreign_chain_request(
                 &foreign_tx_request.request,
                 foreign_tx_request.payload_version,
+                signing_threshold,
             )
             .await?;
 
         build_signature_request(&foreign_tx_request, &response_payload)
+    }
+
+    fn signing_threshold(
+        &self,
+        domain_id: dtos::DomainId,
+    ) -> anyhow::Result<dtos::SigningThreshold> {
+        self.signing_thresholds
+            .get(&domain_id)
+            .copied()
+            .with_context(|| format!("no signing threshold for domain {domain_id:?}"))
     }
 
     fn rpc_quorum(&self, chain: dtos::ForeignChain) -> Result<RpcQuorum, NoRpcQuorumError> {
@@ -192,13 +206,16 @@ impl VerifyForeignTxProvider {
         &self,
         request: &dtos::ForeignChainRpcRequest,
         payload_version: dtos::ForeignTxPayloadVersion,
+        signing_threshold: dtos::SigningThreshold,
     ) -> anyhow::Result<dtos::ForeignTxSignPayload> {
         // Check that the requested chain is still available when this
         // point is reached.
-        ensure_chain_is_available(&self.supporters_by_foreign_chain.borrow(), request.chain())
-            .inspect_err(|_| {
-                metrics::MPC_NUM_VERIFY_FOREIGN_TX_UNAVAILABLE_CHAIN_REJECTIONS.inc()
-            })?;
+        ensure_chain_is_available(
+            &self.supporters_by_foreign_chain.borrow(),
+            request.chain(),
+            signing_threshold,
+        )
+        .inspect_err(|_| metrics::MPC_NUM_VERIFY_FOREIGN_TX_UNAVAILABLE_CHAIN_REJECTIONS.inc())?;
         let quorum = self
             .rpc_quorum(request.chain())
             .inspect_err(|_| metrics::MPC_NUM_VERIFY_FOREIGN_TX_NO_RPC_QUORUM_REJECTIONS.inc())?;
@@ -239,14 +256,19 @@ enum NoRpcQuorumError {
     },
 }
 
-/// A chain counts as available when the supporters map has an entry for it:
-/// the chain is available on the contract and a signing quorum of current
-/// participants supports it.
+/// A chain counts as available when the supporters map has an entry for it
+/// with at least `signing_threshold` participants: the chain is available on
+/// the contract and a signing quorum of current participants supports it.
 fn ensure_chain_is_available(
     supporters_by_foreign_chain: &SupportersByForeignChain,
     foreign_chain: dtos::ForeignChain,
+    signing_threshold: dtos::SigningThreshold,
 ) -> Result<(), ChainNotAvailableError> {
-    if supporters_by_foreign_chain.contains_key(&foreign_chain) {
+    let has_signing_quorum = supporters_by_foreign_chain
+        .get(&foreign_chain)
+        .map(|supporters| dtos::ParticipantCount::from_len(supporters.len()))
+        .is_some_and(|supporter_count| signing_threshold.is_met_by(supporter_count));
+    if has_signing_quorum {
         Ok(())
     } else {
         Err(ChainNotAvailableError {
@@ -308,7 +330,11 @@ mod tests {
 
         // When, then
         assert_matches!(
-            ensure_chain_is_available(&supporters, bitcoin_request().chain()),
+            ensure_chain_is_available(
+                &supporters,
+                bitcoin_request().chain(),
+                dtos::SigningThreshold::new(1)
+            ),
             Ok(_)
         );
     }
@@ -325,9 +351,31 @@ mod tests {
 
         // When, then
         assert_matches!(
-            ensure_chain_is_available(&supporters, ethereum_request.chain()),
+            ensure_chain_is_available(
+                &supporters,
+                ethereum_request.chain(),
+                dtos::SigningThreshold::new(1)
+            ),
             Err(ChainNotAvailableError {
                 requested: dtos::ForeignChain::Ethereum
+            })
+        );
+    }
+
+    #[test]
+    fn ensure_chain_is_available__should_fail_when_supporters_are_below_the_signing_threshold() {
+        // Given
+        let supporters = bitcoin_supporters();
+
+        // When, then
+        assert_matches!(
+            ensure_chain_is_available(
+                &supporters,
+                bitcoin_request().chain(),
+                dtos::SigningThreshold::new(2)
+            ),
+            Err(ChainNotAvailableError {
+                requested: dtos::ForeignChain::Bitcoin
             })
         );
     }
