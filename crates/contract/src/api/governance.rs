@@ -726,6 +726,6 @@ mod tests {
             api::test_utils::running_contract_called_by_participant_via_forwarder(&mut rng);
 
         // When / Then
-        vote(&mut contract).expect("expected panic when predecessor != signer");
+        let _ = vote(&mut contract);
     }
 }
