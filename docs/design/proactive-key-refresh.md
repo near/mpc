@@ -46,12 +46,25 @@ automatically later.
 **No cooldown.** If a refresh is cancelled it stays due, and any participant can trigger it again
 right away. We accept that while the trigger is manual, for the same reason as the first decision.
 
+## What a refresh costs
+
+A refresh is an ordinary resharing, and a resharing is not free. With this change it happens
+every month, so here is what the network goes through each time:
+
+- **Nodes restart their MPC work twice,** once when the resharing starts and once when it
+  completes. Each time, a node drops its running protocols and its connections to the other
+  nodes, then starts over. Requests in flight are interrupted, but failover picks them up again,
+  so we don't expect to lose any.
+- **Signing keeps working in between,** on the old keyshares.
+- **Precomputed triples are thrown away** when the refresh completes. Signing capacity is lower
+  until the nodes have generated new ones.
+- **Every participant's node has to take part.** If one is offline the refresh cannot complete,
+  and the contract stays in Resharing until a threshold of participants cancels it.
+- **Some contract methods are unavailable meanwhile.** Node migration, `update_participant_url`
+  and `verify_tee` only work while the contract is Running.
+
 ## Good to know
 
-- Signing continues during a refresh.
-- A refresh discards the precomputed triples, like any resharing.
-- A refresh needs every participant's node. If one is offline it cannot complete, and a threshold
-  of participants can cancel it.
 - Any completed resharing restarts the 30 days, including one that changes the participants.
 - After the contract upgrade, the first refresh is due 30 days later.
 - Pending votes for a participant change survive a refresh.
@@ -78,6 +91,7 @@ step 5 needs all three.
    thresholds changed.
 5. `trigger_key_refresh`, with unit tests and the contract README.
 6. Sandbox tests.
+7. An e2e test: real nodes complete a refresh and still sign afterwards.
 
 ## Possible follow-ups
 
