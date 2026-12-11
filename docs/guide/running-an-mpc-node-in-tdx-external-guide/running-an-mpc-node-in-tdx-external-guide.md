@@ -16,6 +16,8 @@ The CVM filesystem is encrypted with a hardware-bound key derived from SGX seali
 
 Platform-bound sealed data may also become unrecoverable if TDX-related hardware changes (for example, a CPU replacement).
 
+Never restore an old snapshot or copy of a CVM disk on the same host. Unlike a copy to another machine, it unlocks, and it brings back single-use material (see T6 in the [threat model](../../design/threat-model-diagram.md)).
+
 To move a node between hosts, follow the supported procedure described in the [Node Migration](../node-migration-guide.md) section, which uses the backup-cli tool to securely transfer key shares.
 
 
@@ -237,6 +239,8 @@ To run dstack-vmm, you can start it manually with:
 ```
 
 When `dstack-vmm` is running, you should be able to access its web interface at port `10000`.
+
+Started this way, the CVMs are tied to that terminal: closing it kills them all. Use the systemd service below (or at least `setsid`) so that they outlive your session.
 
 However, for persistent operation, we recommend using the following systemd service:
 
@@ -472,6 +476,8 @@ To allow binding to port 80, run the following command:
 sudo setcap 'cap_net_bind_service=+ep' $(which qemu-system-x86_64)
 ```
 
+The capability is lost when the `qemu-system-x86_64` package is upgraded, so reapply this command after every such upgrade.
+
 * The `max_disk_size = 1000` setting is configured in the `[cvm]` section
 * `qemu_hotplug_off = false` is set in the `[cvm]` section. The on-chain OS measurements are taken with it; the VMM default (`true`) changes RTMR0 and the CVM then fails attestation
 * `[cvm.guest_agent_api]` lets you read the container list and logs from the host
@@ -544,7 +550,7 @@ For more information, see [local-key-provider-from-phala](https://github.com/Dst
    on the critical attestation-collateral path — a single point of failure for a
    step that gates the CVM's disk-encryption key. Running your own PCCS (step
    9.1–2 / [Appendix: Self-hosting a local PCCS](#appendix-self-hosting-a-local-pccs))
-   removes that dependency. Save the following into
+   removes that dependency for the PCK certificate fetch. Save the following into
    `key-provider-build/sgx_default_qcnl.conf` (replacing its contents) **before**
    running `./run.sh`:
 
@@ -559,6 +565,11 @@ For more information, see [local-key-provider-from-phala](https://github.com/Dst
       "local_cache_only": false
     }
     ```
+
+   This file only changes where `aesmd` fetches the PCK certificate. The key
+   provider still verifies quotes against Intel PCS, and the guest checks the
+   key provider using the VMM's `[cvm] pccs_url`, so a local PCCS does not remove
+   every external dependency.
 
 3. To find the `mr_enclave` value of the SGX key provider, run:
 
@@ -2452,7 +2463,7 @@ Shows the voters grouped by the proposal hash of the parameters they voted for: 
 
 ## Upgrades
 
-There are four types of upgrades, with different frequencies and operator effort:
+There are five types of upgrades, with different frequencies and operator effort:
 
 | Upgrade Type | Frequency | Operator Effort | Sealing Key Changes |
 | :--- | :--- | :--- | :--- |
@@ -2460,6 +2471,7 @@ There are four types of upgrades, with different frequencies and operator effort
 | Launcher / CVM | Low | Vote + deploy new CVM + migrate key shares | Yes |
 | Host BIOS / microcode / TDX module | Whenever Intel publishes a TCB recovery | Vendor firmware update + reboot + deploy a new CVM and move the key shares into it | Yes (microcode moves CPUSVN) |
 | Host OS packages | Continuous (unattended security upgrades) | None, once configured | No, the packages that would move it are held |
+| Key provider | Only when it is rebuilt with a different `mr_enclave` | Vote on the new OS measurement + migrate key shares | Every disk key changes, and so does the `key-provider` measurement |
 
 When either the MPC image or the launcher hash is voted in, the contract automatically derives the expected launcher docker compose hash from an on-chain template. Operators do not need to vote on compose hashes separately.
 
@@ -2950,6 +2962,10 @@ Factory Reset** to force a fresh registration) in BIOS, reboot, and confirm
 After that the QE's `GET /pckcert…` succeeds against whichever PCCS it uses
 (Phala by default, or your local one).
 
+> **Warning:** **SGX Factory Reset** changes every sealing key, so all existing
+> CVM disks on the host become unrecoverable. If a CVM already runs on this host,
+> move its key shares off the host first (see [Node Migration](../node-migration-guide.md)).
+
 To pinpoint, check the PCCS the `aesmd` queries (its `sgx_default_qcnl.conf`).
 If it's a local PCCS, its log (`sudo journalctl -u pccs` or
 `/opt/intel/sgx-dcap-pccs/logs/pccs_server.log`) shows the failing request:
@@ -2977,10 +2993,11 @@ gramine_sealing_key_provider::server: connection error ...: DCAP error
 Before releasing the sealing key the key provider **verifies the CVM's quote**,
 and `DCAP error` is a catch-all for that verification failing. Two causes:
 
-- **Collateral fetch** — the PCCS (reached via the `aesmd` qcnl) doesn't serve
-  the **TDX** collateral (TCB info / QE identity) for the platform's FMSPC. Point
-  the PCCS at Intel so it caches it; see
-  [Self-hosting a local PCCS](#appendix-self-hosting-a-local-pccs).
+- **Collateral fetch** — the **TDX** collateral (TCB info / QE identity) for the
+  platform's FMSPC could not be fetched. The key provider verifies quotes against
+  Intel PCS, so check that the key provider host can reach it. The `aesmd` qcnl
+  (PCCS) only covers the PCK certificate fetch; see
+  [Self-hosting a local PCCS](#appendix-self-hosting-a-local-pccs) for that part.
 - **TCB check** — the platform's TCB is below what Intel's current TCB info
   accepts ("No matching TCB level"). The **TDX module (SEAM) SVN is evaluated
   separately from CPU microcode**, so current microcode does *not* imply a
