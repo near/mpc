@@ -1,0 +1,12 @@
+---
+source: crates/blaire/src/file_storage.rs
+expression: file
+---
+[
+  {
+    "account_id": "alice.near",
+    "tls_key": "ed25519:4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi",
+    "added_at": 1700000000,
+    "block_height": 100
+  }
+]
