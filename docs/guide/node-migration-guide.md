@@ -129,10 +129,11 @@ First, you'll need to set up the backup CLI tool and generate keys for the backu
 Install the backup-cli tool using cargo, from the repository root. This is usually done from a checkout of the latest release tag:
 
 ```bash
-cargo install --path crates/backup-cli --locked
+cargo install --path crates/backup-cli --locked --profile reproducible
 ```
 
 This installs the `backup-cli` binary to your cargo bin directory (typically `~/.cargo/bin`), which should be in your `PATH`.
+The `reproducible` profile, which mpc-node also uses, makes the binary abort on any panic, so a panic in its embedded NEAR node stops the service instead of leaving it running without a node.
 
 ### Generate Backup Service Keys
 

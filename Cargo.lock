@@ -1281,7 +1281,6 @@ dependencies = [
  "chain-gateway",
  "clap",
  "ed25519-dalek 3.0.0",
- "libc",
  "mpc-node",
  "near-account-id",
  "near-contract-transport",
