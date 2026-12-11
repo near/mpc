@@ -711,18 +711,16 @@ where
                 // and remain after the reshare supports it. With no ForeignTx
                 // domain nothing can be available, so the resolver isn't
                 // spawned and the provider sees a constant empty map.
-                let foreign_tx_required_active_signers =
-                    foreign_chain_policy::foreign_tx_required_active_signers(
-                        &running_state.domains,
-                    );
+                let foreign_tx_signing_threshold =
+                    foreign_chain_policy::foreign_tx_signing_threshold(&running_state.domains);
                 let (supporters_by_foreign_chain, _supporters_resolver_task) =
-                    match foreign_tx_required_active_signers {
-                        Some(required_active_signers) => {
+                    match foreign_tx_signing_threshold {
+                        Some(foreign_tx_signing_threshold) => {
                             let (receiver, task) =
                                 foreign_chain_policy::spawn_supporters_by_foreign_chain(
                                     foreign_chain_supporters_receiver,
                                     running_mpc_config.participants.clone(),
-                                    required_active_signers,
+                                    foreign_tx_signing_threshold,
                                 );
                             (receiver, Some(task))
                         }
@@ -741,7 +739,7 @@ where
                     .map(|domain| {
                         let signing_threshold = domain
                             .protocol
-                            .required_active_signers(domain.reconstruction_threshold);
+                            .signing_threshold(domain.reconstruction_threshold);
                         (domain.id, signing_threshold)
                     })
                     .collect();

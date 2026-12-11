@@ -165,7 +165,7 @@ mod tests {
             "-----------------------------------------------------\n",
             "      total                      2        2         1\n",
             "Reference height: 120\n",
-            "Signing thresholds: {DomainId(0): 2}\n",
+            "Signing thresholds: {DomainId(0): SigningThreshold(2)}\n",
         );
         assert_eq!(debug_output, expected);
     }

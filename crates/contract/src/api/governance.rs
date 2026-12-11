@@ -376,7 +376,7 @@ mod tests {
     }
 
     #[test]
-    fn vote_new_parameters__should_reject_when_signing_threshold_exceeds_participants() {
+    fn vote_new_parameters__should_reject_when_governance_threshold_exceeds_participants() {
         // Given: a Running contract with 3 participants and one domain.
         let mut rng = StdRng::seed_from_u64(42);
         let (mut contract, participants, signer, _domain_id) = setup_running_contract_with_domain(
@@ -385,7 +385,7 @@ mod tests {
             ReconstructionThreshold::new(2),
             &mut rng,
         );
-        // ...and a proposal whose signing threshold (4) exceeds the participant set.
+        // ...and a proposal whose governance threshold (4) exceeds the participant set.
         let proposal = ProposedGovernanceThresholdParameters::new(
             GovernanceThresholdParameters::new_unvalidated(
                 participants,

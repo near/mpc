@@ -27,7 +27,7 @@ pub(super) fn reader_connected_to(
         ALL_PARTICIPANTS.to_vec(),
         MockLivenessReader::new(ME, &connected_peers),
         supporters,
-        BTreeMap::from([(DOMAIN_ID, quorum)]),
+        BTreeMap::from([(DOMAIN_ID, dtos::SigningThreshold::new(quorum))]),
     )
 }
 

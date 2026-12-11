@@ -54,5 +54,5 @@ near contract call-function as-transaction "$SIGNER" \
   sign-as "$VOTER" network-config "$NETWORK" sign-with-keychain send
 ```
 
-A chain's entry is applied once the protocol signing threshold of participants
+A chain's entry is applied once the governance threshold of participants
 submits byte-identical proposals for it.

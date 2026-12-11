@@ -2,7 +2,7 @@ use crate::participant_count::ParticipantCount;
 use borsh::{BorshDeserialize, BorshSerialize};
 use serde::{Deserialize, Serialize};
 
-/// One definition for both thresholds so their API and encodings cannot drift apart.
+/// One definition for all thresholds so their API and encodings cannot drift apart.
 macro_rules! define_threshold {
     ($(#[$meta:meta])* $name:ident) => {
         $(#[$meta])*
@@ -65,6 +65,12 @@ impl From<GovernanceThreshold> for ReconstructionThreshold {
         Self(value.value())
     }
 }
+
+define_threshold!(
+    /// Per-domain number of participants that must be online to produce an output. Distinct from
+    /// the domain's [`ReconstructionThreshold`].
+    SigningThreshold
+);
 
 #[cfg(test)]
 #[expect(non_snake_case)]
