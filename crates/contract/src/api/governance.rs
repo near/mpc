@@ -146,32 +146,25 @@ mod tests {
         collections::{BTreeMap, BTreeSet},
     };
 
-    fn running_contract(
-        rng: &mut impl rand::RngExt,
-    ) -> (MpcContract, Participants, AccountId, DomainId) {
+    fn running_contract(rng: &mut impl rand::RngExt) -> (MpcContract, Participants, AccountId) {
         let threshold = 2;
-        setup_running_contract_with_domain(
+        let (contract, participants, signer, _) = setup_running_contract_with_domain(
             3,
             GovernanceThreshold::new(threshold),
             ReconstructionThreshold::new(threshold),
             rng,
-        )
+        );
+        (contract, participants, signer)
     }
 
     /// A proposal keeping the current participants and threshold, which only refreshes the keys.
     fn key_refresh(contract: &MpcContract) -> ProposedGovernanceThresholdParameters {
-        ProposedGovernanceThresholdParameters::new(
-            contract
-                .protocol_state
-                .threshold_parameters_or_panic()
-                .clone(),
-            BTreeMap::new(),
-        )
+        let parameters = contract.protocol_state.threshold_parameters_or_panic();
+        ProposedGovernanceThresholdParameters::new(parameters.clone(), BTreeMap::new())
     }
 
     fn reshare_keeping_parameters(contract: &mut MpcContract) {
-        let proposal = key_refresh(contract);
-        api::test_utils::vote_into_resharing(contract, &proposal);
+        api::test_utils::vote_into_resharing(contract, &key_refresh(contract));
     }
 
     fn vote_domains(
@@ -474,7 +467,7 @@ mod tests {
     fn vote_new_parameters__should_reject_a_caller_that_is_not_a_participant() {
         // Given
         let mut rng = StdRng::seed_from_u64(42);
-        let (mut contract, _, _, _) = running_contract(&mut rng);
+        let (mut contract, _, _) = running_contract(&mut rng);
         let proposal = key_refresh(&contract);
         assert_matches!(
             contract.tee_state.reverify_participants(
@@ -502,7 +495,7 @@ mod tests {
     fn vote_add_domains__should_clear_pending_votes_on_transition() {
         // Given
         let mut rng = StdRng::seed_from_u64(42);
-        let (mut contract, participants, signer, _) = running_contract(&mut rng);
+        let (mut contract, participants, signer) = running_contract(&mut rng);
         let proposal = key_refresh(&contract);
         api::test_utils::vote_params(&mut contract, &signer, &proposal).unwrap();
         assert!(!contract.parameters_votes.is_empty());
@@ -527,7 +520,7 @@ mod tests {
     fn vote_reshared__should_retain_add_domains_votes_of_current_participants() {
         // Given: an add-domains vote is pending when a key refresh starts
         let mut rng = StdRng::seed_from_u64(42);
-        let (mut contract, participants, signer, _) = running_contract(&mut rng);
+        let (mut contract, participants, signer) = running_contract(&mut rng);
         let domains =
             test_utils::gen_domains_to_add(contract.protocol_state.domain_registry().unwrap(), 1);
         vote_domains(&mut contract, &signer, &domains, &mut rng).unwrap();
@@ -621,7 +614,7 @@ mod tests {
     ) {
         // Given
         let mut rng = StdRng::seed_from_u64(42);
-        let (mut contract, _, voter, _) = running_contract(&mut rng);
+        let (mut contract, _, voter) = running_contract(&mut rng);
         enter_state(&mut contract);
         let proposal = key_refresh(&contract);
         let state_before = contract.state();
@@ -649,7 +642,7 @@ mod tests {
     ) {
         // Given: the last participant proposes the others' domain under another protocol
         let mut rng = StdRng::seed_from_u64(42);
-        let (mut contract, participants, _, _) = running_contract(&mut rng);
+        let (mut contract, participants, _) = running_contract(&mut rng);
         let domains =
             test_utils::gen_domains_to_add(contract.protocol_state.domain_registry().unwrap(), 1);
         let [caitsith, frost] = [Protocol::CaitSith, Protocol::Frost].map(|protocol| {
@@ -689,11 +682,10 @@ mod tests {
     fn vote_reshared__should_clear_pending_parameter_votes_on_transition() {
         // Given: a Resharing contract holding a pending re-proposal vote
         let mut rng = StdRng::seed_from_u64(42);
-        let (mut contract, participants, voter, _) = running_contract(&mut rng);
+        let (mut contract, participants, voter) = running_contract(&mut rng);
         reshare_keeping_parameters(&mut contract);
-        let proposal = key_refresh(&contract);
         contract.parameters_votes.vote(
-            &proposal,
+            &key_refresh(&contract),
             test_utils::authenticate_account_as(&voter, &participants),
             contract.protocol_state.threshold_parameters_or_panic(),
         );
@@ -709,9 +701,8 @@ mod tests {
 
     #[rstest]
     #[case::vote_new_parameters(|contract: &mut MpcContract| {
-        let proposal = key_refresh(contract);
         let epoch_id = contract.protocol_state.current_epoch().next();
-        contract.vote_new_parameters(epoch_id, (&proposal).into_dto_type())
+        contract.vote_new_parameters(epoch_id, (&key_refresh(contract)).into_dto_type())
     })]
     #[case::vote_add_domains(|contract: &mut MpcContract| contract.vote_add_domains(vec![]))]
     #[should_panic(expected = "Caller must be the signer account")]
