@@ -667,7 +667,7 @@ mod tests {
         assert_eq!(hex::encode_upper(claims.platform.pck.fmspc), "B0C06F000000");
         assert_eq!(
             tdx_module(&report.tee_tcb_svn),
-            (Some("TDX_01".to_owned()), 11)
+            (Some("TDX_01".to_owned()), 13)
         );
         assert_eq!(claims.platform.pck.pce_svn, 11);
         assert_eq!(claims.tcb.status, TcbStatus::UpToDate);

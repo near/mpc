@@ -15,7 +15,7 @@ use crate::{
     protocol::internal::{Comms, PrivateChannel},
 };
 use futures::Future;
-use rand_core::CryptoRngCore;
+use rand_core::CryptoRng;
 use std::pin::Pin;
 use std::sync::Arc;
 use zeroize::{ZeroizeOnDrop, Zeroizing};
@@ -33,7 +33,7 @@ struct MultiplicationSenderRandomPackage {
 }
 
 impl MultiplicationSenderRandomPackage {
-    fn generate_random_package(rng: &mut impl CryptoRngCore) -> Box<Self> {
+    fn generate_random_package(rng: &mut impl CryptoRng) -> Box<Self> {
         // Filling the box in place avoids moving the secrets through the stack.
         let mut package = Box::new(Self {
             delta: BitVector::zero(),
@@ -111,7 +111,7 @@ struct MultiplicationReceiverRandomPackage {
 }
 
 impl MultiplicationReceiverRandomPackage {
-    fn generate_random_package(rng: &mut impl CryptoRngCore) -> Result<Box<Self>, ProtocolError> {
+    fn generate_random_package(rng: &mut impl CryptoRng) -> Result<Box<Self>, ProtocolError> {
         // `y` is drawn before `b` to keep the RNG order.
         let y = Zeroizing::new(co15::batch_random_ot_sender_helper(rng));
         // This value must coincide with params.batch_size in `multiplication_receiver`
@@ -192,7 +192,7 @@ pub(super) async fn multiplication_many(
     me: Participant,
     av_iv: Vec<Scalar>,
     bv_iv: Vec<Scalar>,
-    mut rng: impl CryptoRngCore,
+    mut rng: impl CryptoRng,
 ) -> Result<Vec<Scalar>, ProtocolError> {
     let batch_size = sid.len();
     if batch_size == 0 {
@@ -292,7 +292,7 @@ pub(super) async fn multiplication_many(
 #[cfg(test)]
 mod test {
     use k256::Scalar;
-    use rand::{RngCore, SeedableRng};
+    use rand::{Rng, SeedableRng};
 
     use crate::{
         crypto::hash,
@@ -313,10 +313,10 @@ mod test {
             .iter()
             .map(|p| {
                 let a_iv = (0..N)
-                    .map(|_| Scalar::generate_biased(&mut rng))
+                    .map(|_| Scalar::generate_biased_from_rng(&mut rng))
                     .collect::<Vec<_>>();
                 let b_iv = (0..N)
-                    .map(|_| Scalar::generate_biased(&mut rng))
+                    .map(|_| Scalar::generate_biased_from_rng(&mut rng))
                     .collect::<Vec<_>>();
                 (p, a_iv, b_iv)
             })

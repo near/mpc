@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use crate::participants::ParticipantList;
 use crate::protocol::internal::{self, Comms};
 use crate::test_utils::{GenProtocol, MockCryptoRng};
-use rand::RngCore;
+use rand::Rng;
 use rand_core::SeedableRng;
 
 // +++++++++++++++++ Any Protocol +++++++++++++++++ //

@@ -15,7 +15,7 @@ pub mod update;
 #[cfg(feature = "dev-utils")]
 pub mod utils;
 
-pub mod v3_19_0_state;
+pub mod v3_20_1_state;
 
 #[cfg(feature = "bench-contract-methods")]
 mod bench;

@@ -14,6 +14,7 @@
 #![allow(non_snake_case)]
 
 use k256::ecdsa::{RecoveryId, Signature as K256EcdsaSignature};
+use k256::elliptic_curve::scalar::IsHigh as _;
 use near_mpc_contract_interface::types::{
     Ed25519PublicKey, Ed25519Signature, K256Signature, Secp256k1PublicKey,
 };
@@ -108,7 +109,7 @@ fn verify_ecdsa_signature__should_accept_wycheproof_valid_low_s_vectors() {
                 parse_ecdsa(group.key.key.as_ref(), test.msg.as_ref(), test.sig.as_ref())
                     .expect("valid vector should parse");
             // High-S valid vectors are covered by the normalization test.
-            if sig.normalize_s().is_some() {
+            if bool::from(sig.s().is_high()) {
                 continue;
             }
             assert!(
@@ -140,9 +141,10 @@ fn verify_ecdsa_signature__should_reject_high_s_but_accept_after_normalization()
             let (public_key, digest, sig) =
                 parse_ecdsa(group.key.key.as_ref(), test.msg.as_ref(), test.sig.as_ref())
                     .expect("valid vector should parse");
-            let Some(normalized) = sig.normalize_s() else {
+            if !bool::from(sig.s().is_high()) {
                 continue;
-            };
+            }
+            let normalized = sig.normalize_s();
 
             assert!(
                 !recover_model_accepts(&public_key, &digest, &sig),

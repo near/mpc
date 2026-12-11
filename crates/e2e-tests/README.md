@@ -270,8 +270,8 @@ keeps parallel tests from colliding. If a test crashes and leaves an orphan
 
 ### 6. Foreign chain mocks
 
-`foreign_chain_mock.rs` exposes `setup_bitcoin_mock`, `setup_evm_mock`, and
-`setup_starknet_mock`. Each takes an `httpmock::MockServer` and attaches a
+`foreign_chain_mock.rs` exposes `setup_bitcoin_mock`, `setup_evm_mock`,
+`setup_starknet_mock`, and `setup_svm_mock`. Each takes an `httpmock::MockServer` and attaches a
 POST `/` handler that returns hardcoded JSON-RPC responses for the methods
 the MPC nodes call during `verify_foreign_transaction`. Tests own the
 `MockServer`s directly (rather than a wrapping struct) so they can wire the
@@ -291,12 +291,14 @@ tests (`must_setup_cluster`, `wait_for_triples`, `must_load_contract_wasm`,
 // tests/request_lifecycle.rs
 use crate::common;
 
+use rand::{SeedableRng, rngs::StdRng};
+
 #[tokio::test]
 async fn request_lifecycle__signature_request_succeeds() {
     let (cluster, running) =
         common::must_setup_cluster(common::SIGN_REQUEST_PER_SCHEME_PORT_SEED, |_| {}).await;
 
-    let mut rng = rand::thread_rng();
+    let mut rng = StdRng::seed_from_u64(0);
     let user = cluster.default_user_account().clone();
     common::send_sign_request(&cluster, &running, &mut rng, &user).await;
 }

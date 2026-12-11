@@ -1,5 +1,6 @@
-use rand::{CryptoRng, RngCore};
+use rand::{TryCryptoRng, TryRng};
 use rand_chacha::{ChaCha12Rng, rand_core::SeedableRng};
+use std::convert::Infallible;
 
 /// Used for deterministic Rngs and only in testing
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,19 +17,18 @@ impl SeedableRng for MockCryptoRng {
     }
 }
 
-impl RngCore for MockCryptoRng {
-    fn next_u32(&mut self) -> u32 {
-        self.0.next_u32()
+impl TryRng for MockCryptoRng {
+    type Error = Infallible;
+
+    fn try_next_u32(&mut self) -> Result<u32, Infallible> {
+        self.0.try_next_u32()
     }
-    fn next_u64(&mut self) -> u64 {
-        self.0.next_u64()
+    fn try_next_u64(&mut self) -> Result<u64, Infallible> {
+        self.0.try_next_u64()
     }
-    fn fill_bytes(&mut self, dest: &mut [u8]) {
-        self.0.fill_bytes(dest);
-    }
-    fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), rand::Error> {
+    fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), Infallible> {
         self.0.try_fill_bytes(dest)
     }
 }
 
-impl CryptoRng for MockCryptoRng {}
+impl TryCryptoRng for MockCryptoRng {}

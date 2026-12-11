@@ -35,7 +35,7 @@ use crate::participants::Participant;
 use crate::protocol::Protocol;
 use crate::protocol::internal::{self, Comms};
 pub use crate::thresholds::{MaxMalicious, ReconstructionThreshold};
-use rand_core::CryptoRngCore;
+use rand_core::CryptoRng;
 use std::marker::Send;
 
 use frost_core::serialization::SerializableScalar;
@@ -117,7 +117,7 @@ pub fn keygen<C, T, R>(
 where
     C: Ciphersuite,
     T: Into<ReconstructionThreshold> + Send + Copy + 'static,
-    R: CryptoRngCore + Send + 'static,
+    R: CryptoRng + Send + 'static,
 {
     let comms = Comms::with_buffer_capacity(DKG_MAX_INCOMING_BUFFER_ENTRIES);
     let participants = dkg::assert_key_invariants(participants, me, threshold)?;
@@ -141,7 +141,7 @@ where
     C: Ciphersuite,
     OT: Into<ReconstructionThreshold> + Send + 'static,
     NT: Into<ReconstructionThreshold> + Copy + Send + 'static,
-    R: CryptoRngCore + Send + 'static,
+    R: CryptoRng + Send + 'static,
 {
     let comms = Comms::with_buffer_capacity(DKG_MAX_INCOMING_BUFFER_ENTRIES);
     let threshold = new_threshold;
@@ -178,7 +178,7 @@ pub fn refresh<C, T, R>(
 where
     C: Ciphersuite,
     T: Into<ReconstructionThreshold> + Copy + Send + 'static,
-    R: CryptoRngCore + Send + 'static,
+    R: CryptoRng + Send + 'static,
 {
     if old_signing_key.is_none() {
         return Err(InitializationError::BadParameters(format!(

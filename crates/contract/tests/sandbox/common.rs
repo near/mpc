@@ -41,7 +41,7 @@ use near_mpc_contract_interface::types::{
 use near_mpc_sdk::foreign_chain::{ExtractedValue, ForeignChainRpcRequest, Hash256};
 use near_workspaces::{Account, Worker, result::Execution};
 use near_workspaces::{Contract, network::Sandbox, result::ExecutionSuccess};
-use rand_core::CryptoRngCore;
+use rand_core::CryptoRng;
 use signature::hazmat::PrehashSigner;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
@@ -57,14 +57,14 @@ pub async fn create_account_given_id(
     worker.create_root_account_subaccount(account_id, sk).await
 }
 
-pub fn gen_participant_info(rng: &mut impl rand::Rng) -> ParticipantInfo {
+pub fn gen_participant_info(rng: &mut impl rand::RngExt) -> ParticipantInfo {
     ParticipantInfo {
         url: "127.0.0.1".try_into().unwrap(),
         tls_public_key: primitives::test_utils::bogus_ed25519_public_key(rng),
     }
 }
 
-pub fn candidates(names: Option<Vec<AccountId>>, rng: &mut impl rand::Rng) -> Participants {
+pub fn candidates(names: Option<Vec<AccountId>>, rng: &mut impl rand::RngExt) -> Participants {
     let mut participants: Participants = Participants::new();
     let names = names.unwrap_or_else(|| {
         vec![
@@ -90,7 +90,7 @@ pub async fn gen_account(worker: &Worker<Sandbox>) -> (Account, AccountId) {
 pub async fn gen_accounts(
     worker: &Worker<Sandbox>,
     amount: usize,
-    rng: &mut impl rand::Rng,
+    rng: &mut impl rand::RngExt,
 ) -> (Vec<Account>, Participants) {
     let mut accounts = Vec::with_capacity(amount);
     let mut account_ids = Vec::with_capacity(amount);
@@ -240,7 +240,7 @@ impl SandboxTestSetupBuilder {
         self
     }
 
-    pub async fn build(self, rng: &mut impl CryptoRngCore) -> SandboxTestSetup {
+    pub async fn build(self, rng: &mut impl CryptoRng) -> SandboxTestSetup {
         let worker = match self.protocol_version {
             Some(version) => test_utils::sandbox::start_sandbox_at_protocol(version).await,
             None => test_utils::sandbox::start_sandbox().await,
@@ -455,39 +455,6 @@ pub async fn prepay_and_submit_tee_attestations(
     Ok(())
 }
 
-/// Submit mock attestations for all participants in parallel.
-pub async fn submit_attestations(
-    contract: &SandboxMpcContract,
-    accounts: &[Account],
-    participants: &Participants,
-) {
-    let futures: Vec<_> = participants
-        .participants()
-        .iter()
-        .zip(accounts)
-        .enumerate()
-        .map(|(i, ((_, _, participant), account))| async move {
-            let attestation = Attestation::Mock(MockAttestation::Valid);
-            let tls_key = participant.tls_public_key.clone();
-            let success = utils::mpc_contract::submit_participant_info(
-                account,
-                contract,
-                &attestation,
-                &tls_key,
-            )
-            .await
-            .expect("submit_participant_info should not error")
-            .is_success();
-            assert!(
-                success,
-                "submit_participant_info failed for participant {}",
-                i
-            );
-        })
-        .collect();
-    futures::future::join_all(futures).await;
-}
-
 pub async fn prepay_and_submit_attestations(
     contract: &SandboxMpcContract,
     accounts: &[Account],
@@ -525,7 +492,7 @@ pub async fn call_contract_key_generation<const N: usize>(
     accounts: &[Account],
     contract: &SandboxMpcContract,
     expected_epoch_id: u64,
-    rng: &mut impl CryptoRngCore,
+    rng: &mut impl CryptoRng,
 ) -> [DomainKey; N] {
     let mut domain_keys = vec![];
 
@@ -604,7 +571,7 @@ pub async fn execute_key_generation_and_add_random_state(
     participants: Participants,
     contract: &SandboxMpcContract,
     worker: &Worker<Sandbox>,
-    rng: &mut impl CryptoRngCore,
+    rng: &mut impl CryptoRng,
 ) -> InjectedContractState {
     const EPOCH_ID: u64 = 0;
     let threshold = utils::mpc_contract::assert_running_return_threshold(contract).await;
@@ -748,7 +715,7 @@ pub fn sign_foreign_tx_response(
 pub async fn generate_participant_and_submit_attestation(
     worker: &Worker<Sandbox>,
     contract: &SandboxMpcContract,
-    rng: &mut impl rand::Rng,
+    rng: &mut impl rand::RngExt,
 ) -> (Account, AccountId, ParticipantInfo) {
     let (new_account, account_id) = gen_account(worker).await;
     let new_participant = gen_participant_info(rng);

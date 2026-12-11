@@ -1,11 +1,12 @@
 use super::local::LocalPermanentKeyStorageBackend;
-use super::permanent::PermanentKeyshareData;
+use super::permanent::{PermanentKeyStorageBackend, PermanentKeyshareData, StorageIdentifier};
 use super::{Keyshare, KeyshareData};
 use crate::config::AesKey128;
 use crate::home_paths;
+use itertools::Itertools;
 use mpc_primitives::{EpochId, KeyEventId, domain::DomainId};
 use near_mpc_crypto_types::{KeyForDomain, Keyset};
-use rand::{CryptoRng, Rng, RngCore, SeedableRng};
+use rand::{CryptoRng, RngExt, SeedableRng};
 use std::path::Path;
 use threshold_signatures::ecdsa::KeygenOutput;
 use threshold_signatures::frost_secp256k1::Secp256K1Sha256;
@@ -21,19 +22,30 @@ pub fn test_local_encryption_key() -> AesKey128 {
 
 /// Opens the local permanent keyshare backend in `home_dir` with the test key.
 pub async fn open_test_permanent_backend(home_dir: &Path) -> LocalPermanentKeyStorageBackend {
-    LocalPermanentKeyStorageBackend::new(home_dir.to_path_buf(), test_local_encryption_key())
+    LocalPermanentKeyStorageBackend::new(home_dir.to_path_buf(), &test_local_encryption_key())
         .await
         .unwrap()
 }
 
-/// Sorted names of the files in the permanent keys directory of `home_dir`.
-pub fn list_permanent_key_files(home_dir: &Path) -> Vec<String> {
-    let mut names: Vec<String> = std::fs::read_dir(home_paths::permanent_keys_dir(home_dir))
+/// The keysets in the permanent keys directory, oldest first.
+pub fn list_permanent_keysets(home_dir: &Path) -> Vec<StorageIdentifier> {
+    std::fs::read_dir(home_paths::permanent_keys_dir(home_dir))
         .unwrap()
-        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-        .collect();
-    names.sort();
-    names
+        .map(|entry| entry.unwrap().file_name())
+        .map(|name| StorageIdentifier::parse(name.to_str().unwrap()).unwrap())
+        .sorted()
+        .collect()
+}
+
+pub async fn store_without_pruning(
+    backend: &impl PermanentKeyStorageBackend,
+    keysets: &[PermanentKeyshareData],
+) {
+    for keyset in keysets {
+        let data = serde_json::to_vec(keyset).unwrap();
+        let identifier = keyset.storage_identifier();
+        backend.store(&data, identifier).await.unwrap();
+    }
 }
 
 pub fn make_key_id(epoch_id: u64, domain_id: u64, attempt_id: u64) -> KeyEventId {
@@ -44,7 +56,7 @@ pub fn make_key_id(epoch_id: u64, domain_id: u64, attempt_id: u64) -> KeyEventId
     )
 }
 /// returns two shares for the same key
-pub fn generate_dummy_keyshares<R: CryptoRng + RngCore + SeedableRng + Send + 'static>(
+pub fn generate_dummy_keyshares<R: CryptoRng + SeedableRng + Send + 'static>(
     epoch_id: u64,
     domain_id: u64,
     attempt_id: u64,
@@ -85,7 +97,7 @@ pub fn test_generate_dummy_keyshares() {
     );
 }
 
-pub fn generate_dummy_keyshare<R: CryptoRng + RngCore + SeedableRng + Send + 'static>(
+pub fn generate_dummy_keyshare<R: CryptoRng + SeedableRng + Send + 'static>(
     epoch_id: u64,
     domain_id: u64,
     attempt_id: u64,
@@ -146,14 +158,14 @@ impl KeysetBuilder {
         }
     }
 
-    pub fn new_populated<R: CryptoRng + RngCore + SeedableRng + Send + 'static>(
+    pub fn new_populated<R: CryptoRng + SeedableRng + Send + 'static>(
         epoch_id: u64,
         num_keys: u64,
         rng: &mut R,
     ) -> Self {
         let mut res = KeysetBuilder::new(epoch_id);
         for domain_id in 0..num_keys {
-            let attempt_id: u64 = rng.r#gen();
+            let attempt_id: u64 = rng.random();
             let keyshare = generate_dummy_keyshare(epoch_id, domain_id, attempt_id, rng);
             res.add_keyshare(keyshare);
         }

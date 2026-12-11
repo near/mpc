@@ -34,7 +34,7 @@ pub mod types {
         GovernanceThreshold, GovernanceThresholdParameters, GovernanceThresholdParametersVotes,
         InitializingContractState, KeyEvent, KeyEventId, KeyEventInstance, KeyForDomain, Keyset,
         ParticipantCount, ProposedGovernanceThresholdParameters, Protocol, ProtocolContractState,
-        ReconstructionThreshold, ResharingContractState, RunningContractState,
+        ReconstructionThreshold, ResharingContractState, RunningContractState, SigningThreshold,
         protocol_state_to_string,
     };
     pub use tee::{

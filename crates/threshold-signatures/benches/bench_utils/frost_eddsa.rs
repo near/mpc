@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
-use rand::Rng;
-use rand_core::{CryptoRngCore, SeedableRng};
+use rand::RngExt;
+use rand_core::{CryptoRng, SeedableRng};
 
 use threshold_signatures::{
     ReconstructionThreshold,
@@ -18,7 +18,7 @@ pub type PresignProtocols = Vec<(
     Box<dyn Protocol<Output = eddsa::PresignOutput>>,
 )>;
 
-pub fn ed25519_build_presign_protocols<R: CryptoRngCore + SeedableRng + Send + 'static>(
+pub fn ed25519_build_presign_protocols<R: CryptoRng + SeedableRng + Send + 'static>(
     participants: &[Participant],
     key_packages: &[(Participant, eddsa::KeygenOutput)],
     threshold: ReconstructionThreshold,
@@ -47,7 +47,7 @@ pub fn ed25519_build_presign_protocols<R: CryptoRngCore + SeedableRng + Send + '
 }
 
 /// Used to prepare ed25519 presignatures for benchmarking
-pub fn ed25519_prepare_presign<R: CryptoRngCore + SeedableRng + Send + 'static>(
+pub fn ed25519_prepare_presign<R: CryptoRng + SeedableRng + Send + 'static>(
     num_participants: usize,
     rng: &mut R,
 ) -> FrostEd25519PreparedPresig {
@@ -65,7 +65,7 @@ pub fn ed25519_prepare_presign<R: CryptoRngCore + SeedableRng + Send + 'static>(
 }
 
 /// Used to prepare ed25519 signatures for benchmarking
-pub fn ed25519_prepare_sign_v1<R: CryptoRngCore + SeedableRng + Send + 'static>(
+pub fn ed25519_prepare_sign_v1<R: CryptoRng + SeedableRng + Send + 'static>(
     threshold: ReconstructionThreshold,
     rng: &mut R,
 ) -> FrostEd25519SigV1 {
@@ -74,7 +74,7 @@ pub fn ed25519_prepare_sign_v1<R: CryptoRngCore + SeedableRng + Send + 'static>(
     let key_packages = test_utils::run_keygen(&participants, *MAX_MALICIOUS + 1, rng);
 
     // choose a coordinator at random
-    let coordinator_index = rng.gen_range(0..num_participants);
+    let coordinator_index = rng.random_range(0..num_participants);
     let coordinator = participants[coordinator_index];
 
     let mut protocols = Vec::with_capacity(participants.len());
@@ -111,7 +111,7 @@ pub fn ed25519_prepare_sign_v1<R: CryptoRngCore + SeedableRng + Send + 'static>(
     }
 }
 
-pub fn ed25519_prepare_sign_v2<R: CryptoRngCore + SeedableRng + Send + 'static>(
+pub fn ed25519_prepare_sign_v2<R: CryptoRng + SeedableRng + Send + 'static>(
     result: &[(Participant, eddsa::PresignOutput)],
     key_packages: Vec<(Participant, eddsa::KeygenOutput)>,
     threshold: ReconstructionThreshold,
@@ -122,7 +122,7 @@ pub fn ed25519_prepare_sign_v2<R: CryptoRngCore + SeedableRng + Send + 'static>(
     let participants: Vec<_> = result.iter().map(|(participant, _)| *participant).collect();
 
     // choose a coordinator at random
-    let coordinator_index = rng.gen_range(0..num_participants);
+    let coordinator_index = rng.random_range(0..num_participants);
     let coordinator = participants[coordinator_index];
 
     let mut protocols = Vec::with_capacity(participants.len());

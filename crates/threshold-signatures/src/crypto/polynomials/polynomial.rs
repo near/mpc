@@ -1,7 +1,7 @@
 use frost_core::{
     Field, Group, Scalar, keys::CoefficientCommitment, serialization::SerializableScalar,
 };
-use rand_core::CryptoRngCore;
+use rand_core::CryptoRng;
 use subtle::ConstantTimeEq;
 
 use crate::crypto::ciphersuite::Ciphersuite;
@@ -63,7 +63,7 @@ impl<C: Ciphersuite> Polynomial<C> {
     pub fn generate_polynomial(
         secret: Option<Scalar<C>>,
         degree: usize,
-        rng: &mut impl CryptoRngCore,
+        rng: &mut impl CryptoRng,
     ) -> Result<Self, ProtocolError> {
         let poly_size = degree
             .checked_add(1)

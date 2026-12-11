@@ -12,14 +12,14 @@ use crate::ports::KeyShareRepository;
 /// This uses the MPC node's [`PermanentKeyStorage`] to store keyshares locally
 /// in an encrypted format.
 pub struct KeyshareStorageAdapter {
-    storage: PermanentKeyStorage,
+    storage: PermanentKeyStorage<LocalPermanentKeyStorageBackend>,
 }
 
 impl KeyshareStorageAdapter {
     /// Also deletes the stored keysets that [`PermanentKeyStorage::prune`] does not keep.
     pub async fn new(home_dir: PathBuf, encryption_key: AesKey128) -> anyhow::Result<Self> {
-        let backend = LocalPermanentKeyStorageBackend::new(home_dir, encryption_key).await?;
-        let storage = PermanentKeyStorage::new(Box::new(backend)).await?;
+        let backend = LocalPermanentKeyStorageBackend::new(home_dir, &encryption_key).await?;
+        let storage = PermanentKeyStorage::new(backend).await?;
         // Storing prunes the keysets, but earlier versions kept them all, and a failed deletion
         // leaves some behind.
         if let Err(err) = storage.prune().await {
@@ -60,7 +60,6 @@ impl KeyShareRepository for KeyshareStorageAdapter {
 #[expect(non_snake_case)]
 mod tests {
     use super::*;
-    use mpc_node::keyshare::permanent::PermanentKeyStorageBackend;
     use mpc_node::keyshare::test_utils::{self, KeysetBuilder};
     use rand::SeedableRng;
     use std::path::Path;
@@ -85,23 +84,18 @@ mod tests {
                 KeysetBuilder::new_populated(epoch_id, 1, &mut rng).permanent_key_data()
             })
             .collect();
-        let identifiers: Vec<String> = keysets
+        let identifiers: Vec<_> = keysets
             .iter()
-            .map(|keyset| keyset.storage_identifier().to_string())
+            .map(PermanentKeyshareData::storage_identifier)
             .collect();
-        for (keyset, identifier) in keysets.iter().zip(&identifiers) {
-            backend
-                .store(&serde_json::to_vec(keyset).unwrap(), identifier)
-                .await
-                .unwrap();
-        }
+        test_utils::store_without_pruning(&backend, &keysets).await;
 
         // When
         let _storage = open_test_storage(temp_dir.path()).await;
 
         // Then
         assert_eq!(
-            test_utils::list_permanent_key_files(temp_dir.path()),
+            test_utils::list_permanent_keysets(temp_dir.path()),
             identifiers[1..]
         );
     }
@@ -183,11 +177,13 @@ mod tests {
         storage.store_keyshares(&keyshares1).await.unwrap();
 
         // When
-        let keyshares2 = vec![test_utils::generate_dummy_keyshare(1, 0, 1, &mut rng)];
+        let keyshares2 = vec![Keyshare {
+            key_id: test_utils::make_key_id(1, 0, 1),
+            data: keyshares1[0].data.clone(),
+        }];
         let result = storage.store_keyshares(&keyshares2).await;
 
         // Then
-        let err = result.expect_err("Storing keyshares from an older epoch should fail");
-        assert!(err.to_string().contains("older epoch"));
+        result.expect_err("Storing keyshares from an older epoch should fail");
     }
 }

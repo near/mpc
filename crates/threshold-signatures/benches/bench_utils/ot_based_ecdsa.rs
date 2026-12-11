@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
-use rand::Rng;
-use rand_core::{CryptoRngCore, RngCore, SeedableRng};
+use rand::RngExt;
+use rand_core::{CryptoRng, Rng, SeedableRng};
 
 use threshold_signatures::{
     ReconstructionThreshold,
@@ -18,7 +18,7 @@ use threshold_signatures::{
 };
 
 /// Used to prepare ot based ecdsa triples for benchmarking
-pub fn ot_ecdsa_prepare_triples<R: CryptoRngCore + SeedableRng + Send + 'static>(
+pub fn ot_ecdsa_prepare_triples<R: CryptoRng + SeedableRng + Send + 'static>(
     participant_num: usize,
     threshold: ReconstructionThreshold,
     rng: &mut R,
@@ -63,7 +63,7 @@ pub fn ot_run_triples(
 }
 
 /// Used to prepare ot based ecdsa signatures for benchmarking, each consuming a pair of triples
-pub fn ot_ecdsa_prepare_sign<R: CryptoRngCore + SeedableRng + Send + 'static>(
+pub fn ot_ecdsa_prepare_sign<R: CryptoRng + SeedableRng + Send + 'static>(
     two_triples: &[(Participant, Vec<(TripleShare, TriplePub)>)],
     threshold: ReconstructionThreshold,
     rng: &mut R,
@@ -84,7 +84,7 @@ pub fn ot_ecdsa_prepare_sign<R: CryptoRngCore + SeedableRng + Send + 'static>(
     let (pub0, pub1) = split_even_odd(pubs);
 
     let key_packages = test_utils::run_keygen(&participants, threshold, rng);
-    let coordinator = participants[rng.gen_range(0..participants.len())];
+    let coordinator = participants[rng.random_range(0..participants.len())];
     let tweak = ecdsa::Tweak::new(frost_core::random_nonzero::<ecdsa::Secp256K1Sha256, _>(rng));
     let msg_hash = frost_core::random_nonzero::<ecdsa::Secp256K1Sha256, _>(rng);
 

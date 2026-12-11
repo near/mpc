@@ -164,7 +164,7 @@ async fn run_gas_regression<F>(
     get_threshold: F,
     use_lookups: bool,
     running_state: bool,
-    rng: &mut impl rand_core::CryptoRngCore,
+    rng: &mut impl rand_core::CryptoRng,
 ) where
     F: Fn(&GasThresholds) -> Gas,
 {
@@ -254,14 +254,14 @@ fn assert_gas_within_threshold(operation: &str, gas_burnt: Gas, max_gas: Gas) {
     );
 }
 
-async fn setup_test_env(n_participants: usize, rng: &mut impl rand_core::CryptoRngCore) -> TestEnv {
+async fn setup_test_env(n_participants: usize, rng: &mut impl rand_core::CryptoRng) -> TestEnv {
     setup_test_env_with_state(n_participants, false, rng).await
 }
 
 /// Setup for tests that need [`Running`](mpc_contract::state::ProtocolContractState::Running) state (mutation operations).
 async fn setup_test_env_running(
     n_participants: usize,
-    rng: &mut impl rand_core::CryptoRngCore,
+    rng: &mut impl rand_core::CryptoRng,
 ) -> TestEnv {
     setup_test_env_with_state(n_participants, true, rng).await
 }
@@ -269,7 +269,7 @@ async fn setup_test_env_running(
 async fn setup_test_env_with_state(
     n_participants: usize,
     running_state: bool,
-    rng: &mut impl rand_core::CryptoRngCore,
+    rng: &mut impl rand_core::CryptoRng,
 ) -> TestEnv {
     let worker = test_utils::sandbox::start_sandbox().await.unwrap();
     let wasm = contract_build::current_contract_with_bench_methods();

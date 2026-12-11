@@ -1,5 +1,5 @@
 use criterion::{Criterion, criterion_group, criterion_main};
-use rand::seq::SliceRandom as _;
+use rand::seq::IndexedRandom as _;
 use rand_core::SeedableRng;
 
 mod bench_utils;

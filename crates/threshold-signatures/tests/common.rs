@@ -6,8 +6,8 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use rand::seq::SliceRandom as _;
-use rand_core::{RngCore as _, SeedableRng as _};
+use rand::seq::IndexedRandom as _;
+use rand_core::{Rng as _, SeedableRng as _};
 use zeroize::Zeroizing;
 
 use threshold_signatures::{
