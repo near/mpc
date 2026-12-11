@@ -6,9 +6,7 @@ use zeroize::Zeroizing;
 
 use crate::{
     crypto::constants::NEAR_BATCH_RANDOM_OT_HASH,
-    ecdsa::{
-        CoefficientCommitment, Field, ProjectivePoint, Secp256K1ScalarField, ot::bits::SEC_PARAM_64,
-    },
+    ecdsa::{CoefficientCommitment, Field, ProjectivePoint, Secp256K1ScalarField},
     errors::ProtocolError,
     protocol::internal::PrivateChannel,
 };
@@ -41,13 +39,13 @@ fn hash(
     );
     hasher.update(p_bytes.as_slice());
 
-    let digest = Zeroizing::new(<[u8; 32]>::from(hasher.finalize()));
-    let bytes =
-        Zeroizing::new(*digest.first_chunk::<SEC_PARAM_8>().expect(
-            "the hash output is 256 bits, so it is possible to take the first 128 bits out",
-        ));
+    let mut digest = Zeroizing::new([0u8; 32]);
+    hasher.finalize_into((&mut *digest).into());
+    let bytes = digest
+        .first_chunk::<SEC_PARAM_8>()
+        .expect("the hash output is 256 bits, so it is possible to take the first 128 bits out");
 
-    Ok(BitVector::from_bytes(&bytes))
+    Ok(BitVector::from_bytes(bytes))
 }
 
 pub type BatchRandomOTOutputSender = (SquareBitMatrix, SquareBitMatrix);
@@ -114,19 +112,19 @@ pub async fn batch_random_ot_sender(
 /// Generates the random values needed in `batch_random_ot_receiver`
 pub fn batch_random_ot_receiver_random_helper(
     rng: &mut impl CryptoRng,
-) -> (BitVector, [Scalar; SEC_PARAM_64 * 64]) {
-    let random_delta = BitVector::random(rng);
-    let mut random_x = [Scalar::ZERO; SEC_PARAM_64 * 64];
-    for random_x_i in random_x.iter_mut().take(SEC_PARAM_64 * 64) {
-        *random_x_i = Secp256K1ScalarField::random(rng);
+    delta: &mut BitVector,
+    x: &mut [Scalar; SECURITY_PARAMETER],
+) {
+    delta.fill_random(rng);
+    for x_i in x.iter_mut() {
+        *x_i = Secp256K1ScalarField::random(rng);
     }
-    (random_delta, random_x)
 }
 
 pub async fn batch_random_ot_receiver(
     mut chan: PrivateChannel,
     delta: &BitVector,
-    x: &[Scalar; SEC_PARAM_64 * 64],
+    x: &[Scalar; SECURITY_PARAMETER],
 ) -> Result<SquareBitMatrix, ProtocolError> {
     // Step 3
     let wait0 = chan.next_waitpoint();
@@ -135,7 +133,7 @@ pub async fn batch_random_ot_receiver(
     let big_y = big_y_verkey.value();
     // let delta = BitVector::random(&mut rng);
 
-    let mut big_k = BitMatrix::with_capacity(SEC_PARAM_64 * 64);
+    let mut big_k = BitMatrix::with_capacity(SECURITY_PARAMETER);
     for (i, (d_i, &x_i)) in delta.bits().zip(x.iter()).enumerate() {
         let mut sub_chan =
             chan.child(u64::try_from(i).map_err(|_| ProtocolError::IntegerOverflow)?);

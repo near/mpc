@@ -6,7 +6,7 @@
 //! Minimal implementation of (parts of) Strobe.
 
 use derive_more::{Deref, DerefMut};
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::crypto::constants::{
     FLAG_A, FLAG_C, FLAG_I, FLAG_K, FLAG_M, FLAG_T, KECCAK_STATE_BYTES, KECCAK_STATE_WORDS,
@@ -22,7 +22,7 @@ fn transmute_state(st: &KeccakState) -> [u64; KECCAK_STATE_WORDS] {
     result
 }
 
-fn untransmute_state(transmuted_state: [u64; KECCAK_STATE_WORDS], state: &mut KeccakState) {
+fn untransmute_state(transmuted_state: &[u64; KECCAK_STATE_WORDS], state: &mut KeccakState) {
     let (chunks, _) = state.as_chunks_mut::<8>();
     for (chunk, ti) in chunks.iter_mut().zip(transmuted_state) {
         *chunk = ti.to_le_bytes();
@@ -30,9 +30,9 @@ fn untransmute_state(transmuted_state: [u64; KECCAK_STATE_WORDS], state: &mut Ke
 }
 
 fn keccak_f1600_wrapper(state: &mut KeccakState) {
-    let mut transmuted_state = transmute_state(state);
+    let mut transmuted_state = Zeroizing::new(transmute_state(state));
     keccak::f1600(&mut transmuted_state);
-    untransmute_state(transmuted_state, state);
+    untransmute_state(&transmuted_state, state);
 }
 
 #[derive(Clone, Zeroize, Deref, DerefMut)]
