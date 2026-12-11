@@ -35,21 +35,21 @@ pub struct AttestationFixture {
     account_secret_key: &'static str,
 }
 
-/// Taken on a `dstack-0.6.7` (release) CVM running the `3.20.1` launcher and node images.
-pub const DSTACK_0_6_7: AttestationFixture = AttestationFixture {
-    tcb_info: include_str!("../assets/dstack-0.6.7/tcb_info.json"),
-    collateral: include_str!("../assets/dstack-0.6.7/collateral.json"),
-    public_data: include_str!("../assets/dstack-0.6.7/public_data.json"),
-    app_compose: include_str!("../assets/dstack-0.6.7/app_compose.json"),
-    mpc_image_digest_hex: include_str!("../assets/dstack-0.6.7/mpc_image_digest.txt"),
-    launcher_compose: include_str!("../assets/dstack-0.6.7/launcher_image_compose.yaml"),
-    dir: concat!(env!("CARGO_MANIFEST_DIR"), "/assets/dstack-0.6.7"),
-    measurements: include_measurements!("assets/dstack-0.6.7/tcb_info.json"),
-    valid_timestamp: 1_796_947_200,
-    quote: include_str!("../assets/dstack-0.6.7/quote.json"),
-    p2p_public_key: include_str!("../assets/dstack-0.6.7/near_p2p_public_key.pub"),
-    account_public_key: include_str!("../assets/dstack-0.6.7/near_account_public_key.pub"),
-    account_secret_key: include_str!("../assets/dstack-0.6.7/near_account_secret_key"),
+/// Taken on a `dstack-0.6.8` (release) CVM running the `3.20.1` launcher and node images.
+pub const DSTACK_0_6_8: AttestationFixture = AttestationFixture {
+    tcb_info: include_str!("../assets/dstack-0.6.8/tcb_info.json"),
+    collateral: include_str!("../assets/dstack-0.6.8/collateral.json"),
+    public_data: include_str!("../assets/dstack-0.6.8/public_data.json"),
+    app_compose: include_str!("../assets/dstack-0.6.8/app_compose.json"),
+    mpc_image_digest_hex: include_str!("../assets/dstack-0.6.8/mpc_image_digest.txt"),
+    launcher_compose: include_str!("../assets/dstack-0.6.8/launcher_image_compose.yaml"),
+    dir: concat!(env!("CARGO_MANIFEST_DIR"), "/assets/dstack-0.6.8"),
+    measurements: include_measurements!("assets/dstack-0.6.8/tcb_info.json"),
+    valid_timestamp: 1_797_033_600,
+    quote: include_str!("../assets/dstack-0.6.8/quote.json"),
+    p2p_public_key: include_str!("../assets/dstack-0.6.8/near_p2p_public_key.pub"),
+    account_public_key: include_str!("../assets/dstack-0.6.8/near_account_public_key.pub"),
+    account_secret_key: include_str!("../assets/dstack-0.6.8/near_account_secret_key"),
 };
 
 /// Taken on a `dstack-0.6.5` (release) CVM running the `main-a70db1b` launcher and node images.
@@ -88,7 +88,7 @@ pub const DSTACK_0_5_8: AttestationFixture = AttestationFixture {
 };
 
 /// The fixture tests use unless they run on every fixture.
-pub const LATEST: &AttestationFixture = &DSTACK_0_6_7;
+pub const LATEST: &AttestationFixture = &DSTACK_0_6_8;
 
 impl AttestationFixture {
     pub fn asset_path(&self, file: &str) -> std::path::PathBuf {
@@ -329,7 +329,7 @@ mod tests {
 
     #[rstest]
     fn fixture_accessors__should_parse_every_asset(
-        #[values(&DSTACK_0_5_8, &DSTACK_0_6_5, &DSTACK_0_6_7)] fixture: &AttestationFixture,
+        #[values(&DSTACK_0_5_8, &DSTACK_0_6_5, &DSTACK_0_6_8)] fixture: &AttestationFixture,
     ) {
         // Given: the fixture's committed asset files
 
@@ -351,7 +351,7 @@ mod tests {
     ///   UPDATE_FIXTURES=1 cargo test -p test-utils collateral_fixture
     #[rstest]
     fn collateral_fixture__should_match_the_captured_public_data(
-        #[values(&DSTACK_0_5_8, &DSTACK_0_6_5, &DSTACK_0_6_7)] fixture: &AttestationFixture,
+        #[values(&DSTACK_0_5_8, &DSTACK_0_6_5, &DSTACK_0_6_8)] fixture: &AttestationFixture,
     ) {
         // Given
         const BYTE_FIELDS: [&str; 4] = [
@@ -386,7 +386,7 @@ mod tests {
 
     #[rstest]
     fn account_secret_key__should_pair_with_account_public_key(
-        #[values(&DSTACK_0_5_8, &DSTACK_0_6_5, &DSTACK_0_6_7)] fixture: &AttestationFixture,
+        #[values(&DSTACK_0_5_8, &DSTACK_0_6_5, &DSTACK_0_6_8)] fixture: &AttestationFixture,
     ) {
         // Given: a NEAR ed25519 secret key is base58 of `seed || public_key`.
         let secret = fixture

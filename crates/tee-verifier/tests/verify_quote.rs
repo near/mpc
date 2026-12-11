@@ -16,7 +16,7 @@ use tee_verifier_interface::{
     VerificationResult, VerificationResultWithCollateralDates, VerifiedReport, VerifierError,
 };
 use test_utils::attestation::{
-    self, AttestationFixture, DSTACK_0_5_8, DSTACK_0_6_5, DSTACK_0_6_7, VALID_ATTESTATION_TIMESTAMP,
+    self, AttestationFixture, DSTACK_0_5_8, DSTACK_0_6_5, DSTACK_0_6_8, VALID_ATTESTATION_TIMESTAMP,
 };
 
 fn make_quote_bytes() -> QuoteBytes {
@@ -69,7 +69,7 @@ fn verify_quote__should_return_verified_td10_report_for_valid_fixture() {
                 "2a674327c50218dba880066b349b8d559d749ed68dce33fd651c184a877d084b07a9e583767a7ad5da13ed91deec2b70",
             ),
             mr_config_id: hex_arr(
-                "01c68b3eb2bd473d2ecc1c59cd36c7ee4355f39e09a64551807738a5e2f1bd9a55000000000000000000000000000000",
+                "012dc867a585e12441554ff8209a2a9e33cfcd3c53d3d31830eef2e6898d1ea9a5000000000000000000000000000000",
             ),
             mr_owner: hex_arr(
                 "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
@@ -81,16 +81,16 @@ fn verify_quote__should_return_verified_td10_report_for_valid_fixture() {
                 "e673be2f70beefb70b48a6109eed4715d7270d4683b3bf356fa25fafbf1aa76e39e9127e6e688ccda98bdab1d4d47f46",
             ),
             rt_mr1: hex_arr(
-                "21d36d7a206505748362d8d6621add7d1ffd286f9f0621a9186f78f4cf83d7534453349f8ba88e4855e43c083628c33a",
+                "4c3239e73b9c939ac889c0edf769accc69e3e2ddbc20851c9bb59760f2b0607a8bf4ba33d5a9f01486fa1380130f0891",
             ),
             rt_mr2: hex_arr(
-                "d234c5ee806a40c0290470f72eba805ef56d002a03b671b663370d9567a4fde7e0e9b16860a12bf4c5bbafa75f5a85a6",
+                "b21c4d93c00acdda53178417a45f3196fbd2a879802f477ad3e968b451c9201ebc5359a1825af19b43d3bec5dc5824c9",
             ),
             rt_mr3: hex_arr(
-                "50fcca806fb4a0d68aa3f3798907617feca7588781fe58a0b3140be474e7b1d52a85ee7e7570b90ed7c2c0e229fdb1d5",
+                "9676a296a719f6497d1d5410194b81576a4d7bee054ee18e56d385b132bc648e3c45abf16faa142b8f893a5b1550ded8",
             ),
             report_data: hex_arr(
-                "0001a1d165c3101fd5ca588339b974f91a7adb5d197e813db3992b4fcbc607209260110e2eb646dbe5c329f8b41932579a690000000000000000000000000000",
+                "00013892919d584bfd88fd1783afbeca83c0d232fa8b527a13514b819eacebee688671c196da6c70d7eab7c9c4632b3556540000000000000000000000000000",
             ),
         }),
         ppid: hex::decode("a42b7611aad3146d0fe359411503cb8e").unwrap(),
@@ -108,7 +108,7 @@ fn verify_quote__should_return_verified_td10_report_for_valid_fixture() {
 
 #[rstest]
 fn verify_quote__should_verify_the_fixture_at_its_valid_timestamp(
-    #[values(&DSTACK_0_5_8, &DSTACK_0_6_5, &DSTACK_0_6_7)] fixture: &AttestationFixture,
+    #[values(&DSTACK_0_5_8, &DSTACK_0_6_5, &DSTACK_0_6_8)] fixture: &AttestationFixture,
 ) {
     // Given
     set_timestamp_context(Duration::from_secs(fixture.valid_timestamp));
@@ -213,7 +213,7 @@ fn verify_quote_with_collateral_dates__should_return_verify_quote_report_and_fix
 
 #[rstest]
 fn verify_quote_with_collateral_dates__should_give_the_same_expiry_as_verify_locally(
-    #[values(&DSTACK_0_5_8, &DSTACK_0_6_5, &DSTACK_0_6_7)] fixture: &AttestationFixture,
+    #[values(&DSTACK_0_5_8, &DSTACK_0_6_5, &DSTACK_0_6_8)] fixture: &AttestationFixture,
 ) {
     // Given
     set_timestamp_context(Duration::from_secs(fixture.valid_timestamp));
@@ -263,11 +263,11 @@ fn verify_quote_with_collateral_dates__should_give_the_same_expiry_as_verify_loc
 fn fixture_collateral_dates() -> CollateralDates {
     CollateralDates {
         earliest_issue_date: 1_526_899_510,
-        latest_issue_date: 1_796_862_425,
-        earliest_expiration_date: 1_799_452_673,
+        latest_issue_date: 1_796_949_374,
+        earliest_expiration_date: 1_799_539_094,
         qe_iden_earliest_issue_date: 1_526_899_510,
-        qe_iden_latest_issue_date: 1_796_860_673,
-        qe_iden_earliest_expiration_date: 1_799_452_673,
+        qe_iden_latest_issue_date: 1_796_947_094,
+        qe_iden_earliest_expiration_date: 1_799_539_094,
     }
 }
 
