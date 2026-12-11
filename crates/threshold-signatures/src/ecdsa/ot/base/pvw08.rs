@@ -82,7 +82,7 @@ pub async fn batch_ot_sender(
     let public_keys: Batch<ReceiverPublicKey> = chan.recv(wait0).await?;
 
     // Step 1.6
-    let masks = sender::randomize(crs, &public_keys.0, rng);
+    let masks = sender::Masks::sample(crs, &public_keys.0, rng);
 
     // Step 1.7
     let ciphertexts = sender::mask_messages(&masks, messages);
@@ -127,7 +127,7 @@ mod test {
         let secrets = ReceiverSecrets::new(&BitVector::random(&mut rng), &mut rng);
         let messages = test::random_pvw08_messages(&mut rng);
         let public_keys = Batch::try_from(secrets.public_keys(&CRS)).unwrap();
-        let masks = sender::randomize(&CRS, &public_keys.0, &mut rng);
+        let masks = sender::Masks::sample(&CRS, &public_keys.0, &mut rng);
         let ciphertexts = sender::mask_messages(&masks, &messages);
         (public_keys, ciphertexts)
     }

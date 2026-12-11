@@ -10,37 +10,40 @@ use crate::{
 };
 
 /// The points `[U, V]` of both branches of every transfer. Each `V` masks a
-/// message.
+/// message. Moving the box does not copy the points.
 #[derive(ZeroizeOnDrop)]
 pub struct Masks(Box<[[[ProjectivePoint; 2]; 2]]>);
 
-/// Samples the points `[U, V]` of both branches of every transfer, under the
-/// receiver's keys.
-#[expect(non_snake_case)]
-pub fn randomize(
-    crs: &Crs,
-    public_keys: &[ReceiverPublicKey; SECURITY_PARAMETER],
-    rng: &mut impl CryptoRngCore,
-) -> Masks {
-    let identity = ProjectivePoint::IDENTITY;
-    let mut masks = Masks(vec![[[identity; 2]; 2]; SECURITY_PARAMETER].into_boxed_slice());
-    for (mask, public_key) in masks.0.iter_mut().zip(public_keys) {
-        let (P, Q) = (public_key.P.value(), public_key.Q.value());
-        let mut branch = |b: u8| {
-            let (G, H) = crs.branch(Choice::from(b));
-            // Whoever learns `s` and `t` can unmask the message.
-            let s = Zeroizing::new(Secp256K1ScalarField::random(rng));
-            let t = Zeroizing::new(Secp256K1ScalarField::random(rng));
-            // References avoid unwiped copies of the secrets.
-            let (s, t): (&Scalar, &Scalar) = (&s, &t);
-            [G * s + H * t, P * s + Q * t]
-        };
-        *mask = [branch(0), branch(1)];
+impl Masks {
+    /// Step 1.6 of the sender: samples the points `[U, V]` of both branches of
+    /// every transfer, under the receiver's keys.
+    #[expect(non_snake_case)]
+    pub fn sample(
+        crs: &Crs,
+        public_keys: &[ReceiverPublicKey; SECURITY_PARAMETER],
+        rng: &mut impl CryptoRngCore,
+    ) -> Self {
+        let identity = ProjectivePoint::IDENTITY;
+        let mut masks = Self(vec![[[identity; 2]; 2]; SECURITY_PARAMETER].into_boxed_slice());
+        for (mask, public_key) in masks.0.iter_mut().zip(public_keys) {
+            let (P, Q) = (public_key.P.value(), public_key.Q.value());
+            let mut branch = |b: u8| {
+                let (G, H) = crs.branch(Choice::from(b));
+                // Whoever learns `s` and `t` can unmask the message.
+                let s = Zeroizing::new(Secp256K1ScalarField::random(rng));
+                let t = Zeroizing::new(Secp256K1ScalarField::random(rng));
+                // References avoid unwiped copies of the secrets.
+                let (s, t): (&Scalar, &Scalar) = (&s, &t);
+                [G * s + H * t, P * s + Q * t]
+            };
+            *mask = [branch(0), branch(1)];
+        }
+        masks
     }
-    masks
 }
 
-/// Masks the two messages of every transfer into the sender's message.
+/// Step 1.7 of the sender: masks the two messages of every transfer into the
+/// sender's message.
 #[expect(non_snake_case)]
 pub fn mask_messages(
     masks: &Masks,
