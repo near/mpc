@@ -2596,7 +2596,7 @@ For full design details, see the [CVM Upgrades section in the TEE design doc](..
 The move to dstack `0.6.8` is a CVM upgrade as above, with a new launcher and new OS measurements.
 
 - The new CVM runs on a `dstack-vmm` `0.6.8`, either on a spare TDX machine (option A) or next to your current one (option B).
-- Already built a `0.6.5` `dstack-vmm` for this move? It runs the `0.6.8` image with the same measurements, so you only need the new image ([Dstack Setup](#2-dstack-setup-and-configuration), step 4).
+- Already built a `0.6.5` `dstack-vmm` for this move? It runs the `0.6.8` image with the same measurements, so you only need the new image (step 4 of [Dstack Setup](#2-dstack-setup-and-configuration), run in that VMM's `vmm-data` directory).
 - Already running a CVM on `0.6.5`? Don't switch its image: that changes its OS measurements, so it could no longer decrypt its key shares. Deploy a new `0.6.8` CVM next to it on the same VMM, as in [Running multiple MPC nodes on one host](../running-multiple-mpc-nodes-on-one-host.md). If the old CVM binds its public ports on `0.0.0.0`, first re-bind it to its own IP as in Option B step 3, using your `0.6.5` VMM's URL and CLI (`dstack/vmm/src/vmm-cli.py` in its checkout, see [Via Command Line](#via-command-line)). Once the `0.6.8` OS measurements are voted in, migrate to it with the [node migration guide](../node-migration-guide.md).
 - Don't upgrade the 0.5.8 VMM in place. The old CVM stays on it, untouched, until you migrate.
 - You can bring up the new CVM before the votes. It only attests, and takes over, once they are in.
