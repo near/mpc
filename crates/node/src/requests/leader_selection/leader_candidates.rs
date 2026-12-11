@@ -18,7 +18,7 @@ impl FilterLeaderCandidatesForRequest for LeaderCandidates {
         request: &R,
     ) -> HashSet<ParticipantId> {
         match request.get_foreign_chain() {
-            Some(chain) => self.eligible_supporters_of(chain, request.get_domain_id()),
+            Some(chain) => self.leader_candidates_for(chain, request.get_domain_id()),
             None => self.leader_candidates.clone(),
         }
     }
@@ -27,12 +27,12 @@ impl FilterLeaderCandidatesForRequest for LeaderCandidates {
 impl LeaderCandidates {
     /// Returns an empty set if fewer of [`Self::leader_candidates`] support `chain` than the
     /// signing threshold of `domain_id`: an attempt would find no chain-compatible triple pair.
-    fn eligible_supporters_of(
+    fn leader_candidates_for(
         &self,
         chain: dtos::ForeignChain,
         domain_id: dtos::DomainId,
     ) -> HashSet<ParticipantId> {
-        let eligible_supporters = match self.supporters_by_foreign_chain.get(&chain) {
+        let leader_candidates_for_chain = match self.supporters_by_foreign_chain.get(&chain) {
             Some(supporters) => supporters & &self.leader_candidates,
             None => return HashSet::new(),
         };
@@ -46,10 +46,10 @@ impl LeaderCandidates {
                 HashSet::new()
             }
             Some(signing_threshold) => {
-                if u64::try_from(eligible_supporters.len())
+                if u64::try_from(leader_candidates_for_chain.len())
                     .is_ok_and(|count| count >= *signing_threshold)
                 {
-                    eligible_supporters
+                    leader_candidates_for_chain
                 } else {
                     HashSet::new()
                 }
