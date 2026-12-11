@@ -10,7 +10,8 @@ A key refresh reshares every key onto the same participants and thresholds. The 
 the same, but keyshares leaked earlier stop being useful (see
 [proactive security](../../crates/threshold-signatures/docs/proactive-security.md)).
 
-Today a refresh needs a threshold of participants to vote for it, and in practice nobody does.
+Today the only way to refresh is a governance vote that participants coordinate by hand, and we
+have no routine for doing so.
 
 ## The design in short
 
