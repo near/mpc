@@ -231,7 +231,8 @@ struct RunArgs<'a> {
 /// Plumbing helper: a missing binary means the test wasn't built correctly,
 /// not that the system under test failed, so we panic.
 fn must_get_backup_cli_path() -> PathBuf {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/release/backup-cli");
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/reproducible/backup-cli");
     assert!(
         path.exists(),
         "backup-cli binary not found at {}. Run `cargo make e2e-tests` to build it.",

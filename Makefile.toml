@@ -235,7 +235,7 @@ args = [
 description = "Build the backup-cli binary used by the E2E migration tests"
 condition = { env_not_set = ["E2E_SKIP_BUILD"] }
 command = "cargo"
-args = ["build", "-p", "backup-cli", "--release", "--locked"]
+args = ["build", "-p", "backup-cli", "--profile=reproducible", "--locked"]
 
 # Kill orphan mpc-node processes left over from interrupted test runs.
 # Ports are deterministic per test, so orphans from a previous run block the next one.
