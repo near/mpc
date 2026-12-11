@@ -7,7 +7,7 @@ use super::transactions;
 use mpc_primitives::hash::{LauncherImageHash, NodeImageHash, TeeVerifierCodeHash};
 use near_mpc_contract_interface::types::{
     Attestation, Config, Ed25519PublicKey, GovernanceThreshold, NodeInfo, Participants,
-    ProtocolContractState, StoredAttestation,
+    ProtocolContractState, RunningContractState, StoredAttestation,
 };
 use near_workspaces::{Account, AccountId, result::ExecutionFinalResult, types::NearToken};
 
@@ -27,13 +27,15 @@ pub async fn get_state(contract: &SandboxMpcContract) -> ProtocolContractState {
     contract.state().await.unwrap().value
 }
 
-pub async fn get_participants(contract: &SandboxMpcContract) -> anyhow::Result<Participants> {
-    let state = get_state(contract).await;
-    let ProtocolContractState::Running(running) = state else {
+pub async fn get_running_state(contract: &SandboxMpcContract) -> RunningContractState {
+    let ProtocolContractState::Running(running) = get_state(contract).await else {
         panic!("Expected running state")
     };
+    running
+}
 
-    Ok(running.parameters.participants)
+pub async fn get_participants(contract: &SandboxMpcContract) -> anyhow::Result<Participants> {
+    Ok(get_running_state(contract).await.parameters.participants)
 }
 
 pub async fn get_tee_accounts(contract: &SandboxMpcContract) -> anyhow::Result<BTreeSet<NodeInfo>> {

@@ -1,12 +1,9 @@
 use crate::sandbox::{
     common::SandboxTestSetup,
-    utils::{
-        consts::ALL_PROTOCOLS, mpc_contract, resharing_utils,
-        sandbox_mpc_contract::SandboxMpcContract, transactions::CallMpcContract,
-    },
+    utils::{consts::ALL_PROTOCOLS, mpc_contract, resharing_utils, transactions::CallMpcContract},
 };
 use near_mpc_contract_interface::types::{
-    EpochId, InitConfig, ProtocolContractState, RunningContractState,
+    EpochId, InitConfig, ProtocolContractState, PublicKeyExtended, RunningContractState,
 };
 use rand::{SeedableRng, rngs::StdRng};
 use std::assert_matches;
@@ -22,7 +19,7 @@ async fn trigger_key_refresh__should_start_resharing_onto_the_same_participants_
         mpc_signer_accounts,
         ..
     } = setup_with_refresh_due(&mut rng).await;
-    let initial_state = running_state(&contract).await;
+    let initial_state = mpc_contract::get_running_state(&contract).await;
 
     // When
     let execution = mpc_signer_accounts[0]
@@ -58,7 +55,7 @@ async fn vote_reshared__should_complete_a_key_refresh_with_unchanged_keys_and_pa
         mpc_signer_accounts,
         ..
     } = setup_with_refresh_due(&mut rng).await;
-    let initial_state = running_state(&contract).await;
+    let initial_state = mpc_contract::get_running_state(&contract).await;
     let prospective_epoch_id = EpochId(initial_state.keyset.epoch_id.0 + 1);
     mpc_signer_accounts[0]
         .call_mpc(contract.id())
@@ -75,7 +72,7 @@ async fn vote_reshared__should_complete_a_key_refresh_with_unchanged_keys_and_pa
 
     // Then
     assert_matches!(result, Ok(()));
-    let refreshed_state = running_state(&contract).await;
+    let refreshed_state = mpc_contract::get_running_state(&contract).await;
     assert_eq!(refreshed_state.keyset.epoch_id, prospective_epoch_id);
     assert_eq!(refreshed_state.parameters, initial_state.parameters);
     assert_eq!(refreshed_state.domains, initial_state.domains);
@@ -125,18 +122,11 @@ async fn setup_with_refresh_due(rng: &mut StdRng) -> SandboxTestSetup {
         .await
 }
 
-async fn running_state(contract: &SandboxMpcContract) -> RunningContractState {
-    let ProtocolContractState::Running(state) = mpc_contract::get_state(contract).await else {
-        panic!("expected running state");
-    };
-    state
-}
-
-fn public_keys(state: &RunningContractState) -> Vec<String> {
+fn public_keys(state: &RunningContractState) -> Vec<PublicKeyExtended> {
     state
         .keyset
         .domains
         .iter()
-        .map(|key| format!("{:?}", key.key))
+        .map(|key| key.key.clone())
         .collect()
 }

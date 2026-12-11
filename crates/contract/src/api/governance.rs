@@ -851,7 +851,7 @@ mod tests {
     #[case::a_participant_leaves(2, 2, 2, None, true)]
     #[case::governance_threshold_changes(2, 3, 3, None, true)]
     #[case::reconstruction_threshold_changes(3, 3, 3, Some(3), true)]
-    fn vote_reshared__should_keep_pending_parameter_votes_only_after_a_pure_refresh(
+    fn vote_reshared__should_clear_pending_parameter_votes_only_when_participants_or_thresholds_change(
         #[case] governance_threshold: u64,
         #[case] new_participant_count: usize,
         #[case] new_governance_threshold: u64,
