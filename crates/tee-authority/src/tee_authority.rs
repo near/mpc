@@ -783,8 +783,8 @@ mod tests {
     async fn test_generate_and_verify_attestation_local(
         #[values(true, false)] quote_verification_result: bool,
     ) {
-        let tls_key = attestation::p2p_tls_key();
-        let account_key = attestation::account_key();
+        let tls_key = attestation::p2p_tls_key().0;
+        let account_key = attestation::account_key().0;
         let report_data: ReportData = ReportDataV1::new(tls_key, account_key).into();
 
         let authority =
@@ -810,7 +810,7 @@ mod tests {
             endpoints(&["https://unused.example/"]),
         ));
         let report_data: ReportData =
-            ReportDataV1::new(attestation::p2p_tls_key(), attestation::account_key()).into();
+            ReportDataV1::new(attestation::p2p_tls_key().0, attestation::account_key().0).into();
 
         // When
         let result = authority.generate_attestation(report_data).await;
@@ -830,7 +830,7 @@ mod tests {
             endpoints(&["https://unused.example/"]),
         ));
         let report_data: ReportData =
-            ReportDataV1::new(attestation::p2p_tls_key(), attestation::account_key()).into();
+            ReportDataV1::new(attestation::p2p_tls_key().0, attestation::account_key().0).into();
         let start = tokio::time::Instant::now();
 
         // When
