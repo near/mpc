@@ -2594,7 +2594,7 @@ The move to dstack `0.6.8` is a CVM upgrade as above, with a new launcher and ne
 
 - The new CVM runs on a `dstack-vmm` `0.6.8`, either on a spare TDX machine (option A) or next to your current one (option B).
 - Already built a `0.6.5` `dstack-vmm` for this move? It runs the `0.6.8` image with the same measurements, so you only need the new image ([Dstack Setup](#2-dstack-setup-and-configuration), step 4).
-- Already running a CVM on `0.6.5`? Don't switch its image: that changes its OS measurements, so it could no longer decrypt its key shares. Deploy a new `0.6.8` CVM and migrate to it, as below.
+- Already running a CVM on `0.6.5`? Don't switch its image: that changes its OS measurements, so it could no longer decrypt its key shares. Deploy a new `0.6.8` CVM next to it on the same VMM (see [Running multiple MPC nodes on one host](../running-multiple-mpc-nodes-on-one-host.md)), and once the `0.6.8` OS measurements are voted in, migrate to it with the [node migration guide](../node-migration-guide.md).
 - Don't upgrade the 0.5.8 VMM in place. The old CVM stays on it, untouched, until you migrate.
 - You can bring up the new CVM before the votes. It only attests, and takes over, once they are in.
 
