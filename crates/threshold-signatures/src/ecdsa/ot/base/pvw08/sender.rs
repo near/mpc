@@ -1,4 +1,4 @@
-use rand_core::CryptoRngCore;
+use rand_core::CryptoRng;
 use serde::{Deserialize, Serialize};
 use subtle::Choice;
 use zeroize::{ZeroizeOnDrop, Zeroizing};
@@ -21,7 +21,7 @@ impl Masks {
     pub fn sample(
         crs: &Crs,
         public_keys: &[ReceiverPublicKey; SECURITY_PARAMETER],
-        rng: &mut impl CryptoRngCore,
+        rng: &mut impl CryptoRng,
     ) -> Self {
         let identity = ProjectivePoint::IDENTITY;
         let mut masks = Self(vec![[[identity; 2]; 2]; SECURITY_PARAMETER].into_boxed_slice());

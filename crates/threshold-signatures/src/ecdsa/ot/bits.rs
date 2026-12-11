@@ -1,11 +1,8 @@
 use crate::crypto::constants::{NEAR_PRG_CTX, SECURITY_PARAMETER};
 use crate::errors::ProtocolError;
-use rand_core::CryptoRngCore;
+use rand_core::CryptoRng;
 use serde::{Deserialize, Serialize};
-use sha3_zeroize::{
-    Shake256,
-    digest::{ExtendableOutput, Update, XofReader},
-};
+use shake::{ExtendableOutput, Shake256, Update, XofReader};
 use subtle::{Choice, ConditionallySelectable, ConstantTimeEq};
 use zeroize::{DefaultIsZeroes, ZeroizeOnDrop, Zeroizing};
 
@@ -33,7 +30,7 @@ impl BitVector {
     }
 
     /// Return a random bit vector.
-    pub fn random(rng: &mut impl CryptoRngCore) -> Self {
+    pub fn random(rng: &mut impl CryptoRng) -> Self {
         let mut out = [0u64; SEC_PARAM_64];
         for o in &mut out {
             *o = rng.next_u64();
@@ -361,7 +358,7 @@ impl_secret_debug!(ChoiceVector);
 
 impl ChoiceVector {
     /// Generate a random vector with a certain number of bits.
-    pub fn random(rng: &mut impl CryptoRngCore, size: usize) -> Result<Self, ProtocolError> {
+    pub fn random(rng: &mut impl CryptoRng, size: usize) -> Result<Self, ProtocolError> {
         if size == 0 || !size.is_multiple_of(SECURITY_PARAMETER) {
             return Err(ProtocolError::InvalidInput(format!(
                 "size {size} must be a positive multiple of SECURITY_PARAMETER ({SECURITY_PARAMETER})"

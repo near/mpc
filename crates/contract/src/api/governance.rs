@@ -290,7 +290,7 @@ mod tests {
         num_participants: usize,
         governance_threshold: GovernanceThreshold,
         reconstruction_threshold: ReconstructionThreshold,
-        rng: &mut impl rand::Rng,
+        rng: &mut impl rand::RngExt,
     ) -> (MpcContract, Participants, AccountId, DomainId) {
         let participants = test_utils::gen_participants(num_participants, rng);
         let first_participant_id = participants.participants()[0].0.clone();
@@ -376,7 +376,7 @@ mod tests {
     }
 
     #[test]
-    fn vote_new_parameters__should_reject_when_signing_threshold_exceeds_participants() {
+    fn vote_new_parameters__should_reject_when_governance_threshold_exceeds_participants() {
         // Given: a Running contract with 3 participants and one domain.
         let mut rng = StdRng::seed_from_u64(42);
         let (mut contract, participants, signer, _domain_id) = setup_running_contract_with_domain(
@@ -385,7 +385,7 @@ mod tests {
             ReconstructionThreshold::new(2),
             &mut rng,
         );
-        // ...and a proposal whose signing threshold (4) exceeds the participant set.
+        // ...and a proposal whose governance threshold (4) exceeds the participant set.
         let proposal = ProposedGovernanceThresholdParameters::new(
             GovernanceThresholdParameters::new_unvalidated(
                 participants,
@@ -638,7 +638,7 @@ mod tests {
         contract: &MpcContract,
         participants: &Participants,
         account_id: &AccountId,
-        rng: &mut impl rand::Rng,
+        rng: &mut impl rand::RngExt,
     ) {
         let info = participants.info(account_id).unwrap();
         Environment::new(Some(0), Some(account_id.clone()), None, rng).set_pk(
@@ -649,7 +649,7 @@ mod tests {
     /// Drives a 3-participant Running contract with one domain into Resharing: a threshold of
     /// participants votes `proposal`, a key refresh keeping participants and threshold.
     fn resharing_contract_with_domain(
-        rng: &mut impl rand::Rng,
+        rng: &mut impl rand::RngExt,
     ) -> (
         MpcContract,
         Participants,

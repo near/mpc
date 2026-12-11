@@ -228,7 +228,7 @@ mod tests {
     fn contract_with_stale_votes(
         env: &mut Environment,
         state: ProtocolContractState,
-        rng: &mut impl rand::Rng,
+        rng: &mut impl rand::RngExt,
     ) -> (MpcContract, Vec<AccountId>, Vec<AccountId>) {
         let (mut contract, participants) = api::test_utils::contract_with_participants(state);
         let former_set = primitives::test_utils::gen_participants(threshold(&contract), rng);

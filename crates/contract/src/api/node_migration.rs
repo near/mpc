@@ -395,7 +395,7 @@ mod tests {
     use std::panic;
     use std::{assert_matches, collections::BTreeMap};
 
-    fn running_contract(rng: &mut impl rand::Rng) -> (MpcContract, Keyset, Participants) {
+    fn running_contract(rng: &mut impl rand::RngExt) -> (MpcContract, Keyset, Participants) {
         let running_state = state::test_utils::gen_running_state(NUM_DOMAINS, rng);
         let keyset = running_state.keyset().clone();
         let participants = running_state.participants().clone();
@@ -477,7 +477,7 @@ mod tests {
 
     fn test_start_migration_node_failure_not_running(
         mut contract: MpcContract,
-        rng: &mut impl rand::Rng,
+        rng: &mut impl rand::RngExt,
     ) {
         assert!(contract.migration_info().is_empty());
         let res = contract.start_node_migration(api::test_utils::destination_of(
@@ -553,7 +553,7 @@ mod tests {
 
     fn test_register_backup_service_fail_non_participant(
         mut contract: MpcContract,
-        rng: &mut impl rand::Rng,
+        rng: &mut impl rand::RngExt,
     ) {
         // sanity check
         assert!(contract.migration_info().is_empty());
@@ -601,7 +601,7 @@ mod tests {
     fn test_register_backup_service_success(
         participants: &Participants,
         mut contract: MpcContract,
-        rng: &mut impl rand::Rng,
+        rng: &mut impl rand::RngExt,
     ) {
         // sanity check
         assert!(contract.migration_info().is_empty());
@@ -809,7 +809,7 @@ mod tests {
         participants: &Participants,
         contract: &mut MpcContract,
         keyset: &Keyset,
-        rng: &mut impl rand::Rng,
+        rng: &mut impl rand::RngExt,
     ) {
         for (account_id, expected_participant_id, expected_participant_info) in
             participants.participants()
@@ -899,7 +899,12 @@ mod tests {
             assert_eq!(insertion_result, Ok(true));
         }
 
-        pub fn run(&self, contract: &mut MpcContract, keyset: &Keyset, rng: &mut impl rand::Rng) {
+        pub fn run(
+            &self,
+            contract: &mut MpcContract,
+            keyset: &Keyset,
+            rng: &mut impl rand::RngExt,
+        ) {
             self.setup(contract);
             let account_id = &self.attested_node.account_id;
             let mut test_env = Environment::new(None, None, None, rng);
@@ -1022,13 +1027,13 @@ mod tests {
         setup.run(&mut contract, &keyset, &mut rng);
     }
 
-    fn unstored_node(_: &mut MpcContract, rng: &mut impl rand::Rng) -> dtos::NodeInfo {
+    fn unstored_node(_: &mut MpcContract, rng: &mut impl rand::RngExt) -> dtos::NodeInfo {
         primitives::test_utils::node_for(&primitives::test_utils::gen_account_id(rng), rng)
     }
 
     fn node_of_another_account(
         contract: &mut MpcContract,
-        rng: &mut impl rand::Rng,
+        rng: &mut impl rand::RngExt,
     ) -> dtos::NodeInfo {
         api::test_utils::must_attest_new_node(
             contract,

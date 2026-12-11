@@ -2,7 +2,8 @@ use crate::network::NetworkTaskChannel;
 use crate::network::computation::MpcLeaderCentricComputation;
 use crate::protocol::NamedProtocol;
 use crate::providers::eddsa::EddsaSignatureProvider;
-use rand::rngs::OsRng;
+use rand::rand_core::UnwrapErr;
+use rand::rngs::SysRng;
 use threshold_signatures::ReconstructionThreshold;
 use threshold_signatures::frost::eddsa::KeygenOutput;
 use threshold_signatures::frost_ed25519::Ed25519Sha512;
@@ -48,7 +49,7 @@ impl MpcLeaderCentricComputation<KeygenOutput> for KeyGenerationComputation {
             &cs_participants,
             me.into(),
             self.reconstruction_threshold,
-            OsRng,
+            UnwrapErr(SysRng),
         )?;
         Self::run(channel, protocol).await
     }

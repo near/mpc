@@ -6,7 +6,9 @@ use mpc_node_config::ConfigFile;
 use anyhow::Context;
 use ed25519_dalek::{SigningKey, VerifyingKey};
 use near_account_id::AccountId;
-use rand::{CryptoRng, RngCore};
+use rand::CryptoRng;
+use rand::rand_core::UnwrapErr;
+use rand::rngs::SysRng;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, fs, os::unix::fs::PermissionsExt, path::Path};
 use subtle::ConstantTimeEq;
@@ -29,7 +31,7 @@ pub type AesKey256 = AesKey<32>;
 pub type AesKey128 = AesKey<16>;
 
 impl<const N: usize> AesKey<N> {
-    pub fn generate(rng: &mut (impl RngCore + CryptoRng)) -> Self {
+    pub fn generate(rng: &mut impl CryptoRng) -> Self {
         let mut key = Self([0; N]);
         rng.fill_bytes(&mut key.0);
         key
@@ -240,7 +242,7 @@ pub fn generate_and_write_backup_encryption_key_to_disk(
     home_dir: &Path,
 ) -> anyhow::Result<AesKey256> {
     tracing::info!("generating encryption key");
-    let key = AesKey256::generate(&mut rand::thread_rng());
+    let key = AesKey256::generate(&mut rand::rng());
     let key_path = home_paths::backup_encryption_key_file(home_dir);
     let key_hex = Zeroizing::new(hex::encode(key.as_bytes()));
     write_secret_file(&key_path, key_hex.as_bytes())?;
@@ -299,7 +301,7 @@ impl PersistentSecrets {
             std::fs::create_dir_all(home_dir)?;
         }
 
-        let mut os_rng = rand::rngs::OsRng;
+        let mut os_rng = UnwrapErr(SysRng);
         let p2p_secret = SigningKey::generate(&mut os_rng);
         let near_signer_key = SigningKey::generate(&mut os_rng);
 
@@ -396,8 +398,8 @@ pub fn load_listening_blocks_file(home_dir: &Path) -> anyhow::Result<bool> {
 pub mod tests {
     use mpc_contract::primitives::test_utils;
     use rand::{
-        Rng, RngCore, SeedableRng as _,
-        distributions::{Alphanumeric, Uniform},
+        Rng, RngExt, SeedableRng as _,
+        distr::{Alphanumeric, Uniform},
         rngs::StdRng,
     };
     use rstest::rstest;
@@ -435,8 +437,8 @@ pub mod tests {
         Ok(())
     }
 
-    pub fn gen_account_id(rng: &mut impl Rng) -> AccountId {
-        let lower_case = Uniform::new_inclusive(b'a', b'z');
+    pub fn gen_account_id(rng: &mut impl RngExt) -> AccountId {
+        let lower_case = Uniform::new_inclusive(b'a', b'z').unwrap();
         let random_string: String = rng
             .sample_iter(&lower_case)
             .take(12)
@@ -446,7 +448,7 @@ pub mod tests {
         account_id.parse().unwrap()
     }
 
-    pub fn gen_participant(rng: &mut impl Rng) -> ParticipantInfo {
+    pub fn gen_participant(rng: &mut impl RngExt) -> ParticipantInfo {
         let near_account_id = gen_account_id(rng);
         let participant_id: u32 = rng.next_u32();
         let address: String = (0..16)
@@ -455,7 +457,7 @@ pub mod tests {
         let p2p_public_key =
             VerifyingKey::from_near_sdk_public_key(&test_utils::bogus_ed25519_near_public_key(rng))
                 .unwrap();
-        let port: u16 = rng.r#gen();
+        let port: u16 = rng.random();
         ParticipantInfo {
             id: ParticipantId::from_raw(participant_id),
             address,

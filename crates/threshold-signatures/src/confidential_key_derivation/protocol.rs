@@ -9,7 +9,7 @@ use crate::protocol::helpers;
 use crate::protocol::internal::{self, Comms, SharedChannel};
 
 use elliptic_curve::{Field, Group};
-use rand_core::CryptoRngCore;
+use rand_core::CryptoRng;
 use zeroize::Zeroizing;
 
 #[allow(clippy::too_many_arguments)]
@@ -21,7 +21,7 @@ fn do_ckd_participant(
     key_pair: &KeygenOutput,
     app_id: &AppId,
     app_pk: PublicKey,
-    rng: &mut impl CryptoRngCore,
+    rng: &mut impl CryptoRng,
 ) -> Result<CKDOutputOption, ProtocolError> {
     let (norm_big_y, norm_big_c) =
         compute_signature_share(participants, me, key_pair, app_id, app_pk, rng)?;
@@ -42,7 +42,7 @@ async fn do_ckd_coordinator(
     key_pair: &KeygenOutput,
     app_id: &AppId,
     app_pk: PublicKey,
-    rng: &mut impl CryptoRngCore,
+    rng: &mut impl CryptoRng,
 ) -> Result<CKDOutputOption, ProtocolError> {
     let (mut norm_big_y, mut norm_big_c) =
         compute_signature_share(&participants, me, key_pair, app_id, app_pk, rng)?;
@@ -83,7 +83,7 @@ pub fn ckd<A, R>(
 ) -> Result<impl Protocol<Output = CKDOutputOption> + use<A, R>, InitializationError>
 where
     A: Into<AppId>,
-    R: CryptoRngCore + Send + 'static,
+    R: CryptoRng + Send + 'static,
 {
     // not enough participants
     if participants.len() < 2 {
@@ -140,7 +140,7 @@ async fn run_ckd_protocol(
     key_pair: KeygenOutput,
     app_id: AppId,
     app_pk: PublicKey,
-    mut rng: impl CryptoRngCore,
+    mut rng: impl CryptoRng,
 ) -> Result<CKDOutputOption, ProtocolError> {
     if me == coordinator {
         do_ckd_coordinator(chan, participants, me, &key_pair, &app_id, app_pk, &mut rng).await
@@ -164,7 +164,7 @@ fn compute_signature_share(
     key_pair: &KeygenOutput,
     app_id: &AppId,
     app_pk: PublicKey,
-    rng: &mut impl CryptoRngCore,
+    rng: &mut impl CryptoRng,
 ) -> Result<(ElementG1, ElementG1), ProtocolError> {
     // Ensures the value is zeroized on drop
     let private_share = Zeroizing::new(key_pair.private_share);
@@ -200,7 +200,7 @@ mod test {
     use super::{CKD_MAX_INCOMING_COORDINATOR_ENTRIES, CKD_MAX_INCOMING_PARTICIPANT_ENTRIES};
     use crate::confidential_key_derivation::ciphersuite;
     use crate::test_utils::{self, MockCryptoRng};
-    use rand::{SeedableRng, seq::SliceRandom as _};
+    use rand::{SeedableRng, seq::IndexedRandom as _};
     use rstest::rstest;
 
     #[test]

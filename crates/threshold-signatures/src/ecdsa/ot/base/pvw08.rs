@@ -11,7 +11,7 @@ pub use crs::Crs;
 pub use receiver::{ChosenMessages, ReceiverPublicKey, ReceiverSecrets};
 pub use sender::SenderCiphertext;
 
-use rand_core::CryptoRngCore;
+use rand_core::CryptoRng;
 use serde::Deserialize;
 
 use crate::{
@@ -47,7 +47,7 @@ pub async fn batch_ot_receiver(
     mut chan: PrivateChannel,
     crs: &Crs,
     choices: &BitVector,
-    rng: &mut impl CryptoRngCore,
+    rng: &mut impl CryptoRng,
 ) -> Result<ChosenMessages, ProtocolError> {
     // Step 1.1
     let secrets = ReceiverSecrets::new(choices, rng);
@@ -74,7 +74,7 @@ pub async fn batch_ot_sender(
     mut chan: PrivateChannel,
     crs: &Crs,
     messages: &[[ProjectivePoint; 2]; SECURITY_PARAMETER],
-    rng: &mut impl CryptoRngCore,
+    rng: &mut impl CryptoRng,
 ) -> Result<(), ProtocolError> {
     // Steps 1.4 and 1.5
     // Deserialization rejects the identity.

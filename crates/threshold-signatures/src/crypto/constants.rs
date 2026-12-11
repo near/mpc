@@ -1,6 +1,6 @@
 //! This module contains cryptographic constants that are used throughout the codebase.
 
-use ecdsa::elliptic_curve::{Curve, bigint::Bounded};
+use ecdsa::elliptic_curve::{FieldBytesSize, array::typenum::Unsigned};
 use k256::Secp256k1;
 
 // Commitment Scheme Constants
@@ -87,7 +87,7 @@ pub const NEAR_PRG_CTX: &[u8] = b"Near threshold signatures correlated OT PRG";
 /// The security parameter we use for different constructions
 pub const SECURITY_PARAMETER: usize = 128;
 /// Field modulus
-pub const BITS: usize = <<Secp256k1 as Curve>::Uint as Bounded>::BITS;
+pub const BITS: usize = <FieldBytesSize<Secp256k1> as Unsigned>::USIZE * 8;
 
 // Triple Generation Constants
 /// Triple generation label.

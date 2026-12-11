@@ -274,7 +274,7 @@ pub mod running_tests {
     fn setup(
         num_domains: usize,
         opts: Option<SetupOpts>,
-        rng: &mut impl rand::Rng,
+        rng: &mut impl rand::RngExt,
     ) -> RunningContractState {
         let state = match opts {
             Some(opts) => test_utils::gen_running_state_with_params(
@@ -307,7 +307,7 @@ pub mod running_tests {
         }]
     }
 
-    fn test_running_for(num_domains: usize, rng: &mut impl rand::Rng) {
+    fn test_running_for(num_domains: usize, rng: &mut impl rand::RngExt) {
         let mut state = test_utils::gen_running_state(num_domains, rng);
         println!(
             "Participants: {}, threshold: {}",
@@ -612,7 +612,7 @@ pub mod running_tests {
     const NUM_RETAINED: usize = NUM_PARTICIPANTS - NUM_REPLACED;
 
     /// Proposal that replaces the last current participants with added ones.
-    fn gen_participants_update(rng: &mut impl rand::Rng) -> ParticipantsUpdate {
+    fn gen_participants_update(rng: &mut impl rand::RngExt) -> ParticipantsUpdate {
         let state = test_utils::gen_running_state_with_params(
             RunningStateParams {
                 num_domains: 1,

@@ -37,18 +37,13 @@ impl MpcContract {
         let Ok(params) = self.protocol_state.threshold_parameters() else {
             return;
         };
-        let Some(required_active_signers) =
-            self.protocol_state.domain_registry().ok().and_then(|r| {
-                r.domains()
-                    .iter()
-                    .filter(|d| d.purpose == dtos::DomainPurpose::ForeignTx)
-                    .map(|d| {
-                        d.protocol
-                            .required_active_signers(d.reconstruction_threshold)
-                    })
-                    .max()
-            })
-        else {
+        let Some(signing_threshold) = self.protocol_state.domain_registry().ok().and_then(|r| {
+            r.domains()
+                .iter()
+                .filter(|d| d.purpose == dtos::DomainPurpose::ForeignTx)
+                .map(|d| d.protocol.signing_threshold(d.reconstruction_threshold))
+                .max()
+        }) else {
             // No op if contract isn't in Running or Resharing state, or
             // there is no foreign tx domain registered.
             // Not panicking is intentional.
@@ -63,13 +58,13 @@ impl MpcContract {
             .collect();
         self.foreign_chains
             .get_mut()
-            .update_available_chains_config_cache(&active_tls_keys, required_active_signers);
+            .update_available_chains_config_cache(&active_tls_keys, signing_threshold);
     }
 
     /// Vote on per-chain RPC provider whitelist state. The input is keyed by
     /// [`ForeignChain`](dtos::ForeignChain); each [`ChainEntry`](dtos::ChainEntry) value carries the proposed full provider list
     /// and the RPC response quorum for that chain. The chain's stored state is replaced
-    /// once the protocol's signing threshold of participants has voted the same
+    /// once the governance threshold of participants has voted the same
     /// `(providers, quorum)` pair. [`NonEmptyBTreeMap`](near_mpc_bounded_collections::NonEmptyBTreeMap) enforces a non-empty batch and
     /// at-most-one entry per chain at deserialize time.
     #[handle_result]
@@ -193,7 +188,7 @@ mod tests {
     #[test]
     fn vote_update_foreign_chain_providers__should_apply_chain_and_return_it_when_threshold_reached()
      {
-        // Given: a running contract with 4 participants and signing threshold 3.
+        // Given: a running contract with 4 participants and governance threshold 3.
         let mut rng = StdRng::seed_from_u64(42);
         let (_context, mut contract, _) = api::test_utils::basic_setup(Curve::Secp256k1, &mut rng);
         let participant_account_ids: Vec<AccountId> = contract
@@ -970,7 +965,7 @@ mod tests {
         contract: &mut MpcContract,
         account_id: &AccountId,
         signer_pk: near_sdk::PublicKey,
-        rng: &mut impl rand::Rng,
+        rng: &mut impl rand::RngExt,
     ) -> Result<(), Error> {
         let mut env = Environment::new(None, Some(account_id.clone()), None, rng);
         env.set_pk(signer_pk);
