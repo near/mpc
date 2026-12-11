@@ -153,16 +153,17 @@ async fn extract__should_return_not_finalized_for_pending_transaction() {
 }
 
 #[tokio::test]
-async fn extract__should_return_transaction_not_found_on_404() {
+async fn extract__should_return_transaction_not_found_on_404_with_transaction_not_found_code() {
     // Given
     let server = MockServer::start();
-    server.mock(|when, then| {
+    let mock = server.mock(|when, then| {
         when.method(GET).path(tx_path());
         then.status(404)
             .header("content-type", "application/json")
             .json_body(serde_json::json!({
-                "message": "transaction not found",
-                "error_code": "transaction_not_found"
+                "message": "Transaction not found by Transaction hash(0xabcdef)",
+                "error_code": "transaction_not_found",
+                "vm_error_code": null
             }));
     });
     let inspector = inspector_for(&server);
@@ -173,7 +174,39 @@ async fn extract__should_return_transaction_not_found_on_404() {
         .await;
 
     // Then
-    assert_matches!(response, Ok(Verdict::TransactionNotFound));
+    mock.assert();
+    assert_eq!(response, Ok(Verdict::TransactionNotFound));
+}
+
+#[rstest]
+#[case::unrouted_path(
+    r#"{"message":"not found","error_code":"web_framework_error","vm_error_code":null}"#
+)]
+#[case::not_json("404 page not found")]
+#[case::empty("")]
+#[tokio::test]
+async fn extract__should_reject_a_404_without_the_transaction_not_found_code(#[case] body: &str) {
+    // Given
+    let server = MockServer::start();
+    let mock = server.mock(|when, then| {
+        when.method(GET).path(tx_path());
+        then.status(404).body(body);
+    });
+    let inspector = inspector_for(&server);
+
+    // When
+    let response = inspector
+        .extract(tx_id(), AptosFinality::Committed, vec![])
+        .await;
+
+    // Then
+    mock.assert();
+    assert_eq!(
+        response,
+        Err(ForeignChainInspectionError::RpcRequestRejected(format!(
+            "Aptos API returned HTTP 404: {body}"
+        )))
+    );
 }
 
 #[rstest]

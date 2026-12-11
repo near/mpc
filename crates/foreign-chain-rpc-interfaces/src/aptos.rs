@@ -51,6 +51,37 @@ pub enum AptosRpcError {
     MalformedBody(#[from] serde_json::Error),
 }
 
+impl AptosRpcError {
+    /// Whether Aptos answered that no transaction has the requested hash: a 404 whose body
+    /// carries the `transaction_not_found` code. A provider with a wrong base URL also returns
+    /// 404, but without that code.
+    pub fn is_transaction_not_found(&self) -> bool {
+        matches!(
+            self,
+            Self::ApiError { status: 404, body }
+                if serde_json::from_str::<AptosErrorResponse>(body).is_ok_and(|response| {
+                    response.error_code == AptosErrorCode::TransactionNotFound
+                })
+        )
+    }
+}
+
+/// Partial body of an Aptos `AptosError` response.
+/// <https://api.mainnet.aptoslabs.com/v1/spec#/schemas/AptosError>
+#[derive(Deserialize)]
+struct AptosErrorResponse {
+    error_code: AptosErrorCode,
+}
+
+#[derive(PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum AptosErrorCode {
+    TransactionNotFound,
+    /// Any other code, such as `web_framework_error` for an unknown URL path.
+    #[serde(other)]
+    Other,
+}
+
 /// Partial response of the API root: the ledger info every Aptos node reports.
 /// <https://api.mainnet.aptoslabs.com/v1/spec#/operations/get_ledger_info>
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -356,5 +387,38 @@ mod tests {
 
         // Then
         assert_eq!(canonical, expected);
+    }
+
+    #[rstest]
+    #[case::transaction_not_found(
+        404,
+        r#"{"message":"not found","error_code":"transaction_not_found","vm_error_code":null}"#,
+        true
+    )]
+    #[case::other_code(
+        404,
+        r#"{"message":"not found","error_code":"web_framework_error","vm_error_code":null}"#,
+        false
+    )]
+    #[case::no_error_code(404, r#"{"message":"transaction_not_found"}"#, false)]
+    #[case::not_json(404, "404 page not found", false)]
+    #[case::empty(404, "", false)]
+    #[case::another_status(400, r#"{"error_code":"transaction_not_found"}"#, false)]
+    fn is_transaction_not_found__should_hold_only_for_a_404_with_the_transaction_not_found_code(
+        #[case] status: u16,
+        #[case] body: &str,
+        #[case] expected: bool,
+    ) {
+        // Given
+        let error = AptosRpcError::ApiError {
+            status,
+            body: body.to_string(),
+        };
+
+        // When
+        let is_transaction_not_found = error.is_transaction_not_found();
+
+        // Then
+        assert_eq!(is_transaction_not_found, expected);
     }
 }
