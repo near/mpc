@@ -15,22 +15,25 @@ have no routine for doing so.
 
 ## The design in short
 
-**30 days after the last resharing, any single participant can start a key refresh with one
-transaction. No vote is needed.**
+**We add a shortcut: once 30 days have passed since the last resharing, any single participant
+can start a key refresh with one transaction, without a vote.**
 
-The contract keeps track of when the last resharing completed and rejects a trigger that comes
-too early. The timeline shows one such cycle:
+Nothing we can do today goes away. Participants can still vote for a resharing at any time, for
+example in an emergency. The 30 days only apply to the shortcut, so that one participant alone
+cannot force resharings more often than that.
+
+The contract keeps track of when the last resharing completed. The timeline shows one cycle:
 
 ```
         1                                    2         3          4
  ───────●────────────────────────────────────●─────────●──────────●─────▶ time
         │◀───────────── 30 days ────────────▶│         │◀────────▶│
-             a trigger here is rejected                 resharing
+          only a vote can start a resharing             resharing
 ```
 
 1. The last resharing completes.
 2. The refresh is due.
-3. Any one participant triggers it.
+3. Any one participant triggers it, without a vote.
 4. Every node holds new keyshares, and the 30 days start over.
 
 ## Decisions
@@ -66,7 +69,8 @@ every month, so here is what the network goes through each time:
 ## Good to know
 
 - Any completed resharing restarts the 30 days, including one that changes the participants.
-- After the contract upgrade, the first refresh is due 30 days later.
+- When we first roll this out, the contract doesn't know when the last resharing was, so the 30
+  days start at that upgrade. Later contract upgrades leave the clock alone.
 - Pending votes for a participant change survive a refresh.
 - A node migration that is pending when a refresh completes has to be redone.
 
