@@ -134,8 +134,8 @@ All steps below assume the current user is `mpc` and the current directory is
 `/opt/mpc`.
 
 > **dstack versions.** `dstack-vmm` and the **guest OS image** are both
-> `v0.6.8` (their `MRTD`/`RTMR0-2` are pinned on-chain, so use exactly that
-> version). Only the **`key-provider-build/`** recipe is taken from dstack
+> `v0.6.8`. The image's `MRTD`/`RTMR0-2` are pinned on-chain, so use exactly that
+> image; a `v0.6.5` `dstack-vmm` runs it with the same measurements. Only the **`key-provider-build/`** recipe is taken from dstack
 > **v0.5.11** (see the [key-provider step](#3-local-gramine-sealing-key-provider-setup)),
 > which builds a reproducible `mr_enclave` from build-args.
 >
@@ -416,7 +416,7 @@ echo "✅ Verification succeeded"
 
 **3. Check actual vs. expected RTMR values:**
 
-Build `dstack-mr` from the same dstack checkout as `dstack-vmm` (`v0.6.8`), so its measurement
+Build `dstack-mr` from the same dstack checkout as `dstack-vmm` (`v0.6.8`; a `v0.6.5` one computes the same values), so its measurement
 logic matches the image and the on-chain values:
 
 ```bash
@@ -2594,6 +2594,7 @@ The move to dstack `0.6.8` is a CVM upgrade as above, with a new launcher and ne
 
 - The new CVM runs on a `dstack-vmm` `0.6.8`, either on a spare TDX machine (option A) or next to your current one (option B).
 - Already built a `0.6.5` `dstack-vmm` for this move? It runs the `0.6.8` image with the same measurements, so you only need the new image ([Dstack Setup](#2-dstack-setup-and-configuration), step 4).
+- Already running a CVM on `0.6.5`? Don't switch its image: that changes its OS measurements, so it could no longer decrypt its key shares. Deploy a new `0.6.8` CVM and migrate to it, as below.
 - Don't upgrade the 0.5.8 VMM in place. The old CVM stays on it, untouched, until you migrate.
 - You can bring up the new CVM before the votes. It only attests, and takes over, once they are in.
 
@@ -2636,7 +2637,7 @@ The new CVM needs a launcher compose rendered from the new template. Check out t
 
 1. **Wait for the votes.** The `0.6.8` OS measurements and the new launcher must be allowed on-chain (see [OS Measurement Voting](#os-measurement-voting) and [Launcher Image Voting](#launcher-image-voting)).
 2. **Migrate the key shares** to the new CVM with the [node migration guide](../node-migration-guide.md), then stop the old CVM.
-3. **Option B only:** stop and disable the `0.5.8` VMM. From now on, wherever this guide says `/opt/mpc/dstack`, `:10000` or `dstack-vmm.service`, use the `0.6.8` ones (`/opt/mpc/dstack-0.6.8`, `:11000`, `dstack-vmm-0.6.8.service`).
+3. **Option B only:** stop and disable the `0.5.8` VMM. From now on, wherever this guide says `/opt/mpc/dstack`, `:10000` or `dstack-vmm.service`, use the new VMM's (for example `/opt/mpc/dstack-0.6.8`, `:11000`, `dstack-vmm-0.6.8.service`).
 
 > **Don't use dstack `0.5.8` with the new launcher**: it needs a dstack `0.6` guest. Once the contract runs the new launcher template, deploy new CVMs on `0.6.8` only. A `0.5.8` CVM that is already running keeps working with its old launcher, and takes new MPC images on restart.
 
