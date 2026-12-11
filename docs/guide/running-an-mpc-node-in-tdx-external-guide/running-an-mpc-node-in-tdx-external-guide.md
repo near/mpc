@@ -93,12 +93,15 @@ The instructions are based on the [dstack deployment guide](https://github.com/D
 
 ```bash
 sudo apt update
-sudo apt install build-essential qemu-system-x86=1:8.2.2* docker.io docker-compose-v2 docker-buildx
+sudo apt install build-essential qemu-system-x86=1:8.2.2* docker.io docker-compose-v2 docker-buildx nodejs npm
 ```
 
 > **Note:** `docker-compose-v2` and `docker-buildx` are required by the
 > key-provider build (`key-provider-build/run.sh` runs `docker compose up
 > --build`); the `docker.io` package alone does not include them.
+
+> **Note:** `nodejs` and `npm` are required by the `dstack-vmm` build, which
+> compiles the VMM web UI.
 
 > **Note:** The QEMU version is pinned to **8.2.2** because TDX attestation measurements
 > (MRTD/RTMR0) depend on the QEMU version. Using a different version will produce different
@@ -2609,7 +2612,7 @@ The new CVM needs a launcher compose rendered from the new template. Check out t
 
 #### Option B: same machine, second VMM
 
-1. **Install `dstack-vmm` 0.6.5 next to the 0.5.8 one.** Follow [Dstack Setup](#2-dstack-setup-and-configuration), steps 1–4, in a separate directory: clone with `git clone https://github.com/Dstack-TEE/dstack dstack-0.6.5`, so you get `/opt/mpc/dstack-0.6.5` next to `/opt/mpc/dstack`. Run it as a second systemd unit (for example `dstack-vmm-0.6.5.service`). The key provider stays as it is; both VMMs use it.
+1. **Install `dstack-vmm` 0.6.5 next to the 0.5.8 one.** First install `nodejs` and `npm` (`sudo apt install nodejs npm`), which the 0.6.5 `dstack-vmm` build needs and the 0.5.8 setup didn't install. Then follow [Dstack Setup](#2-dstack-setup-and-configuration), steps 1–4, in a separate directory: clone with `git clone https://github.com/Dstack-TEE/dstack dstack-0.6.5`, so you get `/opt/mpc/dstack-0.6.5` next to `/opt/mpc/dstack`. Run it as a second systemd unit (for example `dstack-vmm-0.6.5.service`). The key provider stays as it is; both VMMs use it.
 2. **Give it its own ports.** In its `vmm.toml`, change these so they don't clash with the 0.5.8 VMM:
    - `port`, for example `11000` instead of `10000`;
    - `cid_start`, for example `31000`: the CID ranges (`cid_start` to `cid_start + cid_pool_size`) of the two VMMs must not overlap;
