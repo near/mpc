@@ -4,6 +4,7 @@ pub mod common;
 
 use crate::common::{
     FixedResponseRpcClient, INSPECTION_TIMEOUT, SequentialResponseMockClientBuilder,
+    provider_answers,
 };
 
 use foreign_chain_inspector::{
@@ -19,6 +20,8 @@ use foreign_chain_rpc_interfaces::evm::{
 use httpmock::prelude::*;
 use httpmock::{HttpMockRequest, HttpMockResponse};
 use jsonrpsee::core::client::error::Error as RpcClientError;
+use proptest::arbitrary;
+use proptest::prelude::*;
 use std::assert_matches;
 
 fn expected_extracted_value<Chain: EvmChain>(
@@ -703,4 +706,107 @@ async fn network_fingerprint__should_ask_the_provider_for_its_chain_id() {
     // Then
     mock.assert_async().await;
     assert_eq!(fingerprint.to_string(), "8453");
+}
+
+/// The answers to an inspection that extracts from a final, canonical receipt, in call order.
+fn answers_to_a_successful_inspection() -> Vec<serde_json::Value> {
+    let receipt = receipt_at(90, RECEIPT_BLOCK_HASH, U64::one());
+    let head = GetBlockByNumberResponse {
+        number: U64::from(FINALITY_BLOCK_NUMBER),
+        hash: H256::from([0xaa; 32]),
+    };
+    [
+        serde_json::to_value(&receipt),
+        serde_json::to_value(&head),
+        serde_json::to_value(canonical_block_of(&receipt)),
+    ]
+    .into_iter()
+    .map(Result::unwrap)
+    .collect()
+}
+
+fn extract_from_bodies(
+    bodies: Vec<Vec<u8>>,
+) -> Result<Verdict<EvmExtractedValue<Base>>, ForeignChainInspectionError> {
+    let inspector =
+        EvmInspector::<_, Base>::new(provider_answers::mock_client_from_raw_bodies(bodies));
+    provider_answers::block_on(inspector.extract(
+        <Base as EvmChain>::TransactionHash::from(test_log().transaction_hash.0),
+        EthereumFinality::Finalized,
+        vec![EvmExtractor::BlockHash, EvmExtractor::Log { log_index: 1 }],
+    ))
+}
+
+#[test]
+fn answers_to_a_successful_inspection__should_extract_every_value() {
+    // Given
+    let bodies = answers_to_a_successful_inspection()
+        .iter()
+        .map(|answer| serde_json::to_vec(answer).unwrap())
+        .collect();
+
+    // When
+    let result = extract_from_bodies(bodies);
+
+    // Then
+    assert_eq!(
+        result.unwrap(),
+        Verdict::Extracted(vec![
+            EvmExtractedValue::BlockHash(RECEIPT_BLOCK_HASH.into()),
+            EvmExtractedValue::Log(test_log()),
+        ])
+    );
+}
+
+proptest! {
+    #[test]
+    fn extract__should_reject_a_malformed_answer(
+        bodies in provider_answers::with_one_malformed(answers_to_a_successful_inspection()),
+    ) {
+        // When
+        let result = extract_from_bodies(bodies);
+
+        // Then
+        assert_matches!(result, Err(ForeignChainInspectionError::MalformedRpcResponse(_)));
+    }
+
+    #[test]
+    fn extract__should_not_panic_on_any_answer(
+        bodies in prop_oneof![
+            provider_answers::with_one_mutated(answers_to_a_successful_inspection()),
+            prop::collection::vec(provider_answers::any_body(), 1..=3),
+        ],
+    ) {
+        // When
+        let _ = extract_from_bodies(bodies);
+    }
+
+    #[test]
+    fn network_fingerprint__should_accept_any_text(text in arbitrary::any::<String>()) {
+        // Given
+        let body = serde_json::to_vec(&text).unwrap();
+        let inspector =
+            EvmInspector::<_, Base>::new(provider_answers::mock_client_from_raw_bodies(vec![body]));
+
+        // When
+        let fingerprint = provider_answers::block_on(inspector.network_fingerprint());
+
+        // Then
+        assert_eq!(fingerprint.unwrap(), inspector.canonical_fingerprint(&text));
+    }
+
+    #[test]
+    fn network_fingerprint__should_reject_a_malformed_answer(
+        bodies in provider_answers::with_one_malformed(vec![serde_json::json!(CHAIN_ID_8453)]),
+    ) {
+        // Given
+        let inspector =
+            EvmInspector::<_, Base>::new(provider_answers::mock_client_from_raw_bodies(bodies));
+
+        // When
+        let fingerprint = provider_answers::block_on(inspector.network_fingerprint());
+
+        // Then
+        assert_matches!(fingerprint, Err(ForeignChainInspectionError::MalformedRpcResponse(_)));
+    }
 }

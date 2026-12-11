@@ -2,7 +2,9 @@
 
 pub mod common;
 
-use crate::common::{FixedResponseRpcClient, SequentialResponseMockClientBuilder};
+use crate::common::{
+    FixedResponseRpcClient, SequentialResponseMockClientBuilder, provider_answers,
+};
 use foreign_chain_inspector::Verdict;
 
 use foreign_chain_inspector::{
@@ -23,6 +25,8 @@ use jsonrpsee::core::client::error::Error as RpcClientError;
 use near_mpc_bounded_collections::NonEmptyVec;
 use near_mpc_contract_interface::types::ProviderId;
 use near_mpc_contract_interface::types::{StarknetFelt, StarknetLog};
+use proptest::arbitrary;
+use proptest::prelude::*;
 use rstest::rstest;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -730,4 +734,119 @@ async fn network_fingerprint__should_propagate_rpc_client_errors() {
         response,
         Err(ForeignChainInspectionError::RpcRequestFailed(_))
     );
+}
+
+/// Returns RPC answers in call order for an inspection that extracts a block hash and a log from
+/// a receipt accepted on L1.
+fn answers_to_a_successful_inspection() -> Vec<serde_json::Value> {
+    let receipt = mock_receipt(
+        StarknetFinalityStatus::AcceptedOnL1,
+        StarknetExecutionStatus::Succeeded,
+    );
+    vec![
+        serde_json::to_value(&receipt).unwrap(),
+        serde_json::to_value(canonical_block_for(&receipt)).unwrap(),
+    ]
+}
+
+fn extract_from_bodies(
+    bodies: Vec<Vec<u8>>,
+) -> Result<Verdict<StarknetExtractedValue>, ForeignChainInspectionError> {
+    let inspector = StarknetInspector::new(provider_answers::mock_client_from_raw_bodies(bodies));
+    provider_answers::block_on(inspector.extract(
+        StarknetTransactionHash::from([3; 32]),
+        StarknetFinality::AcceptedOnL1,
+        vec![
+            StarknetExtractor::BlockHash,
+            StarknetExtractor::Log { log_index: 0 },
+        ],
+    ))
+}
+
+#[test]
+fn answers_to_a_successful_inspection__should_extract_every_value() {
+    // Given
+    let receipt = mock_receipt(
+        StarknetFinalityStatus::AcceptedOnL1,
+        StarknetExecutionStatus::Succeeded,
+    );
+    let bodies = answers_to_a_successful_inspection()
+        .iter()
+        .map(|answer| serde_json::to_vec(answer).unwrap())
+        .collect();
+
+    // When
+    let result = extract_from_bodies(bodies);
+
+    // Then
+    let event = &receipt.events[0];
+    let felt = |hash: &H256| StarknetFelt(*hash.as_fixed_bytes());
+    assert_eq!(
+        result.unwrap(),
+        Verdict::Extracted(vec![
+            StarknetExtractedValue::BlockHash(StarknetBlockHash::from(
+                *receipt.block_hash.as_fixed_bytes()
+            )),
+            StarknetExtractedValue::Log(StarknetLog {
+                block_hash: felt(&receipt.block_hash),
+                block_number: receipt.block_number,
+                data: event.data.iter().map(felt).collect(),
+                from_address: felt(&event.from_address),
+                keys: event.keys.iter().map(felt).collect(),
+            }),
+        ])
+    );
+}
+
+proptest! {
+    #[test]
+    fn extract__should_reject_a_malformed_answer(
+        bodies in provider_answers::with_one_malformed(answers_to_a_successful_inspection()),
+    ) {
+        // When
+        let result = extract_from_bodies(bodies);
+
+        // Then
+        assert_matches!(result, Err(ForeignChainInspectionError::MalformedRpcResponse(_)));
+    }
+
+    #[test]
+    fn extract__should_not_panic_on_any_answer(
+        bodies in prop_oneof![
+            provider_answers::with_one_mutated(answers_to_a_successful_inspection()),
+            prop::collection::vec(provider_answers::any_body(), 1..=2),
+        ],
+    ) {
+        // When
+        let _ = extract_from_bodies(bodies);
+    }
+
+    #[test]
+    fn network_fingerprint__should_accept_any_text(text in arbitrary::any::<String>()) {
+        // Given
+        let body = serde_json::to_vec(&text).unwrap();
+        let inspector =
+            StarknetInspector::new(provider_answers::mock_client_from_raw_bodies(vec![body]));
+
+        // When
+        let fingerprint = provider_answers::block_on(inspector.network_fingerprint());
+
+        // Then
+        assert_eq!(fingerprint.unwrap(), inspector.canonical_fingerprint(&text));
+    }
+
+    #[test]
+    fn network_fingerprint__should_reject_a_malformed_answer(
+        bodies in provider_answers::with_one_malformed(vec![serde_json::json!(MAINNET_CHAIN_ID)]),
+    ) {
+        // Given
+        let inspector =
+            StarknetInspector::new(provider_answers::mock_client_from_raw_bodies(bodies));
+
+        // When
+        let fingerprint = provider_answers::block_on(inspector.network_fingerprint());
+
+        // Then
+        assert_matches!(fingerprint, Err(ForeignChainInspectionError::MalformedRpcResponse(_)));
+    }
 }
