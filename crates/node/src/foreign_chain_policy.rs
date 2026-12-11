@@ -177,6 +177,46 @@ mod tests {
         );
     }
 
+    #[test]
+    fn resolve_supporters_by_foreign_chain__should_keep_chain_regardless_of_supporter_count() {
+        // Given
+        let keys: Vec<SigningKey> = (1..=3u8).map(make_signing_key).collect();
+        let stranger_key = make_signing_key(9);
+        let participants_config = participants(
+            3,
+            keys.iter()
+                .zip(1..)
+                .map(|(key, id)| make_participant_info(id, key))
+                .collect(),
+        );
+        let supporters_by_tls_key = BTreeMap::from([
+            (
+                dtos::ForeignChain::Bitcoin,
+                BTreeSet::from([tls_key_for(&keys[0])]),
+            ),
+            (
+                dtos::ForeignChain::Ethereum,
+                BTreeSet::from([tls_key_for(&stranger_key)]),
+            ),
+        ]);
+
+        // When
+        let supporters =
+            resolve_supporters_by_foreign_chain(&supporters_by_tls_key, &participants_config);
+
+        // Then
+        assert_eq!(
+            supporters,
+            BTreeMap::from([
+                (
+                    dtos::ForeignChain::Bitcoin,
+                    HashSet::from([ParticipantId::from_raw(1)]),
+                ),
+                (dtos::ForeignChain::Ethereum, HashSet::new()),
+            ])
+        );
+    }
+
     #[tokio::test]
     async fn spawn_supporters_by_foreign_chain__should_republish_on_upstream_change() {
         let (root, _root_handle) = tracking::start_root_task("test-root", async move {
