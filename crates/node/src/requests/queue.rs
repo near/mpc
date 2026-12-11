@@ -552,23 +552,21 @@ where
             block_height,
         } = update;
 
-        for request_type in RequestType::ALL {
-            let request_type_label = request_type.to_string();
-            let queue_requests_indexed = metrics::MPC_PENDING_REQUESTS_QUEUE_REQUESTS_INDEXED_TOTAL
-                .with_label_values(&[request_type_label.as_str()]);
-            let queue_responses_indexed =
-                metrics::MPC_PENDING_REQUESTS_QUEUE_RESPONSES_INDEXED_TOTAL
-                    .with_label_values(&[request_type_label.as_str()]);
-            queue_requests_indexed.inc_by(count_of_type(
-                requests.iter().map(Request::get_type),
-                request_type,
-            ));
-            queue_responses_indexed.inc_by(count_of_type(
-                completed_requests
-                    .iter()
-                    .map(|request_id| request_id.get_type()),
-                request_type,
-            ));
+        for (request_type, requests_indexed) in
+            count_per_type(requests.iter().map(Request::get_type))
+        {
+            metrics::MPC_PENDING_REQUESTS_QUEUE_REQUESTS_INDEXED_TOTAL
+                .with_label_values(&[request_type.to_string().as_str()])
+                .inc_by(requests_indexed);
+        }
+        for (request_type, responses_indexed) in count_per_type(
+            completed_requests
+                .iter()
+                .map(|request_id| request_id.get_type()),
+        ) {
+            metrics::MPC_PENDING_REQUESTS_QUEUE_RESPONSES_INDEXED_TOTAL
+                .with_label_values(&[request_type.to_string().as_str()])
+                .inc_by(responses_indexed);
         }
         let now = self.clock.now();
         for request in requests {
@@ -739,37 +737,35 @@ where
                     });
             }
         }
-        for request_type in RequestType::ALL {
-            let request_type_label = request_type.to_string();
-            let queue_size = metrics::MPC_PENDING_REQUESTS_QUEUE_SIZE
-                .with_label_values(&[request_type_label.as_str()]);
-            let queue_attempts_generated =
-                metrics::MPC_PENDING_REQUESTS_QUEUE_ATTEMPTS_GENERATED_TOTAL
-                    .with_label_values(&[request_type_label.as_str()]);
-            let queued_requests = count_of_type(
-                self.requests
-                    .values()
-                    .map(|queued_request| queued_request.request.get_type()),
-                request_type,
-            );
-            queue_size.set(i64::try_from(queued_requests).unwrap_or(i64::MAX));
-            queue_attempts_generated.inc_by(count_of_type(
-                result.iter().map(|attempt| attempt.request.get_type()),
-                request_type,
-            ));
+        for (request_type, queue_size) in count_per_type(
+            self.requests
+                .values()
+                .map(|queued_request| queued_request.request.get_type()),
+        ) {
+            metrics::MPC_PENDING_REQUESTS_QUEUE_SIZE
+                .with_label_values(&[request_type.to_string().as_str()])
+                .set(i64::try_from(queue_size).unwrap_or(i64::MAX));
+        }
+        for (request_type, attempts_generated) in
+            count_per_type(result.iter().map(|attempt| attempt.request.get_type()))
+        {
+            metrics::MPC_PENDING_REQUESTS_QUEUE_ATTEMPTS_GENERATED_TOTAL
+                .with_label_values(&[request_type.to_string().as_str()])
+                .inc_by(attempts_generated);
         }
         result
     }
 }
 
-fn count_of_type(
-    request_types: impl Iterator<Item = RequestType>,
-    request_type: RequestType,
-) -> u64 {
-    let count = request_types
-        .filter(|other_type| *other_type == request_type)
-        .count();
-    u64::try_from(count).unwrap_or(u64::MAX)
+fn count_per_type(request_types: impl Iterator<Item = RequestType>) -> HashMap<RequestType, u64> {
+    let mut type_counts: HashMap<RequestType, u64> = RequestType::ALL
+        .map(|request_type| (request_type, 0))
+        .into();
+    for request_type in request_types {
+        let type_count = type_counts.entry(request_type).or_default();
+        *type_count = type_count.saturating_add(1);
+    }
+    type_counts
 }
 
 #[cfg(test)]
