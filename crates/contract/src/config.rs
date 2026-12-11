@@ -27,12 +27,12 @@ const DEFAULT_FAIL_ATTESTATION_SUBMISSION_TERA_GAS: u64 = 2;
 const DEFAULT_CLEAN_TEE_STATUS_TERA_GAS: u64 = 10;
 /// Prepaid gas for the reshare-time `clean_invalid_attestations` promise.
 const DEFAULT_CLEAN_INVALID_ATTESTATIONS_TERA_GAS: u64 = 15;
-/// Minimum prepaid gas for [`crate::MpcContract::cleanup_orphaned_node_migrations`]; also gets a share of the unused gas of [`crate::MpcContract::vote_reshared`].
+/// Prepaid gas for a `cleanup_orphaned_node_migrations` call
 /// TODO(#1164): benchmark
 pub(crate) const DEFAULT_CLEANUP_ORPHANED_NODE_MIGRATIONS_TERA_GAS: u64 = 7;
 /// Prepaid gas for a `remove_non_participant_contract_update_votes` call
 const DEFAULT_REMOVE_NON_PARTICIPANT_UPDATE_VOTES_TERA_GAS: u64 = 5;
-/// Minimum prepaid gas for [`crate::MpcContract::clean_foreign_chain_data`]; also gets a share of the unused gas of [`crate::MpcContract::vote_reshared`].
+/// Prepaid gas for a `clean_foreign_chain_data` call
 pub(crate) const DEFAULT_CLEAN_FOREIGN_CHAIN_DATA_TERA_GAS: u64 = 8;
 /// Prepaid gas for a `remove_non_participant_tee_verifier_votes` call
 const DEFAULT_REMOVE_NON_PARTICIPANT_TEE_VERIFIER_VOTES_TERA_GAS: u64 = 5;
@@ -74,11 +74,11 @@ pub(crate) struct Config {
     pub(crate) clean_tee_status_tera_gas: u64,
     /// Prepaid gas for the reshare-time `clean_invalid_attestations` promise.
     pub(crate) clean_invalid_attestations_tera_gas: u64,
-    /// Minimum prepaid gas for [`crate::MpcContract::cleanup_orphaned_node_migrations`]; also gets a share of the unused gas of [`crate::MpcContract::vote_reshared`].
+    /// Prepaid gas for a `cleanup_orphaned_node_migrations` call.
     pub(crate) cleanup_orphaned_node_migrations_tera_gas: u64,
     /// Prepaid gas for a `remove_non_participant_contract_update_votes` call.
     pub(crate) remove_non_participant_update_votes_tera_gas: u64,
-    /// Minimum prepaid gas for [`crate::MpcContract::clean_foreign_chain_data`]; also gets a share of the unused gas of [`crate::MpcContract::vote_reshared`].
+    /// Prepaid gas for a `clean_foreign_chain_data` call.
     pub(crate) clean_foreign_chain_data_tera_gas: u64,
     /// Prepaid gas for a `remove_non_participant_tee_verifier_votes` call.
     pub(crate) remove_non_participant_tee_verifier_votes_tera_gas: u64,

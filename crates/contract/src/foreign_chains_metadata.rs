@@ -70,6 +70,7 @@ impl ForeignChainsMetadata {
             .into();
     }
 
+    /// Also drops a migration destination's pre-registered config, its node registers again once it is a participant.
     pub(crate) fn remove_non_participant_configs(&mut self, participants: &Participants) {
         let active_tls_keys = tls_public_keys(participants);
         let stale_tls_keys: Vec<dtos::Ed25519PublicKey> = self

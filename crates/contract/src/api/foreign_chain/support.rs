@@ -102,7 +102,8 @@ impl MpcContract {
         self.foreign_chains.get().rpc_whitelist.entries.snapshot()
     }
 
-    /// Drops foreign-chain data of non-participants; gets a share of the unused gas of [`Self::vote_reshared`].
+    /// Private endpoint to clean up foreign chain policy votes and node configurations
+    /// for non-participants after resharing.
     #[private]
     #[handle_result]
     pub fn clean_foreign_chain_data(&mut self) -> Result<(), Error> {

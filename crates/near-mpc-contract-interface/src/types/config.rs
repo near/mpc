@@ -46,11 +46,11 @@ pub struct InitConfig {
     pub clean_tee_status_tera_gas: Option<u64>,
     /// Prepaid gas for the reshare-time `clean_invalid_attestations` promise.
     pub clean_invalid_attestations_tera_gas: Option<u64>,
-    /// Minimum prepaid gas for a `cleanup_orphaned_node_migrations` call; also gets a share of the unused gas of `vote_reshared`.
+    /// Prepaid gas for a `cleanup_orphaned_node_migrations` call.
     pub cleanup_orphaned_node_migrations_tera_gas: Option<u64>,
     /// Prepaid gas for a `remove_non_participant_contract_update_votes` call.
     pub remove_non_participant_update_votes_tera_gas: Option<u64>,
-    /// Minimum prepaid gas for a `clean_foreign_chain_data` call; also gets a share of the unused gas of `vote_reshared`.
+    /// Prepaid gas for a `clean_foreign_chain_data` call.
     pub clean_foreign_chain_data_tera_gas: Option<u64>,
     /// Prepaid gas for a `remove_non_participant_tee_verifier_votes` call.
     pub remove_non_participant_tee_verifier_votes_tera_gas: Option<u64>,
@@ -107,11 +107,11 @@ pub struct Config {
     pub clean_tee_status_tera_gas: u64,
     /// Prepaid gas for the reshare-time `clean_invalid_attestations` promise.
     pub clean_invalid_attestations_tera_gas: u64,
-    /// Minimum prepaid gas for a `cleanup_orphaned_node_migrations` call; also gets a share of the unused gas of `vote_reshared`.
+    /// Prepaid gas for a `cleanup_orphaned_node_migrations` call.
     pub cleanup_orphaned_node_migrations_tera_gas: u64,
     /// Prepaid gas for a `remove_non_participant_contract_update_votes` call.
     pub remove_non_participant_update_votes_tera_gas: u64,
-    /// Minimum prepaid gas for a `clean_foreign_chain_data` call; also gets a share of the unused gas of `vote_reshared`.
+    /// Prepaid gas for a `clean_foreign_chain_data` call.
     pub clean_foreign_chain_data_tera_gas: u64,
     /// Prepaid gas for a `remove_non_participant_tee_verifier_votes` call.
     pub remove_non_participant_tee_verifier_votes_tera_gas: u64,
