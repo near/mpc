@@ -1,8 +1,8 @@
 # Proactive key refresh
 
 **Date:** 2026-12-11\
-**Purpose:** agree on how proactive key refresh works before its implementation is reviewed in
-smaller PRs.
+**Purpose:** describe how the first version of proactive key refresh works, and the choices
+behind it.
 
 ## Background
 
