@@ -1,9 +1,8 @@
 use super::queue::{
-    ComputationProgress, EligibleLeadersAndHeights, PendingRequests, QueuedRequest,
-    RefineEligibleLeaders,
+    ComputationProgress, FilterLeaderCandidatesForRequest, PendingRequests, QueuedRequest,
+    ReadLeaderCandidates,
 };
 use crate::indexer::types::ChainRespondArgs;
-use crate::network::liveness::{ReadAllAliveParticipants, ReadFirstHandIndexerHeights};
 use crate::primitives::ParticipantId;
 use crate::types::Request;
 use near_contract_transport::{BlockCount, BlockHeight};
@@ -129,10 +128,10 @@ impl<RequestType: Request, ChainRespondArgsType: ChainRespondArgs>
         &self,
         clock: &near_time::Clock,
         me: ParticipantId,
-        eligible_leaders: &HashSet<ParticipantId>,
+        leader_candidates: &HashSet<ParticipantId>,
     ) -> String {
         let mut output = String::new();
-        let current_leader = self.current_leader(eligible_leaders);
+        let current_leader = self.current_leader(leader_candidates);
         let presumed_leader = self.computation_progress.lock().unwrap().presumed_leader;
         write!(
             &mut output,
@@ -178,32 +177,24 @@ impl<RequestType: Request, ChainRespondArgsType: ChainRespondArgs>
     }
 }
 
-impl<RequestType, ChainRespondArgsType, AliveParticipantReader, Refiner> Debug
-    for PendingRequests<RequestType, ChainRespondArgsType, AliveParticipantReader, Refiner>
+impl<RequestType, ChainRespondArgsType, LeaderReader, IndexerHeightReader> Debug
+    for PendingRequests<RequestType, ChainRespondArgsType, LeaderReader, IndexerHeightReader>
 where
     RequestType: Request + Clone,
     ChainRespondArgsType: ChainRespondArgs,
-    AliveParticipantReader: ReadAllAliveParticipants + ReadFirstHandIndexerHeights,
-    Refiner: RefineEligibleLeaders<RequestType>,
+    LeaderReader: ReadLeaderCandidates + Debug,
 {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let mut request_lines = Vec::new();
-        let EligibleLeadersAndHeights {
-            eligible_leaders,
-            reference_height,
-            ..
-        } = self.eligible_leaders_and_heights();
-        let online_participants = self.network_api.read_alive_participants();
-        let indexer_heights = self.network_api.read_first_hand_indexer_heights();
 
+        let leader_candidates = self.leader_reader.read_leader_candidates();
         for request in self.requests.values() {
-            let request_eligible_leaders = self
-                .refine_eligible_leaders
-                .refine(&request.request, &eligible_leaders);
+            let leader_candidates_for_request =
+                leader_candidates.filter_leader_candidates_for_request(&request.request);
             let debug_line = request.debug_print(
                 &self.clock,
                 self.my_participant_id,
-                &request_eligible_leaders,
+                &leader_candidates_for_request,
             );
             request_lines.push((request.block_height, request.request.get_id(), debug_line));
         }
@@ -220,30 +211,7 @@ where
         request_lines.sort_unstable_by_key(|(block_height, id, _)| (*block_height, *id));
         request_lines.reverse();
 
-        writeln!(f, "Participants:")?;
-        for participant in &self.all_participants {
-            writeln!(
-                f,
-                "  {:>11}: [{}] eligible leader  [{}] online   index height: {:>10}",
-                format!("{}", participant),
-                if eligible_leaders.contains(participant) {
-                    "🗸"
-                } else {
-                    " "
-                },
-                if online_participants.contains(participant) {
-                    "🗸"
-                } else {
-                    " "
-                },
-                indexer_heights
-                    .get(participant)
-                    .copied()
-                    .unwrap_or(BlockHeight::new(0)),
-            )?;
-        }
-
-        writeln!(f, "Reference block height: {}", reference_height)?;
+        write!(f, "{:?}", self.leader_reader)?;
 
         writeln!(f, "Recent {}s:", RequestType::get_type())?;
         for (_, _, debug_line) in request_lines {

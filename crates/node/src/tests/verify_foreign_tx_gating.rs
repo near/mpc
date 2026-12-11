@@ -255,15 +255,15 @@ async fn verify_foreign_tx__should_only_be_served_while_chain_is_available() {
         .is_none()
     );
     // All nodes run in-process, so parked requests are visible in the
-    // process-global counter: with no supporters for Ethereum, refinement
-    // leaves no eligible leader and the request parks instead of being
-    // attempted and rejected.
+    // process-global counter: with no supporters for Ethereum, the request
+    // has no leader candidate and parks instead of being attempted and
+    // rejected.
     assert!(
         crate::requests::metrics::MPC_NUM_REQUESTS_WITHOUT_REFINED_LEADER_TOTAL
             .with_label_values(&["verify_foreign_tx", "ethereum"])
             .get()
             > parked_before,
-        "expected the request to park with no refined eligible leader"
+        "expected the request to park with no leader candidate"
     );
 }
 
