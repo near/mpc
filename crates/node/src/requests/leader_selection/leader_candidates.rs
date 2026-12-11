@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashSet};
 pub(crate) struct LeaderCandidates {
     pub(super) leader_candidates: HashSet<ParticipantId>,
     pub(super) supporters_by_foreign_chain: SupportersByForeignChain,
-    pub(super) signing_thresholds: BTreeMap<dtos::DomainId, u64>,
+    pub(super) signing_thresholds: BTreeMap<dtos::DomainId, dtos::SigningThreshold>,
 }
 
 impl FilterLeaderCandidatesForRequest for LeaderCandidates {
@@ -46,9 +46,9 @@ impl LeaderCandidates {
                 HashSet::new()
             }
             Some(signing_threshold) => {
-                if u64::try_from(leader_candidates_for_chain.len())
-                    .is_ok_and(|count| count >= *signing_threshold)
-                {
+                let leader_candidate_count =
+                    dtos::ParticipantCount::from_len(leader_candidates_for_chain.len());
+                if signing_threshold.is_met_by(leader_candidate_count) {
                     leader_candidates_for_chain
                 } else {
                     HashSet::new()
@@ -102,7 +102,7 @@ mod tests {
     #[case::domain_requiring_two_signers(DOMAIN_ID, &[1, 2])]
     #[case::domain_requiring_three_signers(dtos::DomainId(1), &[])]
     #[case::domain_without_signing_threshold(dtos::DomainId(2), &[])]
-    fn filter_leader_candidates_for_request__should_apply_the_required_active_signers_of_the_request_domain(
+    fn filter_leader_candidates_for_request__should_apply_the_signing_threshold_of_the_request_domain(
         #[case] domain_id: dtos::DomainId,
         #[case] expected: &[u32],
     ) {
@@ -112,7 +112,10 @@ mod tests {
             ALL_PARTICIPANTS.to_vec(),
             MockLivenessReader::new(ME, &[PEERS[0], PEERS[1]]),
             supporters,
-            BTreeMap::from([(DOMAIN_ID, 2), (dtos::DomainId(1), 3)]),
+            BTreeMap::from([
+                (DOMAIN_ID, dtos::SigningThreshold::new(2)),
+                (dtos::DomainId(1), dtos::SigningThreshold::new(3)),
+            ]),
         );
         let request = VerifyForeignTxRequest {
             domain_id,

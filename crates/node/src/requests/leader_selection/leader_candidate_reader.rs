@@ -18,7 +18,7 @@ pub(crate) struct LeaderCandidateReader<T> {
     pub(super) all_participants: Vec<ParticipantId>,
     pub(super) network_connectivity: T,
     pub(super) supporters_by_foreign_chain: watch::Receiver<SupportersByForeignChain>,
-    pub(super) signing_thresholds: BTreeMap<dtos::DomainId, u64>,
+    pub(super) signing_thresholds: BTreeMap<dtos::DomainId, dtos::SigningThreshold>,
 }
 
 impl<T> ReadLeaderCandidates for LeaderCandidateReader<T>
@@ -41,7 +41,7 @@ impl<T> LeaderCandidateReader<T> {
         all_participants: Vec<ParticipantId>,
         network_connectivity: T,
         supporters_by_foreign_chain: watch::Receiver<SupportersByForeignChain>,
-        signing_thresholds: BTreeMap<dtos::DomainId, u64>,
+        signing_thresholds: BTreeMap<dtos::DomainId, dtos::SigningThreshold>,
     ) -> Self {
         Self {
             all_participants,
