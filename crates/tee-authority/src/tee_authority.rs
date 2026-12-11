@@ -1189,11 +1189,10 @@ mod tests {
         );
     }
 
-    /// PCK CRL bytes from the captured test fixture. Its `thisUpdate` is
-    /// `2026-03-30T11:17:23Z` (verified via `openssl crl -lastupdate`).
-    /// [`test_now`] is set to land just after this so the fixture CRL is
-    /// fresh for the JSON-field tests; the dedicated CRL-staleness tests
-    /// drive their own `now` past the window.
+    /// PCK CRL bytes from the captured test fixture. [`test_now`] is set to
+    /// land just after its `thisUpdate` so the fixture CRL is fresh for the
+    /// JSON-field tests; the dedicated CRL-staleness tests drive their own
+    /// `now` past the window.
     fn fixture_pck_crl() -> Vec<u8> {
         test_utils::attestation::collateral().pck_crl
     }
@@ -1356,8 +1355,8 @@ mod tests {
     /// max-age check applies uniformly to all three.
     #[test]
     fn check_collateral_freshness__should_reject_when_pck_crl_too_old() {
-        // Fixture CRL's thisUpdate is 2026-03-30T11:17:23Z; pick a `now`
-        // past MAX_COLLATERAL_AGE so the CRL is stale.
+        // Pick a `now` more than MAX_COLLATERAL_AGE after the fixture CRL's
+        // thisUpdate so the CRL is stale.
         let now = test_now() + MAX_COLLATERAL_AGE + time::Duration::days(1);
         // JSON fields fresh relative to `now` so only the CRL trips.
         let fresh_iso = rfc3339(now - time::Duration::days(1));
