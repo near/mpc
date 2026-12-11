@@ -1,4 +1,4 @@
-use rand_core::CryptoRngCore;
+use rand_core::CryptoRng;
 use serde::{Deserialize, Serialize};
 use subtle::ConditionallySelectable;
 use zeroize::{ZeroizeOnDrop, Zeroizing};
@@ -19,12 +19,12 @@ pub struct ReceiverSecrets {
 
 impl ReceiverSecrets {
     /// Takes one choice bit per transfer and samples a scalar for each.
-    pub fn new(choices: &BitVector, rng: &mut impl CryptoRngCore) -> Self {
+    pub fn new(choices: &BitVector, rng: &mut impl CryptoRng) -> Self {
         let r = ScalarVector::random_nonzero(rng);
         Self { b: *choices, r }
     }
 
-    /// Round 1 of the receiver: computes the public key of every transfer.
+    /// Step 1.2 of the receiver: computes the public key of every transfer.
     #[expect(non_snake_case)]
     pub fn public_keys(&self, crs: &Crs) -> Vec<ReceiverPublicKey> {
         self.r
@@ -40,7 +40,7 @@ impl ReceiverSecrets {
             .collect()
     }
 
-    /// Round 2 of the receiver: recovers the chosen message of every transfer.
+    /// Step 2.3 of the receiver: recovers the chosen message of every transfer.
     ///
     /// `ciphertexts` is the message received from the sender.
     #[expect(non_snake_case)]
@@ -82,7 +82,7 @@ const _: () = assert!(BitVector::BITS == SECURITY_PARAMETER);
 struct ScalarVector(Box<[Scalar; BitVector::BITS]>);
 
 impl ScalarVector {
-    fn random_nonzero(rng: &mut impl CryptoRngCore) -> Self {
+    fn random_nonzero(rng: &mut impl CryptoRng) -> Self {
         // Filling the box in place keeps the scalars at one address.
         let mut scalars = Self(Box::new([Scalar::ZERO; BitVector::BITS]));
         for scalar in scalars.0.as_mut_slice() {

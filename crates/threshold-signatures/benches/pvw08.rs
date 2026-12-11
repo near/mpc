@@ -2,7 +2,7 @@ use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
 use rand::SeedableRng;
 use std::hint;
 use threshold_signatures::{
-    ecdsa::pvw08::{self, Crs, ReceiverSecrets},
+    ecdsa::pvw08::{self, Crs, Masks, ReceiverSecrets},
     participants::Participant,
     test_utils::{MockCryptoRng, ot},
 };
@@ -25,7 +25,7 @@ fn bench_steps(c: &mut Criterion) {
         .as_slice()
         .try_into()
         .expect("there should be one key per transfer");
-    let masks = pvw08::randomize(&crs, public_keys, &mut rng);
+    let masks = Masks::sample(&crs, public_keys, &mut rng);
     let ciphertexts = pvw08::mask_messages(&masks, &messages);
     let ciphertexts = ciphertexts
         .as_slice()
@@ -41,7 +41,7 @@ fn bench_steps(c: &mut Criterion) {
         b.iter(|| hint::black_box(secrets.public_keys(&crs)));
     });
     group.bench_function("sender_randomize", |b| {
-        b.iter(|| hint::black_box(pvw08::randomize(&crs, public_keys, &mut rng)));
+        b.iter(|| hint::black_box(Masks::sample(&crs, public_keys, &mut rng)));
     });
     group.bench_function("sender_mask_messages", |b| {
         b.iter(|| hint::black_box(pvw08::mask_messages(&masks, &messages)));

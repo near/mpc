@@ -10,7 +10,7 @@ use crate::protocol::helpers;
 use crate::protocol::internal::{self, Comms, SharedChannel};
 
 use elliptic_curve::{Field as _, Group as _};
-use rand_core::CryptoRngCore;
+use rand_core::CryptoRng;
 use zeroize::Zeroizing;
 
 #[allow(clippy::too_many_arguments)]
@@ -22,7 +22,7 @@ fn do_ckd_participant(
     key_pair: &KeygenOutput,
     app_id: &AppId,
     app_pk: &PublicVerificationKey,
-    rng: &mut impl CryptoRngCore,
+    rng: &mut impl CryptoRng,
 ) -> Result<CKDOutputOption, ProtocolError> {
     // H(pk || app_id) when H is a random oracle
     let hash_point = confidential_key_derivation::hash_app_id_with_pk(&key_pair.public_key, app_id);
@@ -41,7 +41,7 @@ async fn do_ckd_coordinator(
     key_pair: &KeygenOutput,
     app_id: &AppId,
     app_pk: &PublicVerificationKey,
-    rng: &mut impl CryptoRngCore,
+    rng: &mut impl CryptoRng,
 ) -> Result<CKDOutputOption, ProtocolError> {
     // H(pk || app_id) when H is a random oracle
     let hash_point = confidential_key_derivation::hash_app_id_with_pk(&key_pair.public_key, app_id);
@@ -93,7 +93,7 @@ pub fn ckd<A, R>(
 ) -> Result<impl Protocol<Output = CKDOutputOption> + use<A, R>, InitializationError>
 where
     A: Into<AppId>,
-    R: CryptoRngCore + Send + 'static,
+    R: CryptoRng + Send + 'static,
 {
     // not enough participants
     if participants.len() < 2 {
@@ -156,7 +156,7 @@ async fn run_ckd_protocol(
     key_pair: KeygenOutput,
     app_id: AppId,
     app_pk: PublicVerificationKey,
-    mut rng: impl CryptoRngCore,
+    mut rng: impl CryptoRng,
 ) -> Result<CKDOutputOption, ProtocolError> {
     if me == coordinator {
         do_ckd_coordinator(
@@ -189,7 +189,7 @@ fn compute_signature_share(
     key_pair: &KeygenOutput,
     hash_point: &ElementG1,
     app_pk: &PublicVerificationKey,
-    rng: &mut impl CryptoRngCore,
+    rng: &mut impl CryptoRng,
 ) -> Result<(ElementG1, ElementG1), ProtocolError> {
     // Ensures the value is zeroized on drop
     let private_share = Zeroizing::new(key_pair.private_share);
@@ -253,7 +253,7 @@ mod test {
     use super::*;
     use super::{CKD_MAX_INCOMING_COORDINATOR_ENTRIES, CKD_MAX_INCOMING_PARTICIPANT_ENTRIES};
     use crate::test_utils::{self, MockCryptoRng};
-    use rand::{SeedableRng, seq::SliceRandom as _};
+    use rand::{SeedableRng, seq::IndexedRandom as _};
     use rstest::rstest;
 
     #[test]

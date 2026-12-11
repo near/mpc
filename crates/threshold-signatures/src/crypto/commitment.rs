@@ -1,4 +1,4 @@
-use rand_core::CryptoRngCore;
+use rand_core::CryptoRng;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use subtle::{Choice, ConstantTimeEq};
@@ -56,7 +56,7 @@ impl ConstantTimeEq for Commitment {
 ///
 /// This value will need to be sent when opening the commitment to allow
 /// others to check that the opening is valid.
-pub fn commit<T: Serialize, R: CryptoRngCore>(
+pub fn commit<T: Serialize, R: CryptoRng>(
     rng: &mut R,
     val: &T,
 ) -> Result<(Commitment, Randomness), ProtocolError> {

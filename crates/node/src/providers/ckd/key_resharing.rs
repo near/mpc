@@ -4,7 +4,8 @@ use crate::network::computation::MpcLeaderCentricComputation;
 use crate::primitives::ParticipantId;
 use crate::protocol::NamedProtocol;
 use crate::providers::ckd::CKDProvider;
-use rand::rngs::OsRng;
+use rand::rand_core::UnwrapErr;
+use rand::rngs::SysRng;
 use threshold_signatures::ReconstructionThreshold;
 use threshold_signatures::confidential_key_derivation::KeygenOutput;
 use threshold_signatures::confidential_key_derivation::SigningShare;
@@ -86,7 +87,7 @@ impl MpcLeaderCentricComputation<KeygenOutput> for KeyResharingComputation {
             &new_participants,
             self.reconstruction_threshold,
             me.into(),
-            OsRng,
+            UnwrapErr(SysRng),
         )?;
         Self::run(channel, protocol).await
     }
@@ -108,7 +109,7 @@ mod tests {
     use crate::tracking::testing;
     use mpc_primitives::domain::DomainId;
     use near_mpc_contract_interface::types::{AttemptId, EpochId, KeyEventId};
-    use rand::{Rng as _, SeedableRng as _};
+    use rand::{RngExt as _, SeedableRng as _};
     use std::sync::Arc;
     use threshold_signatures::ReconstructionThreshold;
     use threshold_signatures::confidential_key_derivation::BLS12381SHA256;
@@ -136,7 +137,7 @@ mod tests {
         .collect();
         let old_participants = tests::into_participant_ids(&participants);
         let mut new_participants = tests::into_participant_ids(&participants);
-        new_participants.push(ParticipantId::from_raw(rng.r#gen()));
+        new_participants.push(ParticipantId::from_raw(rng.random()));
 
         let key_resharing_client_runner =
             move |client: Arc<MeshNetworkClient>,

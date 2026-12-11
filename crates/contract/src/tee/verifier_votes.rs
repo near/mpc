@@ -124,7 +124,7 @@ mod tests {
     }
 
     impl Voting {
-        fn with_threshold(governance_threshold: u64, rng: &mut impl rand::Rng) -> Self {
+        fn with_threshold(governance_threshold: u64, rng: &mut impl rand::RngExt) -> Self {
             let (participants, voters) = test_utils::gen_authenticated_participants(3, rng);
             let params = GovernanceThresholdParameters::new_unvalidated(
                 participants.clone(),

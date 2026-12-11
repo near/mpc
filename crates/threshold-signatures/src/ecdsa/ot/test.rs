@@ -1,7 +1,7 @@
 use std::array;
 
 use rand::SeedableRng;
-use rand_core::CryptoRngCore;
+use rand_core::CryptoRng;
 
 use super::base::co15::BatchRandomOTOutputSender;
 use super::base::pvw08::{self, ChosenMessages, Crs};
@@ -52,7 +52,7 @@ pub fn pvw08_session_id(label: &str) -> Result<SessionId, ProtocolError> {
 }
 
 /// Samples the sender's two messages of every transfer.
-pub fn random_pvw08_messages(rng: &mut impl CryptoRngCore) -> Pvw08Messages {
+pub fn random_pvw08_messages(rng: &mut impl CryptoRng) -> Pvw08Messages {
     let mut point = || ProjectivePoint::GENERATOR * Secp256K1ScalarField::random(rng);
     array::from_fn(|_| [point(), point()])
 }

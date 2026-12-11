@@ -11,9 +11,9 @@ pub use crs::Crs;
 pub use receiver::{ChosenMessages, ReceiverPublicKey, ReceiverSecrets};
 pub use sender::SenderCiphertext;
 #[cfg(feature = "test-utils")]
-pub use sender::{Masks, mask_messages, randomize};
+pub use sender::{Masks, mask_messages};
 
-use rand_core::CryptoRngCore;
+use rand_core::CryptoRng;
 use serde::Deserialize;
 
 use crate::{
@@ -49,7 +49,7 @@ pub async fn batch_ot_receiver(
     mut chan: PrivateChannel,
     crs: &Crs,
     choices: &BitVector,
-    rng: &mut impl CryptoRngCore,
+    rng: &mut impl CryptoRng,
 ) -> Result<ChosenMessages, ProtocolError> {
     // Step 1.1
     let secrets = ReceiverSecrets::new(choices, rng);
@@ -76,7 +76,7 @@ pub async fn batch_ot_sender(
     mut chan: PrivateChannel,
     crs: &Crs,
     messages: &[[ProjectivePoint; 2]; SECURITY_PARAMETER],
-    rng: &mut impl CryptoRngCore,
+    rng: &mut impl CryptoRng,
 ) -> Result<(), ProtocolError> {
     // Steps 1.4 and 1.5
     // Deserialization rejects the identity.
@@ -84,7 +84,7 @@ pub async fn batch_ot_sender(
     let public_keys: Batch<ReceiverPublicKey> = chan.recv(wait0).await?;
 
     // Step 1.6
-    let masks = sender::randomize(crs, &public_keys.0, rng);
+    let masks = sender::Masks::sample(crs, &public_keys.0, rng);
 
     // Step 1.7
     let ciphertexts = sender::mask_messages(&masks, messages);
@@ -129,7 +129,7 @@ mod test {
         let secrets = ReceiverSecrets::new(&BitVector::random(&mut rng), &mut rng);
         let messages = test::random_pvw08_messages(&mut rng);
         let public_keys = Batch::try_from(secrets.public_keys(&CRS)).unwrap();
-        let masks = sender::randomize(&CRS, &public_keys.0, &mut rng);
+        let masks = sender::Masks::sample(&CRS, &public_keys.0, &mut rng);
         let ciphertexts = sender::mask_messages(&masks, &messages);
         (public_keys, ciphertexts)
     }

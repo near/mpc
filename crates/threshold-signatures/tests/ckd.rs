@@ -1,7 +1,7 @@
 mod common;
 
 use blstrs::G2Projective;
-use rand_core::{RngCore as _, SeedableRng as _};
+use rand_core::{Rng as _, SeedableRng as _};
 
 use threshold_signatures::{
     confidential_key_derivation::{
