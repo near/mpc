@@ -1,4 +1,5 @@
 mod outgoing_queue;
+mod reconnect_backoff;
 
 use crate::log_throttle::{Decision, LogThrottle};
 use crate::{
@@ -31,6 +32,7 @@ use bytes::Bytes;
 use ed25519_dalek::VerifyingKey;
 use futures::{SinkExt, StreamExt};
 use outgoing_queue::{OutgoingQueue, OutgoingQueueReceiver};
+use reconnect_backoff::ReconnectBackoff;
 use rustls::{ClientConfig, CommonState};
 use std::{
     collections::HashMap,
@@ -455,8 +457,6 @@ async fn run_ping_keepalive(queue: OutgoingQueue) {
 }
 
 impl PersistentConnection {
-    const CONNECTION_RETRY_DELAY: std::time::Duration = std::time::Duration::from_secs(1);
-
     fn send(
         &self,
         packet: Packet,
@@ -496,12 +496,19 @@ impl PersistentConnection {
             &format!("Persistent connection to {}", target_participant_id),
             async move {
                 let mut log_throttle = LogThrottle::new(Duration::from_mins(1));
+                let mut reconnect_backoff = ReconnectBackoff::new();
+                let mut last_dialed_address: Option<String> = None;
                 let mut connection_attempt = Self::MIN_CONNECTION_ID;
                 loop {
                     // Re-resolve on every (re)connect so a peer URL update is picked up; only the
                     // next dial is affected, established connections are untouched.
                     let target_address =
                         resolve_address().unwrap_or_else(|| initial_target_address.clone());
+                    // Failures against the old address say nothing about the new one.
+                    if last_dialed_address.as_ref() != Some(&target_address) {
+                        reconnect_backoff.reset();
+                        last_dialed_address = Some(target_address.clone());
+                    }
                     let new_conn = match OutgoingConnection::new(
                         client_config.clone(),
                         &target_address,
@@ -513,6 +520,7 @@ impl PersistentConnection {
                     {
                         Ok(new_conn) => {
                             log_throttle.reset();
+                            reconnect_backoff.reset();
                             tracing::info!(
                                 my_id = %my_id,
                                 target_participant_id = %target_participant_id,
@@ -536,9 +544,7 @@ impl PersistentConnection {
                                     );
                                 }
                             }
-                            // Don't immediately retry, to avoid spamming the network with
-                            // connection attempts.
-                            tokio::time::sleep(Self::CONNECTION_RETRY_DELAY).await;
+                            tokio::time::sleep(reconnect_backoff.next_delay()).await;
                             continue;
                         }
                     };
@@ -1210,6 +1216,7 @@ mod tests {
         IncomingConnectionInfo, IncomingConnectionLimits,
         MAX_CONCURRENT_CONNECTIONS_PER_PARTICIPANT, OutgoingConnection, ParticipantIdentities,
         PersistentConnection, outgoing_queue::OutgoingQueue,
+        reconnect_backoff::MIN_RECONNECT_DELAY,
     };
     use crate::p2p;
     use crate::{
@@ -1236,7 +1243,14 @@ mod tests {
     use rand::{RngExt, SeedableRng, rngs::StdRng};
     use rstest::rstest;
     use rustls::ClientConfig;
-    use std::{collections::BTreeMap, sync::Arc, time::Duration};
+    use std::{
+        collections::BTreeMap,
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
+        time::Duration,
+    };
     use tokio::{
         io::AsyncReadExt,
         net::{TcpListener, TcpStream},
@@ -1866,6 +1880,133 @@ mod tests {
         .await;
         task_a.abort();
         task_b.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
+    #[test_log::test]
+    async fn persistent_connection__should_wait_longer_after_each_failed_dial() {
+        // Given
+        let (target_address, _accept_rx, listener_task) = must_spawn_silent_listener().await;
+        let (resolve_address, mut dial_rx) =
+            recording_resolver(move |_dial_index| target_address.clone());
+        let client_config = make_client_config();
+        let my_id = ParticipantId::from_raw(0);
+        let target_id = ParticipantId::from_raw(1);
+
+        testing::start_root_task_with_periodic_dump(async move {
+            let connectivities =
+                AllNodeConnectivities::<OutgoingConnection, IncomingConnectionInfo>::new(
+                    my_id,
+                    &[my_id, target_id],
+                );
+
+            // When
+            let _connection = PersistentConnection::new(
+                client_config,
+                my_id,
+                "127.0.0.1:1".to_string(),
+                target_id,
+                Arc::new(ParticipantIdentities::default()),
+                connectivities.get(target_id).unwrap(),
+                resolve_address,
+            )
+            .unwrap();
+            let gaps = must_record_gaps_between_dials(&mut dial_rx, 5).await;
+
+            // Then
+            assert!(
+                gaps.is_sorted_by(|earlier, later| earlier < later),
+                "gaps between dials should grow, got {gaps:?}"
+            );
+        })
+        .await;
+        listener_task.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
+    #[test_log::test]
+    async fn persistent_connection__should_restart_backoff_when_resolver_returns_new_address() {
+        // Given
+        const DIALS_TO_FIRST_ADDRESS: usize = 5;
+        let (addr_a, _accept_a, task_a) = must_spawn_silent_listener().await;
+        let (addr_b, _accept_b, task_b) = must_spawn_silent_listener().await;
+        let (resolve_address, mut dial_rx) = recording_resolver(move |dial_index| {
+            if dial_index < DIALS_TO_FIRST_ADDRESS {
+                addr_a.clone()
+            } else {
+                addr_b.clone()
+            }
+        });
+        let client_config = make_client_config();
+        let my_id = ParticipantId::from_raw(0);
+        let target_id = ParticipantId::from_raw(1);
+
+        testing::start_root_task_with_periodic_dump(async move {
+            let connectivities =
+                AllNodeConnectivities::<OutgoingConnection, IncomingConnectionInfo>::new(
+                    my_id,
+                    &[my_id, target_id],
+                );
+
+            // When
+            let _connection = PersistentConnection::new(
+                client_config,
+                my_id,
+                "127.0.0.1:1".to_string(),
+                target_id,
+                Arc::new(ParticipantIdentities::default()),
+                connectivities.get(target_id).unwrap(),
+                resolve_address,
+            )
+            .unwrap();
+            let gaps =
+                must_record_gaps_between_dials(&mut dial_rx, DIALS_TO_FIRST_ADDRESS + 2).await;
+
+            // Then
+            let gap_between_first_two_dials_to_b = gaps[DIALS_TO_FIRST_ADDRESS];
+            let max_gap_after_reset = OutgoingConnection::CONNECT_TIMEOUT + 2 * MIN_RECONNECT_DELAY;
+            assert!(
+                gap_between_first_two_dials_to_b < max_gap_after_reset,
+                "backoff should restart for the new address, got gaps {gaps:?}"
+            );
+        })
+        .await;
+        task_a.abort();
+        task_b.abort();
+    }
+
+    /// Resolves the address of the i-th dial with `address_for_dial(i)` and reports the time of
+    /// each dial on the returned channel. Unlike the time a listener accepts, this time does not
+    /// depend on real socket I/O, which the paused test clock does not wait for.
+    fn recording_resolver(
+        address_for_dial: impl Fn(usize) -> String + Send + 'static,
+    ) -> (
+        impl Fn() -> Option<String> + Send + 'static,
+        mpsc::UnboundedReceiver<time::Instant>,
+    ) {
+        let (dial_tx, dial_rx) = mpsc::unbounded_channel();
+        let dial_count = AtomicUsize::new(0);
+        let resolve_address = move || {
+            let dial_index = dial_count.fetch_add(1, Ordering::Relaxed);
+            dial_tx.send(time::Instant::now()).unwrap();
+            Some(address_for_dial(dial_index))
+        };
+        (resolve_address, dial_rx)
+    }
+
+    async fn must_record_gaps_between_dials(
+        dial_rx: &mut mpsc::UnboundedReceiver<time::Instant>,
+        dial_count: usize,
+    ) -> Vec<Duration> {
+        let mut dialed_at = Vec::with_capacity(dial_count);
+        for _ in 0..dial_count {
+            let dial = time::timeout(Duration::from_mins(2), dial_rx.recv())
+                .await
+                .expect("retry loop should keep dialing")
+                .unwrap();
+            dialed_at.push(dial);
+        }
+        dialed_at.windows(2).map(|pair| pair[1] - pair[0]).collect()
     }
 
     #[tokio::test(start_paused = true)]
