@@ -75,20 +75,33 @@ define_threshold!(
 #[cfg(test)]
 #[expect(non_snake_case)]
 mod tests {
-    use super::{GovernanceThreshold, ParticipantCount, ReconstructionThreshold};
+    use super::{GovernanceThreshold, ParticipantCount, ReconstructionThreshold, SigningThreshold};
 
     #[test]
     fn is_met_by__should_hold_at_and_above_the_threshold_only() {
         // Given
         let governance = GovernanceThreshold::new(3);
         let reconstruction = ReconstructionThreshold::new(3);
+        let signing = SigningThreshold::new(3);
         let counts = [2, 3, 4].map(ParticipantCount::new);
 
         // When
-        let met =
-            counts.map(|count| (governance.is_met_by(count), reconstruction.is_met_by(count)));
+        let met = counts.map(|count| {
+            (
+                governance.is_met_by(count),
+                reconstruction.is_met_by(count),
+                signing.is_met_by(count),
+            )
+        });
 
         // Then
-        assert_eq!(met, [(false, false), (true, true), (true, true)]);
+        assert_eq!(
+            met,
+            [
+                (false, false, false),
+                (true, true, true),
+                (true, true, true)
+            ]
+        );
     }
 }
