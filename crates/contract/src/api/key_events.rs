@@ -80,8 +80,6 @@ impl MpcContract {
         Self::assert_caller_is_signer();
         log!("trigger_key_refresh: signer={}", env::signer_account_id());
 
-        let new_state = self.protocol_state.key_refresh()?;
-
         let due_at = self
             .last_reshared_at
             .saturating_add(Duration::from_secs(self.config.key_refresh_period_seconds));
@@ -92,6 +90,7 @@ impl MpcContract {
             .into());
         }
 
+        let new_state = self.protocol_state.key_refresh()?;
         self.reverify_participants(new_state.active_participants())?;
 
         self.protocol_state = new_state;
@@ -410,7 +409,12 @@ mod tests {
         #[case] protocol_state: ProtocolContractState,
     ) {
         // Given
+        tee::test_utils::set_block_secs(INITIALIZED_AT_SECONDS);
         let mut contract = MpcContract::new_from_protocol_state(protocol_state);
+        call_as(
+            &"anyone.near".parse().unwrap(),
+            refresh_due_at_seconds(&contract),
+        );
 
         // When
         let result = contract.trigger_key_refresh();
