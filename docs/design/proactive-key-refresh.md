@@ -3,64 +3,68 @@
 **Status:** Proposed — designed in [#5620](https://github.com/near/mpc/issues/5620), tracked in [#3173](https://github.com/near/mpc/issues/3173), reference implementation in [#5348](https://github.com/near/mpc/pull/5348)\
 **Date:** 2026-12-11
 
-## Summary
+**30 days after the last resharing, any single participant can start a key refresh with one
+transaction. No vote is needed.**
 
-A key refresh reshares every key onto the same participants and thresholds. The public keys stay
-the same, but keyshares leaked from an earlier epoch stop being useful (see
-[proactive security](../../crates/threshold-signatures/docs/proactive-security.md)).
-
-Today a refresh needs a governance vote, and nobody votes for one regularly. We add a contract
-method that lets a single participant start one, once 30 days have passed since the last
-resharing.
-
-```mermaid
-flowchart LR
-    Running([Running])
-    Resharing(["Resharing<br/>same participants and thresholds"])
-
-    Running -- "trigger_key_refresh<br/>one participant, once due" --> Resharing
-    Resharing -- "vote_reshared by every node<br/>new keyshares, clock restarts" --> Running
-    Resharing -. "vote_cancel_resharing by a threshold<br/>refresh stays due" .-> Running
+```
+        1                                    2         3          4
+ ───────●────────────────────────────────────●─────────●──────────●─────▶ time
+        │◀───────────── 30 days ────────────▶│         │◀────────▶│
+             a trigger here is rejected                 resharing
 ```
 
-A refresh is **due** when `now >= last_reshared_at + key_refresh_period_seconds`.
+1. The last resharing completes.
+2. The refresh is due.
+3. Any one participant triggers it.
+4. Every node holds new keyshares, and the 30 days start over.
 
-## Design
+## Why
 
-The change is contract-only. A contract cannot schedule its own actions, so it only decides
-whether a refresh is due; a participant sends the transaction.
+A key refresh reshares every key onto the same participants and thresholds. The public keys stay
+the same, but keyshares leaked earlier stop being useful (see
+[proactive security](../../crates/threshold-signatures/docs/proactive-security.md)).
 
-| Addition | Purpose |
+| | Who starts a refresh |
 | --- | --- |
-| `last_reshared_at` | When a resharing of any kind last completed. Readable through the view `last_reshared_timestamp_seconds`. |
-| `key_refresh_period_seconds` | Config value, 30 days by default. |
-| `trigger_key_refresh()` | Starts the refresh. |
-
-`trigger_key_refresh` fails unless:
-
-- the refresh is due,
-- the contract is Running and has at least one key,
-- the caller is a participant,
-- every participant has a valid attestation, as `vote_new_parameters` requires.
-
-Once triggered, a refresh is an ordinary resharing. Signing continues on the old keyshares until
-it completes.
+| Today | A threshold of participants, by voting. In practice nobody does. |
+| With this change | One participant, once it is due. |
 
 ## Decisions
 
-| Decision | Why |
+**One participant is enough.** A refresh changes neither participants nor thresholds, so there is
+nothing to vote on. In return, one participant can force a resharing on everyone once it is due.
+That is visible on chain, and a participant who abuses it can be voted out.
+
+**A participant triggers it by hand.** The contract cannot act on its own, so someone has to send
+the transaction. In return, a refresh can come late if nobody sends it. Nodes can send it
+automatically later.
+
+**No cooldown.** If a refresh is cancelled it stays due, and any participant can trigger it again
+right away. We accept that while the trigger is manual, for the same reason as the first decision.
+
+## Good to know
+
+- Signing continues during a refresh.
+- A refresh discards the precomputed triples, like any resharing.
+- A refresh needs every participant's node. If one is offline it cannot complete, and a threshold
+  of participants can cancel it.
+- Any completed resharing restarts the 30 days, including one that changes the participants.
+- After the contract upgrade, the first refresh is due 30 days later.
+- Pending votes for a participant change survive a refresh.
+- A node migration that is pending when a refresh completes has to be redone.
+
+## Contract changes
+
+| Addition | Purpose |
 | --- | --- |
-| One participant can trigger | A refresh changes neither participants nor thresholds. Abuse is visible on chain, and the participant can be voted out. |
-| No cooldown after a cancel | Same reason, as long as the trigger is manual. |
-| Store the completion time, not the due time | The due time follows from it and the configured period. |
-| Migration sets `last_reshared_at` to the migration time | The deployed contract does not record its last resharing. The first refresh is due one period after the upgrade. |
-| A refresh discards precomputed triples | Nodes drop them whenever the epoch changes. |
-| Pending `vote_new_parameters` votes survive a resharing that changes nothing | They were cast against parameters that are still current. |
-| A refresh invalidates a pending node migration | Its backup belongs to the old epoch and has to be redone. |
+| `trigger_key_refresh()` | Starts the refresh. Fails unless it is due, the contract is Running with at least one key, the caller is a participant, and every participant has a valid attestation. |
+| `last_reshared_at` | When a resharing last completed. Readable through the view `last_reshared_timestamp_seconds`. |
+| `key_refresh_period_seconds` | Config value, 30 days by default. |
 
 ## Implementation plan
 
-One PR per step. Steps 2 to 4 are independent of each other; step 5 needs all three.
+For reviewers of the PR series. One PR per step; steps 2 to 4 are independent of each other, and
+step 5 needs all three.
 
 1. This document.
 2. Refactor `vote_new_parameters` so the refresh can reuse its attestation check and its
