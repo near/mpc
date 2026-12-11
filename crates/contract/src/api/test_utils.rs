@@ -213,6 +213,9 @@ pub(crate) fn prepay_and_attest_all_participants(
     contract.available_attestation_grants.flush();
 }
 
+/// The epoch a newly set up running contract reshares into.
+pub(crate) const RESHARING_EPOCH_ID: EpochId = EpochId::new(1);
+
 /// Installs a voting context for `signer` and casts `proposal`.
 pub(crate) fn vote_params(
     contract: &mut MpcContract,
@@ -226,7 +229,7 @@ pub(crate) fn vote_params(
             .attached_deposit(NearToken::ZERO)
             .build()
     );
-    contract.vote_new_parameters(dtos::EpochId::new(1), proposal.into_dto_type())
+    contract.vote_new_parameters(RESHARING_EPOCH_ID, proposal.into_dto_type())
 }
 
 /// Moves `contract` into Resharing towards `proposal`: the first governance threshold of

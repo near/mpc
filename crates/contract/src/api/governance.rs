@@ -126,6 +126,7 @@ impl MpcContract {
 mod tests {
     use super::*;
     use crate::api;
+    use crate::api::test_utils::RESHARING_EPOCH_ID;
     use crate::errors::{DomainError, InvalidCandidateSet, InvalidState, InvalidThreshold};
     use crate::primitives::key_state::{AttemptId, EpochId, KeyEventId};
     use crate::primitives::participants::Participants;
@@ -144,9 +145,6 @@ mod tests {
         assert_matches,
         collections::{BTreeMap, BTreeSet},
     };
-
-    /// The epoch a newly set up running contract reshares into.
-    const RESHARING_EPOCH_ID: EpochId = EpochId::new(1);
 
     fn running_contract(
         rng: &mut impl rand::RngExt,
