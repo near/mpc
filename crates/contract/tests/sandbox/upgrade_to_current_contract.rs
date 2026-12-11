@@ -6,10 +6,12 @@ use crate::sandbox::{
     utils::{
         consts::PARTICIPANT_LEN,
         contract_build,
+        foreign_chain_utils::{self, PRODUCTION_WHITELISTED_CHAINS},
+        resharing_utils,
         sandbox_mpc_contract::{SandboxMpcContract, SandboxMpcContractExt as _},
         shared_key_utils::DomainKey,
         sign_utils,
-        transactions::{self, CallMpcContract},
+        transactions::CallMpcContract,
     },
 };
 use mpc_contract::primitives;
@@ -19,19 +21,17 @@ use mpc_contract::primitives::{
     thresholds::{GovernanceThreshold, GovernanceThresholdParameters},
 };
 use near_account_id::AccountId;
-use near_mpc_bounded_collections::NonEmptyBTreeMap;
 use near_mpc_contract_interface::method_names;
 use near_mpc_contract_interface::types as dtos;
 use near_mpc_contract_interface::types::ProtocolContractState;
 use near_mpc_contract_interface::types::{
-    AuthScheme, CKDResponse, ChainEntry, ChainRouting, DomainConfig, DomainPurpose, ForeignChain,
-    Protocol, ProviderConfig, ProviderId, ReconstructionThreshold,
+    CKDResponse, DomainConfig, DomainPurpose, Protocol, ReconstructionThreshold,
 };
 use near_mpc_sdk::sign::SignatureRequestResponse;
 use near_workspaces::{Account, Worker, network::Sandbox, types::Gas};
 use rand::{SeedableRng, rngs::StdRng};
 use rstest::rstest;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 
 #[derive(Debug, Clone, Copy)]
 enum Network {
@@ -187,65 +187,6 @@ async fn fill_stored_attestations(
     tls_keys
 }
 
-/// Chains whitelisted on mainnet on 2026-10-28, without the Bitcoin entry that 3.18.0 drops.
-const PRODUCTION_WHITELISTED_CHAINS: [ForeignChain; 12] = [
-    ForeignChain::Abstract,
-    ForeignChain::Aptos,
-    ForeignChain::Arbitrum,
-    ForeignChain::Avalanche,
-    ForeignChain::Base,
-    ForeignChain::Bnb,
-    ForeignChain::Fogo,
-    ForeignChain::HyperEvm,
-    ForeignChain::Polygon,
-    ForeignChain::Solana,
-    ForeignChain::Starknet,
-    ForeignChain::Sui,
-];
-
-fn chain_entry(provider_count: usize, quorum: u64) -> ChainEntry {
-    let providers: BTreeMap<_, _> = (0..provider_count)
-        .map(|i| {
-            (
-                ProviderId(format!("provider{i}")),
-                ProviderConfig {
-                    base_url: format!("https://provider{i}.example.com/v2/"),
-                    auth_scheme: AuthScheme::None,
-                    chain_routing: ChainRouting::Embedded,
-                },
-            )
-        })
-        .collect();
-    ChainEntry {
-        providers: providers.try_into().unwrap(),
-        quorum,
-    }
-}
-
-async fn vote_in_whitelist(
-    contract: &SandboxMpcContract,
-    accounts: &[Account],
-    whitelist: BTreeMap<ForeignChain, ChainEntry>,
-) {
-    let batch: NonEmptyBTreeMap<_, _> = whitelist.clone().try_into().unwrap();
-    let threshold = ((accounts.len() as f64) * 0.6).ceil() as usize;
-    transactions::execute_async_handle_calls(&accounts[..threshold], contract, |handle| {
-        let batch = batch.clone();
-        async move { handle.vote_update_foreign_chain_providers(batch).await }
-    })
-    .await
-    .expect("whitelist vote should succeed");
-    assert_eq!(
-        contract
-            .allowed_foreign_chain_providers()
-            .await
-            .unwrap()
-            .value,
-        whitelist,
-        "whitelist should be voted in before the upgrade"
-    );
-}
-
 /// Ensures that contracts deployed with the production binary (Mainnet or Testnet)
 /// can be upgraded to the [`contract_build::current_contract`] binary using the vote-then-submit flow.
 #[rstest]
@@ -331,6 +272,64 @@ async fn propose_upgrade_from_production_to_current_binary(
         .expect("a migrated attestation should still be readable");
 }
 
+/// Registers [`PRODUCTION_WHITELISTED_CHAINS`] for every node, then votes the last `leavers`
+/// participants out. Without domains no resharing runs, so their configs stay stored.
+async fn register_configs_and_remove_participants(
+    contract: &SandboxMpcContract,
+    accounts: &[Account],
+    participants: &Participants,
+    leavers: usize,
+) -> Participants {
+    foreign_chain_utils::register_foreign_chains_configs(
+        contract,
+        accounts,
+        &PRODUCTION_WHITELISTED_CHAINS,
+    )
+    .await;
+    let remaining = participants.subset(0..participants.len() - leavers);
+    resharing_utils::vote_new_parameters(
+        contract,
+        1,
+        &common::make_threshold_params(&remaining),
+        accounts,
+    )
+    .await
+    .expect("removing participants should succeed");
+    remaining
+}
+
+#[rstest]
+#[tokio::test]
+async fn migrate__should_remove_foreign_chains_configs_of_non_participants(
+    #[values(Network::Mainnet, Network::Testnet)] network: Network,
+) {
+    // Given
+    let mut rng = StdRng::seed_from_u64(42);
+    let worker = test_utils::sandbox::start_sandbox().await.unwrap();
+    let contract = deploy_old(&worker, network).await.unwrap();
+    let (accounts, participants) = init_old_contract(&worker, &contract, 18, &mut rng).await;
+    common::prepay_and_submit_attestations(&contract, &accounts, &participants).await;
+    let remaining =
+        register_configs_and_remove_participants(&contract, &accounts, &participants, 2).await;
+    assert_eq!(
+        contract.get_foreign_chains_configs().await.unwrap().value,
+        foreign_chain_utils::foreign_chains_configs_of(
+            &participants,
+            &PRODUCTION_WHITELISTED_CHAINS
+        ),
+    );
+    upgrade_to_new(&contract).await.unwrap();
+
+    // When
+    contract.migrate().await.unwrap().into_result().unwrap();
+
+    // Then
+    assert_eq!(
+        contract.get_foreign_chains_configs().await.unwrap().value,
+        foreign_chain_utils::foreign_chains_configs_of(&remaining, &PRODUCTION_WHITELISTED_CHAINS),
+    );
+}
+
 #[rstest]
 #[tokio::test]
 async fn migrate__should_run_within_contract_update_gas_budget(
@@ -347,9 +346,10 @@ async fn migrate__should_run_within_contract_update_gas_budget(
     fill_stored_attestations(&worker, &contract, STORED_ATTESTATION_ENTRIES).await;
     let whitelist = PRODUCTION_WHITELISTED_CHAINS
         .into_iter()
-        .map(|chain| (chain, chain_entry(4, 3)))
+        .map(|chain| (chain, foreign_chain_utils::chain_entry(4, 3)))
         .collect();
-    vote_in_whitelist(&contract, &accounts, whitelist).await;
+    foreign_chain_utils::vote_in_whitelist(&contract, &accounts, whitelist).await;
+    register_configs_and_remove_participants(&contract, &accounts, &participants, 2).await;
     upgrade_to_new(&contract).await.unwrap();
 
     // When

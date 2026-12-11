@@ -137,20 +137,21 @@ impl MpcContract {
                 .with_unused_gas_weight(0)
                 .clean_invalid_attestations(RESHARE_CLEAN_INVALID_ATTESTATIONS_MAX_SCAN)
                 .detach();
-            // Spawn a promise to clean up orphaned node migrations for non-participants
+            // The next two calls handle the most data (a provider-vote row per voter and chain, a
+            // node-migration entry per account), so their static gas is only a minimum: they also
+            // split the unused gas of this call.
             Self::ext_self()
                 .with_static_gas(Gas::from_tgas(
                     self.config.cleanup_orphaned_node_migrations_tera_gas,
                 ))
-                .with_unused_gas_weight(0)
+                .with_unused_gas_weight(1)
                 .cleanup_orphaned_node_migrations()
                 .detach();
-            // Spawn a promise to clean up foreign chain data for non-participants
             Self::ext_self()
                 .with_static_gas(Gas::from_tgas(
                     self.config.clean_foreign_chain_data_tera_gas,
                 ))
-                .with_unused_gas_weight(0)
+                .with_unused_gas_weight(1)
                 .clean_foreign_chain_data()
                 .detach();
             // Spawn a promise to drop verifier-change votes cast by non-participants
@@ -240,8 +241,99 @@ const RESHARE_CLEAN_INVALID_ATTESTATIONS_MAX_SCAN: u32 = 30;
 #[expect(non_snake_case)]
 mod tests {
     use crate::api::test_utils;
-    use near_mpc_contract_interface::types::DomainId;
+    use crate::config::Config;
+    use crate::primitives::key_state::{AttemptId, EpochId, KeyEventId};
+    use crate::primitives::thresholds::ProposedGovernanceThresholdParameters;
+    use near_mpc_contract_interface::types::{self as dtos, DomainId};
+    use near_sdk::Gas;
+    use near_sdk::mock::MockAction;
     use rand::{SeedableRng, rngs::StdRng};
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn vote_reshared__should_give_unused_gas_to_foreign_chain_and_node_migration_cleanups() {
+        // Given
+        let mut rng = StdRng::seed_from_u64(42);
+        let (_context, mut contract, _) = test_utils::basic_setup(dtos::Curve::Secp256k1, &mut rng);
+        let parameters = contract
+            .protocol_state
+            .threshold_parameters_or_panic()
+            .clone();
+        let proposal =
+            ProposedGovernanceThresholdParameters::new(parameters.clone(), BTreeMap::new());
+        test_utils::vote_into_resharing(&mut contract, &proposal);
+        let key_event_id = KeyEventId {
+            epoch_id: EpochId::new(1),
+            domain_id: DomainId::default(),
+            attempt_id: AttemptId::new(),
+        };
+        let mut voters = test_utils::participant_account_ids(&contract);
+        let last_voter = voters.pop().unwrap();
+        test_utils::start_reshare_instance_and_vote(
+            &mut contract,
+            parameters.participants(),
+            key_event_id,
+            &voters,
+            &mut rng,
+        );
+        test_utils::attested_context(&contract, parameters.participants(), &last_voter, &mut rng);
+
+        // When
+        contract.vote_reshared(key_event_id).unwrap();
+
+        // Then
+        let promises: Vec<(String, Gas, u64)> = near_sdk::test_utils::get_created_receipts()
+            .iter()
+            .flat_map(|receipt| receipt.actions.iter())
+            .filter_map(|action| match action {
+                MockAction::FunctionCallWeight {
+                    method_name,
+                    prepaid_gas,
+                    gas_weight,
+                    ..
+                } => Some((
+                    String::from_utf8(method_name.clone()).unwrap(),
+                    *prepaid_gas,
+                    gas_weight.0,
+                )),
+                _ => None,
+            })
+            .collect();
+        let config = Config::default();
+        let expected = [
+            (
+                "remove_non_participant_contract_update_votes",
+                config.remove_non_participant_update_votes_tera_gas,
+                0,
+            ),
+            ("clean_tee_status", config.clean_tee_status_tera_gas, 0),
+            (
+                "clean_invalid_attestations",
+                config.clean_invalid_attestations_tera_gas,
+                0,
+            ),
+            (
+                "cleanup_orphaned_node_migrations",
+                config.cleanup_orphaned_node_migrations_tera_gas,
+                1,
+            ),
+            (
+                "clean_foreign_chain_data",
+                config.clean_foreign_chain_data_tera_gas,
+                1,
+            ),
+            (
+                "remove_non_participant_tee_verifier_votes",
+                config.remove_non_participant_tee_verifier_votes_tera_gas,
+                0,
+            ),
+        ]
+        .map(|(method_name, tera_gas, weight)| {
+            (method_name.to_string(), Gas::from_tgas(tera_gas), weight)
+        })
+        .to_vec();
+        assert_eq!(promises, expected);
+    }
 
     #[test]
     #[should_panic(expected = "Caller must be the signer account")]

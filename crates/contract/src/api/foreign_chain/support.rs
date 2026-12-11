@@ -7,7 +7,6 @@ use crate::state::ProtocolContractState;
 use crate::{MpcContract, MpcContractExt};
 use near_mpc_contract_interface::types::{self as dtos};
 use near_sdk::{env, log, near};
-use std::collections::BTreeSet;
 
 #[near]
 impl MpcContract {
@@ -50,15 +49,9 @@ impl MpcContract {
             log!("Skipping available foreign chains recomputation");
             return;
         };
-        let active_tls_keys: BTreeSet<_> = params
-            .participants()
-            .participants()
-            .iter()
-            .map(|(_, _, info)| info.tls_public_key.clone())
-            .collect();
         self.foreign_chains
             .get_mut()
-            .update_available_chains_config_cache(&active_tls_keys, signing_threshold);
+            .update_available_chains_config_cache(params.participants(), signing_threshold);
     }
 
     /// Vote on per-chain RPC provider whitelist state. The input is keyed by
@@ -126,15 +119,9 @@ impl MpcContract {
             }
         };
 
-        let active_tls_keys: std::collections::BTreeSet<dtos::Ed25519PublicKey> = participants
-            .participants()
-            .iter()
-            .map(|(_, _, info)| info.tls_public_key.clone())
-            .collect();
-
         self.foreign_chains
             .get_mut()
-            .remove_stale_configs(&active_tls_keys);
+            .remove_non_participant_configs(participants);
 
         self.foreign_chains
             .get_mut()
@@ -181,7 +168,7 @@ mod tests {
     use near_sdk::{AccountId, NearToken, testing_env};
     use rand::{SeedableRng, rngs::StdRng};
     use rstest::rstest;
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, BTreeSet};
     use std::panic;
     use std::str::FromStr;
 

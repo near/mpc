@@ -1,5 +1,6 @@
 pub mod consts;
 pub mod contract_build;
+pub mod foreign_chain_utils;
 pub mod initializing_utils;
 pub mod interface;
 pub mod mpc_contract;

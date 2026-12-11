@@ -12,8 +12,10 @@ use crate::primitives::thresholds::{
     GovernanceThreshold, GovernanceThresholdParameters, ProposedGovernanceThresholdParameters,
 };
 use crate::state::ProtocolContractState;
+use crate::state::key_event;
 use crate::state::test_utils;
 use crate::storage_keys::StorageKey;
+use crate::tee::test_utils::Environment;
 use dtos::{
     Attestation, Curve, DomainConfig, DomainId, DomainPurpose, MockAttestation, Protocol,
     ReconstructionThreshold,
@@ -286,6 +288,38 @@ pub(crate) fn must_get_attested_signer_key(
         .get(tls_public_key)
         .expect("a node must be attested under the TLS key");
     near_sdk::PublicKey::from(node.signer_public_key.clone())
+}
+
+/// Sets the context of `account_id` calling with the signer key of its attested node.
+pub(crate) fn attested_context(
+    contract: &MpcContract,
+    participants: &Participants,
+    account_id: &AccountId,
+    rng: &mut impl rand::RngExt,
+) {
+    let info = participants.info(account_id).unwrap();
+    Environment::new(Some(0), Some(account_id.clone()), None, rng)
+        .set_pk(must_get_attested_signer_key(contract, &info.tls_public_key));
+}
+
+/// The resharing leader starts `key_event_id`, then each of `voters` casts `vote_reshared`.
+pub(crate) fn start_reshare_instance_and_vote<'a>(
+    contract: &mut MpcContract,
+    participants: &Participants,
+    key_event_id: dtos::KeyEventId,
+    voters: impl IntoIterator<Item = &'a AccountId>,
+    rng: &mut impl rand::RngExt,
+) {
+    let ProtocolContractState::Resharing(resharing) = &contract.protocol_state else {
+        panic!("expected Resharing state");
+    };
+    let (leader, _) = key_event::tests::find_leader(&resharing.resharing_key);
+    attested_context(contract, participants, &leader, rng);
+    contract.start_reshare_instance(key_event_id).unwrap();
+    for account_id in voters {
+        attested_context(contract, participants, account_id, rng);
+        contract.vote_reshared(key_event_id).unwrap();
+    }
 }
 
 /// Temporarily sets the testing environment so that calls appear

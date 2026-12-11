@@ -4,6 +4,7 @@ use near_mpc_contract_interface::types as dtos;
 use near_sdk::{near, store::IterableMap};
 
 use crate::foreign_chain_rpc::ForeignChainRpcWhitelist;
+use crate::primitives::participants::Participants;
 use crate::storage_keys::StorageKey;
 
 /// The TLS-key-keyed foreign-chain state: the RPC provider whitelist, the per-node chain
@@ -40,13 +41,13 @@ impl ForeignChainsMetadata {
 
     pub(crate) fn update_available_chains_config_cache(
         &mut self,
-        active_tls_keys: &BTreeSet<dtos::Ed25519PublicKey>,
+        participants: &Participants,
         signing_threshold: dtos::SigningThreshold,
     ) {
         let mut chain_to_supporter_count: std::collections::BTreeMap<dtos::ForeignChain, u64> =
             std::collections::BTreeMap::new();
-        for tls_key in active_tls_keys {
-            let Some(chains) = self.foreign_chains_configs.get(tls_key) else {
+        for tls_key in tls_public_keys(participants) {
+            let Some(chains) = self.foreign_chains_configs.get(&tls_key) else {
                 continue;
             };
             for chain in chains.iter() {
@@ -69,10 +70,9 @@ impl ForeignChainsMetadata {
             .into();
     }
 
-    pub(crate) fn remove_stale_configs(
-        &mut self,
-        active_tls_keys: &BTreeSet<dtos::Ed25519PublicKey>,
-    ) {
+    /// Also drops a migration destination's pre-registered config, its node registers again once it is a participant.
+    pub(crate) fn remove_non_participant_configs(&mut self, participants: &Participants) {
+        let active_tls_keys = tls_public_keys(participants);
         let stale_tls_keys: Vec<dtos::Ed25519PublicKey> = self
             .foreign_chains_configs
             .keys()
@@ -93,14 +93,24 @@ impl ForeignChainsMetadata {
     }
 }
 
+fn tls_public_keys(participants: &Participants) -> BTreeSet<dtos::Ed25519PublicKey> {
+    participants
+        .participants()
+        .iter()
+        .map(|(_, _, info)| info.tls_public_key.clone())
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
 
     use near_sdk::test_utils::VMContextBuilder;
     use near_sdk::testing_env;
+    use rand::{SeedableRng, rngs::StdRng};
 
     use super::*;
+    use crate::primitives::test_utils;
 
     #[cfg(all(feature = "__abi-generate", not(target_arch = "wasm32")))]
     #[test]
@@ -142,20 +152,26 @@ mod tests {
 
     #[test]
     #[expect(non_snake_case)]
-    fn remove_stale_configs__should_remove_entries_not_in_active_set() {
+    fn remove_non_participant_configs__should_keep_only_the_configs_of_participants() {
         // Given
         let mut meta = setup();
-        let tls_key_a = make_key(1);
-        let tls_key_b = make_key(2);
-        meta.register(tls_key_a.clone(), empty_config());
-        meta.register(tls_key_b.clone(), empty_config());
+        let mut rng = StdRng::seed_from_u64(42);
+        let participants = test_utils::gen_participants(3, &mut rng);
+        let participant_tls_keys = tls_public_keys(&participants);
+        for tls_key in &participant_tls_keys {
+            meta.register(tls_key.clone(), empty_config());
+        }
+        meta.register(make_key(1), empty_config());
 
-        // When — only tls_key_a is active
-        let active = BTreeSet::from([tls_key_a.clone()]);
-        meta.remove_stale_configs(&active);
+        // When
+        meta.remove_non_participant_configs(&participants);
 
         // Then
-        assert!(meta.foreign_chains_configs.contains_key(&tls_key_a));
-        assert!(!meta.foreign_chains_configs.contains_key(&tls_key_b));
+        let expected: dtos::ForeignChainsConfigs = participant_tls_keys
+            .into_iter()
+            .map(|tls_key| (tls_key, empty_config()))
+            .collect::<std::collections::BTreeMap<_, _>>()
+            .into();
+        assert_eq!(meta.snapshot_by_node(), expected);
     }
 }

@@ -1,7 +1,7 @@
 use crate::sandbox::utils::{
     self,
     consts::PARTICIPANT_LEN,
-    initializing_utils,
+    foreign_chain_utils, initializing_utils,
     sandbox_mpc_contract::{SandboxMpcContract, SandboxMpcContractExt as _},
     shared_key_utils::{self, DomainKey},
     sign_utils::{self, PendingSignRequest},
@@ -651,17 +651,7 @@ pub async fn make_foreign_chain_available(
     .await
     .expect("whitelist vote should succeed");
 
-    transactions::execute_async_handle_calls(accounts, contract, |handle| {
-        let foreign_chains_config: dtos::ForeignChainsConfig = BTreeSet::from([chain]).into();
-        let foreign_chains_config = foreign_chains_config.clone();
-        async move {
-            handle
-                .register_foreign_chains_config(foreign_chains_config)
-                .await
-        }
-    })
-    .await
-    .expect("foreign chains config registration should succeed");
+    foreign_chain_utils::register_foreign_chains_configs(contract, accounts, &[chain]).await;
 }
 
 /// Poll the contract until a pending foreign-tx request appears (or panic after timeout).
