@@ -253,9 +253,8 @@ pub static MPC_NUM_REQUESTS_WITHOUT_REFINED_LEADER_TOTAL: LazyLock<prometheus::I
     LazyLock::new(|| {
         prometheus::register_int_counter_vec!(
             "mpc_num_requests_without_refined_leader_total",
-            "Number of queue passes where a request had eligible leaders, but none was allowed \
-             by the eligible-leaders refiner (e.g. no participant supports the request's \
-             foreign chain), so the request stays parked",
+            "Number of queue passes where a request on a foreign chain had no leader candidate \
+             (i.e. too few eligible participants support the chain), so the request stays parked",
             &["request_type", "chain"]
         )
         .unwrap()

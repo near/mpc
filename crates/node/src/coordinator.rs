@@ -24,6 +24,7 @@ use crate::providers::eddsa::EddsaSignatureProvider;
 use crate::providers::robust_ecdsa::RobustEcdsaSignatureProvider;
 use crate::providers::verify_foreign_tx::VerifyForeignTxProvider;
 use crate::providers::{DomainKeyshare, EcdsaSignatureProvider};
+use crate::requests::leader_selection::LeaderCandidateReader;
 use crate::runtime::{self, AsyncDroppableRuntime};
 use crate::storage::SignRequestStorage;
 use crate::storage::{CKDRequestStorage, VerifyForeignTransactionRequestStorage};
@@ -710,18 +711,16 @@ where
                 // and remain after the reshare supports it. With no ForeignTx
                 // domain nothing can be available, so the resolver isn't
                 // spawned and the provider sees a constant empty map.
-                let foreign_tx_required_active_signers =
-                    foreign_chain_policy::foreign_tx_required_active_signers(
-                        &running_state.domains,
-                    );
+                let foreign_tx_signing_threshold =
+                    foreign_chain_policy::foreign_tx_signing_threshold(&running_state.domains);
                 let (supporters_by_foreign_chain, _supporters_resolver_task) =
-                    match foreign_tx_required_active_signers {
-                        Some(required_active_signers) => {
+                    match foreign_tx_signing_threshold {
+                        Some(foreign_tx_signing_threshold) => {
                             let (receiver, task) =
                                 foreign_chain_policy::spawn_supporters_by_foreign_chain(
                                     foreign_chain_supporters_receiver,
                                     running_mpc_config.participants.clone(),
-                                    required_active_signers,
+                                    foreign_tx_signing_threshold,
                                 );
                             (receiver, Some(task))
                         }
@@ -734,11 +733,27 @@ where
                         }
                     };
 
+                let signing_thresholds = running_state
+                    .domains
+                    .iter()
+                    .map(|domain| {
+                        let signing_threshold = domain
+                            .protocol
+                            .signing_threshold(domain.reconstruction_threshold);
+                        (domain.id, signing_threshold)
+                    })
+                    .collect();
+                let leader_candidate_reader = LeaderCandidateReader::new(
+                    network_client.all_participant_ids(),
+                    network_client.clone(),
+                    supporters_by_foreign_chain.clone(),
+                    signing_thresholds,
+                );
+
                 let verify_foreign_tx_provider = Arc::new(VerifyForeignTxProvider::new(
                     config_file.clone().into(),
                     supporters_by_foreign_chain,
                     foreign_chain_whitelist_receiver,
-                    foreign_tx_required_active_signers,
                     verify_foreign_tx_request_store.clone(),
                     ecdsa_signature_provider.clone(),
                 )?);
@@ -746,6 +761,7 @@ where
                 let mpc_client = Arc::new(MpcClient::new(
                     config_file.into(),
                     network_client,
+                    leader_candidate_reader,
                     sign_request_store,
                     ckd_request_store,
                     verify_foreign_tx_request_store,
