@@ -1,10 +1,24 @@
 # Proactive key refresh
 
-**Status:** Proposed — designed in [#5620](https://github.com/near/mpc/issues/5620), tracked in [#3173](https://github.com/near/mpc/issues/3173), reference implementation in [#5348](https://github.com/near/mpc/pull/5348)\
-**Date:** 2026-12-11
+**Date:** 2026-12-11\
+**Purpose:** agree on how proactive key refresh works before its implementation is reviewed in
+smaller PRs.
+
+## Background
+
+A key refresh reshares every key onto the same participants and thresholds. The public keys stay
+the same, but keyshares leaked earlier stop being useful (see
+[proactive security](../../crates/threshold-signatures/docs/proactive-security.md)).
+
+Today a refresh needs a threshold of participants to vote for it, and in practice nobody does.
+
+## The design in short
 
 **30 days after the last resharing, any single participant can start a key refresh with one
 transaction. No vote is needed.**
+
+The contract keeps track of when the last resharing completed and rejects a trigger that comes
+too early. The timeline shows one such cycle:
 
 ```
         1                                    2         3          4
@@ -17,17 +31,6 @@ transaction. No vote is needed.**
 2. The refresh is due.
 3. Any one participant triggers it.
 4. Every node holds new keyshares, and the 30 days start over.
-
-## Why
-
-A key refresh reshares every key onto the same participants and thresholds. The public keys stay
-the same, but keyshares leaked earlier stop being useful (see
-[proactive security](../../crates/threshold-signatures/docs/proactive-security.md)).
-
-| | Who starts a refresh |
-| --- | --- |
-| Today | A threshold of participants, by voting. In practice nobody does. |
-| With this change | One participant, once it is due. |
 
 ## Decisions
 
@@ -80,3 +83,8 @@ step 5 needs all three.
 - Nodes trigger the refresh automatically.
 - A cooldown after a failed or cancelled refresh, which automatic triggering needs.
 - Validation of `key_refresh_period_seconds`.
+
+## Links
+
+- Tracking issue: [#3173](https://github.com/near/mpc/issues/3173)
+- Reference implementation: [#5348](https://github.com/near/mpc/pull/5348)
