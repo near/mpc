@@ -2,13 +2,9 @@ use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
 use rand::SeedableRng;
 use std::hint;
 use threshold_signatures::{
-    ecdsa::{
-        BitVector,
-        pvw08::{self, Crs, ReceiverSecrets},
-        pvw08_session_id, random_pvw08_messages, run_batch_random_ot, run_pvw08_batch_ot_on,
-    },
+    ecdsa::pvw08::{self, Crs, ReceiverSecrets},
     participants::Participant,
-    test_utils::MockCryptoRng,
+    test_utils::{MockCryptoRng, ot},
 };
 
 const SESSION: &str = "pvw08 benchmark session";
@@ -19,11 +15,11 @@ fn bench_steps(c: &mut Criterion) {
     let mut rng = MockCryptoRng::seed_from_u64(42);
     let sender = Participant::from(0u32);
     let receiver = Participant::from(1u32);
-    let sid = pvw08_session_id(SESSION).expect("hashing should succeed");
+    let sid = ot::pvw08_session_id(SESSION).expect("hashing should succeed");
     let crs = Crs::derive(&sid, sender, receiver).expect("derivation should succeed");
 
-    let secrets = ReceiverSecrets::new(&BitVector::random(&mut rng), &mut rng);
-    let messages = random_pvw08_messages(&mut rng);
+    let secrets = ReceiverSecrets::new(&ot::BitVector::random(&mut rng), &mut rng);
+    let messages = ot::random_pvw08_messages(&mut rng);
     let public_keys = secrets.public_keys(&crs);
     let public_keys = public_keys
         .as_slice()
@@ -63,17 +59,17 @@ fn bench_against_co15(c: &mut Criterion) {
     let mut rng = MockCryptoRng::seed_from_u64(42);
     let sender = Participant::from(0u32);
     let receiver = Participant::from(1u32);
-    let sid = pvw08_session_id(SESSION).expect("hashing should succeed");
+    let sid = ot::pvw08_session_id(SESSION).expect("hashing should succeed");
     let derive = || Crs::derive(&sid, sender, receiver).expect("derivation should succeed");
-    let messages = random_pvw08_messages(&mut rng);
-    let choices = BitVector::random(&mut rng);
+    let messages = ot::random_pvw08_messages(&mut rng);
+    let choices = ot::BitVector::random(&mut rng);
 
     group.bench_function("pvw08", |b| {
         b.iter_batched(
             || (derive(), derive()),
             |(sender_crs, receiver_crs)| {
                 hint::black_box(
-                    run_pvw08_batch_ot_on(sender_crs, receiver_crs, messages, choices)
+                    ot::run_pvw08_batch_ot_on(sender_crs, receiver_crs, messages, choices)
                         .expect("protocol should succeed"),
                 )
             },
@@ -81,7 +77,7 @@ fn bench_against_co15(c: &mut Criterion) {
         );
     });
     group.bench_function("co15", |b| {
-        b.iter(|| hint::black_box(run_batch_random_ot().expect("protocol should succeed")));
+        b.iter(|| hint::black_box(ot::run_batch_random_ot().expect("protocol should succeed")));
     });
     group.finish();
 }

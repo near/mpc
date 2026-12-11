@@ -5,7 +5,8 @@ use rand_core::CryptoRngCore;
 
 use super::base::co15::BatchRandomOTOutputSender;
 use super::base::pvw08::{self, ChosenMessages, Crs};
-use super::bits::{BitVector, SquareBitMatrix};
+pub use super::bits::BitVector;
+use super::bits::SquareBitMatrix;
 
 use crate::test_utils::MockCryptoRng;
 
@@ -46,7 +47,6 @@ pub fn run_batch_random_ot()
 
 pub type Pvw08Messages = [[ProjectivePoint; 2]; SECURITY_PARAMETER];
 
-/// Derives a session identifier from `label`.
 pub fn pvw08_session_id(label: &str) -> Result<SessionId, ProtocolError> {
     hash::hash(&label).map(SessionId::from)
 }

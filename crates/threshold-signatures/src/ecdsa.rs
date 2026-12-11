@@ -3,7 +3,7 @@
 pub mod ot_based_ecdsa;
 pub mod robust_ecdsa;
 
-mod ot;
+pub(crate) mod ot;
 mod signature;
 
 pub(crate) use frost_secp256k1::{Field, Group, Secp256K1Group, Secp256K1ScalarField};
@@ -21,11 +21,6 @@ pub type Polynomial = crate::crypto::polynomials::Polynomial<Secp256K1Sha256>;
 pub type PolynomialCommitment = crate::crypto::polynomials::PolynomialCommitment<Secp256K1Sha256>;
 
 pub use ot::base::pvw08;
-#[cfg(feature = "test-utils")]
-pub use ot::{
-    bits::BitVector,
-    test::{pvw08_session_id, random_pvw08_messages, run_batch_random_ot, run_pvw08_batch_ot_on},
-};
 pub(crate) use signature::x_coordinate;
 pub use signature::{Signature, SignatureOption};
 

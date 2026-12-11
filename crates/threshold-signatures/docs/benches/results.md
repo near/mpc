@@ -260,6 +260,10 @@ The time includes the sampling of each party's randomness. For PVW08 it excludes
 of the common reference string, which a pair of parties computes once for many batches, and the
 sampling of the sender's messages.
 
+The two runs do not do the same work, so the ratio is not that of a drop-in replacement. CO15 is
+a random OT: it hashes its outputs into 128-bit keys within the measured time. The PVW08 run
+transfers messages that it is given and outputs group elements, without deriving keys from them.
+
 | Base OT | Transfers | Sender + receiver |
 |:-------:|:---------:|------------------:|
 | **CO15**  | 128 | 25.09 ms |
