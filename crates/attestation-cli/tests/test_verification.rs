@@ -198,7 +198,7 @@ fn verify_at_timestamp__should_reject_dev_image_attestation_with_default_measure
 
 #[rstest]
 fn verify_at_timestamp__should_accept_release_image_attestation_with_default_measurements(
-    #[values(&DSTACK_0_6_5, &DSTACK_0_6_7)] fixture: &AttestationFixture,
+    #[values(&DSTACK_0_6_5, &DSTACK_0_6_8)] fixture: &AttestationFixture,
 ) {
     // Given
     let static_data = make_static_web_data(fixture);

@@ -323,7 +323,7 @@ pub fn default_measurements() -> ExpectedMeasurements {
 pub fn production_measurements() -> [ExpectedMeasurements; 3] {
     [
         default_measurements(),
-        // TODO(#5610): drop dstack 0.6.5 once every node runs dstack 0.6.7.
+        // TODO(#5610): drop dstack 0.6.5 once every node runs dstack 0.6.8.
         include_measurements!("assets/tcb_info_dstack_0.6.5.json"),
         // TODO(#5237): drop dstack 0.5.8 once every node runs dstack 0.6.
         include_measurements!("assets/tcb_info_dstack_0.5.8.json"),
