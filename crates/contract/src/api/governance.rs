@@ -133,7 +133,6 @@ mod tests {
     use crate::primitives::proposal_hash::ToProposalHash;
     use crate::primitives::test_utils;
     use crate::primitives::thresholds::GovernanceThresholdParameters;
-    use crate::state::key_event::tests;
     use crate::tee::tee_state::TeeState;
     use crate::tee::test_utils::Environment;
     use dtos::{DomainId, ParticipantCount, Protocol, ReconstructionThreshold};
@@ -567,10 +566,6 @@ mod tests {
         for (account_id, _, _) in participants.participants().iter().take(2) {
             api::test_utils::vote_params(&mut contract, account_id, &proposal).unwrap();
         }
-        let ProtocolContractState::Resharing(resharing) = &contract.protocol_state else {
-            panic!("expected Resharing state");
-        };
-        let (leader, _) = tests::find_leader(&resharing.resharing_key);
 
         // When: the resharing completes with the same participants
         let key_event_id = KeyEventId {
@@ -578,12 +573,16 @@ mod tests {
             domain_id,
             epoch_id: EpochId::new(1),
         };
-        attested_context(&contract, &participants, &leader, &mut rng);
-        contract.start_reshare_instance(key_event_id).unwrap();
-        for (account_id, _, _) in participants.participants() {
-            attested_context(&contract, &participants, account_id, &mut rng);
-            contract.vote_reshared(key_event_id).unwrap();
-        }
+        api::test_utils::start_reshare_instance_and_vote(
+            &mut contract,
+            &participants,
+            key_event_id,
+            participants
+                .participants()
+                .iter()
+                .map(|(account_id, _, _)| account_id),
+            &mut rng,
+        );
 
         // Then
         assert_matches!(&contract.protocol_state, ProtocolContractState::Running(_));
@@ -630,20 +629,6 @@ mod tests {
         assert_matches!(&contract.protocol_state, ProtocolContractState::Running(_));
         assert_eq!(contract.protocol_state.active_participants().len(), 2);
         assert!(contract.add_domains_votes.is_empty());
-    }
-
-    /// Installs a context where `account_id` calls as an attested participant, signing with the
-    /// account key of its attested node.
-    fn attested_context(
-        contract: &MpcContract,
-        participants: &Participants,
-        account_id: &AccountId,
-        rng: &mut impl rand::RngExt,
-    ) {
-        let info = participants.info(account_id).unwrap();
-        Environment::new(Some(0), Some(account_id.clone()), None, rng).set_pk(
-            api::test_utils::must_get_attested_signer_key(contract, &info.tls_public_key),
-        );
     }
 
     /// Drives a 3-participant Running contract with one domain into Resharing: a threshold of
@@ -854,21 +839,21 @@ mod tests {
         assert!(!contract.parameters_votes.is_empty());
 
         // When: the resharing completes
-        let ProtocolContractState::Resharing(resharing) = &contract.protocol_state else {
-            panic!("expected Resharing state");
-        };
-        let (leader, _) = tests::find_leader(&resharing.resharing_key);
         let key_event_id = KeyEventId {
             attempt_id: AttemptId::new(),
             domain_id,
             epoch_id: EpochId::new(1),
         };
-        attested_context(&contract, &participants, &leader, &mut rng);
-        contract.start_reshare_instance(key_event_id).unwrap();
-        for (account_id, _, _) in participants.participants() {
-            attested_context(&contract, &participants, account_id, &mut rng);
-            contract.vote_reshared(key_event_id).unwrap();
-        }
+        api::test_utils::start_reshare_instance_and_vote(
+            &mut contract,
+            &participants,
+            key_event_id,
+            participants
+                .participants()
+                .iter()
+                .map(|(account_id, _, _)| account_id),
+            &mut rng,
+        );
 
         // Then
         assert_matches!(&contract.protocol_state, ProtocolContractState::Running(_));

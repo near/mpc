@@ -4,6 +4,7 @@ pub mod foreign_chain_request;
 pub mod mainnet_protocol;
 pub mod participants_gas;
 pub mod sign;
+pub mod stale_data_cleanup_after_resharing;
 pub mod tee;
 pub mod tee_cleanup_after_resharing;
 pub mod tee_verifier;

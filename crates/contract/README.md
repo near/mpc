@@ -353,6 +353,7 @@ These functions require the caller to be a participant or candidate.
 | `parameters_votes()`                                                   | Returns pending `vote_new_parameters` votes, keyed by the proposal hash of the `ProposedGovernanceThresholdParameters` voted for, with the accounts backing each.                                   | `GovernanceThresholdParametersVotes` | TBD | TBD |
 | `add_domains_votes()`                                                      | Returns pending `vote_add_domains` votes, keyed by the proposal hash of the `DomainConfig` list voted for, with the participants backing each.                                                     | `AddDomainsVotes` | TBD | TBD |
 | `clean_tee_status()`                                                       | Private endpoint. Cleans up TEE information for non-participants after resharing. Only callable by the contract itself via a promise.                                                              | `Result<(), Error>`      | TBD             | TBD                |
+| `clean_foreign_chain_data()`                                               | Private endpoint. Removes the foreign-chain configs and RPC provider votes of non-participants after resharing. Gets its static gas plus a share of the unused gas of `vote_reshared`.            | `Result<(), Error>`      | TBD             | TBD                |
 
 ## Building the contract
 

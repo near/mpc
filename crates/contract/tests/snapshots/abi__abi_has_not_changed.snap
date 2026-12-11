@@ -140,7 +140,7 @@ expression: abi
       },
       {
         "name": "clean_foreign_chain_data",
-        "doc": " Private endpoint to clean up foreign chain policy votes and node configurations\n for non-participants after resharing.",
+        "doc": " Drops foreign-chain data of non-participants; gets a share of the unused gas of [`Self::vote_reshared`].",
         "kind": "call",
         "modifiers": [
           "private"
@@ -3257,7 +3257,7 @@ expression: abi
               "minimum": 0.0
             },
             "clean_foreign_chain_data_tera_gas": {
-              "description": "Prepaid gas for a `clean_foreign_chain_data` call.",
+              "description": "Minimum prepaid gas for a `clean_foreign_chain_data` call; also gets a share of the unused gas of `vote_reshared`.",
               "type": "integer",
               "format": "uint64",
               "minimum": 0.0
@@ -3275,7 +3275,7 @@ expression: abi
               "minimum": 0.0
             },
             "cleanup_orphaned_node_migrations_tera_gas": {
-              "description": "Prepaid gas for a `cleanup_orphaned_node_migrations` call.",
+              "description": "Minimum prepaid gas for a `cleanup_orphaned_node_migrations` call; also gets a share of the unused gas of `vote_reshared`.",
               "type": "integer",
               "format": "uint64",
               "minimum": 0.0
@@ -3939,7 +3939,7 @@ expression: abi
               "minimum": 0.0
             },
             "clean_foreign_chain_data_tera_gas": {
-              "description": "Prepaid gas for a `clean_foreign_chain_data` call.",
+              "description": "Minimum prepaid gas for a `clean_foreign_chain_data` call; also gets a share of the unused gas of `vote_reshared`.",
               "type": [
                 "integer",
                 "null"
@@ -3966,7 +3966,7 @@ expression: abi
               "minimum": 0.0
             },
             "cleanup_orphaned_node_migrations_tera_gas": {
-              "description": "Prepaid gas for a `cleanup_orphaned_node_migrations` call.",
+              "description": "Minimum prepaid gas for a `cleanup_orphaned_node_migrations` call; also gets a share of the unused gas of `vote_reshared`.",
               "type": [
                 "integer",
                 "null"
