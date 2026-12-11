@@ -1,7 +1,7 @@
 use crate::assets::cleanup::{self, EpochData};
 use crate::config::{MpcConfig, ParticipantInfo, ParticipantsConfig, SecretsConfig};
 use crate::db::SecretDB;
-use crate::foreign_chain_policy::{self, SupportersByForeignChain};
+use crate::foreign_chain_policy;
 use crate::foreign_chain_registrar;
 use crate::indexer::foreign_chain::{ForeignChainSupporters, ForeignChainWhitelist};
 use crate::indexer::handler::ChainBlockUpdate;
@@ -38,7 +38,7 @@ use mpc_primitives::{EpochId, ReconstructionThreshold};
 use near_account_id::AccountId;
 use near_mpc_contract_interface::types as dtos;
 use near_time::Clock;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::future::Future;
 use std::sync::{Arc, Mutex};
 use threshold_signatures::{confidential_key_derivation, ecdsa, frost::eddsa};
@@ -708,29 +708,14 @@ where
                 // `running_mpc_config.participants` is the running set retained
                 // to resharing survivors (active ∩ prospective), so only nodes
                 // that can sign now and remain after the reshare count as
-                // supporters of a chain. With no ForeignTx domain nothing can
-                // be available, so the resolver isn't spawned and the provider
-                // sees a constant empty map.
-                let has_foreign_tx_domain = running_state
-                    .domains
-                    .iter()
-                    .any(|domain| domain.purpose == dtos::DomainPurpose::ForeignTx);
+                // supporters of a chain.
                 let (supporters_by_foreign_chain, _supporters_resolver_task) =
-                    if has_foreign_tx_domain {
-                        let (receiver, task) =
-                            foreign_chain_policy::spawn_supporters_by_foreign_chain(
-                                foreign_chain_supporters_receiver,
-                                running_mpc_config.participants.clone(),
-                            );
-                        (receiver, Some(task))
-                    } else {
-                        // No resolver to feed it: the sender is dropped on
-                        // purpose and the provider sees a constant empty map.
-                        let (_sender, receiver) = watch::channel(SupportersByForeignChain::new());
-                        (receiver, None)
-                    };
+                    foreign_chain_policy::spawn_supporters_by_foreign_chain(
+                        foreign_chain_supporters_receiver,
+                        running_mpc_config.participants.clone(),
+                    );
 
-                let signing_thresholds: BTreeMap<_, _> = running_state
+                let signing_thresholds = running_state
                     .domains
                     .iter()
                     .map(|domain| {
@@ -744,13 +729,12 @@ where
                     network_client.all_participant_ids(),
                     network_client.clone(),
                     supporters_by_foreign_chain.clone(),
-                    signing_thresholds.clone(),
+                    signing_thresholds,
                 );
 
                 let verify_foreign_tx_provider = Arc::new(VerifyForeignTxProvider::new(
                     config_file.clone().into(),
                     supporters_by_foreign_chain,
-                    signing_thresholds,
                     foreign_chain_whitelist_receiver,
                     verify_foreign_tx_request_store.clone(),
                     ecdsa_signature_provider.clone(),

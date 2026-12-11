@@ -67,10 +67,6 @@ async fn await_updated_supporters(
     ))
 }
 
-/// The upstream snapshot keys supporters by TLS key over all registrations
-/// (prospective or stale ones included) and may come from a different block
-/// than `participants_config`. Only supporters resolving to
-/// `participants_config`, the participants this node can sign with, are kept.
 fn resolve_supporters_by_foreign_chain(
     supporters_by_tls_key: &ForeignChainSupporters,
     participants_config: &ParticipantsConfig,

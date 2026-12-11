@@ -31,10 +31,8 @@ use foreign_chain_rpc_interfaces::sui::GrpcSuiClient;
 use mpc_node_config::{
     ConfigFile, ForeignChainConfig, ForeignChainProviderConfig, ForeignChainsConfig,
 };
-use near_mpc_contract_interface::types as dtos;
 use near_mpc_contract_interface::types::{ForeignChain, ProviderId};
 use provider_call_metrics::ProviderCallMetrics;
-use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::watch;
@@ -198,7 +196,6 @@ pub struct VerifyForeignTxProvider {
     config: Arc<ConfigFile>,
     inspectors: ForeignChainInspectors<HttpClient>,
     supporters_by_foreign_chain: watch::Receiver<SupportersByForeignChain>,
-    signing_thresholds: BTreeMap<dtos::DomainId, dtos::SigningThreshold>,
     foreign_chain_whitelist: watch::Receiver<ForeignChainWhitelist>,
     verify_foreign_tx_request_store: Arc<VerifyForeignTransactionRequestStorage>,
     ecdsa_signature_provider: Arc<EcdsaSignatureProvider>,
@@ -208,7 +205,6 @@ impl VerifyForeignTxProvider {
     pub fn new(
         config: Arc<ConfigFile>,
         supporters_by_foreign_chain: watch::Receiver<SupportersByForeignChain>,
-        signing_thresholds: BTreeMap<dtos::DomainId, dtos::SigningThreshold>,
         foreign_chain_whitelist: watch::Receiver<ForeignChainWhitelist>,
         verify_foreign_tx_request_store: Arc<VerifyForeignTransactionRequestStorage>,
         ecdsa_signature_provider: Arc<EcdsaSignatureProvider>,
@@ -218,7 +214,6 @@ impl VerifyForeignTxProvider {
             config,
             inspectors,
             supporters_by_foreign_chain,
-            signing_thresholds,
             foreign_chain_whitelist,
             verify_foreign_tx_request_store,
             ecdsa_signature_provider,
