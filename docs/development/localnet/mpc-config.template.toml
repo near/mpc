@@ -21,6 +21,8 @@ type = "local"
 [log]
 format = "plain"
 filter = "info"
+# max_log_files = 336
+# server_bind_address = "127.0.0.1:35000" # unique per node on a shared host
 
 [node]
 my_near_account_id = "$NEAR_ACCOUNT_ID"

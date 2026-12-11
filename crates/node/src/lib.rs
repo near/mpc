@@ -50,6 +50,7 @@ mod foreign_chain_rpc_policy;
 mod home_paths;
 mod indexer;
 mod key_events;
+mod log_server;
 mod mpc_client;
 mod network;
 mod protocol;
