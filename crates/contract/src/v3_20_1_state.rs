@@ -7,12 +7,10 @@
 //! However, this approach (a) requires manual effort from a developer and (b) increases the binary size.
 //! A better approach: only copy the structures that have changed and import the rest from the existing codebase.
 
-use std::collections::BTreeSet;
-
 use borsh::{BorshDeserialize, BorshSerialize};
 use mpc_primitives::hash::GenesisHash;
 use near_mpc_contract_interface::types::{
-    self as dtos, CKDRequest, SignatureRequest, VerifyForeignTransactionRequest, YieldIndex,
+    CKDRequest, SignatureRequest, VerifyForeignTransactionRequest, YieldIndex,
 };
 use near_sdk::{
     AccountId, env,
@@ -59,15 +57,9 @@ impl From<MpcContract> for crate::MpcContract {
         };
 
         // `clean_foreign_chain_data` ran out of gas after past resharings and left these behind.
-        let active_tls_keys: BTreeSet<dtos::Ed25519PublicKey> = running
-            .participants()
-            .participants()
-            .iter()
-            .map(|(_, _, info)| info.tls_public_key.clone())
-            .collect();
         old.foreign_chains
             .get_mut()
-            .remove_stale_configs(&active_tls_keys);
+            .remove_non_participant_configs(running.participants());
 
         crate::MpcContract {
             protocol_state: old.protocol_state,
@@ -97,8 +89,10 @@ mod tests {
     use crate::primitives;
     use crate::state;
     use crate::storage_keys::StorageKey;
+    use near_mpc_contract_interface::types as dtos;
     use near_sdk::{test_utils::VMContextBuilder, testing_env};
     use rand::{SeedableRng, rngs::StdRng};
+    use std::collections::BTreeSet;
 
     fn old_contract(protocol_state: ProtocolContractState, config: Config) -> MpcContract {
         MpcContract {

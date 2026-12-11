@@ -49,7 +49,6 @@ pub async fn vote_in_whitelist(
 ) {
     let threshold = utils::mpc_contract::assert_running_return_threshold(contract).await;
     let threshold = usize::try_from(threshold.0).expect("threshold should fit in usize");
-    // One chain per vote: the vote that applies a batch outgrows its gas as the batch grows.
     for (chain, entry) in &whitelist {
         let batch = NonEmptyBTreeMap::new(*chain, entry.clone());
         transactions::execute_async_handle_calls(&accounts[..threshold], contract, |handle| {
