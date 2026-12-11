@@ -455,39 +455,6 @@ pub async fn prepay_and_submit_tee_attestations(
     Ok(())
 }
 
-/// Submit mock attestations for all participants in parallel.
-pub async fn submit_attestations(
-    contract: &SandboxMpcContract,
-    accounts: &[Account],
-    participants: &Participants,
-) {
-    let futures: Vec<_> = participants
-        .participants()
-        .iter()
-        .zip(accounts)
-        .enumerate()
-        .map(|(i, ((_, _, participant), account))| async move {
-            let attestation = Attestation::Mock(MockAttestation::Valid);
-            let tls_key = participant.tls_public_key.clone();
-            let success = utils::mpc_contract::submit_participant_info(
-                account,
-                contract,
-                &attestation,
-                &tls_key,
-            )
-            .await
-            .expect("submit_participant_info should not error")
-            .is_success();
-            assert!(
-                success,
-                "submit_participant_info failed for participant {}",
-                i
-            );
-        })
-        .collect();
-    futures::future::join_all(futures).await;
-}
-
 pub async fn prepay_and_submit_attestations(
     contract: &SandboxMpcContract,
     accounts: &[Account],

@@ -1,9 +1,14 @@
+mod storage_identifier;
+
+pub use storage_identifier::StorageIdentifier;
+
 use super::Keyshare;
 use anyhow::Context;
 use mpc_primitives::{EpochId, domain::DomainId};
 use near_mpc_bounded_collections::NonEmptyBTreeMap;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use storage_identifier::Replacement;
 use zeroize::Zeroizing;
 
 /// The single object we persist to permanent key storage.
@@ -98,32 +103,39 @@ impl PermanentKeyshareData {
 }
 
 /// Backend for storing the permanent keyshare data.
-#[async_trait::async_trait]
 pub trait PermanentKeyStorageBackend: Send + Sync {
     /// Loads the latest stored data; or None if no data was ever stored.
-    async fn load(&self) -> anyhow::Result<Option<Vec<u8>>>;
+    fn load(&self) -> impl Future<Output = anyhow::Result<Option<Vec<u8>>>> + Send;
     /// Stores the data, making it the latest. The local backend writes the data to a file named
     /// after `identifier` and then points the main file at it.
-    async fn store(&self, data: &[u8], identifier: &str) -> anyhow::Result<()>;
-    /// Lists the identifiers that data is stored under, in no particular order.
-    async fn list(&self) -> anyhow::Result<Vec<String>>;
+    fn store(
+        &self,
+        data: &[u8],
+        identifier: StorageIdentifier,
+    ) -> impl Future<Output = anyhow::Result<()>> + Send;
+    /// Lists the identifiers that data is stored under.
+    fn list(&self) -> impl Future<Output = anyhow::Result<BTreeSet<StorageIdentifier>>> + Send;
     /// Deletes the data stored under `identifiers`. Never changes what [`Self::load`] returns.
-    async fn delete(&self, identifiers: Vec<String>) -> anyhow::Result<()>;
+    fn delete(
+        &self,
+        identifiers: BTreeSet<StorageIdentifier>,
+    ) -> impl Future<Output = anyhow::Result<()>> + Send;
 }
 
 /// Manages permanent keyshares. These are the keyshares we see from the Running state.
 /// When we generate or reshare a key, that key goes into temporary key storage first,
 /// and only when we transition to Running do we move it to permanent key storage.
 ///
-/// Keysets older than the latest one are deleted, since a share of an earlier epoch still counts
-/// towards reconstructing the key. The exception is the newest keyset of an earlier epoch, kept
-/// as a fallback should the keys of the latest epoch prove unusable.
-pub struct PermanentKeyStorage {
-    backend: Box<dyn PermanentKeyStorageBackend>,
+/// Keysets that the latest one replaces are deleted, since a share of an earlier epoch still
+/// counts towards reconstructing the key. The exception is the newest of them from an earlier
+/// epoch, kept as a fallback should the keys of the latest epoch prove unusable. An older keyset
+/// with more domains is kept with a warning, since it means the stored keysets are inconsistent.
+pub struct PermanentKeyStorage<B> {
+    backend: B,
 }
 
-impl PermanentKeyStorage {
-    pub async fn new(backend: Box<dyn PermanentKeyStorageBackend>) -> anyhow::Result<Self> {
+impl<B: PermanentKeyStorageBackend> PermanentKeyStorage<B> {
+    pub async fn new(backend: B) -> anyhow::Result<Self> {
         let storage = Self { backend };
         // Fails at startup, not at the first key use, on keyshares that cannot be decrypted or parsed.
         storage
@@ -138,8 +150,8 @@ impl PermanentKeyStorage {
         Ok(data.map(|data| serde_json::from_slice(&data)).transpose()?)
     }
 
-    /// Deletes the keysets older than the stored one, except the newest one of an earlier epoch.
-    /// Deletes nothing when no keyset is stored.
+    /// Deletes the keysets that the stored one replaces, except the newest of them from an
+    /// earlier epoch. Deletes nothing when no keyset is stored.
     pub async fn prune(&self) -> anyhow::Result<()> {
         // Without a stored keyset, the files may be the only copies left.
         let Some(stored) = self.load().await? else {
@@ -150,6 +162,18 @@ impl PermanentKeyStorage {
 
     async fn delete_outdated(&self, current: StorageIdentifier) -> anyhow::Result<()> {
         let stored = self.backend.list().await?;
+        let not_replaced: Vec<String> = stored
+            .range(..current)
+            .filter(|id| current.replaces(**id) == Replacement::MustNotReplace)
+            .map(ToString::to_string)
+            .collect();
+        if !not_replaced.is_empty() {
+            tracing::warn!(
+                %current,
+                ?not_replaced,
+                "keeping older permanent keysets that the current one does not replace"
+            );
+        }
         self.backend
             .delete(identifiers_to_delete(current, &stored))
             .await
@@ -158,7 +182,7 @@ impl PermanentKeyStorage {
     /// Attempts to store the given [`PermanentKeyshareData`] in persistent storage,
     /// replacing existing data only if the new keyset is considered valid.
     ///
-    /// The keysets stored before it are deleted, except the newest one of an earlier epoch, so
+    /// The keysets it replaces are deleted, except the newest of them from an earlier epoch, so
     /// only call this with the keyset the contract is Running in, or Resharing from.
     ///
     /// Validation is performed against the latest stored keyset to prevent
@@ -177,35 +201,15 @@ impl PermanentKeyStorage {
     /// * `Ok(())` if the keyset was successfully stored.
     /// * `Err(anyhow::Error)` otherwise.
     pub async fn store(&self, keyshare_data: &PermanentKeyshareData) -> anyhow::Result<()> {
+        let identifier = keyshare_data.storage_identifier();
         let existing = self.load().await.context("Checking existing keyshare")?;
         if let Some(existing) = existing {
-            let existing_keyset_is_more_recent =
-                existing.epoch_id().get() > keyshare_data.epoch_id().get();
-            if existing_keyset_is_more_recent {
-                anyhow::bail!(
-                    "Refusing to overwrite existing permanent keyshares of epoch {} with new permanent keyshares of older epoch {}",
-                    existing.epoch_id().get(),
-                    keyshare_data.epoch_id().get(),
-                );
-            }
-            let existing_keset_has_more_domains =
-                existing.keyshares().len() > keyshare_data.keyshares().len();
-            if existing_keset_has_more_domains {
-                anyhow::bail!(
-                    "Refusing to overwrite existing permanent keyshares for {} domains with new permanent keyshares for fewer domains {}",
-                    existing.keyshares().len(),
-                    keyshare_data.keyshares().len()
-                );
-            }
+            let existing_identifier = existing.storage_identifier();
+            anyhow::ensure!(
+                identifier.replaces(existing_identifier) == Replacement::Replaces,
+                "{existing_identifier} must not be replaced by {identifier}"
+            );
             let is_same_epoch_id = existing.epoch_id().get() == keyshare_data.epoch_id().get();
-            let does_not_extend_keyset =
-                existing.keyshares().len() >= keyshare_data.keyshares().len();
-            if is_same_epoch_id && does_not_extend_keyset {
-                anyhow::bail!(
-                    "Refusing to overwrite existing permanent keyshares of epoch {} with new permanent keyshares of same epoch but equal number of domains",
-                    existing.epoch_id().get(),
-                );
-            }
             for (domain_id, existing_keyshare) in existing.keyshares() {
                 let Some(new_keyshare) = keyshare_data.keyshares().get(domain_id) else {
                     anyhow::bail!(
@@ -237,12 +241,8 @@ impl PermanentKeyStorage {
                 }
             }
         }
-        let identifier = keyshare_data.storage_identifier();
         self.backend
-            .store(
-                &super::to_json_zeroizing(keyshare_data)?,
-                &identifier.to_string(),
-            )
+            .store(&super::to_json_zeroizing(keyshare_data)?, identifier)
             .await?;
         // The new keyset is stored either way, so a failed deletion does not fail the store.
         if let Err(err) = self.delete_outdated(identifier).await {
@@ -252,58 +252,20 @@ impl PermanentKeyStorage {
     }
 }
 
-/// Returns the identifiers in `stored` of the keysets older than `current`, except the newest one
-/// of an earlier epoch.
-///
-/// Never returns a newer keyset, nor an identifier that [`StorageIdentifier`] does not write, so
-/// that no keyset is lost when `current` is not the latest one.
-fn identifiers_to_delete(current: StorageIdentifier, stored: &[String]) -> Vec<String> {
-    let older: Vec<StorageIdentifier> = stored
+/// Returns the identifiers in `stored` of the keysets that `current` replaces, except the newest
+/// of them from an earlier epoch.
+fn identifiers_to_delete(
+    current: StorageIdentifier,
+    stored: &BTreeSet<StorageIdentifier>,
+) -> BTreeSet<StorageIdentifier> {
+    let replaced = stored
         .iter()
-        .filter_map(|identifier| StorageIdentifier::parse(identifier))
-        .filter(|identifier| *identifier < current)
-        .collect();
-    let previous = older
-        .iter()
-        .filter(|identifier| identifier.epoch_id < current.epoch_id)
-        .max();
-    older
-        .iter()
-        .filter(|identifier| Some(*identifier) != previous)
-        .map(|identifier| identifier.to_string())
+        .filter(|id| current.replaces(**id) == Replacement::Replaces);
+    let previous = replaced.clone().rfind(|id| id.epoch_id < current.epoch_id);
+    replaced
+        .filter(|id| Some(*id) != previous)
+        .copied()
         .collect()
-}
-
-/// Identifier under which [`PermanentKeyStorage`] stores a keyset. Orders keysets by age, since
-/// a keyset only ever gains domains within an epoch.
-#[derive(PartialEq, Eq, PartialOrd, Ord, derive_more::Display)]
-#[display("epoch_{epoch_id}_with_{num_domains}_domains")]
-pub struct StorageIdentifier {
-    epoch_id: EpochId,
-    num_domains: usize,
-}
-
-impl StorageIdentifier {
-    pub(crate) fn new(epoch_id: EpochId, num_domains: usize) -> Self {
-        Self {
-            epoch_id,
-            num_domains,
-        }
-    }
-
-    /// Parses exactly the identifiers that [`std::fmt::Display`] writes.
-    fn parse(identifier: &str) -> Option<Self> {
-        let (epoch_id, num_domains) = identifier
-            .strip_prefix("epoch_")?
-            .strip_suffix("_domains")?
-            .split_once("_with_")?;
-        let parsed = Self::new(
-            EpochId::new(epoch_id.parse().ok()?),
-            num_domains.parse().ok()?,
-        );
-        // Rejects forms such as `epoch_01_...` that name the same keyset as another file.
-        (parsed.to_string() == identifier).then_some(parsed)
-    }
 }
 
 #[cfg(test)]
@@ -319,13 +281,18 @@ mod tests {
     use rand::SeedableRng as _;
     use rand::rngs::StdRng;
     use rstest::rstest;
+    use std::collections::BTreeSet;
+
+    fn id(name: &str) -> StorageIdentifier {
+        StorageIdentifier::parse(name).unwrap()
+    }
 
     #[tokio::test]
     async fn test_load_store() {
         let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
         let temp = tempfile::tempdir().unwrap();
         let backend = test_utils::open_test_permanent_backend(temp.path()).await;
-        let storage = PermanentKeyStorage::new(Box::new(backend)).await.unwrap();
+        let storage = PermanentKeyStorage::new(backend).await.unwrap();
         assert!(storage.load().await.unwrap().is_none());
 
         let (key_1, key_1_alternate) = test_utils::generate_dummy_keyshares(1, 0, 1, &mut rng);
@@ -365,6 +332,16 @@ mod tests {
             .store(&permanent_keyshare)
             .await
             .expect_err("Storing an older epoch should fail");
+        // Cannot store newer epoch with fewer domains
+        let keys = vec![Keyshare {
+            key_id: test_utils::make_key_id(2, 0, 8),
+            data: key_1_alternate.data.clone(),
+        }];
+        let permanent_keyshare = KeysetBuilder::from_keyshares(2, &keys).permanent_key_data();
+        let _ = storage
+            .store(&permanent_keyshare)
+            .await
+            .expect_err("Storing fewer domains for a newer epoch should fail");
 
         // Can store newer epoch than current.
         let keys = vec![
@@ -403,12 +380,15 @@ mod tests {
             "public_key": AffinePoint::GENERATOR,
         });
         backend
-            .store(&serde_json::to_vec(&legacy_keyshare).unwrap(), "legacy")
+            .store(
+                &serde_json::to_vec(&legacy_keyshare).unwrap(),
+                id("epoch_1_with_1_domains"),
+            )
             .await
             .unwrap();
 
         // When
-        let result = PermanentKeyStorage::new(Box::new(backend)).await;
+        let result = PermanentKeyStorage::new(backend).await;
 
         // Then
         assert!(result.is_err());
@@ -417,21 +397,21 @@ mod tests {
     #[rstest]
     #[case::next_epoch(
         &[(0, 1), (1, 1)],
-        &["epoch_0_with_1_domains", "epoch_1_with_1_domains"],
+        &[id("epoch_0_with_1_domains"), id("epoch_1_with_1_domains")],
     )]
     #[case::two_epochs_later(
         &[(0, 1), (1, 1), (2, 1)],
-        &["epoch_1_with_1_domains", "epoch_2_with_1_domains"],
+        &[id("epoch_1_with_1_domains"), id("epoch_2_with_1_domains")],
     )]
-    #[case::added_domain(&[(0, 1), (0, 2)], &["epoch_0_with_2_domains"])]
+    #[case::added_domain(&[(0, 1), (0, 2)], &[id("epoch_0_with_2_domains")])]
     #[case::added_domain_after_an_epoch_change(
         &[(0, 1), (1, 1), (1, 2)],
-        &["epoch_0_with_1_domains", "epoch_1_with_2_domains"],
+        &[id("epoch_0_with_1_domains"), id("epoch_1_with_2_domains")],
     )]
     #[tokio::test]
     async fn store__should_keep_only_the_latest_keyset_and_the_newest_of_an_earlier_epoch(
         #[case] epochs_and_domains: &[(u64, u64)],
-        #[case] expected_files: &[&str],
+        #[case] expected: &[StorageIdentifier],
     ) {
         // Given
         let mut rng = StdRng::seed_from_u64(42);
@@ -439,7 +419,7 @@ mod tests {
         let (latest, earlier) = keysets.split_last().unwrap();
         let temp = tempfile::tempdir().unwrap();
         let backend = test_utils::open_test_permanent_backend(temp.path()).await;
-        let storage = PermanentKeyStorage::new(Box::new(backend)).await.unwrap();
+        let storage = PermanentKeyStorage::new(backend).await.unwrap();
         for keyset in earlier {
             storage.store(keyset).await.unwrap();
         }
@@ -448,10 +428,7 @@ mod tests {
         storage.store(latest).await.unwrap();
 
         // Then
-        assert_eq!(
-            test_utils::list_permanent_key_files(temp.path()),
-            expected_files
-        );
+        assert_eq!(test_utils::list_permanent_keysets(temp.path()), expected);
         assert_eq!(&storage.load().await.unwrap().unwrap(), latest);
     }
 
@@ -487,16 +464,20 @@ mod tests {
     #[rstest]
     #[case::older_than_the_previous_epoch(
         &[0, 1, 2],
-        &["epoch_1_with_1_domains", "epoch_2_with_1_domains"],
+        &[id("epoch_1_with_1_domains"), id("epoch_2_with_1_domains")],
     )]
     #[case::not_newer_than_the_stored_one(
         &[0, 1, 3, 2],
-        &["epoch_1_with_1_domains", "epoch_2_with_1_domains", "epoch_3_with_1_domains"],
+        &[
+            id("epoch_1_with_1_domains"),
+            id("epoch_2_with_1_domains"),
+            id("epoch_3_with_1_domains"),
+        ],
     )]
     #[tokio::test]
     async fn prune__should_delete_only_older_keysets_except_the_newest_of_an_earlier_epoch(
         #[case] epochs_in_storing_order: &[u64],
-        #[case] expected_files: &[&str],
+        #[case] expected: &[StorageIdentifier],
     ) {
         // Given
         let mut rng = StdRng::seed_from_u64(42);
@@ -508,25 +489,14 @@ mod tests {
                 KeysetBuilder::new_populated(epoch_id, 1, &mut rng).permanent_key_data()
             })
             .collect();
-        for keyset in &keysets {
-            backend
-                .store(
-                    &serde_json::to_vec(keyset).unwrap(),
-                    &keyset.storage_identifier().to_string(),
-                )
-                .await
-                .unwrap();
-        }
-        let storage = PermanentKeyStorage::new(Box::new(backend)).await.unwrap();
+        test_utils::store_without_pruning(&backend, &keysets).await;
+        let storage = PermanentKeyStorage::new(backend).await.unwrap();
 
         // When
         storage.prune().await.unwrap();
 
         // Then
-        assert_eq!(
-            test_utils::list_permanent_key_files(temp.path()),
-            expected_files
-        );
+        assert_eq!(test_utils::list_permanent_keysets(temp.path()), expected);
         assert_eq!(storage.load().await.unwrap().as_ref(), keysets.last());
     }
 
@@ -536,88 +506,114 @@ mod tests {
         let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
         let temp = tempfile::tempdir().unwrap();
         let backend = test_utils::open_test_permanent_backend(temp.path()).await;
-        let keyset = KeysetBuilder::new_populated(0, 1, &mut rng).permanent_key_data();
-        let identifier = keyset.storage_identifier().to_string();
-        backend
-            .store(&serde_json::to_vec(&keyset).unwrap(), &identifier)
-            .await
-            .unwrap();
+        let keysets = keysets_of_one_key_per_domain(&[(0, 1), (1, 1), (2, 1)], &mut rng);
+        test_utils::store_without_pruning(&backend, &keysets).await;
         std::fs::remove_file(home_paths::permanent_key_link(temp.path())).unwrap();
-        let storage = PermanentKeyStorage::new(Box::new(backend)).await.unwrap();
+        let storage = PermanentKeyStorage::new(backend).await.unwrap();
 
         // When
         storage.prune().await.unwrap();
 
         // Then
         assert_eq!(
-            test_utils::list_permanent_key_files(temp.path()),
-            [identifier]
+            test_utils::list_permanent_keysets(temp.path()),
+            [
+                id("epoch_0_with_1_domains"),
+                id("epoch_1_with_1_domains"),
+                id("epoch_2_with_1_domains"),
+            ]
         );
     }
 
     #[rstest]
     #[case::nothing_next_to_only_the_previous_epoch(
-        (1, 1),
-        &["epoch_0_with_1_domains", "epoch_1_with_1_domains"],
+        id("epoch_1_with_1_domains"),
+        &[id("epoch_0_with_1_domains"), id("epoch_1_with_1_domains")],
         &[],
     )]
     #[case::the_epochs_before_the_previous_one(
-        (3, 1),
+        id("epoch_3_with_1_domains"),
         &[
-            "epoch_0_with_1_domains",
-            "epoch_1_with_1_domains",
-            "epoch_2_with_1_domains",
-            "epoch_3_with_1_domains",
+            id("epoch_0_with_1_domains"),
+            id("epoch_1_with_1_domains"),
+            id("epoch_2_with_1_domains"),
+            id("epoch_3_with_1_domains"),
         ],
-        &["epoch_0_with_1_domains", "epoch_1_with_1_domains"],
+        &[id("epoch_0_with_1_domains"), id("epoch_1_with_1_domains")],
     )]
     #[case::the_epochs_before_the_previous_one_across_a_skipped_epoch(
-        (3, 1),
-        &["epoch_0_with_1_domains", "epoch_1_with_1_domains", "epoch_3_with_1_domains"],
-        &["epoch_0_with_1_domains"],
+        id("epoch_3_with_1_domains"),
+        &[
+            id("epoch_0_with_1_domains"),
+            id("epoch_1_with_1_domains"),
+            id("epoch_3_with_1_domains"),
+        ],
+        &[id("epoch_0_with_1_domains")],
     )]
-    #[case::the_older_keysets_of_the_previous_epoch(
-        (2, 1),
-        &["epoch_1_with_1_domains", "epoch_1_with_2_domains", "epoch_2_with_1_domains"],
-        &["epoch_1_with_1_domains"],
+    #[case::not_the_older_keysets_of_the_previous_epoch_when_it_has_more_domains(
+        id("epoch_2_with_1_domains"),
+        &[
+            id("epoch_1_with_1_domains"),
+            id("epoch_1_with_2_domains"),
+            id("epoch_2_with_1_domains"),
+        ],
+        &[],
+    )]
+    #[case::the_older_keysets_of_the_previous_epoch_when_it_has_as_many_domains(
+        id("epoch_2_with_2_domains"),
+        &[
+            id("epoch_1_with_1_domains"),
+            id("epoch_1_with_2_domains"),
+            id("epoch_2_with_2_domains"),
+        ],
+        &[id("epoch_1_with_1_domains")],
     )]
     #[case::the_older_keysets_of_the_current_epoch(
-        (1, 2),
-        &["epoch_0_with_1_domains", "epoch_1_with_1_domains", "epoch_1_with_2_domains"],
-        &["epoch_1_with_1_domains"],
+        id("epoch_1_with_2_domains"),
+        &[
+            id("epoch_0_with_1_domains"),
+            id("epoch_1_with_1_domains"),
+            id("epoch_1_with_2_domains"),
+        ],
+        &[id("epoch_1_with_1_domains")],
     )]
     #[case::not_newer_keysets(
-        (2, 1),
+        id("epoch_2_with_1_domains"),
         &[
-            "epoch_0_with_1_domains",
-            "epoch_1_with_1_domains",
-            "epoch_2_with_1_domains",
-            "epoch_2_with_2_domains",
-            "epoch_3_with_1_domains",
+            id("epoch_0_with_1_domains"),
+            id("epoch_1_with_1_domains"),
+            id("epoch_2_with_1_domains"),
+            id("epoch_2_with_2_domains"),
+            id("epoch_3_with_1_domains"),
         ],
-        &["epoch_0_with_1_domains"],
+        &[id("epoch_0_with_1_domains")],
     )]
-    #[case::not_other_names(
-        (2, 1),
+    #[case::not_an_older_keyset_with_more_domains(
+        id("epoch_3_with_1_domains"),
         &[
-            "epoch_0_with_1_domains",
-            "epoch_00_with_1_domains",
-            "epoch_+0_with_1_domains",
-            "epoch_0_with_1_domains.bak",
-            "epoch_1_with_1_domains",
-            "epoch_2_with_1_domains",
-            "key",
+            id("epoch_1_with_2_domains"),
+            id("epoch_2_with_1_domains"),
+            id("epoch_3_with_1_domains"),
         ],
-        &["epoch_0_with_1_domains"],
+        &[],
+    )]
+    #[case::not_the_epochs_before_the_previous_one_when_it_has_more_domains(
+        id("epoch_3_with_1_domains"),
+        &[
+            id("epoch_1_with_1_domains"),
+            id("epoch_2_with_2_domains"),
+            id("epoch_3_with_1_domains"),
+        ],
+        &[],
     )]
     fn identifiers_to_delete__should_return_only_older_keysets_except_the_newest_of_an_earlier_epoch(
-        #[case] current: (u64, usize),
-        #[case] stored: &[&str],
-        #[case] expected: &[&str],
+        #[case] current: StorageIdentifier,
+        #[case] stored: &[StorageIdentifier],
+        #[case] expected: &[StorageIdentifier],
     ) {
         // Given
-        let current = StorageIdentifier::new(EpochId::new(current.0), current.1);
-        let stored: Vec<String> = stored.iter().map(ToString::to_string).collect();
+        let stored: BTreeSet<_> = stored.iter().copied().collect();
+        let expected: BTreeSet<_> = expected.iter().copied().collect();
 
         // When
         let to_delete = super::identifiers_to_delete(current, &stored);
