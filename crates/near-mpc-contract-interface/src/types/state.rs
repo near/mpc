@@ -548,37 +548,4 @@ mod tests {
         // Then
         assert_eq!(json, json!({ PROPOSAL.as_hex(): [voter] }));
     }
-
-    // TODO(#5277): drop once no deployed contract reports add-domains votes in `state()`.
-    #[test]
-    fn running_contract_state__should_ignore_the_legacy_add_domains_votes_report() {
-        // Given: the `state()` of a 3.19 contract while a vote is pending
-        let state = RunningContractState {
-            domains: DomainRegistry {
-                domains: Vec::new(),
-                next_domain_id: DomainId(0),
-            },
-            keyset: Keyset::new(EpochId::new(0), Vec::new()),
-            parameters: GovernanceThresholdParameters {
-                participants: sample_participants(),
-                threshold: GovernanceThreshold::new(1),
-            },
-            previously_cancelled_resharing_epoch_id: None,
-        };
-        let mut json = serde_json::to_value(&state).unwrap();
-        json["add_domains_votes"] = serde_json::json!({ "proposal_by_account": {
-            "0": [DomainConfig {
-                id: DomainId(0),
-                protocol: Protocol::CaitSith,
-                reconstruction_threshold: ReconstructionThreshold::new(1),
-                purpose: DomainPurpose::Sign,
-            }],
-        }});
-
-        // When
-        let parsed: RunningContractState = serde_json::from_value(json).unwrap();
-
-        // Then
-        assert_eq!(parsed, state);
-    }
 }
