@@ -1,12 +1,13 @@
-use crate::sandbox::utils;
 use crate::sandbox::{
     common::SandboxTestSetup,
-    utils::{interface::IntoContractType, resharing_utils, transactions},
+    utils::{
+        self, interface::IntoContractType, resharing_utils,
+        sandbox_mpc_contract::SandboxMpcContract, transactions,
+    },
 };
 use anyhow::Result;
 use mpc_contract::primitives::{
-    participants::Participants,
-    thresholds::{GovernanceThreshold, GovernanceThresholdParameters},
+    participants::Participants, thresholds::GovernanceThresholdParameters,
 };
 use mpc_primitives::hash::ProposalHash;
 use near_account_id::AccountId;
@@ -20,77 +21,39 @@ use rand::{SeedableRng, rngs::StdRng};
 use sha2::Digest;
 use std::collections::{BTreeMap, BTreeSet};
 
+const NUM_VOTERS: usize = 2;
+
 #[tokio::test]
 #[expect(non_snake_case)]
 async fn vote_reshared__should_sweep_contract_update_votes_of_kicked_out_participants() -> Result<()>
 {
     // Given
     let mut rng = StdRng::seed_from_u64(42);
-    let SandboxTestSetup {
-        worker: _worker,
-        contract,
-        mpc_signer_accounts,
-        ..
-    } = SandboxTestSetup::builder()
+    let setup = SandboxTestSetup::builder()
         .with_protocols(&[Protocol::CaitSith])
         .build(&mut rng)
         .await;
-
-    let initial_participants: Participants =
-        (&utils::mpc_contract::assert_running_return_participants(&contract).await?)
-            .into_contract_type();
-    let threshold = utils::mpc_contract::assert_running_return_threshold(&contract).await;
-
+    let (contract, accounts) = (&setup.contract, &setup.mpc_signer_accounts);
+    let voters = &accounts[..NUM_VOTERS];
     let update_hash = update::hash(&Update::Code(vec![1u8; 1000]));
-    transactions::execute_async_handle_calls(&mpc_signer_accounts[0..2], &contract, |handle| {
+    transactions::execute_async_handle_calls(voters, contract, |handle| {
         let update_hash = update_hash.clone();
         async move { handle.vote_contract_update(update_hash).await }
     })
     .await?;
-
-    let votes_before: BTreeMap<ProposalHash, BTreeSet<AccountId>> =
-        contract.contract_update_votes().await?.value;
-
-    assert_eq!(
-        votes_before,
-        expected_contract_update_votes(&update_hash, &mpc_signer_accounts[0..2])
-    );
+    let votes_before = contract.contract_update_votes().await?.value;
 
     // When
-    let new_participants = initial_participants.subset(1..threshold.0 as usize + 1);
-
-    let new_threshold_parameters =
-        GovernanceThresholdParameters::new(new_participants, GovernanceThreshold::new(threshold.0))
-            .map_err(|e| anyhow::anyhow!("{}", e))?;
-    let prospective_epoch_id = dtos::EpochId(6);
-
-    resharing_utils::do_resharing(
-        &mpc_signer_accounts[1..threshold.0 as usize + 1],
-        &contract,
-        new_threshold_parameters,
-        prospective_epoch_id,
-    )
-    .await?;
+    reshare_without_first_participant(contract, accounts).await?;
 
     // Then
-    let final_participants =
-        utils::mpc_contract::assert_running_return_participants(&contract).await?;
-    let votes_after: BTreeMap<ProposalHash, BTreeSet<AccountId>> =
-        contract.contract_update_votes().await?.value;
-
     assert_eq!(
-        votes_after,
-        expected_contract_update_votes(&update_hash, &mpc_signer_accounts[1..2])
+        votes_before,
+        expected_contract_update_votes(&update_hash, voters)
     );
-
-    let remaining_voters: Vec<&AccountId> = votes_after.values().flatten().collect();
-    assert_eq!(remaining_voters.len(), 1);
-    let voter_id: &AccountId = remaining_voters[0];
-    assert!(
-        final_participants
-            .participants
-            .iter()
-            .any(|(a, _, _)| a == voter_id)
+    assert_eq!(
+        contract.contract_update_votes().await?.value,
+        expected_contract_update_votes(&update_hash, &voters[1..])
     );
 
     Ok(())
@@ -102,68 +65,69 @@ async fn vote_reshared__should_sweep_contract_update_votes_of_kicked_out_partici
 async fn add_domain_votes_from_kicked_out_participants_are_cleared_after_resharing() -> Result<()> {
     // Given
     let mut rng = StdRng::seed_from_u64(42);
-    let SandboxTestSetup {
-        worker: _worker,
-        contract,
-        mpc_signer_accounts,
-        ..
-    } = SandboxTestSetup::builder()
+    let setup = SandboxTestSetup::builder()
         .with_protocols(&[Protocol::CaitSith])
         .build(&mut rng)
         .await;
-
-    let initial_participants: Participants =
-        (&utils::mpc_contract::assert_running_return_participants(&contract).await?)
-            .into_contract_type();
-    let threshold = utils::mpc_contract::assert_running_return_threshold(&contract).await;
-
-    let next_domain_id = {
-        let state: dtos::ProtocolContractState = utils::mpc_contract::get_state(&contract).await;
-        let dtos::ProtocolContractState::Running(running) = &state else {
-            panic!("Expected running state");
-        };
-        running.domains.next_domain_id
+    let (contract, accounts) = (&setup.contract, &setup.mpc_signer_accounts);
+    let dtos::ProtocolContractState::Running(running) =
+        utils::mpc_contract::get_state(contract).await
+    else {
+        panic!("expected running state");
     };
     let domains_to_add = vec![DomainConfig {
-        id: next_domain_id,
+        id: running.domains.next_domain_id,
         protocol: Protocol::Frost,
         reconstruction_threshold: ReconstructionThreshold::new(6),
         purpose: DomainPurpose::Sign,
     }];
-    transactions::execute_async_handle_calls(&mpc_signer_accounts[0..2], &contract, |handle| {
+    transactions::execute_async_handle_calls(&accounts[..NUM_VOTERS], contract, |handle| {
         let domains_to_add = domains_to_add.clone();
         async move { handle.vote_add_domains(domains_to_add).await }
     })
     .await?;
-
-    let tally = contract.add_domains_votes().await?.value;
-    assert_eq!(tally.len(), 1);
-    assert_eq!(tally.values().next().unwrap().len(), 2);
+    let votes_before = contract.add_domains_votes().await?.value;
 
     // When
-    let new_participants = initial_participants.subset(1..threshold.0 as usize + 1);
-
-    let new_threshold_parameters =
-        GovernanceThresholdParameters::new(new_participants, GovernanceThreshold::new(threshold.0))
-            .map_err(|e| anyhow::anyhow!("{}", e))?;
-    let prospective_epoch_id = dtos::EpochId(6);
-
-    resharing_utils::do_resharing(
-        &mpc_signer_accounts[1..threshold.0 as usize + 1],
-        &contract,
-        new_threshold_parameters,
-        prospective_epoch_id,
-    )
-    .await?;
+    reshare_without_first_participant(contract, accounts).await?;
 
     // Then
-    let final_tally = contract.add_domains_votes().await?.value;
-    let remaining_voters: Vec<_> = final_tally.values().flatten().collect();
-    let expected_remaining_voter_id = &initial_participants.participants()[1].1;
-    assert_eq!(remaining_voters.len(), 1);
-    assert_eq!(&remaining_voters[0].0, expected_remaining_voter_id);
+    let voters = &running.parameters.participants.participants[..NUM_VOTERS];
+    assert_eq!(
+        votes_before,
+        expected_add_domains_votes(&domains_to_add, voters)
+    );
+    assert_eq!(
+        contract.add_domains_votes().await?.value,
+        expected_add_domains_votes(&domains_to_add, &voters[1..])
+    );
 
     Ok(())
+}
+
+/// Reshares to as many participants as the threshold, starting from the second one, keeping
+/// the threshold.
+async fn reshare_without_first_participant(
+    contract: &SandboxMpcContract,
+    accounts: &[Account],
+) -> Result<()> {
+    let dtos::ProtocolContractState::Running(running) =
+        utils::mpc_contract::get_state(contract).await
+    else {
+        panic!("expected running state");
+    };
+    let threshold = running.parameters.threshold;
+    let remaining = 1..usize::try_from(threshold.value())? + 1;
+    let participants: Participants = (&running.parameters.participants).into_contract_type();
+    let parameters =
+        GovernanceThresholdParameters::new(participants.subset(remaining.clone()), threshold)?;
+    resharing_utils::do_resharing(
+        &accounts[remaining],
+        contract,
+        parameters,
+        running.keyset.epoch_id.next(),
+    )
+    .await
 }
 
 fn expected_contract_update_votes(
@@ -173,4 +137,18 @@ fn expected_contract_update_votes(
     let key =
         ProposalHash::new(sha2::Sha256::digest(serde_json::to_vec(update_hash).unwrap()).into());
     BTreeMap::from([(key, voters.iter().map(|a| a.id().clone()).collect())])
+}
+
+fn expected_add_domains_votes(
+    domains: &[DomainConfig],
+    voters: &[(AccountId, dtos::ParticipantId, dtos::ParticipantInfo)],
+) -> dtos::AddDomainsVotes {
+    let key = ProposalHash::new(sha2::Sha256::digest(borsh::to_vec(domains).unwrap()).into());
+    dtos::AddDomainsVotes(BTreeMap::from([(
+        key,
+        voters
+            .iter()
+            .map(|(_, id, _)| dtos::AuthenticatedParticipantId(*id))
+            .collect(),
+    )]))
 }
