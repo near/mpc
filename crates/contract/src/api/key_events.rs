@@ -24,6 +24,9 @@ impl MpcContract {
 
     /// Casts a vote for `public_key` for the attempt identified by `key_event_id`.
     ///
+    /// `transcript_hash` is the hash of the DKG transcript the signer observed. A vote without a
+    /// hash is accepted next to any hash for now.
+    ///
     /// The effect of this method is either:
     ///  - Returns error (which aborts with no changes), if there is no active key generation
     ///    attempt (including if the attempt timed out), if the signer is not a participant, or if
@@ -31,9 +34,9 @@ impl MpcContract {
     ///    from the current key generation attempt.
     ///  - Returns Ok(()), with one of the following changes:
     ///    - A vote has been collected but we don't have enough votes yet.
-    ///    - This vote is for a public key that disagrees from an earlier voted public key, causing
-    ///      the attempt to abort; another call to [`Self::start_keygen_instance`] is then
-    ///      necessary.
+    ///    - This vote is for a public key or a transcript hash that disagrees from an earlier
+    ///      vote, causing the attempt to abort; another call to [`Self::start_keygen_instance`]
+    ///      is then necessary.
     ///    - Everyone has now voted for the same public key; the state transitions into generating a
     ///      key for the next domain.
     ///    - Same as the last case, except that all domains have a generated key now, and the state
@@ -90,6 +93,9 @@ impl MpcContract {
 
     /// Casts a vote for the successful resharing of the attempt identified by `key_event_id`.
     ///
+    /// `transcript_hash` is the hash of the DKG transcript the signer observed. A vote without a
+    /// hash is accepted next to any hash for now.
+    ///
     /// The effect of this method is either:
     ///  - Returns error (which aborts with no changes), if there is no active key resharing attempt
     ///    (including if the attempt timed out), if the signer is not a participant, or if the
@@ -97,6 +103,9 @@ impl MpcContract {
     ///    from the current key resharing attempt.
     ///  - Returns Ok(()), with one of the following changes:
     ///    - A vote has been collected but we don't have enough votes yet.
+    ///    - This vote is for a transcript hash that disagrees from an earlier voted transcript
+    ///      hash, causing the attempt to abort; another call to
+    ///      [`Self::start_reshare_instance`] is then necessary.
     ///    - Everyone has now voted; the state transitions into resharing the key for the next
     ///      domain.
     ///    - Same as the last case, except that all domains' keys have been reshared now, and the

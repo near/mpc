@@ -184,34 +184,42 @@ pub mod tests {
     }
 
     #[expect(non_snake_case)]
-    #[test]
-    fn vote_pk__should_abort_the_attempt_when_transcript_hashes_differ() {
+    #[rstest]
+    #[case::consecutive_votes(vec![Some(1)])]
+    #[case::after_a_vote_without_a_hash(vec![None, Some(1)])]
+    #[case::across_a_vote_without_a_hash(vec![Some(1), None])]
+    fn vote_pk__should_abort_the_attempt_when_transcript_hashes_differ(
+        #[case] earlier_votes: Vec<Option<u8>>,
+    ) {
         // Given
         let mut rng = StdRng::seed_from_u64(42);
         let (mut env, mut state) = test_utils::gen_initializing_state(1, 0, &mut rng);
         let (key_event_id, accounts) = start_first_attempt(&mut env, &mut state);
         let pk = primitives::test_utils::bogus_ed25519_public_key_extended(&mut rng);
-        env.set_signer(&accounts[0]);
-        state
-            .vote_pk(
-                key_event_id,
-                pk.clone(),
-                Some(DkgTranscriptHash::new([1; 32])),
-            )
-            .unwrap();
+        for (account, hash_byte) in accounts.iter().zip(&earlier_votes) {
+            env.set_signer(account);
+            let transcript_hash = hash_byte.map(|byte| DkgTranscriptHash::new([byte; 32]));
+            state
+                .vote_pk(key_event_id, pk.clone(), transcript_hash)
+                .unwrap();
+        }
 
         // When
-        env.set_signer(&accounts[1]);
+        env.set_signer(&accounts[earlier_votes.len()]);
         let result = state.vote_pk(key_event_id, pk, Some(DkgTranscriptHash::new([2; 32])));
 
         // Then
-        assert!(result.unwrap().is_none());
+        assert_eq!(result.unwrap(), None);
         assert!(!state.generating_key.is_active());
     }
 
     #[expect(non_snake_case)]
-    #[test]
-    fn vote_pk__should_accept_votes_without_a_transcript_hash_next_to_votes_with_one() {
+    #[rstest]
+    #[case::hash_on_the_first_vote(0)]
+    #[case::no_hash_on_the_first_vote(1)]
+    fn vote_pk__should_accept_votes_without_a_transcript_hash_next_to_votes_with_one(
+        #[case] hash_parity: usize,
+    ) {
         // Given
         let mut rng = StdRng::seed_from_u64(42);
         let (mut env, mut state) = test_utils::gen_initializing_state(1, 0, &mut rng);
@@ -222,7 +230,7 @@ pub mod tests {
         let mut running = None;
         for (i, account) in accounts.iter().enumerate() {
             env.set_signer(account);
-            let transcript_hash = (i % 2 == 0).then_some(DkgTranscriptHash::new([1; 32]));
+            let transcript_hash = (i % 2 == hash_parity).then_some(DkgTranscriptHash::new([1; 32]));
             running = state
                 .vote_pk(key_event_id, pk.clone(), transcript_hash)
                 .unwrap();
