@@ -4,16 +4,16 @@ use crate::protocol::NamedProtocol;
 use crate::providers::ckd::CKDProvider;
 use rand::rand_core::UnwrapErr;
 use rand::rngs::SysRng;
+use threshold_signatures::DkgOutput;
 use threshold_signatures::ReconstructionThreshold;
 use threshold_signatures::confidential_key_derivation::BLS12381SHA256;
-use threshold_signatures::confidential_key_derivation::KeygenOutput;
 use threshold_signatures::participants::Participant;
 
 impl CKDProvider {
     pub(super) async fn run_key_generation_client_internal(
         reconstruction_threshold: ReconstructionThreshold,
         channel: NetworkTaskChannel,
-    ) -> anyhow::Result<KeygenOutput> {
+    ) -> anyhow::Result<DkgOutput<BLS12381SHA256>> {
         let key = KeyGenerationComputation {
             reconstruction_threshold,
         }
@@ -36,8 +36,11 @@ impl NamedProtocol for KeyGenerationComputation {
 }
 
 #[async_trait::async_trait]
-impl MpcLeaderCentricComputation<KeygenOutput> for KeyGenerationComputation {
-    async fn compute(self, channel: &mut NetworkTaskChannel) -> anyhow::Result<KeygenOutput> {
+impl MpcLeaderCentricComputation<DkgOutput<BLS12381SHA256>> for KeyGenerationComputation {
+    async fn compute(
+        self,
+        channel: &mut NetworkTaskChannel,
+    ) -> anyhow::Result<DkgOutput<BLS12381SHA256>> {
         let cs_participants = channel
             .participants()
             .iter()
@@ -51,7 +54,7 @@ impl MpcLeaderCentricComputation<KeygenOutput> for KeyGenerationComputation {
             self.reconstruction_threshold,
             UnwrapErr(SysRng),
         )?;
-        Ok(Self::run(channel, protocol).await?.keygen_output)
+        Self::run(channel, protocol).await
     }
 
     fn leader_waits_for_success(&self) -> bool {
@@ -132,6 +135,6 @@ mod tests {
         .perform_leader_centric_computation(channel, std::time::Duration::from_mins(1))
         .await?;
 
-        Ok(key)
+        Ok(key.keygen_output)
     }
 }

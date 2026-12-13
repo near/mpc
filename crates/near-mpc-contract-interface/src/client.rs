@@ -333,7 +333,7 @@ impl<C: CallContract> MpcContractHandle<C> {
         key_event_id: KeyEventId,
         public_key: PublicKey,
     ) -> Result<C::Output, MpcContractHandleError<C::Error>> {
-        let args = serde_json::to_vec(&VotePkArgs::new(key_event_id, public_key))?;
+        let args = serde_json::to_vec(&VotePkArgs::new(key_event_id, public_key, None))?;
         self.call(FunctionCallArgs::no_deposit(VOTE_PK, args, MAX_GAS))
             .await
     }
@@ -369,7 +369,7 @@ impl<C: CallContract> MpcContractHandle<C> {
         &self,
         key_event_id: KeyEventId,
     ) -> Result<C::Output, MpcContractHandleError<C::Error>> {
-        let args = serde_json::to_vec(&VoteResharedArgs::new(key_event_id))?;
+        let args = serde_json::to_vec(&VoteResharedArgs::new(key_event_id, None))?;
         self.call(FunctionCallArgs::no_deposit(VOTE_RESHARED, args, MAX_GAS))
             .await
     }

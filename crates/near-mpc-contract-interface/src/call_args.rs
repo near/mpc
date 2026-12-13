@@ -9,6 +9,7 @@ use crate::types::{
     UpdateHash, VerifyForeignTransactionRequest, VerifyForeignTransactionRequestArgs,
     VerifyForeignTransactionResponse,
 };
+use mpc_primitives::hash::DkgTranscriptHash;
 use near_mpc_bounded_collections::NonEmptyBTreeMap;
 use serde::{Deserialize, Serialize};
 
@@ -140,11 +141,15 @@ pub struct GetAttestationArgs<'a> {
 pub struct VotePkArgs {
     pub key_event_id: KeyEventId,
     pub public_key: PublicKey,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transcript_hash: Option<DkgTranscriptHash>,
 }
 
 #[derive(Serialize, Debug, derive_more::Constructor)]
 pub struct VoteResharedArgs {
     pub key_event_id: KeyEventId,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transcript_hash: Option<DkgTranscriptHash>,
 }
 
 #[derive(Serialize, Debug, derive_more::Constructor)]
@@ -214,4 +219,44 @@ pub struct DerivedPublicKeyArgs {
 #[derive(Serialize, Debug, derive_more::Constructor)]
 pub struct AvailableAttestationGrantsArgs {
     pub account_id: AccountId,
+}
+
+#[cfg(test)]
+#[expect(non_snake_case)]
+mod tests {
+    use super::*;
+    use crate::types::AttemptId;
+
+    fn key_event_id() -> KeyEventId {
+        KeyEventId {
+            epoch_id: EpochId(42),
+            domain_id: DomainId(0),
+            attempt_id: AttemptId(0),
+        }
+    }
+
+    #[test]
+    fn vote_reshared_args__should_omit_a_missing_transcript_hash() {
+        // Given
+        let args = VoteResharedArgs::new(key_event_id(), None);
+
+        // When
+        let json = serde_json::to_value(&args).unwrap();
+
+        // Then
+        assert_eq!(json.get("transcript_hash"), None);
+    }
+
+    #[test]
+    fn vote_reshared_args__should_serialize_the_transcript_hash_as_hex() {
+        // Given
+        let transcript_hash = DkgTranscriptHash::new([0xab; 32]);
+        let args = VoteResharedArgs::new(key_event_id(), Some(transcript_hash));
+
+        // When
+        let json = serde_json::to_value(&args).unwrap();
+
+        // Then
+        assert_eq!(json["transcript_hash"], serde_json::json!("ab".repeat(32)));
+    }
 }

@@ -17,6 +17,7 @@ use crate::{
 use mpc_primitives::KeyEventId;
 use mpc_primitives::ReconstructionThreshold;
 use mpc_primitives::domain::{DomainId, Protocol};
+use mpc_primitives::hash::DkgTranscriptHash;
 use near_mpc_contract_interface::call_args as contract_args;
 use near_mpc_contract_interface::types as dtos;
 use near_mpc_contract_interface::types::DomainConfig;
@@ -25,8 +26,8 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 use std::time::Duration;
 use threshold_signatures::{
-    ReconstructionThreshold as TSReconstructionThreshold, confidential_key_derivation as ckd,
-    frost_ed25519, frost_secp256k1,
+    HashOutput, ReconstructionThreshold as TSReconstructionThreshold,
+    confidential_key_derivation as ckd, frost_ed25519, frost_secp256k1,
 };
 use tokio::sync::{RwLock, mpsc, watch};
 use tokio::time;
@@ -63,47 +64,67 @@ pub async fn keygen_computation_inner(
         key_id
     );
 
-    let (keyshare, public_key) = match domain.protocol {
+    let (keyshare, public_key, transcript_hash) = match domain.protocol {
         Protocol::CaitSith => {
-            let keyshare = EcdsaSignatureProvider::run_key_generation_client(
+            let output = EcdsaSignatureProvider::run_key_generation_client(
                 reconstruction_threshold,
                 channel,
             )
             .await?;
+            let keyshare = output.keygen_output;
             let public_key = dtos::PublicKey::Secp256k1(dtos::Secp256k1PublicKey::try_from(
                 keyshare.public_key.to_element().to_affine(),
             )?);
-            (KeyshareData::Secp256k1(keyshare), public_key)
+            (
+                KeyshareData::Secp256k1(keyshare),
+                public_key,
+                output.transcript_hash,
+            )
         }
         Protocol::RobustEcdsa => {
-            let keyshare = RobustEcdsaSignatureProvider::run_key_generation_client(
+            let output = RobustEcdsaSignatureProvider::run_key_generation_client(
                 reconstruction_threshold,
                 channel,
             )
             .await?;
+            let keyshare = output.keygen_output;
             let public_key = dtos::PublicKey::Secp256k1(dtos::Secp256k1PublicKey::try_from(
                 keyshare.public_key.to_element().to_affine(),
             )?);
-            (KeyshareData::Secp256k1(keyshare), public_key)
+            (
+                KeyshareData::Secp256k1(keyshare),
+                public_key,
+                output.transcript_hash,
+            )
         }
         Protocol::Frost => {
-            let keyshare = EddsaSignatureProvider::run_key_generation_client(
+            let output = EddsaSignatureProvider::run_key_generation_client(
                 reconstruction_threshold,
                 channel,
             )
             .await?;
+            let keyshare = output.keygen_output;
             let public_key = dtos::PublicKey::Ed25519(dtos::Ed25519PublicKey::from(
                 keyshare.public_key.to_element().compress(),
             ));
-            (KeyshareData::Ed25519(keyshare), public_key)
+            (
+                KeyshareData::Ed25519(keyshare),
+                public_key,
+                output.transcript_hash,
+            )
         }
         Protocol::ConfidentialKeyDerivation => {
-            let keyshare =
+            let output =
                 CKDProvider::run_key_generation_client(reconstruction_threshold, channel).await?;
+            let keyshare = output.keygen_output;
             let public_key = dtos::PublicKey::Bls12381(dtos::Bls12381G2PublicKey::from(
                 &keyshare.public_key.to_element(),
             ));
-            (KeyshareData::Bls12381(keyshare), public_key)
+            (
+                KeyshareData::Bls12381(keyshare),
+                public_key,
+                output.transcript_hash,
+            )
         }
     };
 
@@ -120,7 +141,11 @@ pub async fn keygen_computation_inner(
     );
     chain_txn_sender
         .send(ChainSendTransactionRequest::VotePk(
-            contract_args::VotePkArgs::new(key_id, public_key),
+            contract_args::VotePkArgs::new(
+                key_id,
+                public_key,
+                Some(to_contract_transcript_hash(&transcript_hash)?),
+            ),
         ))
         .await?;
     Ok(())
@@ -172,6 +197,11 @@ async fn keygen_computation(
         _ = expiration => anyhow::bail!("Key event expired before computation completed."),
     }
     Ok(())
+}
+
+fn to_contract_transcript_hash(hash: &HashOutput) -> anyhow::Result<DkgTranscriptHash> {
+    let bytes: [u8; 32] = hash.as_ref().try_into()?;
+    Ok(DkgTranscriptHash::new(bytes))
 }
 
 #[derive(Clone)]
@@ -249,7 +279,7 @@ async fn resharing_computation_inner(
 
     let public_key = dtos::PublicKey::try_from(&previous_public_key)?;
 
-    let keyshare_data = match (public_key, domain.protocol) {
+    let (keyshare_data, transcript_hash) = match (public_key, domain.protocol) {
         (
             near_mpc_contract_interface::types::PublicKey::Secp256k1(inner_public_key),
             Protocol::CaitSith,
@@ -271,7 +301,10 @@ async fn resharing_computation_inner(
                 channel,
             )
             .await?;
-            KeyshareData::Secp256k1(res)
+            (
+                KeyshareData::Secp256k1(res.keygen_output),
+                res.transcript_hash,
+            )
         }
         (
             near_mpc_contract_interface::types::PublicKey::Secp256k1(inner_public_key),
@@ -294,7 +327,10 @@ async fn resharing_computation_inner(
                 channel,
             )
             .await?;
-            KeyshareData::Secp256k1(res)
+            (
+                KeyshareData::Secp256k1(res.keygen_output),
+                res.transcript_hash,
+            )
         }
         (
             near_mpc_contract_interface::types::PublicKey::Ed25519(inner_public_key),
@@ -316,7 +352,10 @@ async fn resharing_computation_inner(
                 channel,
             )
             .await?;
-            KeyshareData::Ed25519(res)
+            (
+                KeyshareData::Ed25519(res.keygen_output),
+                res.transcript_hash,
+            )
         }
         (dtos::PublicKey::Bls12381(inner_public_key), Protocol::ConfidentialKeyDerivation) => {
             let public_key = ckd::VerifyingKey::new(ckd::ElementG2::try_from(&inner_public_key)?);
@@ -335,7 +374,10 @@ async fn resharing_computation_inner(
                 channel,
             )
             .await?;
-            KeyshareData::Bls12381(res)
+            (
+                KeyshareData::Bls12381(res.keygen_output),
+                res.transcript_hash,
+            )
         }
         (public_key, protocol) => {
             return Err(anyhow::anyhow!(
@@ -358,7 +400,10 @@ async fn resharing_computation_inner(
     );
     chain_txn_sender
         .send(ChainSendTransactionRequest::VoteReshared(
-            contract_args::VoteResharedArgs::new(key_id),
+            contract_args::VoteResharedArgs::new(
+                key_id,
+                Some(to_contract_transcript_hash(&transcript_hash)?),
+            ),
         ))
         .await?;
     Ok(())

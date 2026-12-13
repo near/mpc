@@ -4,8 +4,8 @@ use crate::protocol::NamedProtocol;
 use crate::providers::eddsa::EddsaSignatureProvider;
 use rand::rand_core::UnwrapErr;
 use rand::rngs::SysRng;
+use threshold_signatures::DkgOutput;
 use threshold_signatures::ReconstructionThreshold;
-use threshold_signatures::frost::eddsa::KeygenOutput;
 use threshold_signatures::frost_ed25519::Ed25519Sha512;
 use threshold_signatures::participants::Participant;
 
@@ -13,7 +13,7 @@ impl EddsaSignatureProvider {
     pub(super) async fn run_key_generation_client_internal(
         reconstruction_threshold: ReconstructionThreshold,
         channel: NetworkTaskChannel,
-    ) -> anyhow::Result<KeygenOutput> {
+    ) -> anyhow::Result<DkgOutput<Ed25519Sha512>> {
         let key = KeyGenerationComputation {
             reconstruction_threshold,
         }
@@ -36,8 +36,11 @@ impl NamedProtocol for KeyGenerationComputation {
 }
 
 #[async_trait::async_trait]
-impl MpcLeaderCentricComputation<KeygenOutput> for KeyGenerationComputation {
-    async fn compute(self, channel: &mut NetworkTaskChannel) -> anyhow::Result<KeygenOutput> {
+impl MpcLeaderCentricComputation<DkgOutput<Ed25519Sha512>> for KeyGenerationComputation {
+    async fn compute(
+        self,
+        channel: &mut NetworkTaskChannel,
+    ) -> anyhow::Result<DkgOutput<Ed25519Sha512>> {
         let cs_participants = channel
             .participants()
             .iter()
@@ -51,7 +54,7 @@ impl MpcLeaderCentricComputation<KeygenOutput> for KeyGenerationComputation {
             self.reconstruction_threshold,
             UnwrapErr(SysRng),
         )?;
-        Ok(Self::run(channel, protocol).await?.keygen_output)
+        Self::run(channel, protocol).await
     }
 
     fn leader_waits_for_success(&self) -> bool {
@@ -120,6 +123,6 @@ mod tests {
         .perform_leader_centric_computation(channel, std::time::Duration::from_mins(1))
         .await?;
 
-        Ok(key)
+        Ok(key.keygen_output)
     }
 }

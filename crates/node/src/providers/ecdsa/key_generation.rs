@@ -1,9 +1,10 @@
 use crate::network::NetworkTaskChannel;
 use crate::network::computation::MpcLeaderCentricComputation;
 use crate::protocol::NamedProtocol;
-use crate::providers::ecdsa::{EcdsaSignatureProvider, KeygenOutput};
+use crate::providers::ecdsa::EcdsaSignatureProvider;
 use rand::rand_core::UnwrapErr;
 use rand::rngs::SysRng;
+use threshold_signatures::DkgOutput;
 use threshold_signatures::ReconstructionThreshold;
 use threshold_signatures::frost_secp256k1::Secp256K1Sha256;
 use threshold_signatures::participants::Participant;
@@ -12,7 +13,7 @@ impl EcdsaSignatureProvider {
     pub(crate) async fn run_key_generation_client_internal(
         reconstruction_threshold: ReconstructionThreshold,
         channel: NetworkTaskChannel,
-    ) -> anyhow::Result<KeygenOutput> {
+    ) -> anyhow::Result<DkgOutput<Secp256K1Sha256>> {
         let key = KeyGenerationComputation {
             reconstruction_threshold,
         }
@@ -35,8 +36,11 @@ impl NamedProtocol for KeyGenerationComputation {
 }
 
 #[async_trait::async_trait]
-impl MpcLeaderCentricComputation<KeygenOutput> for KeyGenerationComputation {
-    async fn compute(self, channel: &mut NetworkTaskChannel) -> anyhow::Result<KeygenOutput> {
+impl MpcLeaderCentricComputation<DkgOutput<Secp256K1Sha256>> for KeyGenerationComputation {
+    async fn compute(
+        self,
+        channel: &mut NetworkTaskChannel,
+    ) -> anyhow::Result<DkgOutput<Secp256K1Sha256>> {
         let cs_participants = channel
             .participants()
             .iter()
@@ -50,7 +54,7 @@ impl MpcLeaderCentricComputation<KeygenOutput> for KeyGenerationComputation {
             self.reconstruction_threshold,
             UnwrapErr(SysRng),
         )?;
-        Ok(Self::run(channel, protocol).await?.keygen_output)
+        Self::run(channel, protocol).await
     }
 
     fn leader_waits_for_success(&self) -> bool {
@@ -119,6 +123,6 @@ mod tests {
         .perform_leader_centric_computation(channel, std::time::Duration::from_mins(1))
         .await?;
 
-        Ok(key)
+        Ok(key.keygen_output)
     }
 }
