@@ -48,6 +48,15 @@ use subtle::ConstantTimeEq;
 pub type Scalar<C> = frost_core::Scalar<C>;
 pub type Element<C> = frost_core::Element<C>;
 
+/// Output of the keygen, reshare and refresh protocols.
+pub struct DkgOutput<C: Ciphersuite> {
+    pub keygen_output: KeygenOutput<C>,
+    /// Hash of the session id and of every broadcast commitment and proof.
+    /// Callers must check that all participants output the same value.
+    /// A mismatch reveals a split view, possible above `MaxFaulty` malicious participants.
+    pub transcript_hash: HashOutput,
+}
+
 #[derive(Clone, Deserialize, Serialize, ZeroizeOnDrop)]
 #[serde(bound = "C: Ciphersuite")]
 /// Generic type of key pairs
@@ -74,13 +83,6 @@ where
 impl<C: Ciphersuite> Eq for KeygenOutput<C> where Scalar<C>: ConstantTimeEq {}
 
 impl_secret_debug!({C: Ciphersuite} KeygenOutput<C> { show: [public_key], redact: [private_share] });
-
-/// Output of the keygen, reshare and refresh protocols.
-pub struct DkgOutput<C: Ciphersuite> {
-    pub keygen_output: KeygenOutput<C>,
-    /// Hash of the broadcast transcript. All honest participants of a run output the same value.
-    pub transcript_hash: HashOutput,
-}
 
 /// This is a necessary element to be able to derive different keys
 /// from signing shares.
