@@ -60,7 +60,6 @@ where
     result
 }
 
-#[allow(non_snake_case)]
 pub fn keygen__should_fail_if_threshold_is_below_limit<
     C: Ciphersuite,
     R: CryptoRng + SeedableRng + Send + 'static,
@@ -137,7 +136,6 @@ where
     result1
 }
 
-#[allow(non_snake_case)]
 pub fn reshare__should_fail_if_threshold_is_below_limit<
     C: Ciphersuite,
     R: CryptoRng + SeedableRng + Send + 'static,
@@ -264,7 +262,6 @@ fn transcript_hashes(protocols: DkgProtocols) -> Vec<HashOutput> {
 #[case::keygen(keygen_protocols)]
 #[case::reshare_with_new_joiner(reshare_with_new_joiner_protocols)]
 #[case::refresh(refresh_protocols)]
-#[allow(non_snake_case)]
 fn dkg__should_output_the_same_transcript_hash_for_all_participants(
     #[case] build_protocols: fn(&mut MockCryptoRng) -> DkgProtocols,
 ) {
@@ -281,7 +278,6 @@ fn dkg__should_output_the_same_transcript_hash_for_all_participants(
 }
 
 #[test]
-#[allow(non_snake_case)]
 fn keygen__should_output_different_transcript_hashes_for_different_runs() {
     // Given
     let first_run = keygen_protocols(&mut MockCryptoRng::seed_from_u64(42));

@@ -692,4 +692,5 @@ pub fn assert_reshare_keys_invariants<C: Ciphersuite>(
 }
 
 #[cfg(test)]
+#[allow(non_snake_case)]
 pub mod test;
