@@ -42,13 +42,13 @@ impl CallContract for SandboxSelfCaller {
     type Output = ExecutionFinalResult;
     type Error = near_workspaces::error::Error;
 
-    async fn call_contract(
+    async fn submit_call(
         &self,
         contract_id: &AccountId,
         call_args: FunctionCallArgs,
     ) -> Result<Self::Output, Self::Error> {
         SandboxCaller(self.contract.as_account())
-            .call_contract(contract_id, call_args)
+            .submit_call(contract_id, call_args)
             .await
     }
 }
