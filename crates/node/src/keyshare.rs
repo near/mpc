@@ -1163,8 +1163,7 @@ pub mod tests {
     }
 
     #[tokio::test]
-    async fn update_permanent_keyshares__should_reject_temporary_keyshare_with_mismatched_public_key()
-     {
+    async fn keyshare_storage__should_reject_temporary_keyshare_with_mismatched_public_key() {
         // Given
         let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
         let epoch_id = 1;
@@ -1188,6 +1187,7 @@ pub mod tests {
         // Then
         get_result.expect_err("mismatched temporary keyshare must not be returned");
         update_result.expect_err("mismatched temporary keyshare must not be promoted");
+        assert_eq!(storage.permanent.load().await.unwrap(), None);
     }
 
     #[tokio::test]
