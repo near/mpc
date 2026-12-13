@@ -8,7 +8,7 @@ use crate::crypto::{
 use crate::errors::{InitializationError, ProtocolError};
 use crate::participants::{Participant, ParticipantList, ParticipantMap};
 use crate::protocol::{echo_broadcast, helpers, internal::SharedChannel};
-use crate::{KeygenOutput, ReconstructionThreshold};
+use crate::{DkgOutput, KeygenOutput, ReconstructionThreshold};
 
 use frost_core::keys::{
     CoefficientCommitment, SecretShare, SigningShare, VerifiableSecretSharingCommitment,
@@ -354,7 +354,7 @@ async fn do_keyshare<C: Ciphersuite>(
     secret: Zeroizing<SigningShare<C>>,
     old_reshare_package: Option<(VerifyingKey<C>, ParticipantList)>,
     rng: &mut impl CryptoRng,
-) -> Result<KeygenOutput<C>, ProtocolError> {
+) -> Result<DkgOutput<C>, ProtocolError> {
     let mut all_full_commitments = ParticipantMap::new(&participants);
     let mut domain_separator = DomainSeparator::new();
     // Make sure you do not call do_keyshare with zero as secret on an old participant
@@ -540,13 +540,21 @@ async fn do_keyshare<C: Ciphersuite>(
         chan.yield_point().await;
     }
 
+    // Binds the output to the session and to every broadcast commitment and proof.
+    let transcript_hash = hash::domain_separate_hash(
+        &mut domain_separator,
+        &(&session_id, &commitments_and_proofs_map),
+    )?;
+
     // Step 5.4 and Step 5.5
     broadcast_success(&mut chan, &participants, me, session_id).await?;
 
-    // Return the key pair
-    Ok(KeygenOutput {
-        private_share: SigningShare::new(my_signing_share),
-        public_key: verifying_key,
+    Ok(DkgOutput {
+        keygen_output: KeygenOutput {
+            private_share: SigningShare::new(my_signing_share),
+            public_key: verifying_key,
+        },
+        transcript_hash,
     })
 }
 
@@ -556,7 +564,7 @@ pub async fn do_keygen<C: Ciphersuite>(
     me: Participant,
     threshold: impl Into<ReconstructionThreshold>,
     mut rng: impl CryptoRng,
-) -> Result<KeygenOutput<C>, ProtocolError> {
+) -> Result<DkgOutput<C>, ProtocolError> {
     let threshold = threshold.into();
     // pick share at random
     let secret = Zeroizing::new(SigningShare::new(
@@ -621,7 +629,7 @@ pub async fn do_reshare<C: Ciphersuite>(
     old_public_key: VerifyingKey<C>,
     old_participants: ParticipantList,
     mut rng: impl CryptoRng,
-) -> Result<KeygenOutput<C>, ProtocolError> {
+) -> Result<DkgOutput<C>, ProtocolError> {
     let threshold = threshold.into();
     let intersection = old_participants.intersection(&participants);
     // either extract the share and linearize it or set it to zero
@@ -689,7 +697,7 @@ pub mod test {
     use super::hash;
     use crate::DKG_MAX_INCOMING_BUFFER_ENTRIES;
     use crate::crypto::ciphersuite::Ciphersuite;
-    use crate::crypto::hash::DomainSeparator;
+    use crate::crypto::hash::{DomainSeparator, HashOutput};
     use crate::errors::InitializationError;
     use crate::participants::{Participant, ParticipantList};
     use crate::test_utils::MockCryptoRng;
@@ -866,6 +874,49 @@ pub mod test {
 
         // These threshold parameters should work correctly
         test_reshare::<C, _>(&participants, 2, 2, rng);
+    }
+
+    fn run_keygen_transcript_hashes(participants: &[Participant], seed: u64) -> Vec<HashOutput> {
+        type C = frost_ed25519::Ed25519Sha512;
+        let threshold: usize = 3;
+        let mut rng = MockCryptoRng::seed_from_u64(seed);
+        let (protocols, _) =
+            test_utils::build_buffer_test(participants, &mut rng, |comms, p_list, p, rng_p| {
+                super::do_keygen::<C>(comms.shared_channel(), p_list, p, threshold, rng_p)
+            });
+        test_utils::run_protocol(protocols)
+            .unwrap()
+            .into_iter()
+            .map(|(_, output)| output.transcript_hash)
+            .collect()
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn do_keygen__should_output_the_same_transcript_hash_for_all_participants() {
+        // Given
+        let participants = test_utils::generate_participants(4);
+
+        // When
+        let hashes = run_keygen_transcript_hashes(&participants, 42);
+
+        // Then
+        assert_eq!(hashes.len(), participants.len());
+        assert!(hashes.iter().all(|hash| *hash == hashes[0]));
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn do_keygen__should_output_different_transcript_hashes_for_different_runs() {
+        // Given
+        let participants = test_utils::generate_participants(4);
+
+        // When
+        let first = run_keygen_transcript_hashes(&participants, 42);
+        let second = run_keygen_transcript_hashes(&participants, 43);
+
+        // Then
+        assert_ne!(first[0], second[0]);
     }
 
     #[rstest]

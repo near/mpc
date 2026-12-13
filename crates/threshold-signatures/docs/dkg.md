@@ -32,7 +32,7 @@ $\mathsf{MaxFaulty} = \frac{N - 1}{3}$ as an invariable parameter and allow our 
 
 ## Technical Details: Key Generation & Key Resharing
 
-Let $P_1, \cdots P_N$ be $N$ different participants, and $\mathsf{threshold}$ be the desired cryptography threshold. Let $H_1, H_2, H_3$ be domain separated hash functions.
+Let $P_1, \cdots P_N$ be $N$ different participants, and $\mathsf{threshold}$ be the desired cryptography threshold. Let $H_1, H_2, H_3, H_4$ be domain separated hash functions.
 
 We define PedPop+ key generation as follows, where all the instructions preceded with `+++` are added to the key generation, transforming it to the key resharing protocol.
 
@@ -126,7 +126,7 @@ $\quad$ `+++` Each $P_i$ asserts that $\mathit{pk} = \mathit{OldPK}$
 
 5.5 Each $P_i$ waits to receive $\mathsf{success_j}$ from every participant $P_j$.
 
-**Output:** the keypair $(\mathit{sk}_i, \mathit{pk})$.
+**Output:** the keypair $(\mathit{sk}_i, \mathit{pk})$ and the transcript hash $H_4(\mathit{sid}, (C_j, R_j, s_j)_{j})$ of the values delivered by the reliable broadcast in step 4.1.
 
 
 ### Key Refresh
