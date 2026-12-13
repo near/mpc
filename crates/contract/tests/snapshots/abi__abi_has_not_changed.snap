@@ -2484,6 +2484,19 @@ expression: abi
               "type_schema": {
                 "$ref": "#/definitions/PublicKey"
               }
+            },
+            {
+              "name": "transcript_hash",
+              "type_schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/DkgTranscriptHash"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
             }
           ]
         },
@@ -2549,6 +2562,19 @@ expression: abi
               "name": "key_event_id",
               "type_schema": {
                 "$ref": "#/definitions/KeyEventId"
+              }
+            },
+            {
+              "name": "transcript_hash",
+              "type_schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/DkgTranscriptHash"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             }
           ]
@@ -3386,6 +3412,12 @@ expression: abi
               ]
             }
           }
+        },
+        "DkgTranscriptHash": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 64,
+          "pattern": "^[0-9a-fA-F]+$"
         },
         "DockerImageHash": {
           "type": "string",
