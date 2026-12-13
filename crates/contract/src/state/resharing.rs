@@ -409,7 +409,7 @@ pub mod tests {
         let result = state.vote_reshared(key_event_id, Some(DkgTranscriptHash::new([2; 32])));
 
         // Then
-        assert!(result.unwrap().is_none());
+        assert_eq!(result.unwrap(), None);
         assert!(!state.resharing_key.is_active());
         assert!(state.reshared_keys.is_empty());
     }

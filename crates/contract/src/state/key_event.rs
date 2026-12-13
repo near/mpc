@@ -262,7 +262,7 @@ pub struct KeyEventInstance {
     completed: BTreeSet<AuthenticatedParticipantId>,
     /// The public key currently voted for. This is None iff no one has voted.
     public_key: Option<PublicKeyExtended>,
-    /// The transcript hash currently voted for. Votes that carry no hash leave it unset.
+    /// `None` until a vote carries a hash. Votes without one leave it unchanged.
     transcript_hash: Option<DkgTranscriptHash>,
 }
 
