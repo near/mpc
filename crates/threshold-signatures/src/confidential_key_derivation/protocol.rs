@@ -170,10 +170,11 @@ fn compute_signature_share(
     let private_share = Zeroizing::new(key_pair.private_share);
 
     // y <- ZZq* , Y <- y * G
-    // Ensures the value is zeroized on drop
     let y = Zeroizing::new(Scalar::random(rng));
+    // Multiplying by `*y` would copy the nonce.
+    let y: &Scalar = &y;
 
-    let big_y = ElementG1::generator() * *y;
+    let big_y = ElementG1::generator() * y;
 
     // H(pk || app_id) when H is a random oracle
     let hash_point = confidential_key_derivation::hash_app_id_with_pk(&key_pair.public_key, app_id);
@@ -182,7 +183,7 @@ fn compute_signature_share(
     let big_s = hash_point * private_share.to_scalar();
 
     // C <- S + y . A
-    let big_c = big_s + app_pk * *y;
+    let big_c = big_s + app_pk * y;
 
     // Compute  λi := λi(0)
     let lambda_i = participants.lagrange::<BLS12381SHA256>(me)?;
