@@ -10,6 +10,8 @@ use near_contract_transport::{
 };
 use serde::de::DeserializeOwned;
 
+use contract_call::EncodeArgsError;
+
 use crate::call_args::{
     AvailableAttestationGrantsArgs, CKDRespondArgs, CleanInvalidAttestationsArgs,
     DerivedPublicKeyArgs, GetAttestationArgs, GetPendingCKDRequestArgs,
@@ -61,6 +63,10 @@ use crate::types::{
 };
 use near_mpc_bounded_collections::NonEmptyBTreeMap;
 use std::collections::{BTreeMap, BTreeSet};
+
+mod contract_call;
+
+pub use contract_call::ContractCall;
 
 /// Default gas for handle-issued calls without a method-specific amount.
 // TODO(#166): 300 Tgas used to be the protocol maximum and higher than most methods
@@ -121,25 +127,26 @@ impl<C> MpcContractHandle<C> {
 }
 
 impl<C: CallContract> MpcContractHandle<C> {
-    pub async fn init(
+    pub fn init(
         &self,
         parameters: GovernanceThresholdParameters,
         tee_verifier_account_id: AccountId,
         genesis_hash: GenesisHash,
         init_config: Option<InitConfig>,
-    ) -> Result<C::Output, MpcContractHandleError<C::Error>> {
-        let args = serde_json::to_vec(&InitArgs::new(
-            parameters,
-            tee_verifier_account_id,
-            genesis_hash,
-            init_config,
-        ))?;
-        self.call(FunctionCallArgs::no_deposit(INIT, args, MAX_GAS))
-            .await
+    ) -> ContractCall<'_, C> {
+        self.call(|| {
+            let args = serde_json::to_vec(&InitArgs::new(
+                parameters,
+                tee_verifier_account_id,
+                genesis_hash,
+                init_config,
+            ))?;
+            Ok(FunctionCallArgs::no_deposit(INIT, args, MAX_GAS))
+        })
     }
 
     #[expect(clippy::too_many_arguments)]
-    pub async fn init_running(
+    pub fn init_running(
         &self,
         domains: Vec<DomainConfig>,
         next_domain_id: DomainId,
@@ -148,469 +155,452 @@ impl<C: CallContract> MpcContractHandle<C> {
         tee_verifier_account_id: AccountId,
         genesis_hash: GenesisHash,
         init_config: Option<InitConfig>,
-    ) -> Result<C::Output, MpcContractHandleError<C::Error>> {
-        let args = serde_json::to_vec(&InitRunningArgs::new(
-            domains,
-            next_domain_id,
-            keyset,
-            parameters,
-            tee_verifier_account_id,
-            genesis_hash,
-            init_config,
-        ))?;
-        self.call(FunctionCallArgs::no_deposit(INIT_RUNNING, args, MAX_GAS))
-            .await
+    ) -> ContractCall<'_, C> {
+        self.call(|| {
+            let args = serde_json::to_vec(&InitRunningArgs::new(
+                domains,
+                next_domain_id,
+                keyset,
+                parameters,
+                tee_verifier_account_id,
+                genesis_hash,
+                init_config,
+            ))?;
+            Ok(FunctionCallArgs::no_deposit(INIT_RUNNING, args, MAX_GAS))
+        })
     }
 
-    pub async fn migrate(&self) -> Result<C::Output, MpcContractHandleError<C::Error>> {
-        self.call(FunctionCallArgs::no_deposit(
-            MIGRATE,
-            b"{}".to_vec(),
-            MAX_GAS,
-        ))
-        .await
+    pub fn migrate(&self) -> ContractCall<'_, C> {
+        self.call(|| {
+            Ok(FunctionCallArgs::no_deposit(
+                MIGRATE,
+                b"{}".to_vec(),
+                MAX_GAS,
+            ))
+        })
     }
 
-    pub async fn sign(
-        &self,
-        request: SignRequestArgs,
-    ) -> Result<C::Output, MpcContractHandleError<C::Error>> {
-        let args = serde_json::to_vec(&SignArgs::new(request))?;
-        self.call(FunctionCallArgs::new(
-            SIGN,
-            args,
-            SIGN_GAS,
-            NearToken::from_yoctonear(SIGN_DEPOSIT_YOCTONEAR),
-        ))
-        .await
+    pub fn sign(&self, request: SignRequestArgs) -> ContractCall<'_, C> {
+        self.call(|| {
+            let args = serde_json::to_vec(&SignArgs::new(request))?;
+            Ok(FunctionCallArgs::new(
+                SIGN,
+                args,
+                SIGN_GAS,
+                NearToken::from_yoctonear(SIGN_DEPOSIT_YOCTONEAR),
+            ))
+        })
     }
 
-    pub async fn respond(
+    pub fn respond(
         &self,
         request: SignatureRequest,
         response: SignatureResponse,
-    ) -> Result<C::Output, MpcContractHandleError<C::Error>> {
-        let args = serde_json::to_vec(&SignatureRespondArgs::new(request, response))?;
-        self.call(FunctionCallArgs::no_deposit(RESPOND, args, MAX_GAS))
-            .await
+    ) -> ContractCall<'_, C> {
+        self.call(|| {
+            let args = serde_json::to_vec(&SignatureRespondArgs::new(request, response))?;
+            Ok(FunctionCallArgs::no_deposit(RESPOND, args, MAX_GAS))
+        })
     }
 
-    pub async fn request_app_private_key(
-        &self,
-        request: CKDRequestArgs,
-    ) -> Result<C::Output, MpcContractHandleError<C::Error>> {
-        let gas = match request.app_public_key {
-            CKDAppPublicKey::AppPublicKey(_) => SIGN_GAS,
-            CKDAppPublicKey::AppPublicKeyPV(_) => CKD_PV_GAS,
-        };
-        let args = serde_json::to_vec(&RequestAppPrivateKeyArgs::new(request))?;
-        self.call(FunctionCallArgs::new(
-            REQUEST_APP_PRIVATE_KEY,
-            args,
-            gas,
-            NearToken::from_yoctonear(SIGN_DEPOSIT_YOCTONEAR),
-        ))
-        .await
+    pub fn request_app_private_key(&self, request: CKDRequestArgs) -> ContractCall<'_, C> {
+        self.call(|| {
+            let gas = match request.app_public_key {
+                CKDAppPublicKey::AppPublicKey(_) => SIGN_GAS,
+                CKDAppPublicKey::AppPublicKeyPV(_) => CKD_PV_GAS,
+            };
+            let args = serde_json::to_vec(&RequestAppPrivateKeyArgs::new(request))?;
+            Ok(FunctionCallArgs::new(
+                REQUEST_APP_PRIVATE_KEY,
+                args,
+                gas,
+                NearToken::from_yoctonear(SIGN_DEPOSIT_YOCTONEAR),
+            ))
+        })
     }
 
-    pub async fn respond_ckd(
-        &self,
-        request: CKDRequest,
-        response: CKDResponse,
-    ) -> Result<C::Output, MpcContractHandleError<C::Error>> {
-        let args = serde_json::to_vec(&CKDRespondArgs::new(request, response))?;
-        self.call(FunctionCallArgs::no_deposit(RESPOND_CKD, args, MAX_GAS))
-            .await
+    pub fn respond_ckd(&self, request: CKDRequest, response: CKDResponse) -> ContractCall<'_, C> {
+        self.call(|| {
+            let args = serde_json::to_vec(&CKDRespondArgs::new(request, response))?;
+            Ok(FunctionCallArgs::no_deposit(RESPOND_CKD, args, MAX_GAS))
+        })
     }
 
-    pub async fn verify_foreign_transaction(
+    pub fn verify_foreign_transaction(
         &self,
         request: VerifyForeignTransactionRequestArgs,
-    ) -> Result<C::Output, MpcContractHandleError<C::Error>> {
-        let args = serde_json::to_vec(&VerifyForeignTransactionArgs::new(request))?;
-        self.call(FunctionCallArgs::new(
-            VERIFY_FOREIGN_TRANSACTION,
-            args,
-            SIGN_GAS,
-            NearToken::from_yoctonear(SIGN_DEPOSIT_YOCTONEAR),
-        ))
-        .await
+    ) -> ContractCall<'_, C> {
+        self.call(|| {
+            let args = serde_json::to_vec(&VerifyForeignTransactionArgs::new(request))?;
+            Ok(FunctionCallArgs::new(
+                VERIFY_FOREIGN_TRANSACTION,
+                args,
+                SIGN_GAS,
+                NearToken::from_yoctonear(SIGN_DEPOSIT_YOCTONEAR),
+            ))
+        })
     }
 
-    pub async fn respond_verify_foreign_tx(
+    pub fn respond_verify_foreign_tx(
         &self,
         request: VerifyForeignTransactionRequest,
         response: VerifyForeignTransactionResponse,
-    ) -> Result<C::Output, MpcContractHandleError<C::Error>> {
-        let args =
-            serde_json::to_vec(&VerifyForeignTransactionRespondArgs::new(request, response))?;
-        self.call(FunctionCallArgs::no_deposit(
-            RESPOND_VERIFY_FOREIGN_TX,
-            args,
-            MAX_GAS,
-        ))
-        .await
+    ) -> ContractCall<'_, C> {
+        self.call(|| {
+            let args =
+                serde_json::to_vec(&VerifyForeignTransactionRespondArgs::new(request, response))?;
+            Ok(FunctionCallArgs::no_deposit(
+                RESPOND_VERIFY_FOREIGN_TX,
+                args,
+                MAX_GAS,
+            ))
+        })
     }
 
-    pub async fn submit_contract_update(
-        &self,
-        update: Update,
-    ) -> Result<C::Output, MpcContractHandleError<C::Error>> {
-        let deposit = NearToken::from_yoctonear(SUBMIT_CONTRACT_UPDATE_DEPOSIT_YOCTONEAR);
-        let args = borsh::to_vec(&update)?;
-        self.call(FunctionCallArgs::new(
-            SUBMIT_CONTRACT_UPDATE,
-            args,
-            MAX_GAS,
-            deposit,
-        ))
-        .await
+    pub fn submit_contract_update(&self, update: Update) -> ContractCall<'_, C> {
+        self.call(|| {
+            let deposit = NearToken::from_yoctonear(SUBMIT_CONTRACT_UPDATE_DEPOSIT_YOCTONEAR);
+            let args = borsh::to_vec(&update)?;
+            Ok(FunctionCallArgs::new(
+                SUBMIT_CONTRACT_UPDATE,
+                args,
+                MAX_GAS,
+                deposit,
+            ))
+        })
     }
 
-    pub async fn vote_contract_update(
-        &self,
-        update_hash: UpdateHash,
-    ) -> Result<C::Output, MpcContractHandleError<C::Error>> {
-        let args = serde_json::to_vec(&VoteContractUpdateArgs::new(update_hash))?;
-        self.call(FunctionCallArgs::no_deposit(
-            VOTE_CONTRACT_UPDATE,
-            args,
-            VOTE_CONTRACT_UPDATE_GAS,
-        ))
-        .await
+    pub fn vote_contract_update(&self, update_hash: UpdateHash) -> ContractCall<'_, C> {
+        self.call(|| {
+            let args = serde_json::to_vec(&VoteContractUpdateArgs::new(update_hash))?;
+            Ok(FunctionCallArgs::no_deposit(
+                VOTE_CONTRACT_UPDATE,
+                args,
+                VOTE_CONTRACT_UPDATE_GAS,
+            ))
+        })
     }
 
-    pub async fn remove_contract_update_vote(
-        &self,
-    ) -> Result<C::Output, MpcContractHandleError<C::Error>> {
-        self.call(FunctionCallArgs::no_deposit(
-            REMOVE_CONTRACT_UPDATE_VOTE,
-            b"{}".to_vec(),
-            REMOVE_CONTRACT_UPDATE_VOTE_GAS,
-        ))
-        .await
+    pub fn remove_contract_update_vote(&self) -> ContractCall<'_, C> {
+        self.call(|| {
+            Ok(FunctionCallArgs::no_deposit(
+                REMOVE_CONTRACT_UPDATE_VOTE,
+                b"{}".to_vec(),
+                REMOVE_CONTRACT_UPDATE_VOTE_GAS,
+            ))
+        })
     }
 
-    pub async fn remove_non_participant_contract_update_votes(
-        &self,
-    ) -> Result<C::Output, MpcContractHandleError<C::Error>> {
-        self.call(FunctionCallArgs::no_deposit(
-            REMOVE_NON_PARTICIPANT_CONTRACT_UPDATE_VOTES,
-            b"{}".to_vec(),
-            REMOVE_NON_PARTICIPANT_CONTRACT_UPDATE_VOTES_GAS,
-        ))
-        .await
+    pub fn remove_non_participant_contract_update_votes(&self) -> ContractCall<'_, C> {
+        self.call(|| {
+            Ok(FunctionCallArgs::no_deposit(
+                REMOVE_NON_PARTICIPANT_CONTRACT_UPDATE_VOTES,
+                b"{}".to_vec(),
+                REMOVE_NON_PARTICIPANT_CONTRACT_UPDATE_VOTES_GAS,
+            ))
+        })
     }
 
-    pub async fn vote_add_domains(
-        &self,
-        domains: Vec<DomainConfig>,
-    ) -> Result<C::Output, MpcContractHandleError<C::Error>> {
-        let args = serde_json::to_vec(&VoteAddDomainsArgs::new(domains))?;
-        self.call(FunctionCallArgs::no_deposit(
-            VOTE_ADD_DOMAINS,
-            args,
-            VOTE_ADD_DOMAINS_GAS,
-        ))
-        .await
+    pub fn vote_add_domains(&self, domains: Vec<DomainConfig>) -> ContractCall<'_, C> {
+        self.call(|| {
+            let args = serde_json::to_vec(&VoteAddDomainsArgs::new(domains))?;
+            Ok(FunctionCallArgs::no_deposit(
+                VOTE_ADD_DOMAINS,
+                args,
+                VOTE_ADD_DOMAINS_GAS,
+            ))
+        })
     }
 
-    pub async fn start_keygen_instance(
-        &self,
-        key_event_id: KeyEventId,
-    ) -> Result<C::Output, MpcContractHandleError<C::Error>> {
-        let args = serde_json::to_vec(&StartKeygenArgs::new(key_event_id))?;
-        self.call(FunctionCallArgs::no_deposit(
-            START_KEYGEN_INSTANCE,
-            args,
-            MAX_GAS,
-        ))
-        .await
+    pub fn start_keygen_instance(&self, key_event_id: KeyEventId) -> ContractCall<'_, C> {
+        self.call(|| {
+            let args = serde_json::to_vec(&StartKeygenArgs::new(key_event_id))?;
+            Ok(FunctionCallArgs::no_deposit(
+                START_KEYGEN_INSTANCE,
+                args,
+                MAX_GAS,
+            ))
+        })
     }
 
-    pub async fn vote_pk(
-        &self,
-        key_event_id: KeyEventId,
-        public_key: PublicKey,
-    ) -> Result<C::Output, MpcContractHandleError<C::Error>> {
-        let args = serde_json::to_vec(&VotePkArgs::new(key_event_id, public_key))?;
-        self.call(FunctionCallArgs::no_deposit(VOTE_PK, args, MAX_GAS))
-            .await
+    pub fn vote_pk(&self, key_event_id: KeyEventId, public_key: PublicKey) -> ContractCall<'_, C> {
+        self.call(|| {
+            let args = serde_json::to_vec(&VotePkArgs::new(key_event_id, public_key))?;
+            Ok(FunctionCallArgs::no_deposit(VOTE_PK, args, MAX_GAS))
+        })
     }
 
-    pub async fn vote_new_parameters(
+    pub fn vote_new_parameters(
         &self,
         prospective_epoch_id: EpochId,
         proposal: ProposedGovernanceThresholdParameters,
-    ) -> Result<C::Output, MpcContractHandleError<C::Error>> {
-        let args = serde_json::to_vec(&VoteNewParametersArgs::new(prospective_epoch_id, proposal))?;
-        self.call(FunctionCallArgs::no_deposit(
-            VOTE_NEW_PARAMETERS,
-            args,
-            VOTE_NEW_PARAMETERS_GAS,
-        ))
-        .await
+    ) -> ContractCall<'_, C> {
+        self.call(|| {
+            let args =
+                serde_json::to_vec(&VoteNewParametersArgs::new(prospective_epoch_id, proposal))?;
+            Ok(FunctionCallArgs::no_deposit(
+                VOTE_NEW_PARAMETERS,
+                args,
+                VOTE_NEW_PARAMETERS_GAS,
+            ))
+        })
     }
 
-    pub async fn start_reshare_instance(
-        &self,
-        key_event_id: KeyEventId,
-    ) -> Result<C::Output, MpcContractHandleError<C::Error>> {
-        let args = serde_json::to_vec(&StartReshareArgs::new(key_event_id))?;
-        self.call(FunctionCallArgs::no_deposit(
-            START_RESHARE_INSTANCE,
-            args,
-            MAX_GAS,
-        ))
-        .await
+    pub fn start_reshare_instance(&self, key_event_id: KeyEventId) -> ContractCall<'_, C> {
+        self.call(|| {
+            let args = serde_json::to_vec(&StartReshareArgs::new(key_event_id))?;
+            Ok(FunctionCallArgs::no_deposit(
+                START_RESHARE_INSTANCE,
+                args,
+                MAX_GAS,
+            ))
+        })
     }
 
-    pub async fn vote_reshared(
-        &self,
-        key_event_id: KeyEventId,
-    ) -> Result<C::Output, MpcContractHandleError<C::Error>> {
-        let args = serde_json::to_vec(&VoteResharedArgs::new(key_event_id))?;
-        self.call(FunctionCallArgs::no_deposit(VOTE_RESHARED, args, MAX_GAS))
-            .await
+    pub fn vote_reshared(&self, key_event_id: KeyEventId) -> ContractCall<'_, C> {
+        self.call(|| {
+            let args = serde_json::to_vec(&VoteResharedArgs::new(key_event_id))?;
+            Ok(FunctionCallArgs::no_deposit(VOTE_RESHARED, args, MAX_GAS))
+        })
     }
 
-    pub async fn vote_cancel_keygen(
-        &self,
-        next_domain_id: DomainId,
-    ) -> Result<C::Output, MpcContractHandleError<C::Error>> {
-        let args = serde_json::to_vec(&VoteCancelKeygenArgs::new(next_domain_id))?;
-        self.call(FunctionCallArgs::no_deposit(
-            VOTE_CANCEL_KEYGEN,
-            args,
-            VOTE_CANCEL_KEYGEN_GAS,
-        ))
-        .await
+    pub fn vote_cancel_keygen(&self, next_domain_id: DomainId) -> ContractCall<'_, C> {
+        self.call(|| {
+            let args = serde_json::to_vec(&VoteCancelKeygenArgs::new(next_domain_id))?;
+            Ok(FunctionCallArgs::no_deposit(
+                VOTE_CANCEL_KEYGEN,
+                args,
+                VOTE_CANCEL_KEYGEN_GAS,
+            ))
+        })
     }
 
-    pub async fn vote_cancel_resharing(
-        &self,
-    ) -> Result<C::Output, MpcContractHandleError<C::Error>> {
-        self.call(FunctionCallArgs::no_deposit(
-            VOTE_CANCEL_RESHARING,
-            b"{}".to_vec(),
-            VOTE_CANCEL_RESHARING_GAS,
-        ))
-        .await
+    pub fn vote_cancel_resharing(&self) -> ContractCall<'_, C> {
+        self.call(|| {
+            Ok(FunctionCallArgs::no_deposit(
+                VOTE_CANCEL_RESHARING,
+                b"{}".to_vec(),
+                VOTE_CANCEL_RESHARING_GAS,
+            ))
+        })
     }
 
-    pub async fn vote_mpc_node_manifest_digest(
+    pub fn vote_mpc_node_manifest_digest(
         &self,
         mpc_node_manifest_digest: NodeImageHash,
-    ) -> Result<C::Output, MpcContractHandleError<C::Error>> {
-        let args = serde_json::to_vec(&VoteMpcNodeManifestDigestArgs::new(
-            mpc_node_manifest_digest,
-        ))?;
-        self.call(FunctionCallArgs::no_deposit(
-            VOTE_MPC_NODE_MANIFEST_DIGEST,
-            args,
-            VOTE_MPC_NODE_MANIFEST_DIGEST_GAS,
-        ))
-        .await
+    ) -> ContractCall<'_, C> {
+        self.call(|| {
+            let args = serde_json::to_vec(&VoteMpcNodeManifestDigestArgs::new(
+                mpc_node_manifest_digest,
+            ))?;
+            Ok(FunctionCallArgs::no_deposit(
+                VOTE_MPC_NODE_MANIFEST_DIGEST,
+                args,
+                VOTE_MPC_NODE_MANIFEST_DIGEST_GAS,
+            ))
+        })
     }
 
-    pub async fn vote_add_launcher_hash(
-        &self,
-        launcher_hash: LauncherImageHash,
-    ) -> Result<C::Output, MpcContractHandleError<C::Error>> {
-        let args = serde_json::to_vec(&VoteAddLauncherHashArgs::new(launcher_hash))?;
-        self.call(FunctionCallArgs::no_deposit(
-            VOTE_ADD_LAUNCHER_HASH,
-            args,
-            MAX_GAS,
-        ))
-        .await
+    pub fn vote_add_launcher_hash(&self, launcher_hash: LauncherImageHash) -> ContractCall<'_, C> {
+        self.call(|| {
+            let args = serde_json::to_vec(&VoteAddLauncherHashArgs::new(launcher_hash))?;
+            Ok(FunctionCallArgs::no_deposit(
+                VOTE_ADD_LAUNCHER_HASH,
+                args,
+                MAX_GAS,
+            ))
+        })
     }
 
-    pub async fn vote_add_os_measurement(
+    pub fn vote_add_os_measurement(
         &self,
         measurement: ExpectedMeasurements,
-    ) -> Result<C::Output, MpcContractHandleError<C::Error>> {
-        let args = serde_json::to_vec(&VoteAddOsMeasurementArgs::new(measurement))?;
-        self.call(FunctionCallArgs::no_deposit(
-            VOTE_ADD_OS_MEASUREMENT,
-            args,
-            MAX_GAS,
-        ))
-        .await
+    ) -> ContractCall<'_, C> {
+        self.call(|| {
+            let args = serde_json::to_vec(&VoteAddOsMeasurementArgs::new(measurement))?;
+            Ok(FunctionCallArgs::no_deposit(
+                VOTE_ADD_OS_MEASUREMENT,
+                args,
+                MAX_GAS,
+            ))
+        })
     }
 
-    pub async fn vote_tee_verifier_change(
+    pub fn vote_tee_verifier_change(
         &self,
         candidate_account_id: AccountId,
         expected_code_hash: TeeVerifierCodeHash,
-    ) -> Result<C::Output, MpcContractHandleError<C::Error>> {
-        let args = serde_json::to_vec(&VoteTeeVerifierChangeArgs::new(
-            candidate_account_id,
-            expected_code_hash,
-        ))?;
-        self.call(FunctionCallArgs::no_deposit(
-            VOTE_TEE_VERIFIER_CHANGE,
-            args,
-            VOTE_TEE_VERIFIER_CHANGE_GAS,
-        ))
-        .await
+    ) -> ContractCall<'_, C> {
+        self.call(|| {
+            let args = serde_json::to_vec(&VoteTeeVerifierChangeArgs::new(
+                candidate_account_id,
+                expected_code_hash,
+            ))?;
+            Ok(FunctionCallArgs::no_deposit(
+                VOTE_TEE_VERIFIER_CHANGE,
+                args,
+                VOTE_TEE_VERIFIER_CHANGE_GAS,
+            ))
+        })
     }
 
-    pub async fn update_participant_url(
-        &self,
-        url: ParticipantUrl,
-    ) -> Result<C::Output, MpcContractHandleError<C::Error>> {
-        let args = serde_json::to_vec(&UpdateParticipantUrlArgs::new(url))?;
-        self.call(FunctionCallArgs::new(
-            UPDATE_PARTICIPANT_URL,
-            args,
-            MAX_GAS,
-            NearToken::from_yoctonear(MINIMUM_NODE_MANAGEMENT_DEPOSIT_YOCTONEAR),
-        ))
-        .await
+    pub fn update_participant_url(&self, url: ParticipantUrl) -> ContractCall<'_, C> {
+        self.call(|| {
+            let args = serde_json::to_vec(&UpdateParticipantUrlArgs::new(url))?;
+            Ok(FunctionCallArgs::new(
+                UPDATE_PARTICIPANT_URL,
+                args,
+                MAX_GAS,
+                NearToken::from_yoctonear(MINIMUM_NODE_MANAGEMENT_DEPOSIT_YOCTONEAR),
+            ))
+        })
     }
 
-    pub async fn register_backup_service(
+    pub fn register_backup_service(
         &self,
         backup_service_info: BackupServiceInfo,
-    ) -> Result<C::Output, MpcContractHandleError<C::Error>> {
-        let args = serde_json::to_vec(&RegisterBackupServiceArgs::new(backup_service_info))?;
-        self.call(FunctionCallArgs::new(
-            REGISTER_BACKUP_SERVICE,
-            args,
-            MAX_GAS,
-            NearToken::from_yoctonear(MINIMUM_NODE_MANAGEMENT_DEPOSIT_YOCTONEAR),
-        ))
-        .await
+    ) -> ContractCall<'_, C> {
+        self.call(|| {
+            let args = serde_json::to_vec(&RegisterBackupServiceArgs::new(backup_service_info))?;
+            Ok(FunctionCallArgs::new(
+                REGISTER_BACKUP_SERVICE,
+                args,
+                MAX_GAS,
+                NearToken::from_yoctonear(MINIMUM_NODE_MANAGEMENT_DEPOSIT_YOCTONEAR),
+            ))
+        })
     }
 
-    pub async fn start_node_migration(
+    pub fn start_node_migration(
         &self,
         destination_node_info: DestinationNodeInfo,
-    ) -> Result<C::Output, MpcContractHandleError<C::Error>> {
-        let args = serde_json::to_vec(&StartNodeMigrationArgs::new(destination_node_info))?;
-        self.call(FunctionCallArgs::new(
-            START_NODE_MIGRATION,
-            args,
-            MAX_GAS,
-            NearToken::from_yoctonear(MINIMUM_NODE_MANAGEMENT_DEPOSIT_YOCTONEAR),
-        ))
-        .await
+    ) -> ContractCall<'_, C> {
+        self.call(|| {
+            let args = serde_json::to_vec(&StartNodeMigrationArgs::new(destination_node_info))?;
+            Ok(FunctionCallArgs::new(
+                START_NODE_MIGRATION,
+                args,
+                MAX_GAS,
+                NearToken::from_yoctonear(MINIMUM_NODE_MANAGEMENT_DEPOSIT_YOCTONEAR),
+            ))
+        })
     }
 
-    pub async fn cancel_node_migration(
-        &self,
-    ) -> Result<C::Output, MpcContractHandleError<C::Error>> {
-        self.call(FunctionCallArgs::new(
-            CANCEL_NODE_MIGRATION,
-            b"{}".to_vec(),
-            MAX_GAS,
-            NearToken::from_yoctonear(MINIMUM_NODE_MANAGEMENT_DEPOSIT_YOCTONEAR),
-        ))
-        .await
+    pub fn cancel_node_migration(&self) -> ContractCall<'_, C> {
+        self.call(|| {
+            Ok(FunctionCallArgs::new(
+                CANCEL_NODE_MIGRATION,
+                b"{}".to_vec(),
+                MAX_GAS,
+                NearToken::from_yoctonear(MINIMUM_NODE_MANAGEMENT_DEPOSIT_YOCTONEAR),
+            ))
+        })
     }
 
-    pub async fn register_foreign_chains_config(
+    pub fn register_foreign_chains_config(
         &self,
         foreign_chains_config: ForeignChainsConfig,
-    ) -> Result<C::Output, MpcContractHandleError<C::Error>> {
-        let args =
-            serde_json::to_vec(&RegisterForeignChainsConfigArgs::new(foreign_chains_config))?;
-        self.call(FunctionCallArgs::no_deposit(
-            REGISTER_FOREIGN_CHAINS_CONFIG,
-            args,
-            MAX_GAS,
-        ))
-        .await
+    ) -> ContractCall<'_, C> {
+        self.call(|| {
+            let args =
+                serde_json::to_vec(&RegisterForeignChainsConfigArgs::new(foreign_chains_config))?;
+            Ok(FunctionCallArgs::no_deposit(
+                REGISTER_FOREIGN_CHAINS_CONFIG,
+                args,
+                MAX_GAS,
+            ))
+        })
     }
 
-    pub async fn vote_update_foreign_chain_providers(
+    pub fn vote_update_foreign_chain_providers(
         &self,
         batch: NonEmptyBTreeMap<ForeignChain, ChainEntry>,
-    ) -> Result<C::Output, MpcContractHandleError<C::Error>> {
-        let args = serde_json::to_vec(&VoteUpdateForeignChainProvidersArgs::new(batch))?;
-        self.call(FunctionCallArgs::no_deposit(
-            VOTE_UPDATE_FOREIGN_CHAIN_PROVIDERS,
-            args,
-            VOTE_FOREIGN_CHAIN_GAS,
-        ))
-        .await
+    ) -> ContractCall<'_, C> {
+        self.call(|| {
+            let args = serde_json::to_vec(&VoteUpdateForeignChainProvidersArgs::new(batch))?;
+            Ok(FunctionCallArgs::no_deposit(
+                VOTE_UPDATE_FOREIGN_CHAIN_PROVIDERS,
+                args,
+                VOTE_FOREIGN_CHAIN_GAS,
+            ))
+        })
     }
 
-    async fn call(
-        &self,
-        call_args: FunctionCallArgs,
-    ) -> Result<C::Output, MpcContractHandleError<C::Error>> {
-        self.caller
-            .call_contract(&self.contract_id, call_args)
-            .await
-            .map_err(MpcContractHandleError::Call)
-    }
-
-    pub async fn prepay_attestation_storage(
+    pub fn prepay_attestation_storage(
         &self,
         account_id: AccountId,
         grants: u32,
         deposit: NearToken,
-    ) -> Result<C::Output, MpcContractHandleError<C::Error>> {
-        let args = serde_json::to_vec(&PrepayAttestationStorageArgs::new(account_id, grants))?;
-        self.call(FunctionCallArgs::new(
-            PREPAY_ATTESTATION_STORAGE,
-            args,
-            PREPAY_ATTESTATION_STORAGE_GAS,
-            deposit,
-        ))
-        .await
+    ) -> ContractCall<'_, C> {
+        self.call(|| {
+            let args = serde_json::to_vec(&PrepayAttestationStorageArgs::new(account_id, grants))?;
+            Ok(FunctionCallArgs::new(
+                PREPAY_ATTESTATION_STORAGE,
+                args,
+                PREPAY_ATTESTATION_STORAGE_GAS,
+                deposit,
+            ))
+        })
     }
 
-    pub async fn submit_participant_info(
+    pub fn submit_participant_info(
         &self,
         proposed_participant_attestation: Attestation,
         tls_public_key: Ed25519PublicKey,
-    ) -> Result<C::Output, MpcContractHandleError<C::Error>> {
-        let args = serde_json::to_vec(&SubmitParticipantInfoArgs::new(
-            proposed_participant_attestation,
-            tls_public_key,
-        ))?;
-        // The node's function-call key cannot attach a deposit; attestation storage is
-        // funded by the contract's own balance.
-        self.call(FunctionCallArgs::no_deposit(
-            SUBMIT_PARTICIPANT_INFO,
-            args,
-            MAX_GAS,
-        ))
-        .await
+    ) -> ContractCall<'_, C> {
+        self.call(|| {
+            let args = serde_json::to_vec(&SubmitParticipantInfoArgs::new(
+                proposed_participant_attestation,
+                tls_public_key,
+            ))?;
+            // The node's function-call key cannot attach a deposit; attestation storage is
+            // funded by the contract's own balance.
+            Ok(FunctionCallArgs::no_deposit(
+                SUBMIT_PARTICIPANT_INFO,
+                args,
+                MAX_GAS,
+            ))
+        })
     }
 
-    pub async fn verify_tee(&self) -> Result<C::Output, MpcContractHandleError<C::Error>> {
-        self.call(FunctionCallArgs::no_deposit(
-            VERIFY_TEE,
-            b"{}".to_vec(),
-            MAX_GAS,
-        ))
-        .await
+    pub fn verify_tee(&self) -> ContractCall<'_, C> {
+        self.call(|| {
+            Ok(FunctionCallArgs::no_deposit(
+                VERIFY_TEE,
+                b"{}".to_vec(),
+                MAX_GAS,
+            ))
+        })
     }
 
-    pub async fn clean_tee_status(&self) -> Result<C::Output, MpcContractHandleError<C::Error>> {
-        self.call(FunctionCallArgs::no_deposit(
-            CLEAN_TEE_STATUS,
-            b"{}".to_vec(),
-            MAX_GAS,
-        ))
-        .await
+    pub fn clean_tee_status(&self) -> ContractCall<'_, C> {
+        self.call(|| {
+            Ok(FunctionCallArgs::no_deposit(
+                CLEAN_TEE_STATUS,
+                b"{}".to_vec(),
+                MAX_GAS,
+            ))
+        })
     }
 
-    pub async fn clean_invalid_attestations(
+    pub fn clean_invalid_attestations(&self, max_scan: u32) -> ContractCall<'_, C> {
+        self.call(|| {
+            let args = serde_json::to_vec(&CleanInvalidAttestationsArgs::new(max_scan))?;
+            Ok(FunctionCallArgs::no_deposit(
+                CLEAN_INVALID_ATTESTATIONS,
+                args,
+                MAX_GAS,
+            ))
+        })
+    }
+
+    fn call(
         &self,
-        max_scan: u32,
-    ) -> Result<C::Output, MpcContractHandleError<C::Error>> {
-        let args = serde_json::to_vec(&CleanInvalidAttestationsArgs::new(max_scan))?;
-        self.call(FunctionCallArgs::no_deposit(
-            CLEAN_INVALID_ATTESTATIONS,
-            args,
-            MAX_GAS,
-        ))
-        .await
+        encode: impl FnOnce() -> Result<FunctionCallArgs, EncodeArgsError>,
+    ) -> ContractCall<'_, C> {
+        ContractCall::new(
+            encode().map(|call_args| self.caller.call_contract(&self.contract_id, call_args)),
+        )
     }
 }
 
@@ -817,15 +807,15 @@ mod tests {
     /// A [`CallContract`] that records the calls it is handed, so a test can
     /// assert the exact wire encoding a handle method produced.
     #[derive(Default)]
-    struct RecordingCaller {
-        calls: Mutex<Vec<(AccountId, FunctionCallArgs)>>,
+    pub(super) struct RecordingCaller {
+        pub(super) calls: Mutex<Vec<(AccountId, FunctionCallArgs)>>,
     }
 
     impl CallContract for RecordingCaller {
         type Output = ();
         type Error = ();
 
-        async fn call_contract(
+        async fn submit_call(
             &self,
             contract_id: &AccountId,
             call_args: FunctionCallArgs,

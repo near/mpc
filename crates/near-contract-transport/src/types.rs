@@ -1,7 +1,7 @@
 pub use near_gas::NearGas;
 pub use near_token::NearToken;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FunctionCallArgs {
     pub method_name: String,
     pub args: Vec<u8>,

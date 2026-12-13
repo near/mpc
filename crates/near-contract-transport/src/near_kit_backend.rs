@@ -79,7 +79,7 @@ impl<T: WaitLevel> CallContract for NearKitCaller<SigningNear<T>> {
     type Output = T::Response;
     type Error = NearKitCallError;
 
-    async fn call_contract(
+    async fn submit_call(
         &self,
         contract_id: &AccountId,
         call_args: FunctionCallArgs,

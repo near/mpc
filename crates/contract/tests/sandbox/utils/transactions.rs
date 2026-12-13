@@ -39,7 +39,7 @@ impl CallContract for SandboxCaller<'_> {
     type Output = ExecutionFinalResult;
     type Error = near_workspaces::error::Error;
 
-    async fn call_contract(
+    async fn submit_call(
         &self,
         contract_id: &AccountId,
         call_args: FunctionCallArgs,
@@ -62,7 +62,7 @@ impl CallContract for AsyncSandboxCaller<'_> {
     type Output = TransactionStatus;
     type Error = near_workspaces::error::Error;
 
-    async fn call_contract(
+    async fn submit_call(
         &self,
         contract_id: &AccountId,
         call_args: FunctionCallArgs,
