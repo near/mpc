@@ -4,6 +4,7 @@
 use crate::crypto_shared::types::PublicKeyExtendedConversionError;
 use crate::errors::{Error, InvalidParameters};
 use crate::{MpcContract, MpcContractExt};
+use mpc_primitives::hash::DkgTranscriptHash;
 use near_mpc_contract_interface::types::{self as dtos};
 use near_sdk::{Gas, env, log, near};
 
@@ -42,12 +43,14 @@ impl MpcContract {
         &mut self,
         key_event_id: dtos::KeyEventId,
         public_key: dtos::PublicKey,
+        transcript_hash: Option<DkgTranscriptHash>,
     ) -> Result<(), Error> {
         log!(
-            "vote_pk: signer={}, key_event_id={:?}, public_key={:?}",
+            "vote_pk: signer={}, key_event_id={:?}, public_key={:?}, transcript_hash={:?}",
             env::signer_account_id(),
             key_event_id,
             public_key,
+            transcript_hash,
         );
 
         self.assert_caller_is_attested_participant_and_protocol_active();
@@ -61,7 +64,10 @@ impl MpcContract {
                     }
                 })?;
 
-        if let Some(new_state) = self.protocol_state.vote_pk(key_event_id, extended_key)? {
+        if let Some(new_state) =
+            self.protocol_state
+                .vote_pk(key_event_id, extended_key, transcript_hash)?
+        {
             self.protocol_state = new_state;
         }
 
@@ -96,16 +102,24 @@ impl MpcContract {
     ///    - Same as the last case, except that all domains' keys have been reshared now, and the
     ///      state transitions into Running with the newly reshared keys.
     #[handle_result]
-    pub fn vote_reshared(&mut self, key_event_id: dtos::KeyEventId) -> Result<(), Error> {
+    pub fn vote_reshared(
+        &mut self,
+        key_event_id: dtos::KeyEventId,
+        transcript_hash: Option<DkgTranscriptHash>,
+    ) -> Result<(), Error> {
         log!(
-            "vote_reshared: signer={}, resharing_id={:?}",
+            "vote_reshared: signer={}, resharing_id={:?}, transcript_hash={:?}",
             env::signer_account_id(),
             key_event_id,
+            transcript_hash,
         );
 
         self.assert_caller_is_attested_participant_and_protocol_active();
 
-        if let Some(new_state) = self.protocol_state.vote_reshared(key_event_id)? {
+        if let Some(new_state) = self
+            .protocol_state
+            .vote_reshared(key_event_id, transcript_hash)?
+        {
             // Resharing has concluded, transition to running state
             self.protocol_state = new_state;
             self.parameters_votes.clear();
