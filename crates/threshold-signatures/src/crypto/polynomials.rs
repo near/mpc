@@ -1014,4 +1014,33 @@ mod test {
         assert_zeroize_on_drop::<Polynomial<Ed25519Sha512>>();
         assert_zeroize_on_drop::<Polynomial<BLS12381SHA256>>();
     }
+
+    #[test]
+    #[expect(non_snake_case)]
+    fn polynomial_new__should_drop_trailing_zero_coefficients() {
+        // Given
+        let coefficients = [Scalar::from(1u64), Scalar::from(2u64)];
+        let padded = [coefficients[0], coefficients[1], Scalar::ZERO, Scalar::ZERO];
+
+        // When
+        let poly = Polynomial::<C>::new(&padded).unwrap();
+
+        // Then
+        assert_eq!(poly.get_coefficients(), coefficients);
+    }
+
+    #[test]
+    #[expect(non_snake_case)]
+    fn extend_with_zero__should_prepend_a_zero_constant_term() {
+        // Given
+        let coefficients = [Scalar::from(1u64), Scalar::from(2u64)];
+        let poly = Polynomial::<C>::new(&coefficients).unwrap();
+
+        // When
+        let extended = poly.extend_with_zero().unwrap();
+
+        // Then
+        let expected = [Scalar::ZERO, coefficients[0], coefficients[1]];
+        assert_eq!(extended.get_coefficients(), expected);
+    }
 }
