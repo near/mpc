@@ -309,6 +309,10 @@ impl KeyEventInstance {
         public_key: PublicKeyExtended,
         transcript_hash: Option<DkgTranscriptHash>,
     ) -> Result<VoteSuccessResult, Error> {
+        // A participant that already voted must not be able to abort the attempt.
+        if self.completed.contains(&candidate) {
+            return Err(VoteError::VoteAlreadySubmitted.into());
+        }
         if let Some(existing_public_key) = &self.public_key {
             if existing_public_key != &public_key {
                 return Ok(VoteSuccessResult::PublicKeyDisagreement);
@@ -323,10 +327,6 @@ impl KeyEventInstance {
                 }
                 _ => self.transcript_hash = Some(transcript_hash),
             }
-        }
-        // return error if the candidate alredy submitted a vote.
-        if self.completed.contains(&candidate) {
-            return Err(VoteError::VoteAlreadySubmitted.into());
         }
         // label candidate as complete
         self.completed.insert(candidate.clone());
