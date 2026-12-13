@@ -10,6 +10,7 @@ use near_indexer::near_primitives::hash::CryptoHash;
 use near_mpc_contract_interface::client::MpcContractHandle;
 use near_mpc_contract_interface::types as dtos;
 use participants::ContractState;
+use std::fmt;
 use std::sync::Arc;
 use tokio::sync::{
     Mutex, {mpsc, watch},
@@ -31,6 +32,25 @@ pub mod types;
 
 #[cfg(test)]
 pub mod fake;
+
+/// Panic message of the contract's [`Default`] impl. near-sdk calls it when a method reads
+/// contract state that does not exist yet, so every view fails with it until the contract is
+/// initialized.
+const CONTRACT_NOT_INITIALIZED_PANIC: &str = "Calling default not allowed.";
+
+fn is_contract_not_initialized(error: &impl fmt::Display) -> bool {
+    error.to_string().contains(CONTRACT_NOT_INITIALIZED_PANIC)
+}
+
+/// Logs a failed contract read at error level. Before the contract is initialized every read
+/// fails and the monitors retry about once a second, so that case is logged at debug level.
+pub(crate) fn log_contract_read_error(context: &str, error: &(impl fmt::Display + fmt::Debug)) {
+    if is_contract_not_initialized(error) {
+        tracing::debug!(target: "mpc", "{context}: the contract is not initialized yet");
+    } else {
+        tracing::error!(target: "mpc", "{context}: {error:?}");
+    }
+}
 
 pub(crate) struct IndexerState {
     contract: MpcContractHandle<ChainGateway>,
@@ -100,4 +120,48 @@ pub struct IndexerAPI<TransactionSender> {
     pub foreign_chain_whitelist_receiver: watch::Receiver<foreign_chain::ForeignChainWhitelist>,
     /// The foreign chains each node registered, keyed by TLS key, seeded with the first successful read.
     pub foreign_chains_configs_receiver: watch::Receiver<dtos::ForeignChainsConfigs>,
+}
+
+#[cfg(test)]
+#[expect(non_snake_case)]
+mod tests {
+    use chain_gateway::errors::{NearViewClientError, NearViewClientQuery};
+    use near_contract_transport::TransportError;
+    use rstest::rstest;
+
+    use super::is_contract_not_initialized;
+
+    fn view_error(message: &str) -> TransportError<NearViewClientError> {
+        TransportError::View(NearViewClientError::ResponseError {
+            query: NearViewClientQuery::ViewMethod {
+                contract_id: "mpc.near".parse().unwrap(),
+                method_name: "state".to_string(),
+            },
+            message: message.to_string(),
+        })
+    }
+
+    #[rstest]
+    #[case::default_panic(
+        "Function call returned an error: wasm execution failed with error: HostError(GuestPanic { panic_msg: \"Calling default not allowed.\" })",
+        true
+    )]
+    #[case::other_panic(
+        "Function call returned an error: wasm execution failed with error: HostError(GuestPanic { panic_msg: \"contract is not initialized\" })",
+        false
+    )]
+    #[case::missing_contract("Function call returned an error: CodeDoesNotExist", false)]
+    fn is_contract_not_initialized__should_match_only_the_default_panic(
+        #[case] message: &str,
+        #[case] expected: bool,
+    ) {
+        // Given
+        let error = view_error(message);
+
+        // When
+        let not_initialized = is_contract_not_initialized(&error);
+
+        // Then
+        assert_eq!(not_initialized, expected);
+    }
 }
