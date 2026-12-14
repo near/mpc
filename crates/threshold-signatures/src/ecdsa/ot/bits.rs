@@ -28,11 +28,16 @@ impl BitVector {
 
     /// Return a random bit vector.
     pub fn random(rng: &mut impl CryptoRng) -> Self {
-        let mut out = [0u64; SEC_PARAM_64];
-        for o in &mut out {
+        let mut out = Self::zero();
+        out.fill_random(rng);
+        out
+    }
+
+    /// Fill this vector with random bits in place.
+    pub fn fill_random(&mut self, rng: &mut impl CryptoRng) {
+        for o in &mut self.0 {
             *o = rng.next_u64();
         }
-        Self(out)
     }
 
     /// Get a specific bit from the vector.
@@ -362,9 +367,10 @@ impl ChoiceVector {
             )));
         }
 
-        let data = (0..(size / SECURITY_PARAMETER))
-            .map(|_| BitVector::random(rng))
-            .collect();
+        let mut data = vec![BitVector::zero(); size / SECURITY_PARAMETER];
+        for v in &mut data {
+            v.fill_random(rng);
+        }
 
         Ok(Self(data))
     }

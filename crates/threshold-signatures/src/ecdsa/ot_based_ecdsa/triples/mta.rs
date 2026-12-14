@@ -80,10 +80,8 @@ pub async fn mta_sender(
 }
 
 /// Generates the random values needed in `mta_receiver`
-pub(super) fn mta_receiver_random_helper(rng: &mut impl CryptoRng) -> [u8; 32] {
-    let mut seed = [0u8; 32];
-    rng.fill_bytes(&mut seed);
-    seed
+pub(super) fn mta_receiver_random_helper(rng: &mut impl CryptoRng, seed: &mut [u8; 32]) {
+    rng.fill_bytes(seed);
 }
 
 /// The receiver for multiplicative to additive conversion.
@@ -180,7 +178,8 @@ mod test {
                 async move { mta_sender(chan, &v, a, &delta).await }
             }),
             &mut internal::make_protocol(ctx_r.clone(), {
-                let seed = mta_receiver_random_helper(&mut rng);
+                let mut seed = [0u8; 32];
+                mta_receiver_random_helper(&mut rng, &mut seed);
                 let chan = ctx_r.private_channel(r, s);
                 async move { mta_receiver(chan, tv, b, &seed).await }
             }),
