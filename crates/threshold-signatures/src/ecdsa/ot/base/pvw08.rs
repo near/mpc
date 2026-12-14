@@ -10,6 +10,8 @@ mod sender;
 pub use crs::Crs;
 pub use receiver::{ChosenMessages, ReceiverPublicKey, ReceiverSecrets};
 pub use sender::SenderCiphertext;
+#[cfg(feature = "test-utils")]
+pub use sender::{Masks, mask_messages};
 
 use rand_core::CryptoRng;
 use serde::Deserialize;
@@ -114,7 +116,7 @@ mod test {
     const RECEIVER: u32 = 1;
 
     fn session_id(label: &str) -> SessionId {
-        hash::hash(&label).unwrap().into()
+        test::pvw08_session_id(label).unwrap()
     }
 
     static CRS: LazyLock<Crs> = LazyLock::new(|| {

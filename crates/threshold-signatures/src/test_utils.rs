@@ -29,6 +29,9 @@ pub type GenProtocol<C> = Vec<(Participant, Box<dyn crate::protocol::Protocol<Ou
 /// Type for a deterministic RNG
 pub use mockrng::MockCryptoRng;
 
+/// Runners and inputs of the base OT protocols
+pub use crate::ecdsa::ot::test as ot;
+
 pub use ckd::{generate_ckd_app_package, run_ckd, run_ckd_pv};
 #[cfg(test)]
 pub(crate) use dkg::build_frost_key_packages_with_dealer;
