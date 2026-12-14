@@ -191,8 +191,9 @@ fn compute_signature_share(
     app_pk: &PublicVerificationKey,
     rng: &mut impl CryptoRng,
 ) -> Result<(ElementG1, ElementG1), ProtocolError> {
-    // Ensures the value is zeroized on drop
-    let private_share = Zeroizing::new(key_pair.private_share);
+    // `to_scalar` copies the share. The wrapper zeroizes that copy on drop.
+    let private_share = Zeroizing::new(key_pair.private_share.to_scalar());
+    let private_share: &Scalar = &private_share;
 
     // y <- ZZq* , Y <- y * G
     let y = Zeroizing::new(Scalar::random(rng));
@@ -203,7 +204,7 @@ fn compute_signature_share(
     let big_y = ElementG1::generator() * y;
 
     // S <- x . H(app_id)
-    let big_s = hash_point * private_share.to_scalar();
+    let big_s = hash_point * private_share;
 
     // C <- S + y . A
     let big_c = big_s + app_pk.pk1 * y;
