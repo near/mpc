@@ -197,6 +197,7 @@ fn compute_signature_share(
     // y <- ZZq* , Y <- y * G
     let y = Zeroizing::new(Scalar::random(rng));
     // Multiplying by `*y` would copy the nonce.
+    // That copy would not be zeroized.
     let y: &Scalar = &y;
 
     let big_y = ElementG1::generator() * y;
