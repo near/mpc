@@ -11,6 +11,7 @@ use crate::common::node::{LocalNode, LocalNodeBuilder};
 #[case(Some(1), Some(2), true)]
 #[case(Some(1), None, false)]
 #[case(Some(1), Some(0), false)]
+#[case(Some(1), Some(1), false)]
 #[tokio::test]
 async fn chain_gateway_start__should_wipe_near_data_when_the_wipe_token_is_set(
     #[case] existing_wipe_token: Option<u64>,
@@ -46,7 +47,7 @@ async fn chain_gateway_start__should_wipe_near_data_when_the_wipe_token_is_set(
     // Then
     assert_eq!(
         (stale_file.exists(), near_data_dir.exists()),
-        (should_wipe, true)
+        (!should_wipe, true)
     );
 }
 
