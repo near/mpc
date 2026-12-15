@@ -12,7 +12,8 @@ pub trait ScalarSerializationFormat {
     fn bytes_order() -> BytesOrder;
 }
 
-/// Requires [`Zeroize`] scalars. Types holding secrets need it to derive `ZeroizeOnDrop`.
+/// Requires [`Zeroize`] scalars. Types holding secrets need it to derive
+/// [`ZeroizeOnDrop`](zeroize::ZeroizeOnDrop).
 pub trait Ciphersuite:
     frost_core::Ciphersuite<Group: Group<Field: Field<Scalar: Zeroize>>> + ScalarSerializationFormat
 {
