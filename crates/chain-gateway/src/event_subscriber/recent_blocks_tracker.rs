@@ -1,5 +1,5 @@
 use near_indexer_primitives::CryptoHash;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fmt::Debug;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, Weak};
@@ -17,8 +17,9 @@ use near_contract_transport::{BlockCount, BlockHeight};
 /// This class provides two important functionalities:
 ///  - Converts a stream of optimistic blocks from the indexer into a stream of finalized
 ///    blocks.
-///  - For each block added via `add_block`, it returns a [`BlockStatusHandle`] that can be
-///    used to observe that block's current [`BlockStatus`] (non-canonical, canonical or final).
+///  - For each block added via `add_block`, it returns the [`LastKnownBlockStatus`] of that
+///    block and the [`LastKnownBlockStatuses`] of the blocks added before it whose status
+///    changed.
 ///
 /// This class provides the following invariants (provided the requirements listed below are met):
 ///  - A block that is final will never be reverted to non-final;
@@ -186,38 +187,28 @@ impl AtomicBlockStatus {
     }
 }
 
-/// A handle to a block's status held by the [`RecentBlocksTracker`].
-///
-/// Consumers can read the current finality status but cannot hold a strong
-/// reference to the underlying atomic. Pruning a block from the tracker
-/// drops its ref count to zero.
-#[derive(Clone, Debug)]
-pub struct BlockStatusHandle(Weak<AtomicBlockStatus>);
-
-impl BlockStatusHandle {
-    /// `None` if the block has been pruned from the tracker.
-    pub fn is_final(&self) -> Option<bool> {
-        self.0.upgrade().map(|s| s.is_final())
-    }
-
-    /// `None` if the block has been pruned from the tracker.
-    pub fn is_canonical(&self) -> Option<bool> {
-        self.0.upgrade().map(|s| s.is_canonical())
-    }
+#[derive(Debug, PartialEq)]
+pub struct AddBlockResult {
+    pub block_status: LastKnownBlockStatus,
+    pub changed_block_statuses: LastKnownBlockStatuses,
 }
 
-pub struct AddBlockResult {
-    pub block_status: BlockStatusHandle,
+#[derive(Debug, Default, PartialEq, derive_more::Deref, derive_more::DerefMut)]
+pub struct LastKnownBlockStatuses(pub BTreeMap<CryptoHash, LastKnownBlockStatus>);
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum LastKnownBlockStatus {
+    NotCanonical,
+    Canonical,
+    Final,
+    Pruned,
 }
 
 /// Represents a block in the recent blockchain.
 struct BlockNode {
     hash: CryptoHash,
     height: BlockHeight,
-    /// Indicates the finality status of this block. Held as [`Arc`].
-    /// A [`BlockStatusHandle`] is handed out via [`AddBlockResult::block_status`] to consumers,
-    /// allowing them to observe status changes and detect pruning.
-    status: Arc<AtomicBlockStatus>,
+    status: AtomicBlockStatus,
     /// The parent block, if we're aware of it. This may be None if we have never
     /// heard of the parent.
     /// The Weak becomes a dangling pointer when the parent is pruned.
@@ -230,10 +221,6 @@ struct BlockNode {
 impl BlockNode {
     fn get_parent(&self) -> Option<Arc<BlockNode>> {
         self.parent.as_ref().and_then(Weak::upgrade)
-    }
-
-    fn status_handle(&self) -> BlockStatusHandle {
-        BlockStatusHandle(Arc::downgrade(&self.status))
     }
 
     fn keep_only_child(
@@ -326,7 +313,8 @@ impl RecentBlocksTracker {
                 block.height,
             );
             return AddBlockResult {
-                block_status: node.status_handle(),
+                block_status: self.last_known_status(&block.hash),
+                changed_block_statuses: LastKnownBlockStatuses::default(),
             };
         }
         MPC_BLOCKS_INDEXED.inc();
@@ -337,13 +325,12 @@ impl RecentBlocksTracker {
         let node = Arc::new(BlockNode {
             hash: block.hash,
             height: block.height,
-            status: Arc::new(AtomicBlockStatus(AtomicU8::new(u8::from(
+            status: AtomicBlockStatus(AtomicU8::new(u8::from(
                 BlockStatus::OptimisticButNotCanonical,
-            )))),
+            ))),
             parent: parent.as_ref().map(Arc::downgrade),
             children: Mutex::new(Vec::new()),
         });
-        let block_status = node.status_handle();
         self.hash_to_node.insert(block.hash, node.clone());
         if let Some(parent) = parent {
             parent.children.lock().unwrap().push(node.clone());
@@ -351,45 +338,57 @@ impl RecentBlocksTracker {
             self.root_children.push(node.clone());
         }
 
-        let new_final_blocks = self.maybe_update_final_head(block.last_final_block);
-        MPC_FINALIZED_BLOCKS_INDEXED.inc_by(
-            u64::try_from(new_final_blocks.len())
-                .expect("usize should always fit into a u64 on our targets"),
-        );
+        let mut changed_block_statuses = LastKnownBlockStatuses::default();
+        self.maybe_update_final_head(&mut changed_block_statuses, block.last_final_block);
         match self.canonical_head.upgrade() {
             None => {
                 // Either the first block ever, or the previous canonical head
                 // was removed by the finality cleanup above.
                 // We identify the highest tracked node and update the canonical head.
                 if let Some(head) = self.highest_tracked_node() {
-                    self.update_canonical_head(&head);
+                    self.update_canonical_head(&mut changed_block_statuses, &head);
                 }
             }
             Some(canonical_head) => {
                 if block.height > canonical_head.height {
-                    self.update_canonical_head(&node);
+                    self.update_canonical_head(&mut changed_block_statuses, &node);
                 }
             }
         }
         if block.height > self.maximum_height_available {
             self.maximum_height_available = block.height;
         }
-        self.prune_old_blocks();
-        AddBlockResult { block_status }
+        self.prune_old_blocks(&mut changed_block_statuses);
+        changed_block_statuses.remove(&block.hash);
+        AddBlockResult {
+            block_status: self.last_known_status(&block.hash),
+            changed_block_statuses,
+        }
+    }
+
+    fn last_known_status(&self, block_hash: &CryptoHash) -> LastKnownBlockStatus {
+        match self.hash_to_node.get(block_hash) {
+            None => LastKnownBlockStatus::Pruned,
+            Some(node) if node.status.is_final() => LastKnownBlockStatus::Final,
+            Some(node) if node.status.is_canonical() => LastKnownBlockStatus::Canonical,
+            Some(_) => LastKnownBlockStatus::NotCanonical,
+        }
     }
 
     /// Advance the final head, mark its ancestors as final, and drop every
     /// subtree that BFT-safety guarantees can no longer be on the final chain.
     /// See [`RecentBlocksTracker`] for the picture of which subtrees this catches.
-    ///
-    /// Returns the newly finalized blocks in ascending height order.
-    fn maybe_update_final_head(&mut self, potential_final_head: CryptoHash) -> Vec<Arc<BlockNode>> {
+    fn maybe_update_final_head(
+        &mut self,
+        changed_block_statuses: &mut LastKnownBlockStatuses,
+        potential_final_head: CryptoHash,
+    ) {
         let final_head_node = self.hash_to_node.get(&potential_final_head).cloned();
         let Some(final_head_node) = final_head_node else {
             // We don't track the new final head. Hence, there are no parents whose finality we
             // could update and there are no blocks that we track that become newly finalized.
             // This is expectd to happen when the indexer is starting up.
-            return Vec::new();
+            return;
         };
         let mut new_final_blocks: Vec<Arc<BlockNode>> = Vec::new();
         let mut node = final_head_node.clone();
@@ -422,10 +421,15 @@ impl RecentBlocksTracker {
         // Lastly, we clean up any dead subtrees that live on other branches.
         let new_final_height = final_head_node.height;
         self.update_roots(new_final_height, &mut subtrees_to_remove);
-        self.remove_subtrees(subtrees_to_remove);
+        self.remove_subtrees(changed_block_statuses, subtrees_to_remove);
 
-        new_final_blocks.reverse();
-        new_final_blocks
+        MPC_FINALIZED_BLOCKS_INDEXED.inc_by(
+            u64::try_from(new_final_blocks.len())
+                .expect("usize should always fit into a u64 on our targets"),
+        );
+        for node in new_final_blocks {
+            changed_block_statuses.insert(node.hash, LastKnownBlockStatus::Final);
+        }
     }
 
     /// Any root children that sit on dead branches get removed from `self.root_children` and added
@@ -440,7 +444,11 @@ impl RecentBlocksTracker {
         }));
     }
 
-    fn remove_subtrees(&mut self, mut subtrees_to_remove: VecDeque<Arc<BlockNode>>) {
+    fn remove_subtrees(
+        &mut self,
+        changed_block_statuses: &mut LastKnownBlockStatuses,
+        mut subtrees_to_remove: VecDeque<Arc<BlockNode>>,
+    ) {
         while let Some(node) = subtrees_to_remove.pop_front() {
             subtrees_to_remove.extend(
                 node.children
@@ -449,13 +457,18 @@ impl RecentBlocksTracker {
                     .drain(..),
             );
             self.hash_to_node.remove(&node.hash);
+            changed_block_statuses.insert(node.hash, LastKnownBlockStatus::Pruned);
         }
     }
 
     /// Updates the canonical chain to the chain of the given block.
     /// Nodes on the existing canonical chain that are not in the new canonical chain
     /// will be marked as no longer canonical.
-    fn update_canonical_head(&mut self, new_canonical_head: &Arc<BlockNode>) {
+    fn update_canonical_head(
+        &mut self,
+        changed_block_statuses: &mut LastKnownBlockStatuses,
+        new_canonical_head: &Arc<BlockNode>,
+    ) {
         let mut node = Some(new_canonical_head.clone());
 
         while let Some(current_node) = node {
@@ -464,6 +477,7 @@ impl RecentBlocksTracker {
                 break;
             }
             current_node.status.make_canonical();
+            changed_block_statuses.insert(current_node.hash, LastKnownBlockStatus::Canonical);
             node = current_node.get_parent();
         }
         let common_ancestor = node;
@@ -474,6 +488,10 @@ impl RecentBlocksTracker {
                 && Arc::ptr_eq(&current_node, common_ancestor)
             {
                 break;
+            }
+            if !current_node.status.is_final() {
+                changed_block_statuses
+                    .insert(current_node.hash, LastKnownBlockStatus::NotCanonical);
             }
             current_node.status.make_non_canonical();
             old_node = current_node.get_parent();
@@ -517,7 +535,7 @@ impl RecentBlocksTracker {
     /// promotes the first in-window descendant on each branch to a new root.
     /// See [`RecentBlocksTracker`] for the picture; dead-fork cleanup happens in
     /// `maybe_update_final_head`, not here.
-    fn prune_old_blocks(&mut self) {
+    fn prune_old_blocks(&mut self, changed_block_statuses: &mut LastKnownBlockStatuses) {
         let Some(min_height_to_keep) = self.minimum_height_to_keep() else {
             return;
         };
@@ -529,6 +547,7 @@ impl RecentBlocksTracker {
                 continue;
             }
             self.hash_to_node.remove(&node.hash);
+            changed_block_statuses.insert(node.hash, LastKnownBlockStatus::Pruned);
             // Drain into the queue so the parent stops holding strong refs to
             // its children — once `hash_to_node` no longer holds the parent,
             // the parent can drop as soon as we move past this iteration.
@@ -572,7 +591,7 @@ impl Debug for RecentBlocksTracker {
 #[cfg(any(test, feature = "test-utils"))]
 pub mod test_utils {
     use super::super::block_events::BlockContext;
-    use super::{BlockCount, BlockStatus, BlockStatusHandle, RecentBlocksTracker};
+    use super::{AddBlockResult, BlockCount, RecentBlocksTracker};
     use near_indexer::near_primitives::hash;
     use near_indexer_primitives::CryptoHash;
     use std::collections::HashSet;
@@ -722,17 +741,6 @@ pub mod test_utils {
         pub(super) evolution: String,
     }
 
-    impl From<u8> for BlockStatus {
-        fn from(v: u8) -> BlockStatus {
-            match v {
-                0 => BlockStatus::OptimisticButNotCanonical,
-                1 => BlockStatus::OptimisticAndCanonical,
-                2 => BlockStatus::Final,
-                _ => unreachable!("unexpected block status"),
-            }
-        }
-    }
-
     impl Tester {
         pub fn new(heights_to_keep: u64) -> Self {
             let maker = TestBlockMaker::new();
@@ -749,14 +757,7 @@ pub mod test_utils {
             self.maker.block(height)
         }
 
-        pub fn check(&self, handle: &BlockStatusHandle) -> Option<BlockStatus> {
-            handle
-                .0
-                .upgrade()
-                .map(|s| BlockStatus::from(s.0.load(Ordering::Relaxed)))
-        }
-
-        pub fn add(&mut self, block: &Arc<TestBlock>) -> BlockStatusHandle {
+        pub fn add(&mut self, block: &Arc<TestBlock>) -> AddBlockResult {
             assert!(
                 !self.parents_of_added_blocks.contains(&block.hash),
                 "Cannot retroactively add the parent of an already added block"
@@ -773,7 +774,7 @@ pub mod test_utils {
                 self.tracker
             )
             .unwrap();
-            result.block_status
+            result
         }
     }
 }
@@ -781,7 +782,11 @@ pub mod test_utils {
 #[cfg(test)]
 mod tests {
     use super::test_utils::Tester;
-    use super::{AtomicBlockStatus, BlockStatus};
+    use super::{
+        AddBlockResult, AtomicBlockStatus, BlockStatus, LastKnownBlockStatus,
+        LastKnownBlockStatuses,
+    };
+    use std::collections::BTreeMap;
     use std::sync::Arc;
     use std::sync::atomic::AtomicU8;
 
@@ -1093,46 +1098,295 @@ mod tests {
 
     #[test]
     #[expect(non_snake_case)]
-    fn block_status_handle__should_observe_same_atomic_as_tracker() {
-        // Regression guard: the `BlockStatusHandle` returned by `Tester::add`
-        // must observe the same atomic the tracker mutates on the BlockNode.
-        // A refactor that wires the returned handle to a separate Arc would
-        // silently break finality observation for QueuedRequest. We exercise
-        // all four outcomes through the returned handle:
-        //  - OptimisticAndCanonical (canonical-head update on add),
-        //  - OptimisticButNotCanonical (sibling root losing canonical race),
-        //  - Final (last_final_block advance during a 3-block chain),
-        //  - None (BlockNode dropped by window-prune).
-        let mut tester = Tester::new(3);
+    fn add_block__should_report_the_blocks_that_became_final() {
+        // Given
+        let mut tester = Tester::new(4);
         let b1 = tester.block(1);
-        let b1_fork = tester.block(1); // distinct root at the same height
+        let b2 = b1.child();
+        let b3 = b2.child();
+        tester.add(&b1);
+        tester.add(&b2);
+
+        // When
+        let result = tester.add(&b3);
+
+        // Then
+        assert_eq!(
+            result,
+            AddBlockResult {
+                block_status: LastKnownBlockStatus::Canonical,
+                changed_block_statuses: LastKnownBlockStatuses(BTreeMap::from([(
+                    b1.hash,
+                    LastKnownBlockStatus::Final
+                ),])),
+            }
+        );
+    }
+
+    #[test]
+    #[expect(non_snake_case)]
+    fn add_block__should_report_the_blocks_that_left_the_canonical_chain() {
+        // Given
+        let mut tester = Tester::new(4);
+        let b1 = tester.block(1);
+        let b2 = b1.child();
+        let b3_fork = b1.descendant(3);
+        tester.add(&b1);
+        tester.add(&b2);
+
+        // When
+        let result = tester.add(&b3_fork);
+
+        // Then
+        assert_eq!(
+            result,
+            AddBlockResult {
+                block_status: LastKnownBlockStatus::Canonical,
+                changed_block_statuses: LastKnownBlockStatuses(BTreeMap::from([(
+                    b2.hash,
+                    LastKnownBlockStatus::NotCanonical
+                ),])),
+            }
+        );
+    }
+
+    #[test]
+    #[expect(non_snake_case)]
+    fn add_block__should_report_the_blocks_that_returned_to_the_canonical_chain() {
+        // Given
+        let mut tester = Tester::new(4);
+        let b1 = tester.block(1);
+        let b2 = b1.child();
+        let b3_fork = b1.descendant(3);
+        let b4 = b2.descendant(4);
+        tester.add(&b1);
+        tester.add(&b2);
+        tester.add(&b3_fork);
+
+        // When
+        let result = tester.add(&b4);
+
+        // Then
+        assert_eq!(
+            result,
+            AddBlockResult {
+                block_status: LastKnownBlockStatus::Canonical,
+                changed_block_statuses: LastKnownBlockStatuses(BTreeMap::from([
+                    (b2.hash, LastKnownBlockStatus::Canonical),
+                    (b3_fork.hash, LastKnownBlockStatus::NotCanonical),
+                ])),
+            }
+        );
+    }
+
+    #[test]
+    #[expect(non_snake_case)]
+    fn add_block__should_report_the_new_canonical_chain_when_the_canonical_head_is_pruned() {
+        // Given
+        let mut tester = Tester::new(5);
+        let b1 = tester.block(1);
         let b2 = b1.child();
         let b3 = b2.child();
         let b4 = b3.child();
         let b5 = b4.child();
-
-        let s1 = tester.add(&b1);
-        // b1 is the only block → canonical head → OptimisticAndCanonical.
-        assert_eq!(tester.check(&s1), Some(BlockStatus::OptimisticAndCanonical));
-
-        let s1_fork = tester.add(&b1_fork);
-        // b1 already holds canonical at this height; b1_fork loses the race.
-        assert_eq!(
-            tester.check(&s1_fork),
-            Some(BlockStatus::OptimisticButNotCanonical)
-        );
-
+        let b5_fork = b2.descendant(5);
+        tester.add(&b1);
         tester.add(&b2);
         tester.add(&b3);
-        // add(b3) advances last_final_block to b1 (3 consecutive heights b1-b2-b3),
-        // promoting b1 to Final. The handle from add(b1) must observe this.
-        assert_eq!(tester.check(&s1), Some(BlockStatus::Final));
+        tester.add(&b5_fork);
+        tester.add(&b4);
 
+        // When
+        let result = tester.add(&b5);
+
+        // Then
+        assert_eq!(
+            result,
+            AddBlockResult {
+                block_status: LastKnownBlockStatus::Canonical,
+                changed_block_statuses: LastKnownBlockStatuses(BTreeMap::from([
+                    (b3.hash, LastKnownBlockStatus::Final),
+                    (b5_fork.hash, LastKnownBlockStatus::Pruned),
+                    (b4.hash, LastKnownBlockStatus::Canonical),
+                ])),
+            }
+        );
+    }
+
+    #[test]
+    #[expect(non_snake_case)]
+    fn add_block__should_not_report_that_a_final_block_left_the_canonical_chain() {
+        // Given
+        let mut tester = Tester::new(4);
+        let b1 = tester.block(1);
+        let b2 = b1.child();
+        let b3 = b2.child();
+        let b4_without_parent = tester.block(4);
+        tester.add(&b1);
+        tester.add(&b2);
+        tester.add(&b3);
+
+        // When
+        let result = tester.add(&b4_without_parent);
+
+        // Then
+        assert_eq!(
+            result,
+            AddBlockResult {
+                block_status: LastKnownBlockStatus::Canonical,
+                changed_block_statuses: LastKnownBlockStatuses(BTreeMap::from([
+                    (b3.hash, LastKnownBlockStatus::NotCanonical),
+                    (b2.hash, LastKnownBlockStatus::NotCanonical),
+                ])),
+            }
+        );
+    }
+
+    #[test]
+    #[expect(non_snake_case)]
+    fn add_block__should_report_a_block_off_the_canonical_chain_as_not_canonical() {
+        // Given
+        let mut tester = Tester::new(4);
+        let b1 = tester.block(1);
+        let b2 = b1.child();
+        let b2_fork = b1.descendant(2);
+        tester.add(&b1);
+        tester.add(&b2);
+
+        // When
+        let result = tester.add(&b2_fork);
+
+        // Then
+        assert_eq!(
+            result,
+            AddBlockResult {
+                block_status: LastKnownBlockStatus::NotCanonical,
+                changed_block_statuses: LastKnownBlockStatuses::default(),
+            }
+        );
+    }
+
+    #[test]
+    #[expect(non_snake_case)]
+    fn add_block__should_report_the_blocks_pruned_on_a_dead_fork_and_below_the_window() {
+        // Given
+        let mut tester = Tester::new(4);
+        let b1 = tester.block(1);
+        let b2 = b1.child();
+        let b3 = b2.child();
+        let b4 = b3.child();
+        let b5 = b4.child();
+        let b3_fork = b2.descendant(3);
+        let b4_fork = b3_fork.child();
+        tester.add(&b1);
+        tester.add(&b2);
+        tester.add(&b3);
+        tester.add(&b3_fork);
+        tester.add(&b4);
+        tester.add(&b4_fork);
+
+        // When
+        let result = tester.add(&b5);
+
+        // Then
+        assert_eq!(
+            result,
+            AddBlockResult {
+                block_status: LastKnownBlockStatus::Canonical,
+                changed_block_statuses: LastKnownBlockStatuses(BTreeMap::from([
+                    (b3.hash, LastKnownBlockStatus::Final),
+                    (b3_fork.hash, LastKnownBlockStatus::Pruned),
+                    (b4_fork.hash, LastKnownBlockStatus::Pruned),
+                    (b1.hash, LastKnownBlockStatus::Pruned),
+                ])),
+            }
+        );
+    }
+
+    #[test]
+    #[expect(non_snake_case)]
+    fn add_block__should_report_only_the_last_status_change_of_a_block() {
+        // Given
+        let mut tester = Tester::new(2);
+        let b1 = tester.block(1);
+        let b2 = b1.child();
+        let b4 = b2.descendant(4);
+        let b5 = b4.child();
+        let b6 = b5.child();
+        tester.add(&b1);
+        tester.add(&b2);
         tester.add(&b4);
         tester.add(&b5);
-        // After add(b5): max=5, window=3, final_head=b3 (h=3), min_keep=3.
-        // b1 (h=1) falls below the recency window → BlockNode dropped → handle
-        // can no longer observe the status.
-        assert_eq!(tester.check(&s1), None);
+
+        // When
+        let result = tester.add(&b6);
+
+        // Then
+        assert_eq!(
+            result,
+            AddBlockResult {
+                block_status: LastKnownBlockStatus::Canonical,
+                changed_block_statuses: LastKnownBlockStatuses(BTreeMap::from([
+                    (b1.hash, LastKnownBlockStatus::Pruned),
+                    (b2.hash, LastKnownBlockStatus::Pruned),
+                    (b4.hash, LastKnownBlockStatus::Final),
+                ])),
+            }
+        );
+    }
+
+    #[test]
+    #[expect(non_snake_case)]
+    fn add_block__should_report_the_added_block_as_pruned_when_it_is_below_the_window() {
+        // Given
+        let mut tester = Tester::new(2);
+        let b1 = tester.block(1);
+        let b2 = b1.child();
+        let b3_fork = b2.child();
+        let b4 = b2.descendant(4);
+        let b5 = b4.child();
+        let b6 = b5.child();
+        tester.add(&b1);
+        tester.add(&b2);
+        tester.add(&b4);
+        tester.add(&b5);
+        tester.add(&b6);
+
+        // When
+        let result = tester.add(&b3_fork);
+
+        // Then
+        assert_eq!(
+            result,
+            AddBlockResult {
+                block_status: LastKnownBlockStatus::Pruned,
+                changed_block_statuses: LastKnownBlockStatuses::default(),
+            }
+        );
+    }
+
+    #[test]
+    #[expect(non_snake_case)]
+    fn add_block__should_report_no_status_change_for_a_block_added_twice() {
+        // Given
+        let mut tester = Tester::new(4);
+        let b1 = tester.block(1);
+        let b2 = b1.child();
+        let b3 = b2.child();
+        tester.add(&b1);
+        tester.add(&b2);
+        tester.add(&b3);
+
+        // When
+        let result = tester.tracker.add_block(&b1.to_block_view());
+
+        // Then
+        assert_eq!(
+            result,
+            AddBlockResult {
+                block_status: LastKnownBlockStatus::Final,
+                changed_block_statuses: LastKnownBlockStatuses::default(),
+            }
+        );
     }
 }

@@ -2,7 +2,9 @@ use derive_more::{Deref, From};
 use near_account_id::AccountId;
 use near_indexer_primitives::CryptoHash;
 
-use crate::event_subscriber::recent_blocks_tracker::BlockStatusHandle;
+use crate::event_subscriber::recent_blocks_tracker::{
+    LastKnownBlockStatus, LastKnownBlockStatuses,
+};
 use near_contract_transport::BlockHeight;
 
 /// The BlockUpdate returned by the Chain indexer.
@@ -10,7 +12,8 @@ use near_contract_transport::BlockHeight;
 #[derive(Debug)]
 pub struct BlockUpdate {
     pub context: BlockContext,
-    pub status: BlockStatusHandle,
+    pub block_status: LastKnownBlockStatus,
+    pub changed_block_statuses: LastKnownBlockStatuses,
     pub events: Vec<MatchedEvent>,
 }
 

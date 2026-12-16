@@ -1,5 +1,6 @@
 #![expect(non_snake_case)]
 
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use super::common::localnet::Localnet;
@@ -16,6 +17,7 @@ use chain_gateway::{
             MPC_INDEXER_LATEST_BLOCK_HEIGHT, MPC_INDEXER_LATEST_BLOCK_TIMESTAMP_SECONDS,
             MPC_INDEXER_NUM_RECEIPT_EXECUTION_OUTCOMES,
         },
+        recent_blocks_tracker::{LastKnownBlockStatus, LastKnownBlockStatuses},
         subscriber::{BlockEventSubscription, BlockEventSubscriptions},
     },
     transaction_sender::{SubmitFunctionCall, TransactionSigner},
@@ -194,6 +196,7 @@ struct ReceiverFunctionCallTest {
     contract_signer: TransactionSigner,
     localnet: Localnet,
     receiver: tokio::sync::mpsc::Receiver<BlockUpdate>,
+    progress: tokio::sync::watch::Receiver<IndexerStats>,
     private_set_event_id: BlockEventId,
 }
 
@@ -219,7 +222,10 @@ async fn setup_receiver_function_call_filter_with_buffer(
         .await;
     let contract_signer =
         TransactionSigner::from_key(contract_id.clone(), localnet.contract.signing_key.clone());
-    let receiver = localnet.take_block_update_receiver();
+    let BlockEventStream {
+        updates: receiver,
+        progress,
+    } = localnet.take_block_event_stream();
     let test_account = localnet.take_test_account();
     ReceiverFunctionCallTest {
         test_account,
@@ -227,6 +233,7 @@ async fn setup_receiver_function_call_filter_with_buffer(
         contract_signer,
         localnet,
         receiver,
+        progress,
         private_set_event_id,
     }
 }
@@ -246,6 +253,7 @@ async fn block_event_stream__should_report_whether_a_receiver_function_call_succ
         contract_signer,
         localnet,
         mut receiver,
+        progress: _,
         private_set_event_id,
     } = setup_receiver_function_call_filter().await;
     let observer_gw = &localnet.observer.chain_gateway;
@@ -289,6 +297,7 @@ async fn block_event_stream__should_report_failure_when_another_account_calls_a_
         contract_signer: _,
         localnet,
         mut receiver,
+        progress: _,
         private_set_event_id,
     } = setup_receiver_function_call_filter().await;
     let observer_gw = &localnet.observer.chain_gateway;
@@ -323,15 +332,16 @@ async fn block_event_stream__should_report_failure_when_another_account_calls_a_
 
 /// Two `private_set` txs are submitted sequentially, with a `view_value` sync
 /// between them to force the receipts into distinct blocks.
-/// If the buffer fits both updates, we expect to receive both block events.
-/// If the buffer does not fit both updates, we expect the latest updates to be dropped.
+/// Each block is sent with its events and later reported as final by an update without events.
+/// A full buffer drops an update, with or without events.
 #[rstest]
-#[case::buffer_fits_both_updates(2, 2)]
-#[case::buffer_drops_second_update_when_full(1, 1)]
+#[case::buffer_fits_both_updates(4, vec![1, 0, 1, 0])]
+#[case::buffer_drops_second_update_when_the_finality_update_fills_it(2, vec![1, 0])]
+#[case::buffer_drops_finality_update_and_second_update_when_full(1, vec![1])]
 #[tokio::test]
 async fn block_event_stream__should_drop_updates_when_the_buffer_is_full(
     #[case] buffer_size: usize,
-    #[case] expected_received: usize,
+    #[case] expected_event_counts: Vec<usize>,
 ) {
     let ReceiverFunctionCallTest {
         test_account: _,
@@ -339,6 +349,7 @@ async fn block_event_stream__should_drop_updates_when_the_buffer_is_full(
         contract_signer,
         localnet,
         mut receiver,
+        mut progress,
         private_set_event_id: _,
     } = setup_receiver_function_call_filter_with_buffer(buffer_size).await;
     let observer_gw = &localnet.observer.chain_gateway;
@@ -354,16 +365,28 @@ async fn block_event_stream__should_drop_updates_when_the_buffer_is_full(
             .submit_function_call_tx(&contract_signer, contract_id.clone(), call)
             .await
             .unwrap();
-        watch_value
+        let observed_value = watch_value
             .wait_for(EVENT_TIMEOUT, |value| value == target)
             .await
             .unwrap();
+        // The block of the tx must be processed before the test receives an update and frees a
+        // slot of the buffer.
+        tokio::time::timeout(
+            EVENT_TIMEOUT,
+            progress
+                .wait_for(|stats| stats.last_processed_block_height > observed_value.observed_at),
+        )
+        .await
+        .expect("expected the streamer to pass the block of the value before timeout")
+        .expect("expected the streamer to stay alive");
     }
     drop(watch_value);
 
-    for _ in 0..expected_received {
-        recv_block_update(&mut receiver).await;
+    let mut event_counts = Vec::new();
+    for _ in 0..expected_event_counts.len() {
+        event_counts.push(recv_block_update(&mut receiver).await.events.len());
     }
+    assert_eq!(event_counts, expected_event_counts);
     receiver
         .try_recv()
         .expect_err("expected no further updates");
@@ -371,12 +394,8 @@ async fn block_event_stream__should_drop_updates_when_the_buffer_is_full(
     localnet.shutdown().await;
 }
 
-/// Ensures a [`BlockStatusHandle`] from a [`BlockUpdate`] eventually reports finality.
-///
-/// Synchronisation: the state viewer only reports finalised contract state, so once
-/// it sees the value change, the block whose handle we hold is necessarily final too.
 #[tokio::test]
-async fn block_status_handle__should_eventually_report_finality() {
+async fn block_event_stream__should_report_the_status_changes_of_a_sent_block() {
     // Given
     let ExecutorFunctionCallTest {
         test_account,
@@ -391,36 +410,39 @@ async fn block_status_handle__should_eventually_report_finality() {
     let target_value = "becomes-final";
     let call = args::make_set_value_in_promise_args(target_value, false);
     observer_gw
-        .submit_function_call_tx(&test_account.signer, contract_id.clone(), call)
+        .submit_function_call_tx(&test_account.signer, contract_id, call)
         .await
         .unwrap();
 
-    let BlockUpdate { status, .. } = recv_block_update(&mut receiver).await;
+    // Then
+    let BlockUpdate {
+        context,
+        block_status,
+        changed_block_statuses,
+        ..
+    } = recv_block_update(&mut receiver).await;
+    assert_eq!(
+        (block_status, changed_block_statuses),
+        (
+            LastKnownBlockStatus::Canonical,
+            LastKnownBlockStatuses::default()
+        )
+    );
 
-    // Sync on the state viewer observing the finalised state change.
-    let mut watch_value = observer_gw
-        .view::<String, Json>(contract_id, ViewArgs::no_args(VIEW_VALUE))
-        .subscribe()
-        .await;
-    watch_value
-        .wait_for(EVENT_TIMEOUT, |value| value == target_value)
-        .await
-        .expect("we expect value to change due to our function call");
-    drop(watch_value);
-
-    // Then: the handle reports its block as final. The state viewer can see
-    // finality slightly before the streamer's tracker registers it (independent
-    // polling paths), so allow a short window for the tracker to catch up.
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-    while status.is_final() != Some(true) {
-        if tokio::time::Instant::now() >= deadline {
-            panic!(
-                "expected the block to be final once the state viewer confirmed the change; is_final={:?}",
-                status.is_final(),
-            );
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
+    let finality_update = recv_block_update(&mut receiver).await;
+    assert_eq!(
+        (
+            finality_update.changed_block_statuses,
+            finality_update.events.len()
+        ),
+        (
+            LastKnownBlockStatuses(BTreeMap::from([(
+                context.hash,
+                LastKnownBlockStatus::Final
+            )])),
+            0
+        )
+    );
 
     localnet.shutdown().await;
 }

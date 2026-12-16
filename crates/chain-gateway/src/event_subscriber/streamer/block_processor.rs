@@ -22,10 +22,12 @@ use crate::{
         },
         recent_blocks_tracker::{AddBlockResult, RecentBlocksTracker},
         stats::IndexerStats,
+        streamer::{
+            config::{BlockEvents, ReceiptExecutorEventIdsByMethodNames},
+            unpruned_sent_blocks::UnprunedSentBlocks,
+        },
     },
 };
-
-use super::config::{BlockEvents, ReceiptExecutorEventIdsByMethodNames};
 
 pub(super) async fn listen_blocks(
     mut stream: tokio::sync::mpsc::Receiver<near_indexer_primitives::StreamerMessage>,
@@ -37,6 +39,7 @@ pub(super) async fn listen_blocks(
     let mut blocks_processed_count: u64 = 0;
     let mut recent_blocks_tracker =
         RecentBlocksTracker::new(BlockCount::new(number_of_tracked_blocks));
+    let mut unpruned_sent_blocks = UnprunedSentBlocks::default();
     loop {
         let streamer_message = stream
             .recv()
@@ -45,8 +48,12 @@ pub(super) async fn listen_blocks(
         MPC_BLOCKS_RECEIVED_FROM_INDEXER.inc();
         let context = make_context(&streamer_message);
         record_streamed_block(&context);
-        let AddBlockResult { block_status } = recent_blocks_tracker.add_block(&context);
+        let AddBlockResult {
+            block_status,
+            changed_block_statuses,
+        } = recent_blocks_tracker.add_block(&context);
         let matched_events = match_block_events(streamer_message, &block_events);
+        let changed_block_statuses = unpruned_sent_blocks.prune_and_filter(changed_block_statuses);
         blocks_processed_count = blocks_processed_count.saturating_add(1);
         stats_tx.send_modify(|s| {
             s.blocks_processed_count = blocks_processed_count;
@@ -55,12 +62,14 @@ pub(super) async fn listen_blocks(
 
         // TODO(#2626): skip the work below for blocks older than the node's
         // request-expiration horizon, once chain-gateway is integrated.
-        if !matched_events.is_empty() {
+        if !matched_events.is_empty() || !changed_block_statuses.is_empty() {
             let permit = match block_update_sender.try_reserve() {
                 Ok(permit) => permit,
                 Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {
                     tracing::warn!(
                         block_context = ?context,
+                        num_dropped_events = matched_events.len(),
+                        num_dropped_block_statuses = changed_block_statuses.len(),
                         "dropping block update because channel is full",
                     );
                     MPC_BLOCK_UPDATES_DROPPED.inc();
@@ -70,9 +79,13 @@ pub(super) async fn listen_blocks(
                     return Err(ChainGatewayError::BlockEventReceiverDropped);
                 }
             };
+            if !matched_events.is_empty() {
+                unpruned_sent_blocks.add(context.hash, block_status);
+            }
             permit.send(BlockUpdate {
                 context,
-                status: block_status,
+                block_status,
+                changed_block_statuses,
                 events: matched_events,
             });
         }

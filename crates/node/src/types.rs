@@ -1,6 +1,9 @@
 use std::fmt;
 
 use chain_gateway::event_subscriber::block_events::BlockContext;
+use chain_gateway::event_subscriber::recent_blocks_tracker::{
+    LastKnownBlockStatus, LastKnownBlockStatuses,
+};
 use chain_gateway::transaction_sender::SubmittedTxMetadata;
 use mpc_primitives::domain::DomainId;
 use near_account_id::AccountId;
@@ -12,8 +15,6 @@ use serde::{Deserialize, Serialize};
 
 use near_mpc_contract_interface::types as dtos;
 
-use chain_gateway::event_subscriber::recent_blocks_tracker::BlockStatusHandle;
-
 use crate::indexer::handler::{
     CKDRequestFromChain, ChainBlockUpdate, SignatureRequestFromChain,
     VerifyForeignTxRequestFromChain,
@@ -22,14 +23,17 @@ use crate::indexer::handler::{
 pub(crate) struct RequestsUpdate {
     pub(crate) requests: Vec<Request>,
     pub(crate) completed_requests: Vec<RequestId>,
+    pub(crate) block_hash: CryptoHash,
     pub(crate) block_height: BlockHeight,
-    pub(crate) block_status: BlockStatusHandle,
+    pub(crate) block_status: LastKnownBlockStatus,
+    pub(crate) changed_block_statuses: LastKnownBlockStatuses,
 }
 
 impl RequestsUpdate {
     pub(crate) fn from_chain(
         block_update: ChainBlockUpdate,
-        block_status: BlockStatusHandle,
+        block_status: LastKnownBlockStatus,
+        changed_block_statuses: LastKnownBlockStatuses,
     ) -> RequestsUpdate {
         let ChainBlockUpdate {
             block,
@@ -71,8 +75,10 @@ impl RequestsUpdate {
                 .chain(completed_ckds)
                 .chain(completed_verify_foreign_txs)
                 .collect(),
+            block_hash: block.hash,
             block_height: block.height,
             block_status,
+            changed_block_statuses,
         }
     }
 }
