@@ -71,7 +71,7 @@ impl MpcContract {
         Ok(())
     }
 
-    /// Drops verifier-change votes from non-participants.
+    /// Drops verifier-change votes from non-participants; callable by anyone in [`Running`](ProtocolContractState::Running).
     #[handle_result]
     pub fn remove_non_participant_tee_verifier_votes(&mut self) -> Result<(), Error> {
         log!(

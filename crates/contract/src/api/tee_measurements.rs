@@ -235,7 +235,7 @@ impl MpcContract {
         (&self.tee_state.votes).into_dto_type()
     }
 
-    /// Drops votes from non-participants.
+    /// Drops votes from non-participants; callable by anyone in [`Running`](ProtocolContractState::Running).
     /// Attestation cleanup is handled separately by [`MpcContract::clean_invalid_attestations`].
     #[handle_result]
     pub fn clean_tee_status(&mut self) -> Result<(), Error> {

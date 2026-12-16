@@ -277,8 +277,7 @@ impl MpcContract {
         Ok(())
     }
 
-    /// Drops backup-service and migration data of accounts that are neither
-    /// participants nor prospective participants.
+    /// Drops backup-service and migration data of accounts that are neither participants nor prospective participants; callable by anyone outside [`NotInitialized`](ProtocolContractState::NotInitialized).
     #[handle_result]
     pub fn cleanup_orphaned_node_migrations(&mut self) -> Result<(), Error> {
         log!(

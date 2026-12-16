@@ -182,7 +182,7 @@ mod tests {
     #[expect(non_snake_case)]
     fn tls_keys_in_use__should_include_only_participants_migration_destinations() {
         // Given
-        setup();
+        testing_env!(VMContextBuilder::new().build());
         let mut rng = StdRng::seed_from_u64(42);
         let participants = test_utils::gen_participants(3, &mut rng);
         let (migrating_account, _, _) = participants.participants()[0].clone();

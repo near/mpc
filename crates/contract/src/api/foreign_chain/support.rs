@@ -110,8 +110,7 @@ impl MpcContract {
         self.foreign_chains.get().rpc_whitelist.entries.snapshot()
     }
 
-    /// Drop non-participants' foreign chain configs and RPC provider votes.
-    /// Keep participants' migration destination configs.
+    /// Drops non-participants' foreign chain configs and RPC provider votes, keeping participants' migration destination configs; callable by anyone in [`Running`](ProtocolContractState::Running).
     #[handle_result]
     pub fn clean_foreign_chain_data(&mut self) -> Result<(), Error> {
         log!(
