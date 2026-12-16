@@ -2609,6 +2609,8 @@ The new CVM needs a launcher compose rendered from the new template. Check out t
 - run `deploy-launcher.sh` from that checkout, which renders the template for you; or
 - render it by hand, as in [Preparing a Docker Compose File](#preparing-a-docker-compose-file).
 
+If you reuse your current `user-config.toml`, remove `home_dir`, `mpc_contract_id`, `genesis_hash` and any `[tee]` section: the new launcher sets them itself and refuses to start if they're there.
+
 #### Option A: spare TDX machine
 
 1. **Install `dstack-vmm` `0.6.8`** on the spare machine, following [Dstack Setup](#2-dstack-setup-and-configuration).
