@@ -2617,7 +2617,9 @@ The new CVM needs a launcher compose rendered from the new template. Check out t
 
 #### Option B: same machine, second VMM
 
-1. **Install `dstack-vmm` `0.6.8` next to the `0.5.8` one.** First install `nodejs` and `npm` (`sudo apt install nodejs npm`), which the `0.6.8` `dstack-vmm` build needs and the `0.5.8` setup didn't install. Then follow [Dstack Setup](#2-dstack-setup-and-configuration), steps 1–4, in a separate directory: clone with `git clone https://github.com/Dstack-TEE/dstack dstack-0.6.8`, so you get `/opt/mpc/dstack-0.6.8` next to `/opt/mpc/dstack`. Run it as a second systemd unit (for example `dstack-vmm-0.6.8.service`). The key provider stays as it is; both VMMs use it.
+**Before you start:** re-run [Keep upgrades from restarting `dstack-vmm`](#keep-upgrades-from-restarting-dstack-vmm). An exclusion from an older version of this guide only matches `dstack-vmm.service`, and step 1 runs `apt install`.
+
+1. **Install `dstack-vmm` `0.6.8` next to the `0.5.8` one.** First install `nodejs` and `npm` (`sudo apt install nodejs npm`), which the `0.6.8` `dstack-vmm` build needs and the `0.5.8` setup didn't install. Then follow [Dstack Setup](#2-dstack-setup-and-configuration), steps 1–4, in a separate directory: clone with `git clone https://github.com/Dstack-TEE/dstack dstack-0.6.8`, so you get `/opt/mpc/dstack-0.6.8` next to `/opt/mpc/dstack`. Run it as a second unit named `dstack-vmm-<version>.service` (for example `dstack-vmm-0.6.8.service`), set up as in [VMM service persistence](#vmm-service-persistence). The key provider stays as it is; both VMMs use it.
 2. **Give it its own ports.** In its `vmm.toml`, change these so they don't clash with the 0.5.8 VMM:
    - `port`, for example `11000` instead of `10000`;
    - `cid_start`, for example `31000`: the CID ranges (`cid_start` to `cid_start + cid_pool_size`) of the two VMMs must not overlap;
