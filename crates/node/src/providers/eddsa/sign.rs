@@ -4,6 +4,7 @@ use crate::network::computation::MpcLeaderCentricComputation;
 use crate::network::wire_format::EddsaTaskId;
 use crate::protocol::NamedProtocol;
 use crate::providers::eddsa::EddsaSignatureProvider;
+use crate::providers::participant_selection::SelectParticipants;
 use crate::types::SignatureId;
 use anyhow::Context;
 use near_mpc_contract_interface::types::Tweak;
@@ -19,7 +20,7 @@ use threshold_signatures::frost_ed25519::{Ed25519Sha512, Signature};
 use threshold_signatures::participants::Participant;
 use tokio::time;
 
-impl EddsaSignatureProvider {
+impl<T: SelectParticipants> EddsaSignatureProvider<T> {
     pub(super) async fn make_signature_leader(
         &self,
         id: SignatureId,
@@ -39,12 +40,13 @@ impl EddsaSignatureProvider {
             .collect();
 
         let participants = self
-            .client
-            .select_random_active_participants_including_me(
-                reconstruction_threshold.value(),
+            .participant_selector
+            .select_participants(
+                self.client.my_participant_id(),
                 &running_participants,
+                reconstruction_threshold.value(),
             )
-            .context("Can't choose active participants for a eddsa signature")?;
+            .context("Can't choose alive participants for a eddsa signature")?;
 
         let channel = self.client.new_channel_for_task(
             EddsaTaskId::Signature {

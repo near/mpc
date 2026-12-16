@@ -1,5 +1,6 @@
 use crate::indexer::participants::KeyEventIdComparisonResult;
 use crate::indexer::tx_sender::TransactionSender;
+use crate::mpc_client::ParticipantSelector;
 use crate::network::MeshNetworkClient;
 use crate::network::wire_format::{EcdsaTaskId, EddsaTaskId, MpcTaskId};
 use crate::primitives::ParticipantId;
@@ -65,41 +66,47 @@ pub async fn keygen_computation_inner(
 
     let (keyshare, public_key) = match domain.protocol {
         Protocol::CaitSith => {
-            let keyshare = EcdsaSignatureProvider::run_key_generation_client(
-                reconstruction_threshold,
-                channel,
-            )
-            .await?;
+            let keyshare =
+                EcdsaSignatureProvider::<ParticipantSelector>::run_key_generation_client(
+                    reconstruction_threshold,
+                    channel,
+                )
+                .await?;
             let public_key = dtos::PublicKey::Secp256k1(dtos::Secp256k1PublicKey::try_from(
                 keyshare.public_key.to_element().to_affine(),
             )?);
             (KeyshareData::Secp256k1(keyshare), public_key)
         }
         Protocol::RobustEcdsa => {
-            let keyshare = RobustEcdsaSignatureProvider::run_key_generation_client(
-                reconstruction_threshold,
-                channel,
-            )
-            .await?;
+            let keyshare =
+                RobustEcdsaSignatureProvider::<ParticipantSelector>::run_key_generation_client(
+                    reconstruction_threshold,
+                    channel,
+                )
+                .await?;
             let public_key = dtos::PublicKey::Secp256k1(dtos::Secp256k1PublicKey::try_from(
                 keyshare.public_key.to_element().to_affine(),
             )?);
             (KeyshareData::Secp256k1(keyshare), public_key)
         }
         Protocol::Frost => {
-            let keyshare = EddsaSignatureProvider::run_key_generation_client(
-                reconstruction_threshold,
-                channel,
-            )
-            .await?;
+            let keyshare =
+                EddsaSignatureProvider::<ParticipantSelector>::run_key_generation_client(
+                    reconstruction_threshold,
+                    channel,
+                )
+                .await?;
             let public_key = dtos::PublicKey::Ed25519(dtos::Ed25519PublicKey::from(
                 keyshare.public_key.to_element().compress(),
             ));
             (KeyshareData::Ed25519(keyshare), public_key)
         }
         Protocol::ConfidentialKeyDerivation => {
-            let keyshare =
-                CKDProvider::run_key_generation_client(reconstruction_threshold, channel).await?;
+            let keyshare = CKDProvider::<ParticipantSelector>::run_key_generation_client(
+                reconstruction_threshold,
+                channel,
+            )
+            .await?;
             let public_key = dtos::PublicKey::Bls12381(dtos::Bls12381G2PublicKey::from(
                 &keyshare.public_key.to_element(),
             ));
@@ -262,7 +269,7 @@ async fn resharing_computation_inner(
                     _ => Err(anyhow::anyhow!("Expected ecdsa keyshare!")),
                 })
                 .transpose()?;
-            let res = EcdsaSignatureProvider::run_key_resharing_client(
+            let res = EcdsaSignatureProvider::<ParticipantSelector>::run_key_resharing_client(
                 new_reconstruction_threshold,
                 old_reconstruction_threshold,
                 my_share,
@@ -285,15 +292,16 @@ async fn resharing_computation_inner(
                     _ => Err(anyhow::anyhow!("Expected ecdsa keyshare!")),
                 })
                 .transpose()?;
-            let res = RobustEcdsaSignatureProvider::run_key_resharing_client(
-                new_reconstruction_threshold,
-                old_reconstruction_threshold,
-                my_share,
-                public_key,
-                &args.old_participants,
-                channel,
-            )
-            .await?;
+            let res =
+                RobustEcdsaSignatureProvider::<ParticipantSelector>::run_key_resharing_client(
+                    new_reconstruction_threshold,
+                    old_reconstruction_threshold,
+                    my_share,
+                    public_key,
+                    &args.old_participants,
+                    channel,
+                )
+                .await?;
             KeyshareData::Secp256k1(res)
         }
         (
@@ -307,7 +315,7 @@ async fn resharing_computation_inner(
                     _ => Err(anyhow::anyhow!("Expected eddsa keyshare!")),
                 })
                 .transpose()?;
-            let res = EddsaSignatureProvider::run_key_resharing_client(
+            let res = EddsaSignatureProvider::<ParticipantSelector>::run_key_resharing_client(
                 new_reconstruction_threshold,
                 old_reconstruction_threshold,
                 my_share,
@@ -326,7 +334,7 @@ async fn resharing_computation_inner(
                     _ => Err(anyhow::anyhow!("Expected ckd keyshare!")),
                 })
                 .transpose()?;
-            let res = CKDProvider::run_key_resharing_client(
+            let res = CKDProvider::<ParticipantSelector>::run_key_resharing_client(
                 new_reconstruction_threshold,
                 old_reconstruction_threshold,
                 my_share,

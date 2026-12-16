@@ -10,7 +10,7 @@ use crate::metrics::networking_metrics;
 use crate::network::constants::{CONNECTED_PEERS_BROADCAST_INTERVAL, METRICS_EMIT_INTERVAL};
 use crate::network::indexer_heights::IndexerHeightTracker;
 use crate::network::liveness::{
-    ReadAllAliveParticipants, ReadBidirectionallyConnectedParticipants, ReadFirstHandIndexerHeights,
+    ReadBidirectionallyConnectedParticipants, ReadFirstHandIndexerHeights,
 };
 use crate::network::wire_format::{MpcMessageKind, MpcTaskId, Packet};
 use crate::primitives::{
@@ -23,7 +23,6 @@ use anyhow::Context as _;
 use conn::{ConnectionError, ConnectionVersion, NodeConnectivityInterface};
 use lru::LruCache;
 use near_contract_transport::BlockHeight;
-use rand::prelude::IteratorRandom;
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::option::Option;
@@ -240,38 +239,6 @@ impl MeshNetworkClient {
                 .connectivity(participant)
                 .peer_network_protocol_version()
         }
-    }
-
-    pub fn select_random_active_participants_including_me(
-        &self,
-        total: usize,
-        peers_to_consider: &[ParticipantId],
-    ) -> anyhow::Result<Vec<ParticipantId>> {
-        let me = self.my_participant_id();
-        let participants = self.read_alive_participants();
-        anyhow::ensure!(
-            participants.contains(&me),
-            "There's no `me` in active participants"
-        );
-
-        let mut res = participants
-            .into_iter()
-            .filter(|p| {
-                let peer_is_not_me = p != &me;
-                let peer_is_considered = peers_to_consider.contains(p);
-                peer_is_not_me && peer_is_considered
-            })
-            .sample(&mut rand::rng(), total - 1);
-        res.push(me);
-
-        anyhow::ensure!(
-            res.len() == total,
-            "Not enough active participants: need {}, got {}",
-            total,
-            res.len()
-        );
-
-        Ok(res)
     }
 
     /// Returns once all participants in the network are simultaneously connected to us.
@@ -1348,7 +1315,6 @@ mod tests {
     use rstest::rstest;
     use serial_test::serial;
     use std::collections::{BTreeMap, HashMap, HashSet};
-    use std::sync::atomic::AtomicU64;
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
     use threshold_signatures::test_utils;
@@ -1657,39 +1623,6 @@ mod tests {
     #[derive(Debug, Clone, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
     struct TestTripleMessage {
         data: u64,
-    }
-
-    #[test]
-    fn select_random_active_participants_including_me_should_return_not_enough_active_participants_when_peers_to_consider_is_empty()
-     {
-        let num_participants = 4;
-        let participant_ids =
-            tests::into_participant_ids(&test_utils::generate_participants(num_participants));
-        let transports = network::testing::new_test_transports(participant_ids.clone());
-        let indexer_heights = {
-            let heights = participant_ids
-                .iter()
-                .map(|id| (*id, AtomicU64::new(0)))
-                .collect::<HashMap<_, _>>();
-            Arc::new(IndexerHeightTracker { heights })
-        };
-        let channels = Arc::new(Mutex::new(NetworkTaskChannelManager::new()));
-        let mesh_network_client = MeshNetworkClient::new(
-            transports[0].0.clone(),
-            channels.clone(),
-            indexer_heights.clone(),
-        );
-
-        let err = mesh_network_client
-            .select_random_active_participants_including_me(num_participants, &[])
-            .unwrap_err();
-
-        let err_msg = err.to_string();
-        assert!(
-            err_msg.starts_with("Not enough active participants"),
-            "unexpected error message: {}",
-            err_msg
-        );
     }
 
     #[rstest]

@@ -18,6 +18,7 @@ use std::collections::HashMap;
 use crate::config::{MpcConfig, ParticipantsConfig};
 use crate::metrics::tokio_task_metrics::ROBUST_ECDSA_TASK_MONITORS;
 use crate::network::{MeshNetworkClient, NetworkTaskChannel};
+use crate::providers::participant_selection::SelectParticipants;
 use crate::providers::{DomainKeyshare, EcdsaSignatureProvider, SignatureProvider};
 use crate::storage::SignRequestStorage;
 use mpc_node_config::ConfigFile;
@@ -33,10 +34,11 @@ use threshold_signatures::frost_secp256k1::VerifyingKey;
 use threshold_signatures::frost_secp256k1::keys::SigningShare;
 use zeroize::Zeroizing;
 
-pub struct RobustEcdsaSignatureProvider {
+pub struct RobustEcdsaSignatureProvider<T> {
     config: Arc<ConfigFile>,
     mpc_config: Arc<MpcConfig>,
     client: Arc<MeshNetworkClient>,
+    participant_selector: T,
     sign_request_store: Arc<SignRequestStorage>,
     keyshares: HashMap<DomainId, EcdsaKeyshare>,
 }
@@ -54,11 +56,12 @@ impl EcdsaMessageHash {
     }
 }
 
-impl RobustEcdsaSignatureProvider {
+impl<T> RobustEcdsaSignatureProvider<T> {
     pub fn new(
         config: Arc<ConfigFile>,
         mpc_config: Arc<MpcConfig>,
         client: Arc<MeshNetworkClient>,
+        participant_selector: T,
         sign_request_store: Arc<SignRequestStorage>,
         keyshares: HashMap<DomainId, EcdsaKeyshare>,
     ) -> Self {
@@ -66,6 +69,7 @@ impl RobustEcdsaSignatureProvider {
             config,
             mpc_config,
             client,
+            participant_selector,
             sign_request_store,
             keyshares,
         }
@@ -79,7 +83,7 @@ impl RobustEcdsaSignatureProvider {
     }
 }
 
-impl SignatureProvider for RobustEcdsaSignatureProvider {
+impl<T: SelectParticipants> SignatureProvider for RobustEcdsaSignatureProvider<T> {
     type PublicKey = VerifyingKey;
     type SecretShare = SigningShare;
     type KeygenOutput = KeygenOutput;
@@ -101,7 +105,7 @@ impl SignatureProvider for RobustEcdsaSignatureProvider {
         reconstruction_threshold: TSReconstructionThreshold,
         channel: NetworkTaskChannel,
     ) -> anyhow::Result<Self::KeygenOutput> {
-        EcdsaSignatureProvider::run_key_generation_client_internal(
+        EcdsaSignatureProvider::<T>::run_key_generation_client_internal(
             reconstruction_threshold,
             channel,
         )
@@ -116,7 +120,7 @@ impl SignatureProvider for RobustEcdsaSignatureProvider {
         old_participants: &ParticipantsConfig,
         channel: NetworkTaskChannel,
     ) -> anyhow::Result<Self::KeygenOutput> {
-        EcdsaSignatureProvider::run_key_resharing_client_internal(
+        EcdsaSignatureProvider::<T>::run_key_resharing_client_internal(
             new_reconstruction_threshold,
             old_reconstruction_threshold,
             my_share,

@@ -13,7 +13,7 @@ use threshold_signatures::confidential_key_derivation::{BLS12381SHA256, Verifyin
 use threshold_signatures::participants::Participant;
 use zeroize::Zeroizing;
 
-impl CKDProvider {
+impl<T> CKDProvider<T> {
     pub(super) async fn run_key_resharing_client_internal(
         new_reconstruction_threshold: ReconstructionThreshold,
         old_reconstruction_threshold: ReconstructionThreshold,

@@ -13,7 +13,7 @@ use threshold_signatures::frost_ed25519::{Ed25519Sha512, VerifyingKey};
 use threshold_signatures::participants::Participant;
 use zeroize::Zeroizing;
 
-impl EddsaSignatureProvider {
+impl<T> EddsaSignatureProvider<T> {
     pub(super) async fn run_key_resharing_client_internal(
         new_reconstruction_threshold: ReconstructionThreshold,
         old_reconstruction_threshold: ReconstructionThreshold,

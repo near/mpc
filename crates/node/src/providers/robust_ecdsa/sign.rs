@@ -3,6 +3,7 @@ use crate::network::NetworkTaskChannel;
 use crate::network::computation::MpcLeaderCentricComputation;
 use crate::network::wire_format::RobustEcdsaTaskId;
 use crate::protocol::NamedProtocol;
+use crate::providers::participant_selection::SelectParticipants;
 use crate::providers::robust_ecdsa::{
     self, EcdsaMessageHash, KeygenOutput, RobustEcdsaSignatureProvider,
 };
@@ -22,7 +23,7 @@ use threshold_signatures::{
 };
 use tokio::time;
 
-impl RobustEcdsaSignatureProvider {
+impl<T: SelectParticipants> RobustEcdsaSignatureProvider<T> {
     pub(super) async fn make_signature_leader(
         &self,
         id: SignatureId,
@@ -40,9 +41,13 @@ impl RobustEcdsaSignatureProvider {
             .collect();
 
         let participants = self
-            .client
-            .select_random_active_participants_including_me(num_signers, &running_participants)
-            .context("Can't choose active participants for a robust-ecdsa signature")?;
+            .participant_selector
+            .select_participants(
+                self.client.my_participant_id(),
+                &running_participants,
+                num_signers,
+            )
+            .context("Can't choose alive participants for a robust-ecdsa signature")?;
         let channel = self.client.new_channel_for_task(
             RobustEcdsaTaskId::Signature {
                 id: id.yield_receipt_id(),

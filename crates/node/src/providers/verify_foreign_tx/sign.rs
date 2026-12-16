@@ -66,7 +66,7 @@ async fn await_with_slow_hook<F: Future>(
     }
 }
 
-impl VerifyForeignTxProvider {
+impl<T> VerifyForeignTxProvider<T> {
     pub(crate) async fn make_verify_foreign_tx_leader(
         &self,
         id: VerifyForeignTxId,

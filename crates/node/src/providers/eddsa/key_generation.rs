@@ -9,7 +9,7 @@ use threshold_signatures::frost::eddsa::KeygenOutput;
 use threshold_signatures::frost_ed25519::Ed25519Sha512;
 use threshold_signatures::participants::Participant;
 
-impl EddsaSignatureProvider {
+impl<T> EddsaSignatureProvider<T> {
     pub(super) async fn run_key_generation_client_internal(
         reconstruction_threshold: ReconstructionThreshold,
         channel: NetworkTaskChannel,

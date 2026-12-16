@@ -12,7 +12,7 @@ use threshold_signatures::frost_secp256k1::{Secp256K1Sha256, VerifyingKey};
 use threshold_signatures::participants::Participant;
 use zeroize::Zeroizing;
 
-impl EcdsaSignatureProvider {
+impl<T> EcdsaSignatureProvider<T> {
     pub(crate) async fn run_key_resharing_client_internal(
         new_reconstruction_threshold: ReconstructionThreshold,
         old_reconstruction_threshold: ReconstructionThreshold,

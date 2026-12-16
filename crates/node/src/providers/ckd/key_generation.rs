@@ -9,7 +9,7 @@ use threshold_signatures::confidential_key_derivation::BLS12381SHA256;
 use threshold_signatures::confidential_key_derivation::KeygenOutput;
 use threshold_signatures::participants::Participant;
 
-impl CKDProvider {
+impl<T> CKDProvider<T> {
     pub(super) async fn run_key_generation_client_internal(
         reconstruction_threshold: ReconstructionThreshold,
         channel: NetworkTaskChannel,

@@ -192,22 +192,22 @@ impl ForeignChainInspectors<HttpClient> {
     }
 }
 
-pub struct VerifyForeignTxProvider {
+pub struct VerifyForeignTxProvider<T> {
     config: Arc<ConfigFile>,
     inspectors: ForeignChainInspectors<HttpClient>,
     supporters_by_foreign_chain: watch::Receiver<SupportersByForeignChain>,
     foreign_chain_whitelist: watch::Receiver<ForeignChainWhitelist>,
     verify_foreign_tx_request_store: Arc<VerifyForeignTransactionRequestStorage>,
-    ecdsa_signature_provider: Arc<EcdsaSignatureProvider>,
+    ecdsa_signature_provider: Arc<EcdsaSignatureProvider<T>>,
 }
 
-impl VerifyForeignTxProvider {
+impl<T> VerifyForeignTxProvider<T> {
     pub fn new(
         config: Arc<ConfigFile>,
         supporters_by_foreign_chain: watch::Receiver<SupportersByForeignChain>,
         foreign_chain_whitelist: watch::Receiver<ForeignChainWhitelist>,
         verify_foreign_tx_request_store: Arc<VerifyForeignTransactionRequestStorage>,
-        ecdsa_signature_provider: Arc<EcdsaSignatureProvider>,
+        ecdsa_signature_provider: Arc<EcdsaSignatureProvider<T>>,
     ) -> anyhow::Result<Self> {
         let inspectors = ForeignChainInspectors::build(&config.foreign_chains)?;
         Ok(Self {
