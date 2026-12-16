@@ -133,7 +133,9 @@ impl IndexedRespondTxs {
                     //
                     // BFT rules thus guarantee that there won't be a different final transaction response,
                     // which makes this early return ok.
-                    return AggregateResponseStatus::MayBeResolved;
+                    return AggregateResponseStatus::MayBeResolved {
+                        block_height: respond_tx.block_height,
+                    };
                 }
                 LastKnownBlockStatus::NotCanonical | LastKnownBlockStatus::Pruned => {}
             }
@@ -160,7 +162,7 @@ enum AggregateResponseStatus {
     /// response, or the response sits on a non-canonical chain
     None,
     /// A response sits on the canonical chain. Likely to be resolved.
-    MayBeResolved,
+    MayBeResolved { block_height: BlockHeight },
     /// Indicates that one of the responses is included in a block that was finalized on chain.
     Resolved {
         received_at: near_time::Instant,
@@ -416,20 +418,19 @@ impl QueuedRequest {
         if self.has_active_attempt() {
             return RequestStatus::Wait("active attempt ongoing");
         }
-        // check it against the network height
-        if self.is_older_than(cutoff_block) {
-            // This request is definitely not useful anymore, so discard it.
-            return RequestStatus::Drop(DropReason::RequestTimedOut);
-        }
+        // Classify any observed respond txs before doing other timeout/leader work below.
         match self.indexed_respond_txs.status() {
             AggregateResponseStatus::None => {
                 // Note that a response on the non-canonical chain is treated the same as no
                 // response at all. We continue with the loop below and check whether or not the
                 // request is still relevant.
             }
-            AggregateResponseStatus::MayBeResolved => {
+            AggregateResponseStatus::MayBeResolved { block_height }
+                if block_height >= cutoff_block =>
+            {
                 return RequestStatus::Wait("response submitted, waiting to finalize");
             }
+            AggregateResponseStatus::MayBeResolved { .. } => {}
             AggregateResponseStatus::Resolved {
                 received_at,
                 block_height,
@@ -439,6 +440,11 @@ impl QueuedRequest {
                     block_height,
                 };
             }
+        }
+        // check it against the network height
+        if self.is_older_than(cutoff_block) {
+            // This request is definitely not useful anymore, so discard it.
+            return RequestStatus::Drop(DropReason::RequestTimedOut);
         }
         match self.block_status {
             LastKnownBlockStatus::Pruned => return RequestStatus::Drop(DropReason::BlockNotFound),
@@ -571,8 +577,10 @@ where
             block_status,
             changed_block_statuses,
         } = update;
-        for queued_request in self.requests.values_mut() {
-            queued_request.update_block_statuses(&changed_block_statuses);
+        if !changed_block_statuses.is_empty() {
+            for queued_request in self.requests.values_mut() {
+                queued_request.update_block_statuses(&changed_block_statuses);
+            }
         }
 
         for (request_type, requests_indexed) in
@@ -1653,6 +1661,26 @@ mod tests {
         // Given
         let (mut pending_requests, mut setup) = TestSetup::new();
         let request = setup.add_request_leader();
+        setup.update(&mut pending_requests);
+        setup.add_indexed_respond_tx(request.get_id());
+        let response_block_height = setup.update(&mut pending_requests);
+        setup.set_participant_network_height(response_block_height + REQUEST_EXPIRATION_BLOCKS);
+
+        // When
+        pending_requests.get_requests_to_attempt();
+
+        // Then
+        let queued_request_ids: Vec<RequestId> =
+            pending_requests.requests.keys().copied().collect();
+        assert_eq!(queued_request_ids, vec![]);
+    }
+
+    #[test_log::test]
+    #[expect(non_snake_case)]
+    fn get_requests_to_attempt__should_keep_request_past_cutoff_while_its_response_is_not_final() {
+        // Given
+        let (mut pending_requests, mut setup) = TestSetup::new();
+        let request = setup.add_request_leader();
         let request_block_height = setup.update(&mut pending_requests);
         setup.add_indexed_respond_tx(request.get_id());
         setup.update(&mut pending_requests);
@@ -1664,7 +1692,38 @@ mod tests {
         // Then
         let queued_request_ids: Vec<RequestId> =
             pending_requests.requests.keys().copied().collect();
-        assert_eq!(queued_request_ids, vec![]);
+        assert_eq!(queued_request_ids, vec![request.get_id()]);
+    }
+
+    #[test_log::test]
+    #[expect(non_snake_case)]
+    fn get_requests_to_attempt__should_resolve_request_past_cutoff_when_its_response_is_final() {
+        // Given
+        let (mut pending_requests, mut setup) = TestSetup::new();
+        let request = setup.add_request_leader();
+        let request_block_height = setup.update(&mut pending_requests);
+        setup.add_indexed_respond_tx(request.get_id());
+        setup.update(&mut pending_requests);
+        setup.update(&mut pending_requests);
+        setup.update(&mut pending_requests);
+        setup.set_participant_network_height(request_block_height + REQUEST_EXPIRATION_BLOCKS);
+
+        // When
+        pending_requests.get_requests_to_attempt();
+
+        // Then
+        let queued_request_ids: Vec<RequestId> =
+            pending_requests.requests.keys().copied().collect();
+        let finalized_responses_indexed =
+            metrics::MPC_PENDING_REQUESTS_QUEUE_FINALIZED_RESPONSES_INDEXED_TOTAL
+                .with_label_values(&[RequestType::Signature.to_string().as_str()])
+                .get();
+        // The metrics are process global: the count is exact because nextest runs each test
+        // in its own process.
+        assert_eq!(
+            (queued_request_ids, finalized_responses_indexed),
+            (vec![], 1)
+        );
     }
 
     #[derive(Debug)]

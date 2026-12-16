@@ -122,10 +122,9 @@ pub struct RecentBlocksTracker {
 
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BlockStatus {
+enum BlockStatus {
     /// The block is optimistically included in the chain, but it is not on the canonical chain.
     OptimisticButNotCanonical = 0,
-    #[expect(rustdoc::private_intra_doc_links)]
     /// The block is optimistically included in the chain, and it is on the canonical chain,
     /// but it is not yet part of the final chain.
     /// Note that if two chains tie for canonical height, the first one seen is considered the

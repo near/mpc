@@ -87,12 +87,10 @@ mod tests {
 
         // Then
         assert_eq!(
-            (pruned_block_statuses, later_block_statuses),
-            (
-                make_changed_block_statuses([(TRACKED_BLOCK_HASH, LastKnownBlockStatus::Pruned)]),
-                LastKnownBlockStatuses::default()
-            )
+            pruned_block_statuses,
+            make_changed_block_statuses([(TRACKED_BLOCK_HASH, LastKnownBlockStatus::Pruned)])
         );
+        assert_eq!(later_block_statuses, LastKnownBlockStatuses::default());
     }
 
     #[test]
