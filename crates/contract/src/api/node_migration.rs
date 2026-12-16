@@ -277,7 +277,8 @@ impl MpcContract {
         Ok(())
     }
 
-    #[private]
+    /// Drops backup-service and migration data of accounts that are neither
+    /// participants nor prospective participants.
     #[handle_result]
     pub fn cleanup_orphaned_node_migrations(&mut self) -> Result<(), Error> {
         log!(
