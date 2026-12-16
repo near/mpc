@@ -27,7 +27,7 @@ impl<T: SubmitFunctionCall + Sync> CallContract for AccountCaller<T> {
     type Output = SubmittedTxMetadata;
     type Error = ChainGatewayError;
 
-    async fn call_contract(
+    async fn submit_call(
         &self,
         contract_id: &AccountId,
         call_args: FunctionCallArgs,

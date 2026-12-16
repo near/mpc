@@ -15,7 +15,6 @@ use anyhow::Result;
 use mpc_contract::primitives::{self, participants::Participants};
 use mpc_primitives::hash::{LauncherImageHash, NodeImageHash};
 use near_mpc_contract_interface::deposits::STORAGE_BYTE_COST_YOCTONEAR;
-use near_mpc_contract_interface::method_names;
 use near_mpc_contract_interface::types::{
     self as dtos, Attestation, MockAttestation, Protocol, VerifiedAttestation,
 };
@@ -982,16 +981,13 @@ async fn submit_participant_info__should_reject_an_attached_deposit() -> Result<
     let fresh_tls_key = primitives::test_utils::bogus_ed25519_public_key(&mut rng);
 
     // When
-    // TODO(#4741): typed call with a deposit override.
     let result = outsider
-        .call(contract.id(), method_names::SUBMIT_PARTICIPANT_INFO)
-        .args_json((
+        .call_mpc(contract.id())
+        .submit_participant_info(
             Attestation::Mock(MockAttestation::Valid),
             fresh_tls_key.clone(),
-        ))
-        .deposit(NearToken::from_yoctonear(1))
-        .max_gas()
-        .transact()
+        )
+        .override_deposit(NearToken::from_yoctonear(1))
         .await?;
 
     // Then
