@@ -49,7 +49,7 @@ struct ExecutorFunctionCallTest {
 
 async fn setup_executor_function_call_filter() -> ExecutorFunctionCallTest {
     let contract_id: near_account_id::AccountId = "test-contract.near".parse().unwrap();
-    let mut subscriber = BlockEventSubscriptions::new(1);
+    let mut subscriber = BlockEventSubscriptions::new(2);
     let set_value_in_promise_event_id = subscriber.subscribe(
         BlockEventSubscription::ExecutorFunctionCallSuccessWithPromise {
             transaction_outcome_executor_id: contract_id.clone(),
