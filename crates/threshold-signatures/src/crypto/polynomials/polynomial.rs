@@ -24,12 +24,7 @@ impl<C: Ciphersuite> Polynomial<C> {
     /// Constructs the polynomial out of scalars
     /// The first scalar (`coefficients[0]`) is the constant term
     /// The highest degree null coefficients are dropped
-    pub fn new(coefficients: &[Scalar<C>]) -> Result<Self, ProtocolError> {
-        Self::from_vec(coefficients.to_vec())
-    }
-
-    /// Builds the polynomial without copying the coefficients.
-    fn from_vec(mut coefficients: Vec<Scalar<C>>) -> Result<Self, ProtocolError> {
+    pub fn new(mut coefficients: Vec<Scalar<C>>) -> Result<Self, ProtocolError> {
         // Comparing secret coefficients to zero is intentional: the scan stops at the
         // highest non-zero coefficient, so its timing reveals only the degree, which
         // the commitment to the polynomial publishes anyway.
@@ -88,7 +83,7 @@ impl<C: Ciphersuite> Polynomial<C> {
         // * polynomial is of degree 0 and the constant term is 0
         // * polynomial degree is the max of usize, and so degree + 1 is 0
         // such cases never happen in a classic (non-malicious) implementations
-        Self::from_vec(coefficients)
+        Self::new(coefficients)
     }
 
     /// Returns the constant term or error in case the polynomial is empty
@@ -210,7 +205,7 @@ impl<C: Ciphersuite> Polynomial<C> {
         let mut coefficients = Vec::with_capacity(len);
         coefficients.push(<C::Group as Group>::Field::zero());
         coefficients.extend_from_slice(&self.coefficients);
-        Self::from_vec(coefficients)
+        Self::new(coefficients)
     }
 
     fn coefficient_size() -> usize {

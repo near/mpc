@@ -70,7 +70,7 @@ fn generate_coefficient_commitment<C: Ciphersuite>(
     // is a new joiner in resharing, which is public.
     let zero = <C::Group as Group>::Field::zero();
     let coefficients = coefficients.strip_prefix(&[zero]).unwrap_or(coefficients);
-    Polynomial::new(coefficients)?.commit_polynomial()
+    Polynomial::new(coefficients.to_vec())?.commit_polynomial()
 }
 
 /// Generates the challenge for the proof of knowledge
