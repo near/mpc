@@ -204,10 +204,10 @@ range = [
 ]
 
 # What the CVM's guest agent (port 8090) serves without a token. The list replaces the default;
-# guest:containers and guest:logs let you read the container logs from the host. Host-side, not
-# measured, so changing it doesn't affect attestation.
+# guest:containers and guest:logs let you read the container logs from the host, guest:metrics shows
+# CPU and memory on the dashboard. Host-side, not measured, so changing it doesn't affect attestation.
 [cvm.guest_agent_api]
-anonymous_scopes = ["guest:dashboard", "guest:version", "guest:health", "guest:info", "guest:containers", "guest:logs"]
+anonymous_scopes = ["guest:dashboard", "guest:version", "guest:health", "guest:info", "guest:containers", "guest:logs", "guest:metrics"]
 
 [host_api]
 address = "vsock:2"
@@ -477,7 +477,7 @@ sudo setcap 'cap_net_bind_service=+ep' $(which qemu-system-x86_64)
 
 * The `max_disk_size = 1000` setting is configured in the `[cvm]` section
 * `qemu_hotplug_off = false` is set in the `[cvm]` section. The on-chain OS measurements are taken with it; the VMM default (`true`) changes RTMR0 and the CVM then fails attestation
-* `[cvm.guest_agent_api]` lets you read the container list and logs from the host
+* `[cvm.guest_agent_api]` lets you read the container list and logs from the host, and shows the CVM's CPU and memory on its dashboard
 * KMS and Gateway are not used in this MPC setup
 
 If you need to modify the configuration later, ensure these settings remain in your `vmm.toml`:
@@ -496,7 +496,7 @@ range = [
 ]
 
 [cvm.guest_agent_api]
-anonymous_scopes = ["guest:dashboard", "guest:version", "guest:health", "guest:info", "guest:containers", "guest:logs"]
+anonymous_scopes = ["guest:dashboard", "guest:version", "guest:health", "guest:info", "guest:containers", "guest:logs", "guest:metrics"]
 ```
 
 
