@@ -204,8 +204,9 @@ range = [
 ]
 
 # What the CVM's guest agent (port 8090) serves without a token. The list replaces the default;
-# guest:containers and guest:logs let you read the container logs from the host, guest:metrics shows
-# CPU and memory on the dashboard. Host-side, not measured, so changing it doesn't affect attestation.
+# guest:containers and guest:logs let you read the container logs from the host; guest:metrics shows
+# CPU and memory on the dashboard and serves /metrics. Host-side, not measured, so changing it
+# doesn't affect attestation.
 [cvm.guest_agent_api]
 anonymous_scopes = ["guest:dashboard", "guest:version", "guest:health", "guest:info", "guest:containers", "guest:logs", "guest:metrics"]
 
