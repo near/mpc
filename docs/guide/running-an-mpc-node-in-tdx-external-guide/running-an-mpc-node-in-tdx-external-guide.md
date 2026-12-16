@@ -649,9 +649,11 @@ Exclude the unit:
 sudo mkdir -p /etc/needrestart/conf.d
 sudo tee /etc/needrestart/conf.d/dstack-vmm.conf <<'EOF'
 # The MPC CVMs run under dstack-vmm; never bounce it from an apt transaction.
-$nrconf{override_rc}{qr(^dstack-vmm\.service$)} = 0;
+$nrconf{override_rc}{qr(^dstack-vmm(-[0-9.]+)?\.service$)} = 0;
 EOF
 ```
+
+The pattern also covers a versioned unit such as `dstack-vmm-0.6.8.service`, the second VMM of an upgrade (see [Option B](#option-b-same-machine-second-vmm)).
 
 This is defense in depth on top of `KillMode=process` in the unit: the drop-in
 keeps the restart from being triggered, `KillMode=process` keeps a restart that
