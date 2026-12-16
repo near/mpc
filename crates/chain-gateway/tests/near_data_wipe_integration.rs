@@ -1,5 +1,6 @@
 #![expect(non_snake_case)]
 use chain_gateway::errors::ChainGatewayError;
+use chain_gateway::near_data_wipe::NearDataWipeToken;
 use chain_gateway::{ChainGateway, NodeConfig};
 use rstest::rstest;
 use tokio_util::sync::CancellationToken;
@@ -34,7 +35,7 @@ async fn chain_gateway_start__should_wipe_near_data_when_the_wipe_token_is_set(
     std::fs::write(&stale_file, b"stale").unwrap();
     let mut node_builder = LocalNodeBuilder::new("validator", home_dir);
     if let Some(wipe_token) = wipe_token {
-        node_builder = node_builder.with_wipe_near_data_token(wipe_token);
+        node_builder = node_builder.with_wipe_near_data_token(NearDataWipeToken::new(wipe_token));
     }
 
     // When
@@ -59,7 +60,8 @@ async fn chain_gateway_start__should_return_an_error_when_the_wipe_target_is_out
     let home_path = home_dir.path().to_path_buf();
     let store_path = "../escape";
     let _node_builder = LocalNodeBuilder::new("validator", home_dir).with_store_path(store_path);
-    let node_config = NodeConfig::new(home_path.clone()).with_wipe_near_data_token(1);
+    let node_config =
+        NodeConfig::new(home_path.clone()).with_wipe_near_data_token(NearDataWipeToken::new(1));
 
     // When
     let result = ChainGateway::start(node_config, None, CancellationToken::new()).await;

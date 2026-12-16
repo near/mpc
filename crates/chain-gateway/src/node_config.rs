@@ -4,9 +4,11 @@ use near_indexer::{
     AwaitForNodeSyncedEnum, IndexerConfig, SyncModeEnum, near_primitives::types::Finality,
 };
 
+use crate::near_data_wipe::NearDataWipeToken;
+
 pub struct NodeConfig {
     pub(crate) indexer_config: IndexerConfig,
-    pub(crate) wipe_near_data_token: u64,
+    pub(crate) wipe_near_data_token: Option<NearDataWipeToken>,
 }
 
 impl NodeConfig {
@@ -21,7 +23,7 @@ impl NodeConfig {
                 finality: Finality::None,
                 skip_broken_blocks: false,
             },
-            wipe_near_data_token: 0,
+            wipe_near_data_token: None,
         }
     }
 
@@ -48,7 +50,10 @@ impl NodeConfig {
         self
     }
 
-    pub fn with_wipe_near_data_token(mut self, wipe_near_data_token: u64) -> Self {
+    pub fn with_wipe_near_data_token(
+        mut self,
+        wipe_near_data_token: Option<NearDataWipeToken>,
+    ) -> Self {
         self.wipe_near_data_token = wipe_near_data_token;
         self
     }
@@ -64,6 +69,7 @@ mod tests {
     };
 
     use super::NodeConfig;
+    use crate::near_data_wipe::NearDataWipeToken;
 
     #[test]
     fn node_config__should_apply_every_override() {
@@ -77,7 +83,7 @@ mod tests {
             finality: Finality::Final,
             ..preset
         };
-        let expected_wipe_near_data_token = 7;
+        let expected_wipe_near_data_token = NearDataWipeToken::new(7);
 
         // When
         let config = NodeConfig::new(home_dir)
@@ -109,6 +115,6 @@ mod tests {
         let config = NodeConfig::new(home_dir);
 
         // Then
-        assert_eq!(config.wipe_near_data_token, 0);
+        assert_eq!(config.wipe_near_data_token, None);
     }
 }

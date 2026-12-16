@@ -3,31 +3,32 @@
 //!
 //! The chain gateway persists the last token value it acted on in a file under
 //! `home_dir` (a sibling of `data`, so it survives the wipe). When the configured
-//! `wipe_near_data_token` is non-zero and differs from that value, the gateway
+//! [`NearDataWipeToken`] differs from that value, the gateway
 //! records it, then renames the data dir into a trash dir (one atomic step) and
 //! deletes it. The rename makes the store vanish atomically, so a delete
 //! interrupted by a crash leaves only the trash behind — which is cleaned on the
 //! next startup.
 
 use crate::home_paths;
+use std::num::NonZeroU64;
 use std::path::{Component, Path};
 
-/// Cleans any leftover wipe trash, then — if `requested_token` is non-zero and
+/// Cleans any leftover wipe trash, then — if `requested_token` is `Some` and
 /// differs from the last recorded value — records it and wipes the data dir.
 /// Skipped, with a warning, on archival nodes.
 pub fn wipe_near_data_if_requested(
     home_dir: &Path,
     hot_store_path: &Path,
-    requested_token: u64,
+    requested_token: Option<NearDataWipeToken>,
     is_archival: bool,
 ) -> std::io::Result<()> {
     let trash_path = home_paths::near_data_trash_dir(home_dir);
     remove_trash(&trash_path);
 
-    // 0 is the "off" value: never wipe.
-    if requested_token == 0 {
+    let Some(NearDataWipeToken(requested_token)) = requested_token else {
         return Ok(());
-    }
+    };
+    let requested_token = requested_token.get();
     let token_path = home_paths::wipe_token_file(home_dir);
     if requested_token == read_last_token(&token_path) {
         // Already applied this value, change it to any other non-zero value to wipe.
@@ -77,6 +78,16 @@ pub fn wipe_near_data_if_requested(
         "wiped nearcore data dir (wipe_near_data_token)"
     );
     Ok(())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NearDataWipeToken(NonZeroU64);
+
+impl NearDataWipeToken {
+    /// Returns `None` if `token` is 0.
+    pub fn new(token: u64) -> Option<Self> {
+        NonZeroU64::new(token).map(Self)
+    }
 }
 
 /// Best-effort recursive delete of the wipe trash dir. Never fatal.
@@ -193,7 +204,13 @@ mod tests {
         }
 
         // When
-        wipe_near_data_if_requested(home, &data_dir, requested_token, is_archival).unwrap();
+        wipe_near_data_if_requested(
+            home,
+            &data_dir,
+            NearDataWipeToken::new(requested_token),
+            is_archival,
+        )
+        .unwrap();
 
         // Then
         assert_eq!(data_dir.exists(), expect_data_dir_exists);
@@ -210,7 +227,8 @@ mod tests {
         std::fs::write(&not_a_dir, b"not a directory").unwrap();
 
         // When
-        let result = wipe_near_data_if_requested(home, &not_a_dir, 1, false);
+        let result =
+            wipe_near_data_if_requested(home, &not_a_dir, NearDataWipeToken::new(1), false);
 
         // Then — the data path is gone and the token recorded; the failed trash
         // cleanup is non-fatal (retried on the next startup), so the wipe succeeds.
@@ -229,7 +247,7 @@ mod tests {
         std::fs::write(trash.join("leftover"), b"stale").unwrap();
 
         // When
-        wipe_near_data_if_requested(home, &home_paths::near_data_dir(home), 0, false).unwrap();
+        wipe_near_data_if_requested(home, &home_paths::near_data_dir(home), None, false).unwrap();
 
         // Then
         assert!(!trash.exists());
