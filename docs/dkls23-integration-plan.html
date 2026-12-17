@@ -116,6 +116,7 @@ code, .mono { font-family: var(--font-mono); font-size: 0.86em; }
 .chip.reuse { color: var(--reuse); background: color-mix(in srgb, var(--reuse) 12%, transparent); }
 .chip.adapt { color: var(--adapt); background: color-mix(in srgb, var(--adapt) 12%, transparent); }
 .chip.new { color: var(--new); background: color-mix(in srgb, var(--new) 12%, transparent); }
+.chip.done { color: var(--bg); background: var(--ink); border-color: var(--ink); }
 .legend { display: flex; flex-wrap: wrap; gap: 8px 24px; color: var(--muted); font-size: 0.92rem; }
 .legend span { display: inline-flex; gap: 8px; align-items: center; }
 
@@ -144,6 +145,7 @@ code, .mono { font-family: var(--font-mono); font-size: 0.86em; }
 .cell.reuse { border-top-color: var(--reuse); }
 .cell.adapt { border-top-color: var(--adapt); }
 .cell.new { border-top-color: var(--new); }
+.cell.done { border-top-color: var(--ink); }
 .cell strong { font-weight: 600; }
 .cell small { color: var(--muted); font-size: 0.82rem; line-height: 1.4; overflow-wrap: anywhere; }
 .cell .chip { align-self: flex-start; }
@@ -166,6 +168,7 @@ button.cell:focus-visible { outline: 2px solid var(--accent); outline-offset: 2p
 .detail.reuse { border-top-color: var(--reuse); }
 .detail.adapt { border-top-color: var(--adapt); }
 .detail.new { border-top-color: var(--new); }
+.detail.done { border-top-color: var(--ink); }
 .detail h3 { margin: 0; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .detail .prs { font-family: var(--font-mono); font-size: 0.82rem; color: var(--muted); }
 @media (max-width: 640px) {
@@ -344,6 +347,7 @@ section, .panel, [id] { scroll-margin-top: 64px; }
     <span><span class="chip reuse">Reuse</span> used as it is</span>
     <span><span class="chip adapt">Adapt</span> existing code, small change</span>
     <span><span class="chip new">New</span> written from scratch</span>
+    <span><span class="chip done">Done</span> written for this plan, on main</span>
   </div>
   <div class="stack">
     <div class="layer">
@@ -435,7 +439,7 @@ section, .panel, [id] { scroll-margin-top: 64px; }
       <div class="cells">
         <button type="button" class="cell adapt" aria-expanded="false" aria-controls="d-rot"><span class="chip adapt">Adapt</span><strong>Random OT extension</strong><small><code>kos15_roy22/random.rs</code>, needs a one-message check</small></button>
         <button type="button" class="cell reuse" aria-expanded="false" aria-controls="d-cot"><span class="chip reuse">Reuse</span><strong>Correlated OT extension</strong><small><code>kos15_roy22/correlated.rs</code>, already one message</small></button>
-        <button type="button" class="cell reuse" aria-expanded="false" aria-controls="d-base"><span class="chip reuse">Reuse</span><strong>Base OT: PVW08</strong><small><code>base/pvw08.rs</code>, on main since 14 December</small></button>
+        <button type="button" class="cell done" aria-expanded="false" aria-controls="d-base"><span class="chip done">Done</span><strong>Base OT: PVW08</strong><small><code>base/pvw08.rs</code>, on main since 14 December</small></button>
       </div>
       <div class="detail adapt" id="d-rot">
         <h3>Random OT extension <span class="chip adapt">Adapt</span></h3>
@@ -447,9 +451,9 @@ section, .panel, [id] { scroll-margin-top: 64px; }
         <h3>Correlated OT extension <span class="chip reuse">Reuse</span></h3>
         <p><strong>Nothing to change.</strong> <code>correlated_ot_receiver</code> already sends a single message. The caller must pass a session id that is unique per signing attempt, because the pads depend only on the base keys and the session id.</p>
       </div>
-      <div class="detail reuse" id="d-base">
-        <h3>Base OT: PVW08 <span class="chip reuse">Reuse</span></h3>
-        <p><strong>Done.</strong> The base OT is PVW08 in messy mode, specified in <code>docs/ecdsa/pvw08.md</code>. It is on main in <code>ot/base/pvw08.rs</code>.</p><ul><li>It takes one message each way, receiver first.</li><li><code>Crs::derive</code> hashes the session id and the two parties to the curve, so there is no trusted setup.</li><li>The OT keys step calls <code>batch_ot_sender</code> and <code>batch_ot_receiver</code> once per direction per peer, in every signing run.</li><li>The session id passed in is the one of the signing run, so every run gets fresh keys.</li><li>The sender's inputs are two points per transfer. The step samples them at random and hashes the outputs into the key matrices the extension takes.</li><li>Nothing outside the tests calls it yet.</li></ul>
+      <div class="detail done" id="d-base">
+        <h3>Base OT: PVW08 <span class="chip done">Done</span></h3>
+        <p>The base OT is PVW08 in messy mode, specified in <code>docs/ecdsa/pvw08.md</code>. It is on main in <code>ot/base/pvw08.rs</code>.</p><ul><li>It takes one message each way, receiver first.</li><li><code>Crs::derive</code> hashes the session id and the two parties to the curve, so there is no trusted setup.</li><li>The OT keys step calls <code>batch_ot_sender</code> and <code>batch_ot_receiver</code> once per direction per peer, in every signing run.</li><li>The session id passed in is the one of the signing run, so every run gets fresh keys.</li><li>The sender's inputs are two points per transfer. The step samples them at random and hashes the outputs into the key matrices the extension takes.</li><li>Nothing outside the tests calls it yet.</li></ul>
         <p class="prs">O2, done: #5210, #5481, #5496. Bench in review: #5600</p>
       </div>
     </div>
