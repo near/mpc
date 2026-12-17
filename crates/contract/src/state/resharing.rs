@@ -210,6 +210,7 @@ impl ResharingContractState {
 }
 #[cfg(test)]
 pub mod tests {
+    use super::ResharingContractState;
     use crate::primitives::test_utils::NUM_PROTOCOLS;
     use crate::state::{
         key_event::tests::{self, Environment},
@@ -234,6 +235,24 @@ pub mod tests {
     use rand::{SeedableRng, rngs::StdRng};
     use rstest::rstest;
     use std::collections::{BTreeMap, BTreeSet};
+
+    /// Starts the first attempt and returns its id with the participant accounts.
+    fn start_first_attempt(
+        env: &mut Environment,
+        state: &mut ResharingContractState,
+    ) -> (KeyEventId, Vec<AccountId>) {
+        let leader = tests::find_leader(&state.resharing_key);
+        env.set_signer(&leader.0);
+        let key_event_id = KeyEventId {
+            attempt_id: AttemptId::new(),
+            domain_id: state.resharing_key.domain_id(),
+            epoch_id: state.prospective_epoch_id(),
+        };
+        state.start(key_event_id, BlockCount::from(0)).unwrap();
+        let accounts =
+            test_utils::account_ids(state.resharing_key.proposed_parameters().participants());
+        (key_event_id, accounts)
+    }
 
     fn test_resharing_contract_state_for(num_domains: usize, rng: &mut impl rand::RngExt) {
         println!("Testing with {} domains", num_domains);
@@ -390,16 +409,7 @@ pub mod tests {
         // Given
         let mut rng = StdRng::seed_from_u64(42);
         let (mut env, mut state) = test_utils::gen_resharing_state(NUM_PROTOCOLS, &mut rng);
-        let leader = tests::find_leader(&state.resharing_key);
-        env.set_signer(&leader.0);
-        let key_event_id = KeyEventId {
-            attempt_id: AttemptId::new(),
-            domain_id: state.resharing_key.domain_id(),
-            epoch_id: state.prospective_epoch_id(),
-        };
-        state.start(key_event_id, BlockCount::from(0)).unwrap();
-        let accounts =
-            test_utils::account_ids(state.resharing_key.proposed_parameters().participants());
+        let (key_event_id, accounts) = start_first_attempt(&mut env, &mut state);
         env.set_signer(&accounts[0]);
         state
             .vote_reshared(key_event_id, Some(DkgTranscriptHash::new([1; 32])))
@@ -421,16 +431,7 @@ pub mod tests {
         // Given
         let mut rng = StdRng::seed_from_u64(42);
         let (mut env, mut state) = test_utils::gen_resharing_state(NUM_PROTOCOLS, &mut rng);
-        let leader = tests::find_leader(&state.resharing_key);
-        env.set_signer(&leader.0);
-        let key_event_id = KeyEventId {
-            attempt_id: AttemptId::new(),
-            domain_id: state.resharing_key.domain_id(),
-            epoch_id: state.prospective_epoch_id(),
-        };
-        state.start(key_event_id, BlockCount::from(0)).unwrap();
-        let accounts =
-            test_utils::account_ids(state.resharing_key.proposed_parameters().participants());
+        let (key_event_id, accounts) = start_first_attempt(&mut env, &mut state);
         env.set_signer(&accounts[0]);
         state
             .vote_reshared(key_event_id, Some(DkgTranscriptHash::new([1; 32])))
