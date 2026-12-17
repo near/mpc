@@ -216,6 +216,7 @@ pub mod tests {
         running::RunningContractState,
     };
     use crate::{
+        errors::VoteError,
         primitives::{
             self,
             key_state::{AttemptId, KeyEventId},
@@ -412,6 +413,35 @@ pub mod tests {
         assert_eq!(result.unwrap(), None);
         assert!(!state.resharing_key.is_active());
         assert!(state.reshared_keys.is_empty());
+    }
+
+    #[expect(non_snake_case)]
+    #[test]
+    fn vote_reshared__should_reject_a_second_vote_with_a_different_transcript_hash() {
+        // Given
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut env, mut state) = test_utils::gen_resharing_state(NUM_PROTOCOLS, &mut rng);
+        let leader = tests::find_leader(&state.resharing_key);
+        env.set_signer(&leader.0);
+        let key_event_id = KeyEventId {
+            attempt_id: AttemptId::new(),
+            domain_id: state.resharing_key.domain_id(),
+            epoch_id: state.prospective_epoch_id(),
+        };
+        state.start(key_event_id, BlockCount::from(0)).unwrap();
+        let accounts =
+            test_utils::account_ids(state.resharing_key.proposed_parameters().participants());
+        env.set_signer(&accounts[0]);
+        state
+            .vote_reshared(key_event_id, Some(DkgTranscriptHash::new([1; 32])))
+            .unwrap();
+
+        // When
+        let result = state.vote_reshared(key_event_id, Some(DkgTranscriptHash::new([2; 32])));
+
+        // Then
+        assert_eq!(result, Err(VoteError::VoteAlreadySubmitted.into()));
+        assert!(state.resharing_key.is_active());
     }
 
     #[test]
