@@ -26,8 +26,8 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 use std::time::Duration;
 use threshold_signatures::{
-    HashOutput, ReconstructionThreshold as TSReconstructionThreshold,
-    confidential_key_derivation as ckd, frost_ed25519, frost_secp256k1,
+    ReconstructionThreshold as TSReconstructionThreshold, confidential_key_derivation as ckd,
+    frost_ed25519, frost_secp256k1,
 };
 use tokio::sync::{RwLock, mpsc, watch};
 use tokio::time;
@@ -144,7 +144,7 @@ pub async fn keygen_computation_inner(
             contract_args::VotePkArgs::new(
                 key_id,
                 public_key,
-                Some(to_contract_transcript_hash(&transcript_hash)?),
+                Some(DkgTranscriptHash::new(transcript_hash.into())),
             ),
         ))
         .await?;
@@ -197,11 +197,6 @@ async fn keygen_computation(
         _ = expiration => anyhow::bail!("Key event expired before computation completed."),
     }
     Ok(())
-}
-
-fn to_contract_transcript_hash(hash: &HashOutput) -> anyhow::Result<DkgTranscriptHash> {
-    let bytes: [u8; 32] = hash.as_ref().try_into()?;
-    Ok(DkgTranscriptHash::new(bytes))
 }
 
 #[derive(Clone)]
@@ -402,7 +397,7 @@ async fn resharing_computation_inner(
         .send(ChainSendTransactionRequest::VoteReshared(
             contract_args::VoteResharedArgs::new(
                 key_id,
-                Some(to_contract_transcript_hash(&transcript_hash)?),
+                Some(DkgTranscriptHash::new(transcript_hash.into())),
             ),
         ))
         .await?;
