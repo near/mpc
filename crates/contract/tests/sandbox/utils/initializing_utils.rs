@@ -1,4 +1,5 @@
 use dtos::KeyEventId;
+use mpc_contract::primitives::test_utils::bogus_dkg_transcript_hash;
 use near_mpc_contract_interface::types::DomainConfig;
 use near_mpc_contract_interface::types::{self as dtos};
 use near_workspaces::Account;
@@ -65,7 +66,11 @@ pub async fn vote_public_key(
 ) -> anyhow::Result<()> {
     transactions::execute_async_handle_calls(accounts, contract, |handle| {
         let public_key = public_key.clone();
-        async move { handle.vote_pk(key_event_id, public_key).await }
+        async move {
+            handle
+                .vote_pk(key_event_id, public_key, bogus_dkg_transcript_hash())
+                .await
+        }
     })
     .await
 }

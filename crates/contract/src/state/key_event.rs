@@ -122,7 +122,7 @@ impl KeyEvent {
         &mut self,
         key_event_id: &KeyEventId,
         public_key: PublicKeyExtended,
-        transcript_hash: Option<DkgTranscriptHash>,
+        transcript_hash: DkgTranscriptHash,
     ) -> Result<bool, Error> {
         let candidate = self.verify_vote(key_event_id)?;
         match self.instance.as_mut().unwrap().vote_success(
@@ -262,7 +262,7 @@ pub struct KeyEventInstance {
     completed: BTreeSet<AuthenticatedParticipantId>,
     /// The public key currently voted for. This is None iff no one has voted.
     public_key: Option<PublicKeyExtended>,
-    /// `None` until a vote carries a hash. Votes without one leave it unchanged.
+    /// The transcript hash currently voted for. This is None iff no one has voted.
     transcript_hash: Option<DkgTranscriptHash>,
 }
 
@@ -301,13 +301,13 @@ impl KeyEventInstance {
 
     /// Commits the vote of `candidate` to `public_key`, returning either Voted with the number of
     /// votes already cast, or a disagreement if this vote conflicts with an earlier vote's public
-    /// key or transcript hash. A vote without a transcript hash agrees with any hash.
+    /// key or transcript hash.
     /// Fails if the candidate already submitted a vote.
     fn vote_success(
         &mut self,
         candidate: AuthenticatedParticipantId,
         public_key: PublicKeyExtended,
-        transcript_hash: Option<DkgTranscriptHash>,
+        transcript_hash: DkgTranscriptHash,
     ) -> Result<VoteSuccessResult, Error> {
         // A participant that already voted must not be able to abort the attempt.
         if self.completed.contains(&candidate) {
@@ -320,14 +320,12 @@ impl KeyEventInstance {
         } else {
             self.public_key = Some(public_key);
         }
-        // TODO(#5637): require the transcript hash once every node sends it.
-        if let Some(transcript_hash) = transcript_hash {
-            match self.transcript_hash {
-                Some(existing) if existing != transcript_hash => {
-                    return Ok(VoteSuccessResult::TranscriptHashDisagreement);
-                }
-                _ => self.transcript_hash = Some(transcript_hash),
+        if let Some(existing_transcript_hash) = &self.transcript_hash {
+            if existing_transcript_hash != &transcript_hash {
+                return Ok(VoteSuccessResult::TranscriptHashDisagreement);
             }
+        } else {
+            self.transcript_hash = Some(transcript_hash);
         }
         // label candidate as complete
         self.completed.insert(candidate.clone());

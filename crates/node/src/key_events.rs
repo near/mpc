@@ -144,7 +144,7 @@ pub async fn keygen_computation_inner(
             contract_args::VotePkArgs::new(
                 key_id,
                 public_key,
-                Some(DkgTranscriptHash::new(transcript_hash.into())),
+                DkgTranscriptHash::new(transcript_hash.into()),
             ),
         ))
         .await?;
@@ -397,7 +397,7 @@ async fn resharing_computation_inner(
         .send(ChainSendTransactionRequest::VoteReshared(
             contract_args::VoteResharedArgs::new(
                 key_id,
-                Some(DkgTranscriptHash::new(transcript_hash.into())),
+                DkgTranscriptHash::new(transcript_hash.into()),
             ),
         ))
         .await?;

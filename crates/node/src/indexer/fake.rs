@@ -275,7 +275,7 @@ impl FakeMpcContractState {
         account_id: AccountId,
         key_id: KeyEventId,
         dto_pk: dtos::PublicKey,
-        transcript_hash: Option<DkgTranscriptHash>,
+        transcript_hash: DkgTranscriptHash,
     ) {
         let contract_extended_pk = dto_pk.try_into().unwrap();
 
@@ -368,7 +368,7 @@ impl FakeMpcContractState {
         &mut self,
         account_id: AccountId,
         key_id: KeyEventId,
-        transcript_hash: Option<DkgTranscriptHash>,
+        transcript_hash: DkgTranscriptHash,
     ) {
         match &mut self.state {
             ProtocolContractState::Resharing(state) => {

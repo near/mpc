@@ -582,7 +582,9 @@ mod tests {
         contract.start_reshare_instance(key_event_id).unwrap();
         for (account_id, _, _) in participants.participants() {
             attested_context(&contract, &participants, account_id, &mut rng);
-            contract.vote_reshared(key_event_id, None).unwrap();
+            contract
+                .vote_reshared(key_event_id, test_utils::bogus_dkg_transcript_hash())
+                .unwrap();
         }
 
         // Then
@@ -867,7 +869,9 @@ mod tests {
         contract.start_reshare_instance(key_event_id).unwrap();
         for (account_id, _, _) in participants.participants() {
             attested_context(&contract, &participants, account_id, &mut rng);
-            contract.vote_reshared(key_event_id, None).unwrap();
+            contract
+                .vote_reshared(key_event_id, test_utils::bogus_dkg_transcript_hash())
+                .unwrap();
         }
 
         // Then
