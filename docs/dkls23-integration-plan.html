@@ -200,13 +200,6 @@ tr.wave td span { font-family: var(--font-body); font-weight: 400; font-size: 0.
 .diagram { overflow-x: auto; border: 1px solid var(--rule); background: var(--surface); padding: 16px; }
 .diagram pre { margin: 0; min-width: 1100px; }
 
-.decisions { display: flex; flex-direction: column; gap: 0; border-top: 1px solid var(--rule); }
-.decision { display: grid; grid-template-columns: 56px 1fr; gap: 8px 16px; padding: 18px 0; border-bottom: 1px solid var(--rule); }
-.decision .id { font-family: var(--font-mono); color: var(--risk); font-weight: 500; }
-.decision div { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.decision h3 { margin: 0; }
-.rec { color: var(--ink); }
-.rec b { color: var(--accent); font-weight: 600; }
 
 /* Spec drafts */
 .navbar {
@@ -336,7 +329,6 @@ section, .panel, [id] { scroll-margin-top: 64px; }
         <tr><td>PVW08 batch OT: receiver, sender and the two-message protocol over a private channel</td><td><span class="state done">Done</span></td><td>On main since 14 December: <a href="https://github.com/near/mpc/pull/5496">#5496</a></td></tr>
         <tr><td>PVW08 bench</td><td><span class="state wip">In review</span></td><td><a href="https://github.com/near/mpc/pull/5600">#5600</a>, open</td></tr>
         <tr><td>S1: seed setup, OT keys, signing and random VOLE specs</td><td><span class="state wip">Draft</span></td><td>Branch <code>dkls23-1-spec</code>, not committed. <a href="#spec">Read the drafts</a></td></tr>
-        <tr><td>Design decisions D1 to D4</td><td><span class="state done">Done</span></td><td><a href="#decisions">See the decisions</a></td></tr>
         <tr><td>S1: Rust signatures, check against the paper text</td><td><span class="state">Not started</span></td><td>The check needs the PDF of the paper</td></tr>
         <tr><td>Code PRs: O1, V1, V2, P1 to P3, G1 to G4, T1, T2, N1, N3 to N9</td><td><span class="state">Not started</span></td><td>They wait for S1</td></tr>
       </tbody>
@@ -373,7 +365,8 @@ section, .panel, [id] { scroll-margin-top: 64px; }
       </div>
       <div class="detail adapt" id="d-variant">
         <h3>Protocol variant <span class="chip adapt">Adapt</span></h3>
-        <ul><li>Append <code>Protocol::Dkls23</code> in <code>crates/primitives/src/domain.rs</code>. It maps to Secp256k1 and <code>signing_threshold</code> returns <code>t</code>.</li><li>In the contract, allow it for the Sign purpose in <code>is_valid_protocol_for_purpose</code> and accept an ECDSA payload in <code>sign()</code>.</li><li>Add an <code>MpcTaskId</code> variant with discriminant 5 in <code>network/wire_format.rs</code> and a new <code>NetworkProtocolVersion</code>, since a new task id is an incompatible wire change.</li><li>Add the scheme label and task monitors in <code>metrics.rs</code> and <code>metrics/tokio_task_metrics.rs</code>.</li><li>Add the arms the compiler then requires in the node and in <code>crates/devnet</code>.</li><li>Review and accept the Borsh, ABI and wire-format snapshot changes.</li></ul>
+        <p>DKLs23 is a new scheme next to the two current ones. It replaces neither.</p>
+        <ul><li>Append <code>Protocol::Dkls23</code> in <code>crates/primitives/src/domain.rs</code>, so the stored encoding stays compatible. It maps to Secp256k1 and <code>signing_threshold</code> returns <code>t</code>.</li><li>In the contract, allow it for the Sign purpose in <code>is_valid_protocol_for_purpose</code> and accept an ECDSA payload in <code>sign()</code>.</li><li>Add an <code>MpcTaskId</code> variant with discriminant 5 in <code>network/wire_format.rs</code> and a new <code>NetworkProtocolVersion</code>, since a new task id is an incompatible wire change.</li><li>Add the scheme label and task monitors in <code>metrics.rs</code> and <code>metrics/tokio_task_metrics.rs</code>.</li><li>Add the arms the compiler then requires in the node and in <code>crates/devnet</code>.</li><li>Review and accept the Borsh, ABI and wire-format snapshot changes.</li></ul>
         <p class="prs">PR: N1</p>
       </div>
     </div>
@@ -386,7 +379,7 @@ section, .panel, [id] { scroll-margin-top: 64px; }
       </div>
       <div class="detail new" id="d-sign">
         <h3>DKLs23 sign <span class="chip new">New</span></h3>
-        <p>Write <code>src/ecdsa/dkls23/sign.rs</code>.</p><ul><li><strong>Round 1:</strong> sample the nonce share and the mask, commit to the nonce point, send the receiver's OLE message to each peer.</li><li><strong>Round 2:</strong> open the nonce point, send the sender's OLE message with the nonce share and the key share as input, plus the check values.</li><li><strong>Round 3:</strong> run the three checks, then send <code>(u_i, w_i)</code> to the coordinator, who computes <code>s</code> and verifies the signature.</li><li><strong>2026 correction:</strong> the final verification must also cover the y-coordinate of the nonce point, and each party sends one more group element in round 3. This comes from ePrint 2026/929.</li></ul>
+        <p>Write <code>src/ecdsa/dkls23/sign.rs</code>, in a third module next to <code>ot_based_ecdsa</code> and <code>robust_ecdsa</code>. The trust model is the one of the current OT-based scheme: any number of malicious parties below the threshold, with abort.</p><ul><li><strong>Round 1:</strong> sample the nonce share and the mask, commit to the nonce point, send the receiver's OLE message to each peer.</li><li><strong>Round 2:</strong> open the nonce point, send the sender's OLE message with the nonce share and the key share as input, plus the check values.</li><li><strong>Round 3:</strong> run the three checks, then send <code>(u_i, w_i)</code> to the coordinator, who computes <code>s</code> and verifies the signature.</li><li><strong>2026 correction:</strong> the final verification must also cover the y-coordinate of the nonce point, and each party sends one more group element in round 3. This comes from ePrint 2026/929.</li></ul>
         <p class="prs">PRs: G1, G2, G3, G4</p>
       </div>
       <div class="detail reuse" id="d-signature">
@@ -412,7 +405,7 @@ section, .panel, [id] { scroll-margin-top: 64px; }
       </div>
       <div class="detail new" id="d-zero">
         <h3>Zero-sharing <span class="chip new">New</span></h3>
-        <p>Write <code>src/ecdsa/dkls23/zero_sharing.rs</code>. From one seed per pair, derive a value per session. One side of the pair adds it and the other subtracts it, so all shares sum to zero. Each party adds its share to its additive key share before signing. The seed comes from the one-time seed setup and is stored.</p>
+        <p>Write <code>src/ecdsa/dkls23/zero_sharing.rs</code>. From one seed per pair, derive a value per session. One side of the pair adds it and the other subtracts it, so all shares sum to zero. Each party adds its share to its additive key share before signing. The seed comes from the one-time seed setup and is stored, as in the paper. The seedless zero-sharing of ePrint 2026/929 is not used.</p>
         <p class="prs">PR: P1</p>
       </div>
       <div class="detail reuse" id="d-commit">
@@ -428,7 +421,7 @@ section, .panel, [id] { scroll-margin-top: 64px; }
       </div>
       <div class="detail new" id="d-otkeys">
         <h3>OT keys <span class="chip new">New</span></h3>
-        <p>This step opens every signing run. It is where the base OT runs, and nothing from it is stored. Write <code>src/ecdsa/dkls23/ot_keys.rs</code>.</p><ul><li>One PVW08 batch in each direction with every other signer, with a fresh <code>Δ</code>.</li><li>Both sides hash the transferred points into the key matrices the OT extension takes.</li><li>The key type derives <code>ZeroizeOnDrop</code> and lives for one run.</li><li>It costs 128 base OTs per ordered pair and two rounds, or one if its second message travels with round 1 of signing.</li></ul>
+        <p>This step opens every signing run. It is where the base OT runs, and nothing from it is stored. Write <code>src/ecdsa/dkls23/ot_keys.rs</code>.</p><ul><li>One PVW08 batch in each direction with every other signer, with a fresh <code>Δ</code>.</li><li>Both sides hash the transferred points into the key matrices the OT extension takes.</li><li>The key type derives <code>ZeroizeOnDrop</code> and lives for one run.</li><li>It costs 128 base OTs per ordered pair and two rounds, or one if its second message travels with round 1 of signing.</li><li>A failed check has nothing to retire, because the keys are dropped with the run.</li></ul>
         <p class="prs">PR: P3</p>
       </div>
       <div class="detail new" id="d-setup">
@@ -446,6 +439,7 @@ section, .panel, [id] { scroll-margin-top: 64px; }
       </div>
       <div class="detail adapt" id="d-rot">
         <h3>Random OT extension <span class="chip adapt">Adapt</span></h3>
+        <p>The extension stays <code>kos15_roy22</code>, which is KOS with the amended check from the SoftSpokenOT paper. The DKLs23 paper suggests SoftSpokenOT, and the authors' site calls plain KOS deprecated. S1 still has to confirm that <code>kos15_roy22</code> provides what the OLE proof needs.</p>
         <p>Today the sender sends <code>transcript_seed</code> and the receiver answers with <code>(x, t)</code>, so the extension takes three messages.</p><ul><li>Add a second entry point where the challenge is a hash of the receiver's matrix and the session id.</li><li>The receiver then sends the matrix and the check values in one message, and the sender recomputes the challenge.</li><li>Keep the interactive entry point for triple generation, so its wire format does not change.</li><li>The 0xCarbon implementation derives these challenges the same way and cites the paper for it.</li></ul>
         <p class="prs">PR: O1</p>
       </div>
@@ -602,45 +596,6 @@ flowchart LR
   <p>A scheme is identified by one enum, <code>Protocol</code>, stored per domain in the contract. Most node changes are match arms that the compiler demands once the variant exists. The robust ECDSA provider is the template, because it also signs without stored assets. The node boxes at the top say where each change lands.</p>
   <p><strong>No change needed:</strong> the contract's <code>respond()</code> verifies by curve, <code>KeyshareData</code> already holds a Secp256k1 key share, and leader selection does not depend on the protocol.</p>
   <p><strong>Rollout order:</strong> the contract with the new variant is deployed first, then every node runs the new network protocol version, then a domain is added for the scheme.</p>
-</section>
-
-<section id="decisions">
-  <span class="eyebrow">Settled</span>
-  <h2>Decisions</h2>
-  <div class="decisions">
-    <div class="decision">
-      <span class="id">D1</span>
-      <div>
-        <h3>Where the OT runs</h3>
-        <p class="rec"><b>Decided:</b> in every signing run. No OT state is stored.</p>
-        <p>It costs 128 base OTs per ordered pair per signature and two extra rounds, or one if the second base OT message travels with round 1. A failed check has nothing to retire, because the OT keys are dropped with the run.</p>
-      </div>
-    </div>
-    <div class="decision">
-      <span class="id">D2</span>
-      <div>
-        <h3>New scheme or replacement</h3>
-        <p class="rec"><b>Decided:</b> a new scheme next to the current one.</p>
-        <p>It is a third module and a new <code>Protocol::Dkls23</code> variant, appended so the stored encoding stays compatible. DKLs23 has the same trust model as the current OT-based scheme: any number of malicious parties below the threshold, with abort.</p>
-      </div>
-    </div>
-    <div class="decision">
-      <span class="id">D3</span>
-      <div>
-        <h3>Where zero-sharing randomness comes from</h3>
-        <p class="rec"><b>Decided:</b> from a one-time seed setup that is stored, as in the paper.</p>
-        <p>Each pair agrees on a seed once and expands it with the session id of each signing run. The node stores the seeds, which is the work of N6 to N9. The seedless zero-sharing of ePrint 2026/929 is not used. The round 3 correction from the same paper is a separate matter and stays in S1.</p>
-      </div>
-    </div>
-    <div class="decision">
-      <span class="id">D4</span>
-      <div>
-        <h3>Which OT extension</h3>
-        <p class="rec"><b>Decided:</b> keep <code>kos15_roy22</code>, the KOS extension with the amended check.</p>
-        <p>The paper suggests SoftSpokenOT, and the authors' site calls plain KOS deprecated. The crate's extension is KOS with the amended check from the SoftSpokenOT paper. S1 still has to confirm that it provides what the OLE proof needs from its OT extension.</p>
-      </div>
-    </div>
-  </div>
 </section>
 
 <section id="requirements">
