@@ -320,6 +320,7 @@ impl KeyEventInstance {
         } else {
             self.public_key = Some(public_key);
         }
+        // TODO(#5637): require the transcript hash once every node sends it.
         if let Some(transcript_hash) = transcript_hash {
             match self.transcript_hash {
                 Some(existing) if existing != transcript_hash => {
