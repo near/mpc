@@ -29,7 +29,7 @@ use std::sync::Arc;
 use threshold_signatures::DkgOutput;
 use threshold_signatures::MaxMalicious;
 use threshold_signatures::ReconstructionThreshold as TSReconstructionThreshold;
-use threshold_signatures::ecdsa::{Secp256K1Sha256, Signature};
+use threshold_signatures::ecdsa::{KeygenOutput, Secp256K1Sha256, Signature};
 use threshold_signatures::frost_secp256k1::VerifyingKey;
 use threshold_signatures::frost_secp256k1::keys::SigningShare;
 use zeroize::Zeroizing;
