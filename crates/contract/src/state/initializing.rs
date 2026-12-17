@@ -150,6 +150,7 @@ impl InitializingContractState {
 }
 
 #[cfg(test)]
+#[expect(non_snake_case)]
 pub mod tests {
     use super::InitializingContractState;
     use crate::primitives;
@@ -183,7 +184,6 @@ pub mod tests {
         (key_event_id, accounts)
     }
 
-    #[expect(non_snake_case)]
     #[rstest]
     #[case::consecutive_votes(vec![Some(1)])]
     #[case::after_a_vote_without_a_hash(vec![None, Some(1)])]
@@ -213,7 +213,6 @@ pub mod tests {
         assert!(!state.generating_key.is_active());
     }
 
-    #[expect(non_snake_case)]
     #[rstest]
     #[case::hash_on_the_first_vote(0)]
     #[case::no_hash_on_the_first_vote(1)]
