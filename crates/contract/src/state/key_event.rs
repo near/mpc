@@ -125,11 +125,12 @@ impl KeyEvent {
         transcript_hash: Option<DkgTranscriptHash>,
     ) -> Result<bool, Error> {
         let candidate = self.verify_vote(key_event_id)?;
-        match self.instance.as_mut().unwrap().vote_success(
-            candidate,
-            public_key,
-            transcript_hash,
-        )? {
+        let result =
+            self.instance
+                .as_mut()
+                .unwrap()
+                .vote_success(candidate, public_key, transcript_hash)?;
+        match result {
             VoteSuccessResult::Voted(count) => {
                 if count == self.parameters.participants().len() {
                     Ok(true)
@@ -137,13 +138,9 @@ impl KeyEvent {
                     Ok(false)
                 }
             }
-            VoteSuccessResult::PublicKeyDisagreement => {
-                log!("Public key disagreement; aborting key event instance.");
-                self.instance = None;
-                Ok(false)
-            }
-            VoteSuccessResult::TranscriptHashDisagreement => {
-                log!("Transcript hash disagreement; aborting key event instance.");
+            VoteSuccessResult::PublicKeyDisagreement
+            | VoteSuccessResult::TranscriptHashDisagreement => {
+                log!("{result:?}; aborting key event instance.");
                 self.instance = None;
                 Ok(false)
             }
