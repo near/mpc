@@ -27,7 +27,8 @@ use super::{
 )]
 #[non_exhaustive]
 pub enum ForeignChainRpcRequest {
-    // Deprecated. Kept because removal shifts the Borsh discriminants of the other variants.
+    /// Abstract has shut down: nodes reject requests for it. Kept so that the Borsh discriminants
+    /// of the later variants don't shift.
     Abstract(EvmRpcRequest),
     Ethereum(EvmRpcRequest),
     Solana(SvmRpcRequest),
