@@ -11,7 +11,7 @@ use crate::{
     },
 };
 use curve25519_dalek::edwards::CompressedEdwardsY;
-use mpc_primitives::hash::GenesisHash;
+use mpc_primitives::hash::{DkgTranscriptHash, GenesisHash};
 use near_account_id::AccountId;
 use near_mpc_contract_interface::types::{
     self as dtos, DomainConfig, DomainId, DomainPurpose, Ed25519PublicKey, Protocol,
@@ -106,6 +106,10 @@ pub fn bogus_tee_verifier_account_id() -> AccountId {
 
 pub fn bogus_genesis_hash() -> GenesisHash {
     GenesisHash::from([1; 32])
+}
+
+pub fn bogus_dkg_transcript_hash() -> DkgTranscriptHash {
+    DkgTranscriptHash::from([1; 32])
 }
 
 #[test]

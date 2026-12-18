@@ -141,15 +141,13 @@ pub struct GetAttestationArgs<'a> {
 pub struct VotePkArgs {
     pub key_event_id: KeyEventId,
     pub public_key: PublicKey,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub transcript_hash: Option<DkgTranscriptHash>,
+    pub transcript_hash: DkgTranscriptHash,
 }
 
 #[derive(Serialize, Debug, derive_more::Constructor)]
 pub struct VoteResharedArgs {
     pub key_event_id: KeyEventId,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub transcript_hash: Option<DkgTranscriptHash>,
+    pub transcript_hash: DkgTranscriptHash,
 }
 
 #[derive(Serialize, Debug, derive_more::Constructor)]
@@ -226,30 +224,22 @@ pub struct AvailableAttestationGrantsArgs {
 mod tests {
     use super::*;
     use crate::types::AttemptId;
-    use rstest::rstest;
 
-    #[rstest]
-    #[case::as_hex_when_present(
-        Some(DkgTranscriptHash::new([0xab; 32])),
-        Some(serde_json::json!("ab".repeat(32)))
-    )]
-    #[case::as_an_omitted_field_when_missing(None, None)]
-    fn vote_reshared_args__should_serialize_the_transcript_hash(
-        #[case] transcript_hash: Option<DkgTranscriptHash>,
-        #[case] expected: Option<serde_json::Value>,
-    ) {
+    #[test]
+    fn vote_reshared_args__should_serialize_the_transcript_hash_as_hex() {
         // Given
         let key_event_id = KeyEventId {
             epoch_id: EpochId(42),
             domain_id: DomainId(0),
             attempt_id: AttemptId(0),
         };
+        let transcript_hash = DkgTranscriptHash::new([0xab; 32]);
         let args = VoteResharedArgs::new(key_event_id, transcript_hash);
 
         // When
         let json = serde_json::to_value(&args).unwrap();
 
         // Then
-        assert_eq!(json.get("transcript_hash"), expected.as_ref());
+        assert_eq!(json["transcript_hash"], serde_json::json!("ab".repeat(32)));
     }
 }

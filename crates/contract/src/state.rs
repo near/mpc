@@ -93,7 +93,7 @@ impl ProtocolContractState {
     pub fn vote_reshared(
         &mut self,
         key_event_id: KeyEventId,
-        transcript_hash: Option<DkgTranscriptHash>,
+        transcript_hash: DkgTranscriptHash,
     ) -> Result<Option<ProtocolContractState>, Error> {
         self.resharing_mut()?
             .vote_reshared(key_event_id, transcript_hash)
@@ -113,7 +113,7 @@ impl ProtocolContractState {
         &mut self,
         key_event_id: KeyEventId,
         public_key: PublicKeyExtended,
-        transcript_hash: Option<DkgTranscriptHash>,
+        transcript_hash: DkgTranscriptHash,
     ) -> Result<Option<ProtocolContractState>, Error> {
         self.initializing_mut()?
             .vote_pk(key_event_id, public_key, transcript_hash)

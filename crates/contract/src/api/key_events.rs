@@ -24,8 +24,7 @@ impl MpcContract {
 
     /// Casts a vote for `public_key` for the attempt identified by `key_event_id`.
     ///
-    /// `transcript_hash` is the hash of the DKG transcript the signer observed. A vote without a
-    /// hash is accepted next to any hash for now.
+    /// `transcript_hash` is the hash of the DKG transcript the signer observed.
     ///
     /// The effect of this method is either:
     ///  - Returns error (which aborts with no changes), if there is no active key generation
@@ -46,7 +45,7 @@ impl MpcContract {
         &mut self,
         key_event_id: dtos::KeyEventId,
         public_key: dtos::PublicKey,
-        transcript_hash: Option<DkgTranscriptHash>,
+        transcript_hash: DkgTranscriptHash,
     ) -> Result<(), Error> {
         log!(
             "vote_pk: signer={}, key_event_id={:?}, public_key={:?}, transcript_hash={:?}",
@@ -93,8 +92,7 @@ impl MpcContract {
 
     /// Casts a vote for the successful resharing of the attempt identified by `key_event_id`.
     ///
-    /// `transcript_hash` is the hash of the DKG transcript the signer observed. A vote without a
-    /// hash is accepted next to any hash for now.
+    /// `transcript_hash` is the hash of the DKG transcript the signer observed.
     ///
     /// The effect of this method is either:
     ///  - Returns error (which aborts with no changes), if there is no active key resharing attempt
@@ -114,7 +112,7 @@ impl MpcContract {
     pub fn vote_reshared(
         &mut self,
         key_event_id: dtos::KeyEventId,
-        transcript_hash: Option<DkgTranscriptHash>,
+        transcript_hash: DkgTranscriptHash,
     ) -> Result<(), Error> {
         log!(
             "vote_reshared: signer={}, resharing_id={:?}, transcript_hash={:?}",
