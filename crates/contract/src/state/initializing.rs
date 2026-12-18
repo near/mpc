@@ -154,7 +154,7 @@ impl InitializingContractState {
 pub mod tests {
     use crate::primitives;
     use crate::primitives::key_state::{AttemptId, KeyEventId};
-    use crate::primitives::test_utils::{NUM_PROTOCOLS, bogus_dkg_transcript_hash};
+    use crate::primitives::test_utils::NUM_PROTOCOLS;
     use crate::state::key_event::tests;
     use crate::state::running::RunningContractState;
     use crate::state::test_utils;
@@ -234,7 +234,7 @@ pub mod tests {
                     .vote_pk(
                         first_key_event_id,
                         primitives::test_utils::bogus_ed25519_public_key_extended(rng),
-                        bogus_dkg_transcript_hash(),
+                        primitives::test_utils::bogus_dkg_transcript_hash(),
                     )
                     .unwrap_err();
                 let _ = state.vote_abort(first_key_event_id).unwrap_err();
@@ -264,7 +264,7 @@ pub mod tests {
                     .vote_pk(
                         key_event,
                         primitives::test_utils::bogus_ed25519_public_key_extended(rng),
-                        bogus_dkg_transcript_hash(),
+                        primitives::test_utils::bogus_dkg_transcript_hash(),
                     )
                     .unwrap_err();
                 let _ = state.vote_abort(key_event).unwrap_err();
@@ -279,7 +279,7 @@ pub mod tests {
                     .vote_pk(
                         key_event,
                         primitives::test_utils::bogus_ed25519_public_key_extended(rng),
-                        bogus_dkg_transcript_hash(),
+                        primitives::test_utils::bogus_dkg_transcript_hash(),
                     )
                     .unwrap_err();
                 let _ = state.vote_abort(key_event).unwrap_err();
@@ -316,7 +316,7 @@ pub mod tests {
                         .vote_pk(
                             bad_key_event,
                             primitives::test_utils::bogus_ed25519_public_key_extended(rng),
-                            bogus_dkg_transcript_hash(),
+                            primitives::test_utils::bogus_dkg_transcript_hash(),
                         )
                         .unwrap_err();
                     let _ = state.vote_abort(bad_key_event).unwrap_err();
@@ -330,7 +330,7 @@ pub mod tests {
                 let res = state.vote_pk(
                     key_event,
                     primitives::test_utils::bogus_ed25519_public_key_extended(rng),
-                    bogus_dkg_transcript_hash(),
+                    primitives::test_utils::bogus_dkg_transcript_hash(),
                 );
                 // the first vote goes through, the second vote resets the instance; the third and subsequent ones fail.
                 if j < 2 {
@@ -363,7 +363,11 @@ pub mod tests {
                 assert!(resulting_running_state.is_none());
                 assert_eq!(state.generating_key.num_completed(), i);
                 resulting_running_state = state
-                    .vote_pk(key_event, pk.clone(), bogus_dkg_transcript_hash())
+                    .vote_pk(
+                        key_event,
+                        pk.clone(),
+                        primitives::test_utils::bogus_dkg_transcript_hash(),
+                    )
                     .unwrap();
                 let _ = state.vote_abort(key_event).unwrap_err();
             }
@@ -431,7 +435,11 @@ pub mod tests {
         for (account, _, _) in &participants {
             env.set_signer(account);
             state
-                .vote_pk(first_key_event_id, pk.clone(), bogus_dkg_transcript_hash())
+                .vote_pk(
+                    first_key_event_id,
+                    pk.clone(),
+                    primitives::test_utils::bogus_dkg_transcript_hash(),
+                )
                 .unwrap();
         }
 

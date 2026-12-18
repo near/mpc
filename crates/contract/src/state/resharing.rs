@@ -211,7 +211,7 @@ impl ResharingContractState {
 #[cfg(test)]
 #[expect(non_snake_case)]
 pub mod tests {
-    use crate::primitives::test_utils::{NUM_PROTOCOLS, bogus_dkg_transcript_hash};
+    use crate::primitives::test_utils::NUM_PROTOCOLS;
     use crate::state::{
         key_event::tests::{self, Environment},
         running::RunningContractState,
@@ -267,7 +267,10 @@ pub mod tests {
                 env.set_signer(c);
                 // verify that no votes can be cast before the resharing started.
                 let _ = state
-                    .vote_reshared(first_key_event_id, bogus_dkg_transcript_hash())
+                    .vote_reshared(
+                        first_key_event_id,
+                        primitives::test_utils::bogus_dkg_transcript_hash(),
+                    )
                     .unwrap_err();
                 let _ = state.vote_abort(first_key_event_id).unwrap_err();
                 if *c != leader.0 {
@@ -293,7 +296,10 @@ pub mod tests {
             for _ in 0..20 {
                 env.set_signer(&primitives::test_utils::gen_account_id(rng));
                 let _ = state
-                    .vote_reshared(key_event, bogus_dkg_transcript_hash())
+                    .vote_reshared(
+                        key_event,
+                        primitives::test_utils::bogus_dkg_transcript_hash(),
+                    )
                     .unwrap_err();
                 let _ = state.vote_abort(key_event).unwrap_err();
             }
@@ -304,7 +310,10 @@ pub mod tests {
             for c in &candidates {
                 env.set_signer(c);
                 let _ = state
-                    .vote_reshared(key_event, bogus_dkg_transcript_hash())
+                    .vote_reshared(
+                        key_event,
+                        primitives::test_utils::bogus_dkg_transcript_hash(),
+                    )
                     .unwrap_err();
                 let _ = state.vote_abort(key_event).unwrap_err();
                 assert!(!state.resharing_key.is_active());
@@ -337,7 +346,10 @@ pub mod tests {
                 for c in &candidates {
                     env.set_signer(c);
                     let _ = state
-                        .vote_reshared(bad_key_event, bogus_dkg_transcript_hash())
+                        .vote_reshared(
+                            bad_key_event,
+                            primitives::test_utils::bogus_dkg_transcript_hash(),
+                        )
                         .unwrap_err();
                     let _ = state.vote_abort(bad_key_event).unwrap_err();
                 }
@@ -366,7 +378,10 @@ pub mod tests {
                 assert!(resulting_running_state.is_none());
                 assert_eq!(state.resharing_key.num_completed(), i);
                 resulting_running_state = state
-                    .vote_reshared(key_event, bogus_dkg_transcript_hash())
+                    .vote_reshared(
+                        key_event,
+                        primitives::test_utils::bogus_dkg_transcript_hash(),
+                    )
                     .unwrap();
                 let _ = state.vote_abort(key_event).unwrap_err();
             }
@@ -469,7 +484,10 @@ pub mod tests {
             for (account, _, _) in new_participants {
                 env.set_signer(&account);
                 state
-                    .vote_reshared(first_key_event_id, bogus_dkg_transcript_hash())
+                    .vote_reshared(
+                        first_key_event_id,
+                        primitives::test_utils::bogus_dkg_transcript_hash(),
+                    )
                     .unwrap();
             }
         }
@@ -636,7 +654,10 @@ pub mod tests {
         for account in &candidates {
             env.set_signer(account);
             new_running = state
-                .vote_reshared(key_event_id, bogus_dkg_transcript_hash())
+                .vote_reshared(
+                    key_event_id,
+                    primitives::test_utils::bogus_dkg_transcript_hash(),
+                )
                 .unwrap();
         }
 
@@ -719,7 +740,10 @@ pub mod tests {
             for account in &candidates {
                 env.set_signer(account);
                 new_running = state
-                    .vote_reshared(key_event_id, bogus_dkg_transcript_hash())
+                    .vote_reshared(
+                        key_event_id,
+                        primitives::test_utils::bogus_dkg_transcript_hash(),
+                    )
                     .unwrap();
             }
         }
