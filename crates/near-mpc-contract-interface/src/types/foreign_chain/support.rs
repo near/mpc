@@ -30,6 +30,7 @@ pub enum ForeignChain {
     Base,
     Bnb,
     Arbitrum,
+    // Deprecated. Kept because removal shifts the Borsh discriminants of the other variants.
     Abstract,
     Starknet,
     Polygon,

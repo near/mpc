@@ -27,6 +27,7 @@ use super::{
 )]
 #[non_exhaustive]
 pub enum ForeignChainRpcRequest {
+    // Deprecated. Kept because removal shifts the Borsh discriminants of the other variants.
     Abstract(EvmRpcRequest),
     Ethereum(EvmRpcRequest),
     Solana(SvmRpcRequest),
