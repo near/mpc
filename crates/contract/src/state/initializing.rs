@@ -153,6 +153,7 @@ impl InitializingContractState {
 #[expect(non_snake_case)]
 pub mod tests {
     use super::InitializingContractState;
+    use crate::errors::{Error, VoteError};
     use crate::primitives;
     use crate::primitives::key_state::{AttemptId, KeyEventId};
     use crate::primitives::test_utils::NUM_PROTOCOLS;
@@ -237,6 +238,44 @@ pub mod tests {
 
         // Then
         assert!(running.is_some());
+    }
+
+    #[rstest]
+    #[case::with_a_different_public_key(true, 1)]
+    #[case::with_a_different_transcript_hash(false, 2)]
+    fn vote_pk__should_reject_a_repeated_vote_and_keep_the_attempt_active(
+        #[case] different_public_key: bool,
+        #[case] second_hash_byte: u8,
+    ) {
+        // Given
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut env, mut state) = test_utils::gen_initializing_state(1, 0, &mut rng);
+        let (key_event_id, accounts) = start_first_attempt(&mut env, &mut state);
+        let pk = primitives::test_utils::bogus_ed25519_public_key_extended(&mut rng);
+        env.set_signer(&accounts[0]);
+        state
+            .vote_pk(
+                key_event_id,
+                pk.clone(),
+                Some(DkgTranscriptHash::new([1; 32])),
+            )
+            .unwrap();
+        let second_pk = if different_public_key {
+            primitives::test_utils::bogus_ed25519_public_key_extended(&mut rng)
+        } else {
+            pk
+        };
+
+        // When
+        let result = state.vote_pk(
+            key_event_id,
+            second_pk,
+            Some(DkgTranscriptHash::new([second_hash_byte; 32])),
+        );
+
+        // Then
+        assert_eq!(result, Err(Error::from(VoteError::VoteAlreadySubmitted)));
+        assert!(state.generating_key.is_active());
     }
 
     fn test_initializing_contract_state_for(
