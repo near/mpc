@@ -200,16 +200,6 @@ RUST_LOG=info mpc-node start-with-config-file ~/.near/mpc-frodo/mpc-config.toml
 RUST_LOG=info mpc-node start-with-config-file ~/.near/mpc-sam/mpc-config.toml
 ```
 
-Notes:
-
-- If you get the following error:
-
-  ```console
-  HostError(GuestPanic { panic_msg: "Calling default not allowed." })
-  ```
-
-  you can safely ignore it — it disappears once the contract is initialized ([tracking issue](https://github.com/near/mpc/issues/1280)).
-
 In the shell where you ran the local near node, you should see the peer count change from 0 to 2 as the frodo and sam MPC indexers connect to it.
 
 ```log

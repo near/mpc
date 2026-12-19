@@ -7,6 +7,8 @@ use near_mpc_contract_interface::client::MpcContractHandle;
 use near_mpc_contract_interface::types as dtos;
 use tokio::sync::watch;
 
+use crate::indexer;
+
 const FOREIGN_CHAIN_REGISTRATIONS_REFRESH_INTERVAL: Duration = Duration::from_secs(1);
 const FOREIGN_CHAIN_PROVIDERS_REFRESH_INTERVAL: Duration = Duration::from_secs(1);
 const MIN_BACKOFF_DURATION: Duration = Duration::from_secs(1);
@@ -43,7 +45,10 @@ pub async fn monitor_foreign_chain_registrations<
         match read_registrations(&contract).await {
             Ok(registrations) => break registrations,
             Err(e) => {
-                tracing::error!(target: "mpc", "error reading foreign-chain registrations from chain: {:?}", e);
+                indexer::log_contract_read_error(
+                    "error reading foreign-chain registrations from chain",
+                    &e,
+                );
                 tokio::time::sleep(FOREIGN_CHAIN_REGISTRATIONS_REFRESH_INTERVAL).await;
             }
         }
@@ -59,9 +64,10 @@ pub async fn monitor_foreign_chain_registrations<
                     send_if_changed(&supporters_sender, latest.supporters);
                     send_if_changed(&configs_sender, latest.configs);
                 }
-                Err(e) => {
-                    tracing::error!(target: "mpc", "error reading foreign-chain registrations from chain: {:?}", e)
-                }
+                Err(e) => indexer::log_contract_read_error(
+                    "error reading foreign-chain registrations from chain",
+                    &e,
+                ),
             }
         }
     });
@@ -132,7 +138,10 @@ async fn fetch_foreign_chain_whitelist_with_retry<C: ViewContract + Clone + Send
         match contract.allowed_foreign_chain_providers().await {
             Ok(observed) => return observed.value,
             Err(e) => {
-                tracing::error!(target: "mpc", "error reading allowed_foreign_chain_providers from chain: {:?}", e);
+                indexer::log_contract_read_error(
+                    "error reading allowed_foreign_chain_providers from chain",
+                    &e,
+                );
                 let backoff_duration = backoff.next().unwrap_or(MAX_BACKOFF_DURATION);
                 tokio::time::sleep(backoff_duration).await;
             }

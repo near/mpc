@@ -5,6 +5,7 @@ use near_mpc_contract_interface::client::MpcContractHandle;
 pub use near_mpc_contract_interface::types::MigrationInfo as ContractMigrationInfo;
 use tokio::sync::watch;
 
+use crate::indexer;
 use crate::migration_service::types::MigrationInfo;
 
 const MIGRATION_INFO_REFRESH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
@@ -88,9 +89,70 @@ async fn fetch_migrations_once<C: ViewContract + Clone + Send + 'static>(
                 return (observed.observed_at.into(), observed.value);
             }
             Err(e) => {
-                tracing::error!(target: "mpc", "error reading config from chain during migration_info: {:?}", e);
+                indexer::log_contract_read_error(
+                    "error reading config from chain during migration_info",
+                    &e,
+                );
                 tokio::time::sleep(MIGRATION_INFO_REFRESH_INTERVAL).await;
             }
         }
+    }
+}
+
+#[cfg(test)]
+#[expect(non_snake_case)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use near_contract_transport::mock::{MockViewContract, MockViewError};
+    use near_mpc_contract_interface::client::MpcContractHandle;
+    use rstest::rstest;
+    use tracing::{Event, Level, Subscriber};
+    use tracing_subscriber::layer::{self, SubscriberExt};
+    use tracing_subscriber::util::SubscriberInitExt;
+
+    use super::*;
+
+    const NOT_INITIALIZED_VIEW_ERROR: &str = "Function call returned an error: wasm execution failed with error: HostError(GuestPanic { panic_msg: \"Calling default not allowed.\" })";
+
+    #[derive(Clone, Default)]
+    struct RecordLevels(Arc<Mutex<Vec<Level>>>);
+
+    impl<S: Subscriber> layer::Layer<S> for RecordLevels {
+        fn on_event(&self, event: &Event<'_>, _ctx: layer::Context<'_, S>) {
+            self.0.lock().unwrap().push(*event.metadata().level());
+        }
+    }
+
+    #[rstest]
+    #[case::contract_not_initialized(NOT_INITIALIZED_VIEW_ERROR, false)]
+    #[case::other_view_error("connection refused", true)]
+    #[tokio::test(start_paused = true)]
+    async fn fetch_migrations_once__should_log_an_error_unless_the_contract_is_not_initialized(
+        #[case] view_error: &'static str,
+        #[case] expect_error_log: bool,
+    ) {
+        // Given
+        let levels = RecordLevels::default();
+        let _subscriber = tracing_subscriber::registry()
+            .with(levels.clone())
+            .set_default();
+        let viewer = MockViewContract::new(Err(MockViewError(view_error)));
+        let contract = MpcContractHandle::new(viewer, "mpc.near".parse().unwrap());
+
+        // When
+        let fetched = tokio::time::timeout(
+            MIGRATION_INFO_REFRESH_INTERVAL * 5,
+            fetch_migrations_once(&contract),
+        )
+        .await;
+
+        // Then
+        assert!(
+            fetched.is_err(),
+            "every view failed, so the fetch should still retry"
+        );
+        let logged_error = levels.0.lock().unwrap().contains(&Level::ERROR);
+        assert_eq!(logged_error, expect_error_log);
     }
 }
