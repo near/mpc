@@ -1,7 +1,7 @@
 use base64::Engine;
 use chain_gateway::{
     BlockEventStream, ChainGateway, NodeConfig, NodeHandle,
-    event_subscriber::subscriber::BlockEventSubscriptions,
+    event_subscriber::subscriber::BlockEventSubscriptions, near_data_wipe::NearDataWipeToken,
 };
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
@@ -26,7 +26,7 @@ pub struct PortsConfig {
 pub(crate) struct LocalNodeBuilder {
     home_dir: TempDir,
     ports: Option<PortsConfig>,
-    wipe_near_data_token: u64,
+    wipe_near_data_token: Option<NearDataWipeToken>,
 }
 
 impl LocalNodeBuilder {
@@ -80,7 +80,7 @@ impl LocalNodeBuilder {
         let node = LocalNodeBuilder {
             home_dir,
             ports: None,
-            wipe_near_data_token: 0,
+            wipe_near_data_token: None,
         };
         let ports_config = PortsConfig::from_os();
         node.with_ports_config(ports_config.clone())
@@ -123,7 +123,10 @@ impl LocalNodeBuilder {
         self
     }
 
-    pub(crate) fn with_wipe_near_data_token(mut self, wipe_near_data_token: u64) -> Self {
+    pub(crate) fn with_wipe_near_data_token(
+        mut self,
+        wipe_near_data_token: Option<NearDataWipeToken>,
+    ) -> Self {
         self.wipe_near_data_token = wipe_near_data_token;
         self
     }

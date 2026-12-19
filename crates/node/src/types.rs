@@ -140,6 +140,14 @@ impl RequestType {
         RequestType::CKD,
         RequestType::VerifyForeignTx,
     ];
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            RequestType::Signature => "signature",
+            RequestType::CKD => "ckd",
+            RequestType::VerifyForeignTx => "verify_foreign_tx",
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -208,11 +216,7 @@ impl FromChain<SignatureRequestFromChain> for SignatureRequest {
 
 impl fmt::Display for RequestType {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        match self {
-            RequestType::Signature => write!(f, "signature"),
-            RequestType::CKD => write!(f, "ckd"),
-            RequestType::VerifyForeignTx => write!(f, "verify_foreign_tx"),
-        }
+        f.pad(self.label())
     }
 }
 
@@ -463,7 +467,7 @@ pub trait LogTransaction: Clone + Send + Sync + 'static {
 
 #[cfg(test)]
 mod test_utils {
-    use super::{CKDRequest, SignatureRequest};
+    use super::{CKDRequest, SignatureRequest, VerifyForeignTxRequest};
     use mpc_primitives::domain::DomainId;
     use near_indexer_primitives::CryptoHash;
     use near_mpc_contract_interface::types as dtos;
@@ -493,6 +497,24 @@ mod test_utils {
                         .unwrap(),
                 ),
                 app_id: [1u8; 32].into(),
+                timestamp_nanosec: 0,
+                domain_id: DomainId::legacy_ecdsa_id(),
+            }
+        }
+    }
+
+    impl VerifyForeignTxRequest {
+        pub fn with_random_ids(rng: &mut impl RngExt) -> Self {
+            Self {
+                id: CryptoHash(rng.random()).into(),
+                receipt_id: CryptoHash(rng.random()),
+                request: dtos::ForeignChainRpcRequest::Bitcoin(dtos::BitcoinRpcRequest {
+                    tx_id: dtos::BitcoinTxId([0; 32]),
+                    confirmations: 2.into(),
+                    extractors: [dtos::BitcoinExtractor::BlockHash].into(),
+                }),
+                payload_version: dtos::ForeignTxPayloadVersion::V1,
+                expected_payload_hash: None,
                 timestamp_nanosec: 0,
                 domain_id: DomainId::legacy_ecdsa_id(),
             }
@@ -556,6 +578,25 @@ mod tests {
         // Then
         let expected = "  2023-11-14 22:13:20.0 +00:00:00  SubmitFailed  method=respond                   signer=responder.near key=ed25519:US517G5965aydkZ46HS38QLi7UQiSojurfbQfKCELFx  (not submitted)";
         assert_eq!(rendered, expected);
+    }
+
+    #[test]
+    fn request_type_display__should_pad_the_label_to_the_given_width() {
+        // Given
+        let request_types = RequestType::ALL;
+
+        // When
+        let rendered = request_types.map(|request_type| format!("{request_type:<17}|"));
+
+        // Then
+        assert_eq!(
+            rendered,
+            [
+                "signature        |",
+                "ckd              |",
+                "verify_foreign_tx|"
+            ]
+        );
     }
 
     /// Requests as release 3.19.0 stored them in the database, including the

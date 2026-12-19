@@ -485,7 +485,7 @@ impl QueuedRequest {
                             tracing::info!(target: "request", rank, "attempting request as failover leader");
                             metrics::MPC_FAILOVER_LEADER_ATTEMPTS_TOTAL
                                 .with_label_values(&[
-                                    &self.request.get_type().to_string(),
+                                    self.request.get_type().label(),
                                     &rank.to_string(),
                                 ])
                                 .inc();
@@ -587,7 +587,7 @@ where
             count_per_type(requests.iter().map(Request::get_type))
         {
             metrics::MPC_PENDING_REQUESTS_QUEUE_REQUESTS_INDEXED_TOTAL
-                .with_label_values(&[request_type.to_string().as_str()])
+                .with_label_values(&[request_type.label()])
                 .inc_by(requests_indexed);
         }
         for (request_type, responses_indexed) in count_per_type(
@@ -596,7 +596,7 @@ where
                 .map(|request_id| request_id.get_type()),
         ) {
             metrics::MPC_PENDING_REQUESTS_QUEUE_RESPONSES_INDEXED_TOTAL
-                .with_label_values(&[request_type.to_string().as_str()])
+                .with_label_values(&[request_type.label()])
                 .inc_by(responses_indexed);
         }
         let now = self.clock.now();
@@ -631,7 +631,7 @@ where
                 .and_modify(|queued_request| {
                     queued_request.add_indexed_respond_tx(indexed_respond_tx.clone());
                     metrics::MPC_PENDING_REQUESTS_QUEUE_MATCHING_RESPONSES_INDEXED_TOTAL
-                        .with_label_values(&[request_id.get_type().to_string().as_str()])
+                        .with_label_values(&[request_id.get_type().label()])
                         .inc();
                 });
         }
@@ -693,7 +693,7 @@ where
                 && let Some(chain) = request.request.get_foreign_chain()
             {
                 metrics::MPC_NUM_REQUESTS_WITHOUT_REFINED_LEADER_TOTAL
-                    .with_label_values(&[request_type.to_string().as_str(), chain.label()])
+                    .with_label_values(&[request_type.label(), chain.label()])
                     .inc();
             }
             match request.process(
@@ -721,16 +721,15 @@ where
                     received_at,
                     block_height,
                 } => {
-                    let request_type_label = request_type.to_string();
                     let queue_finalized_responses_indexed =
                         metrics::MPC_PENDING_REQUESTS_QUEUE_FINALIZED_RESPONSES_INDEXED_TOTAL
-                            .with_label_values(&[request_type_label.as_str()]);
+                            .with_label_values(&[request_type.label()]);
                     let request_response_latency_blocks =
                         metrics::MPC_REQUEST_RESPONSE_LATENCY_BLOCKS
-                            .with_label_values(&[request_type_label.as_str()]);
+                            .with_label_values(&[request_type.label()]);
                     let request_response_latency_seconds =
                         metrics::MPC_REQUEST_RESPONSE_LATENCY_SECONDS
-                            .with_label_values(&[request_type_label.as_str()]);
+                            .with_label_values(&[request_type.label()]);
                     queue_finalized_responses_indexed.inc();
                     // Response block ≥ request block by construction; `None` means a reorg or a bug.
                     let latency_blocks = block_height
@@ -783,14 +782,14 @@ where
         }
         for (request_type, request_count) in &self.request_count_per_type {
             metrics::MPC_PENDING_REQUESTS_QUEUE_SIZE
-                .with_label_values(&[request_type.to_string().as_str()])
+                .with_label_values(&[request_type.label()])
                 .set(i64::try_from(*request_count).unwrap_or(i64::MAX));
         }
         for (request_type, attempts_generated) in
             count_per_type(result.iter().map(|attempt| attempt.request.get_type()))
         {
             metrics::MPC_PENDING_REQUESTS_QUEUE_ATTEMPTS_GENERATED_TOTAL
-                .with_label_values(&[request_type.to_string().as_str()])
+                .with_label_values(&[request_type.label()])
                 .inc_by(attempts_generated);
         }
         result
@@ -836,9 +835,6 @@ mod tests {
     use chain_gateway::event_subscriber::recent_blocks_tracker::{
         AddBlockResult, RecentBlocksTracker,
     };
-    use mpc_primitives::domain::DomainId;
-    use near_indexer_primitives::CryptoHash;
-    use near_mpc_contract_interface::types as dtos;
     use near_time::{Duration, FakeClock};
     use std::collections::{BTreeMap, HashSet};
     use std::sync::{Arc, Mutex};
@@ -1716,7 +1712,7 @@ mod tests {
             pending_requests.requests.keys().copied().collect();
         let finalized_responses_indexed =
             metrics::MPC_PENDING_REQUESTS_QUEUE_FINALIZED_RESPONSES_INDEXED_TOTAL
-                .with_label_values(&[RequestType::Signature.to_string().as_str()])
+                .with_label_values(&[RequestType::Signature.label()])
                 .get();
         // The metrics are process global: the count is exact because nextest runs each test
         // in its own process.
@@ -1884,16 +1880,15 @@ mod tests {
 
         // Then
         let reported = |request_type: RequestType| {
-            let request_type_label = request_type.to_string();
             (
                 metrics::MPC_PENDING_REQUESTS_QUEUE_REQUESTS_INDEXED_TOTAL
-                    .with_label_values(&[request_type_label.as_str()])
+                    .with_label_values(&[request_type.label()])
                     .get(),
                 metrics::MPC_PENDING_REQUESTS_QUEUE_SIZE
-                    .with_label_values(&[request_type_label.as_str()])
+                    .with_label_values(&[request_type.label()])
                     .get(),
                 metrics::MPC_PENDING_REQUESTS_QUEUE_ATTEMPTS_GENERATED_TOTAL
-                    .with_label_values(&[request_type_label.as_str()])
+                    .with_label_values(&[request_type.label()])
                     .get(),
             )
         };
@@ -1909,6 +1904,40 @@ mod tests {
         );
     }
 
+    #[test]
+    fn pending_requests__should_report_the_responses_of_each_type_in_its_metrics() {
+        // Given
+        let (mut pending_requests, mut setup, requests) =
+            pending_requests_with_one_request_of_each_type();
+        for request in &requests {
+            setup.add_indexed_respond_tx(request.get_id());
+        }
+
+        // When
+        setup.update(&mut pending_requests);
+        setup.update(&mut pending_requests);
+        setup.update(&mut pending_requests);
+        pending_requests.get_requests_to_attempt();
+
+        // Then
+        let reported = |request_type: RequestType| {
+            (
+                metrics::MPC_PENDING_REQUESTS_QUEUE_RESPONSES_INDEXED_TOTAL
+                    .with_label_values(&[request_type.label()])
+                    .get(),
+                metrics::MPC_PENDING_REQUESTS_QUEUE_MATCHING_RESPONSES_INDEXED_TOTAL
+                    .with_label_values(&[request_type.label()])
+                    .get(),
+                metrics::MPC_PENDING_REQUESTS_QUEUE_FINALIZED_RESPONSES_INDEXED_TOTAL
+                    .with_label_values(&[request_type.label()])
+                    .get(),
+            )
+        };
+        // The metrics are process global: the counts are exact because nextest runs each test
+        // in its own process.
+        assert_eq!(RequestType::ALL.map(reported), [(1, 1, 1); 3]);
+    }
+
     fn pending_requests_with_one_request_of_each_type() -> (
         TestPendingRequests<TestLeaderCandidates>,
         TestSetup,
@@ -1921,31 +1950,8 @@ mod tests {
             HashSet::from([setup.participant_ids[TestSetup::MY_INDEX]]);
         let requests = [
             make_request(&setup.participant_ids, &[], &mut setup.rng),
-            Request::CKD(CKDRequest {
-                id: CryptoHash([1; 32]).into(),
-                receipt_id: CryptoHash([0; 32]),
-                app_public_key: dtos::CKDAppPublicKey::AppPublicKey(
-                    "bls12381g1:6KtVVcAAGacrjNGePN8bp3KV6fYGrw1rFsyc7cVJCqR16Zc2ZFg3HX3hSZxSfv1oH6"
-                        .parse()
-                        .unwrap(),
-                ),
-                app_id: [0; 32].into(),
-                timestamp_nanosec: 0,
-                domain_id: DomainId::legacy_ecdsa_id(),
-            }),
-            Request::VerifyForeignTx(VerifyForeignTxRequest {
-                id: CryptoHash([2; 32]).into(),
-                receipt_id: CryptoHash([0; 32]),
-                request: dtos::ForeignChainRpcRequest::Bitcoin(dtos::BitcoinRpcRequest {
-                    tx_id: dtos::BitcoinTxId([0; 32]),
-                    confirmations: 2.into(),
-                    extractors: [dtos::BitcoinExtractor::BlockHash].into(),
-                }),
-                payload_version: dtos::ForeignTxPayloadVersion::V1,
-                expected_payload_hash: None,
-                timestamp_nanosec: 0,
-                domain_id: DomainId::legacy_ecdsa_id(),
-            }),
+            Request::CKD(CKDRequest::with_random_ids(&mut setup.rng)),
+            Request::VerifyForeignTx(VerifyForeignTxRequest::with_random_ids(&mut setup.rng)),
         ];
         setup.requests_to_submit = requests.to_vec();
         setup.update(&mut pending_requests);

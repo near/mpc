@@ -248,7 +248,7 @@ fn run_node(
     ready_sender: tokio::sync::oneshot::Sender<RunNodeResult>,
     near_config: nearcore::NearConfig,
     home_dir: &Path,
-    wipe_near_data_token: u64,
+    wipe_near_data_token: Option<near_data_wipe::NearDataWipeToken>,
     shutdown: CancellationToken,
     streamer_setup: Option<StreamerSetup>,
 ) {
@@ -263,9 +263,15 @@ fn run_node(
         wipe_near_data_token,
         near_config.client_config.archive,
     ) {
-        let _ = ready_sender.send(Err(ChainGatewayError::NearDataWipeFailed {
+        tracing::error!(?err, "failed to wipe the nearcore data dir");
+        let wipe_failed = ChainGatewayError::NearDataWipeFailed {
             msg: err.to_string(),
-        }));
+        };
+        if ready_sender.send(Err(wipe_failed)).is_err() {
+            tracing::error!(
+                "failed to report the wipe failure: the startup result receiver was dropped"
+            );
+        }
         return;
     }
 
