@@ -1,5 +1,5 @@
 ---
-source: crates/node/src/network/wire_format.rs
+source: crates/node/src/network/wire_format/tests.rs
 expression: table
 ---
 Ping => 00
