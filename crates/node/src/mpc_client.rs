@@ -284,9 +284,16 @@ impl MpcClient {
 
                     self.network_client.update_indexer_height(block_update.block.height.into());
 
-                    let AddBlockResult{ block_status } = recent_blocks.add_block(&block_update.block);
+                    let AddBlockResult {
+                        block_status,
+                        changed_block_statuses,
+                    } = recent_blocks.add_block(&block_update.block);
 
-                    let requests_update = RequestsUpdate::from_chain(block_update, block_status);
+                    let requests_update = RequestsUpdate::from_chain(
+                        block_update,
+                        block_status,
+                        changed_block_statuses,
+                    );
 
                     // TODO(#3031): add batch request and unify stores
                     for request in &requests_update.requests {

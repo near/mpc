@@ -1,5 +1,6 @@
 mod block_processor;
 mod config;
+mod unpruned_sent_blocks;
 
 use config::StreamerConfig;
 use near_indexer::StreamerMessage;

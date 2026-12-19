@@ -4,7 +4,9 @@ use crate::network::liveness::ReadFirstHandIndexerHeights;
 use crate::primitives::ParticipantId;
 use crate::requests::metrics;
 use crate::types::{Request, RequestId, RequestType, RequestsUpdate};
-use chain_gateway::event_subscriber::recent_blocks_tracker::BlockStatusHandle;
+use chain_gateway::event_subscriber::recent_blocks_tracker::{
+    LastKnownBlockStatus, LastKnownBlockStatuses,
+};
 use k256::sha2::Sha256;
 use near_contract_transport::{BlockCount, BlockHeight};
 use near_indexer_primitives::CryptoHash;
@@ -95,14 +97,10 @@ struct IndexedRespondTxs(Vec<IndexedRespondTx>);
 /// An on-chain `respond` transaction observed in an indexed block.
 #[derive(Clone)]
 struct IndexedRespondTx {
-    /// Live view of the finality status of the block this transaction was observed in.
-    block_status: BlockStatusHandle,
+    block_hash: CryptoHash,
+    block_status: LastKnownBlockStatus,
     /// Wall-clock time at which our node observed the block containing the response.
     received_at: near_time::Instant,
-    // TODO(#3318): We could share the `block_height` through the same guard as
-    // `block_status`, however, that's a larger refactor and this change will only truly make sense
-    // once we start improving the metrics with #3318, so we defer it to later and accept to hold a
-    // `BlockHeight` for each response.
     block_height: BlockHeight,
 }
 
@@ -115,34 +113,42 @@ impl Default for IndexedRespondTxs {
 impl IndexedRespondTxs {
     fn status(&self) -> AggregateResponseStatus {
         for respond_tx in &self.0 {
-            match respond_tx.block_status.is_final() {
-                // the block this response was included in was dropped by the tracker
-                None => continue,
-                Some(true) => {
+            match respond_tx.block_status {
+                LastKnownBlockStatus::Final => {
                     return AggregateResponseStatus::Resolved {
                         received_at: respond_tx.received_at,
                         block_height: respond_tx.block_height,
                     };
                 }
-                Some(false) => {}
-            }
-            if respond_tx.block_status.is_canonical() == Some(true) {
-                // We return early if the response is on the canonical chain.
-                // This is appropriate, because it is not possible to have, simultaneously:
-                // - a response that is final
-                // - and a response that is not final, but canonical
-                // for the same request.
-                //
-                // Reason for this is that we track `return_signature_and_clean_state_on_success`,
-                // which is a private method on the MPC contract, which gets called
-                // _exactly once_ per signature.
-                //
-                // BFT rules thus guarantee that there won't be a different final transaction response,
-                // which makes this early return ok.
-                return AggregateResponseStatus::MayBeResolved;
+                LastKnownBlockStatus::Canonical => {
+                    // We return early if the response is on the canonical chain.
+                    // This is appropriate, because it is not possible to have, simultaneously:
+                    // - a response that is final
+                    // - and a response that is not final, but canonical
+                    // for the same request.
+                    //
+                    // Reason for this is that we track `return_signature_and_clean_state_on_success`,
+                    // which is a private method on the MPC contract, which gets called
+                    // _exactly once_ per signature.
+                    //
+                    // BFT rules thus guarantee that there won't be a different final transaction response,
+                    // which makes this early return ok.
+                    return AggregateResponseStatus::MayBeResolved {
+                        block_height: respond_tx.block_height,
+                    };
+                }
+                LastKnownBlockStatus::NotCanonical | LastKnownBlockStatus::Pruned => {}
             }
         }
         AggregateResponseStatus::None
+    }
+
+    fn update_block_statuses(&mut self, changed_block_statuses: &LastKnownBlockStatuses) {
+        for respond_tx in &mut self.0 {
+            if let Some(changed_block_status) = changed_block_statuses.get(&respond_tx.block_hash) {
+                respond_tx.block_status = *changed_block_status;
+            }
+        }
     }
 
     fn add(&mut self, indexed_respond_tx: IndexedRespondTx) {
@@ -156,7 +162,7 @@ enum AggregateResponseStatus {
     /// response, or the response sits on a non-canonical chain
     None,
     /// A response sits on the canonical chain. Likely to be resolved.
-    MayBeResolved,
+    MayBeResolved { block_height: BlockHeight },
     /// Indicates that one of the responses is included in a block that was finalized on chain.
     Resolved {
         received_at: near_time::Instant,
@@ -168,8 +174,8 @@ enum AggregateResponseStatus {
 pub(super) struct QueuedRequest {
     pub request: Request,
 
-    /// Finality status of the block the request was included in.
-    status: BlockStatusHandle,
+    block_hash: CryptoHash,
+    block_status: LastKnownBlockStatus,
     /// Respond transactions for this request observed in indexed blocks.
     indexed_respond_txs: IndexedRespondTxs,
 
@@ -260,7 +266,8 @@ impl QueuedRequest {
         clock: &near_time::Clock,
         request: Request,
         block_height: BlockHeight,
-        status: BlockStatusHandle,
+        block_hash: CryptoHash,
+        block_status: LastKnownBlockStatus,
         all_participants: &[ParticipantId],
         time_indexed: near_time::Instant,
     ) -> Self {
@@ -271,7 +278,8 @@ impl QueuedRequest {
         Self {
             request,
             block_height,
-            status,
+            block_hash,
+            block_status,
             indexed_respond_txs: IndexedRespondTxs::default(),
             leader_selection_order,
             computation_progress: Arc::new(Mutex::new(ComputationProgress::default())),
@@ -389,6 +397,14 @@ impl QueuedRequest {
         self.indexed_respond_txs.add(indexed_respond_tx)
     }
 
+    fn update_block_statuses(&mut self, changed_block_statuses: &LastKnownBlockStatuses) {
+        if let Some(changed_block_status) = changed_block_statuses.get(&self.block_hash) {
+            self.block_status = *changed_block_status;
+        }
+        self.indexed_respond_txs
+            .update_block_statuses(changed_block_statuses);
+    }
+
     fn process(
         &mut self,
         my_participant_id: ParticipantId,
@@ -409,9 +425,12 @@ impl QueuedRequest {
                 // response at all. We continue with the loop below and check whether or not the
                 // request is still relevant.
             }
-            AggregateResponseStatus::MayBeResolved => {
+            AggregateResponseStatus::MayBeResolved { block_height }
+                if block_height >= cutoff_block =>
+            {
                 return RequestStatus::Wait("response submitted, waiting to finalize");
             }
+            AggregateResponseStatus::MayBeResolved { .. } => {}
             AggregateResponseStatus::Resolved {
                 received_at,
                 block_height,
@@ -427,11 +446,12 @@ impl QueuedRequest {
             // This request is definitely not useful anymore, so discard it.
             return RequestStatus::Drop(DropReason::RequestTimedOut);
         }
-        let Some(is_canonical) = self.status.is_canonical() else {
-            return RequestStatus::Drop(DropReason::BlockNotFound);
-        };
-        if !is_canonical {
-            return RequestStatus::Wait("request is not on canonical chain");
+        match self.block_status {
+            LastKnownBlockStatus::Pruned => return RequestStatus::Drop(DropReason::BlockNotFound),
+            LastKnownBlockStatus::NotCanonical => {
+                return RequestStatus::Wait("request is not on canonical chain");
+            }
+            LastKnownBlockStatus::Canonical | LastKnownBlockStatus::Final => {}
         }
         let Some((presumed_leader, decision)) =
             self.leader_decision(leader_candidates, my_participant_id, now)
@@ -552,9 +572,16 @@ where
         let RequestsUpdate {
             requests,
             completed_requests,
-            block_status,
+            block_hash,
             block_height,
+            block_status,
+            changed_block_statuses,
         } = update;
+        if !changed_block_statuses.is_empty() {
+            for queued_request in self.requests.values_mut() {
+                queued_request.update_block_statuses(&changed_block_statuses);
+            }
+        }
 
         for (request_type, requests_indexed) in
             count_per_type(requests.iter().map(Request::get_type))
@@ -581,7 +608,8 @@ where
                 &self.clock,
                 request.clone(),
                 block_height,
-                block_status.clone(),
+                block_hash,
+                block_status,
                 &self.all_participants,
                 now,
             ));
@@ -592,7 +620,8 @@ where
             *request_count = request_count.saturating_add(1);
         }
         let indexed_respond_tx = IndexedRespondTx {
-            block_status: block_status.clone(),
+            block_hash,
+            block_status,
             received_at: now,
             block_height,
         };
@@ -801,9 +830,11 @@ mod tests {
         CKDRequest, Request, RequestId, RequestType, RequestsUpdate, SignatureRequest,
         VerifyForeignTxRequest,
     };
-    use chain_gateway::event_subscriber::recent_blocks_tracker::RecentBlocksTracker;
     use chain_gateway::event_subscriber::recent_blocks_tracker::test_utils::{
         TestBlock, TestBlockMaker,
+    };
+    use chain_gateway::event_subscriber::recent_blocks_tracker::{
+        AddBlockResult, RecentBlocksTracker,
     };
     use mpc_primitives::domain::DomainId;
     use near_indexer_primitives::CryptoHash;
@@ -856,7 +887,7 @@ mod tests {
         responses_to_submit: Vec<RequestId>,
         rng: rand::rngs::StdRng,
         /// Test-side counterpart to the shared tracker that mpc_client owns in production.
-        /// Each `update*` adds a block to it; the resulting [`BlockStatusHandle`] ends up
+        /// Each `update*` adds a block to it; the resulting [`LastKnownBlockStatuses`] end up
         /// inside the returned [`RequestsUpdate`].
         tracker: RecentBlocksTracker,
     }
@@ -981,15 +1012,18 @@ mod tests {
         ) -> BlockHeight {
             let new_height = self.max_known_height() + 1;
             let new_block = self.head.descendant(new_height);
-            let block_status = self
-                .tracker
-                .add_block(&new_block.to_block_view())
-                .block_status;
+            let block_context = new_block.to_block_view();
+            let AddBlockResult {
+                block_status,
+                changed_block_statuses,
+            } = self.tracker.add_block(&block_context);
             let update = RequestsUpdate {
                 requests: self.requests_to_submit.clone(),
                 completed_requests: self.responses_to_submit.clone(),
+                block_hash: block_context.hash,
                 block_height: new_height.into(),
                 block_status,
+                changed_block_statuses,
             };
             self.requests_to_submit = Vec::new();
             self.responses_to_submit = Vec::new();
@@ -1008,15 +1042,18 @@ mod tests {
                 self.fork = self.head.parent.clone();
             }
             let new_block = self.fork.as_ref().unwrap().descendant(new_height);
-            let block_status = self
-                .tracker
-                .add_block(&new_block.to_block_view())
-                .block_status;
+            let block_context = new_block.to_block_view();
+            let AddBlockResult {
+                block_status,
+                changed_block_statuses,
+            } = self.tracker.add_block(&block_context);
             let update = RequestsUpdate {
                 requests: self.requests_to_submit.clone(),
                 completed_requests: self.responses_to_submit.clone(),
+                block_hash: block_context.hash,
                 block_height: new_height.into(),
                 block_status,
+                changed_block_statuses,
             };
             self.requests_to_submit = Vec::new();
             self.responses_to_submit = Vec::new();
@@ -1616,6 +1653,77 @@ mod tests {
         // Then
         assert!(pending_requests.get_requests_to_attempt().is_empty());
         assert!(!pending_requests.requests.contains_key(&req.get_id()));
+    }
+
+    #[test_log::test]
+    #[expect(non_snake_case)]
+    fn get_requests_to_attempt__should_time_out_request_when_its_response_does_not_become_final() {
+        // Given
+        let (mut pending_requests, mut setup) = TestSetup::new();
+        let request = setup.add_request_leader();
+        setup.update(&mut pending_requests);
+        setup.add_indexed_respond_tx(request.get_id());
+        let response_block_height = setup.update(&mut pending_requests);
+        setup.set_participant_network_height(response_block_height + REQUEST_EXPIRATION_BLOCKS);
+
+        // When
+        pending_requests.get_requests_to_attempt();
+
+        // Then
+        let queued_request_ids: Vec<RequestId> =
+            pending_requests.requests.keys().copied().collect();
+        assert_eq!(queued_request_ids, vec![]);
+    }
+
+    #[test_log::test]
+    #[expect(non_snake_case)]
+    fn get_requests_to_attempt__should_keep_request_past_cutoff_while_its_response_is_not_final() {
+        // Given
+        let (mut pending_requests, mut setup) = TestSetup::new();
+        let request = setup.add_request_leader();
+        let request_block_height = setup.update(&mut pending_requests);
+        setup.add_indexed_respond_tx(request.get_id());
+        setup.update(&mut pending_requests);
+        setup.set_participant_network_height(request_block_height + REQUEST_EXPIRATION_BLOCKS);
+
+        // When
+        pending_requests.get_requests_to_attempt();
+
+        // Then
+        let queued_request_ids: Vec<RequestId> =
+            pending_requests.requests.keys().copied().collect();
+        assert_eq!(queued_request_ids, vec![request.get_id()]);
+    }
+
+    #[test_log::test]
+    #[expect(non_snake_case)]
+    fn get_requests_to_attempt__should_resolve_request_past_cutoff_when_its_response_is_final() {
+        // Given
+        let (mut pending_requests, mut setup) = TestSetup::new();
+        let request = setup.add_request_leader();
+        let request_block_height = setup.update(&mut pending_requests);
+        setup.add_indexed_respond_tx(request.get_id());
+        setup.update(&mut pending_requests);
+        setup.update(&mut pending_requests);
+        setup.update(&mut pending_requests);
+        setup.set_participant_network_height(request_block_height + REQUEST_EXPIRATION_BLOCKS);
+
+        // When
+        pending_requests.get_requests_to_attempt();
+
+        // Then
+        let queued_request_ids: Vec<RequestId> =
+            pending_requests.requests.keys().copied().collect();
+        let finalized_responses_indexed =
+            metrics::MPC_PENDING_REQUESTS_QUEUE_FINALIZED_RESPONSES_INDEXED_TOTAL
+                .with_label_values(&[RequestType::Signature.to_string().as_str()])
+                .get();
+        // The metrics are process global: the count is exact because nextest runs each test
+        // in its own process.
+        assert_eq!(
+            (queued_request_ids, finalized_responses_indexed),
+            (vec![], 1)
+        );
     }
 
     #[derive(Debug)]
