@@ -15,6 +15,7 @@ use crate::db::SecretDB;
 use crate::metrics::tokio_task_metrics::ECDSA_TASK_MONITORS;
 use crate::network::{MeshNetworkClient, NetworkTaskChannel};
 use crate::primitives::ParticipantId;
+use crate::providers::participant_selection::SelectParticipants;
 use crate::providers::{DomainKeyshare, SignatureProvider};
 use crate::storage::SignRequestStorage;
 use crate::tracking;
@@ -31,10 +32,11 @@ use threshold_signatures::frost_secp256k1::VerifyingKey;
 use threshold_signatures::frost_secp256k1::keys::SigningShare;
 use zeroize::Zeroizing;
 
-pub struct EcdsaSignatureProvider {
+pub struct EcdsaSignatureProvider<T> {
     config: Arc<ConfigFile>,
     mpc_config: Arc<MpcConfig>,
     client: Arc<MeshNetworkClient>,
+    participant_selector: T,
     /// Triple stores indexed by signer-set size `t`. Populated at construction
     /// from the set of thresholds this node needs to serve — cait-sith triple
     /// generation always runs with exactly `t` parties, so the full set of
@@ -46,11 +48,13 @@ pub struct EcdsaSignatureProvider {
 
 pub(super) type EcdsaKeyshare = DomainKeyshare<Secp256K1Sha256>;
 
-impl EcdsaSignatureProvider {
+impl<T> EcdsaSignatureProvider<T> {
+    #[expect(clippy::too_many_arguments)]
     pub fn new(
         config: Arc<ConfigFile>,
         mpc_config: Arc<MpcConfig>,
         client: Arc<MeshNetworkClient>,
+        participant_selector: T,
         clock: Clock,
         db: Arc<SecretDB>,
         sign_request_store: Arc<SignRequestStorage>,
@@ -75,6 +79,7 @@ impl EcdsaSignatureProvider {
             config,
             mpc_config,
             client,
+            participant_selector,
             triple_stores,
             sign_request_store,
             keyshares,
@@ -131,7 +136,10 @@ impl EcdsaSignatureProvider {
     }
 }
 
-impl SignatureProvider for EcdsaSignatureProvider {
+impl<T> SignatureProvider for EcdsaSignatureProvider<T>
+where
+    T: SelectParticipants + Clone + Send + 'static,
+{
     type PublicKey = VerifyingKey;
     type SecretShare = SigningShare;
     type KeygenOutput = KeygenOutput;
@@ -153,11 +161,7 @@ impl SignatureProvider for EcdsaSignatureProvider {
         reconstruction_threshold: TSReconstructionThreshold,
         channel: NetworkTaskChannel,
     ) -> anyhow::Result<Self::KeygenOutput> {
-        EcdsaSignatureProvider::run_key_generation_client_internal(
-            reconstruction_threshold,
-            channel,
-        )
-        .await
+        Self::run_key_generation_client_internal(reconstruction_threshold, channel).await
     }
 
     async fn run_key_resharing_client(
@@ -168,7 +172,7 @@ impl SignatureProvider for EcdsaSignatureProvider {
         old_participants: &ParticipantsConfig,
         channel: NetworkTaskChannel,
     ) -> anyhow::Result<Self::KeygenOutput> {
-        EcdsaSignatureProvider::run_key_resharing_client_internal(
+        Self::run_key_resharing_client_internal(
             new_reconstruction_threshold,
             old_reconstruction_threshold,
             my_share,
@@ -230,6 +234,7 @@ impl SignatureProvider for EcdsaSignatureProvider {
                 &format!("generate triples for t={}", t.value()),
                 Self::run_background_triple_generation(
                     self.client.clone(),
+                    self.participant_selector.clone(),
                     self.mpc_config.clone(),
                     self.config.triple.clone().into(),
                     triple_store.clone(),

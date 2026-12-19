@@ -10,6 +10,7 @@ use crate::network::wire_format::{EcdsaTaskId, MpcTaskId, RobustEcdsaTaskId};
 use crate::network::{MeshNetworkClient, NetworkTaskChannel};
 use crate::providers::ckd::CKDProvider;
 use crate::providers::eddsa::EddsaSignatureProvider;
+use crate::providers::participant_selection::AliveParticipantSelector;
 use crate::providers::robust_ecdsa::RobustEcdsaSignatureProvider;
 use crate::providers::verify_foreign_tx::VerifyForeignTxProvider;
 use crate::providers::{EcdsaSignatureProvider, SignatureProvider};
@@ -57,15 +58,17 @@ pub struct MpcClient {
     sign_request_store: Arc<SignRequestStorage>,
     ckd_request_store: Arc<CKDRequestStorage>,
     verify_foreign_tx_request_store: Arc<VerifyForeignTransactionRequestStorage>,
-    ecdsa_signature_provider: Arc<EcdsaSignatureProvider>,
-    robust_ecdsa_signature_provider: Arc<RobustEcdsaSignatureProvider>,
-    eddsa_signature_provider: Arc<EddsaSignatureProvider>,
-    ckd_provider: Arc<CKDProvider>,
-    verify_foreign_tx_provider: Arc<VerifyForeignTxProvider>,
+    ecdsa_signature_provider: Arc<EcdsaSignatureProvider<ParticipantSelector>>,
+    robust_ecdsa_signature_provider: Arc<RobustEcdsaSignatureProvider<ParticipantSelector>>,
+    eddsa_signature_provider: Arc<EddsaSignatureProvider<ParticipantSelector>>,
+    ckd_provider: Arc<CKDProvider<ParticipantSelector>>,
+    verify_foreign_tx_provider: Arc<VerifyForeignTxProvider<ParticipantSelector>>,
     domain_to_protocol: HashMap<DomainId, Protocol>,
     /// Lower-priority runtime for CPU-heavy asset generation.
     gen_runtime_handle: tokio::runtime::Handle,
 }
+
+pub(crate) type ParticipantSelector = AliveParticipantSelector<Arc<MeshNetworkClient>>;
 
 /// Whether a task is CPU-heavy asset generation that should run on the
 /// lower-priority gen runtime. Triples qualify; signing,
@@ -119,11 +122,11 @@ impl MpcClient {
         sign_request_store: Arc<SignRequestStorage>,
         ckd_request_store: Arc<CKDRequestStorage>,
         verify_foreign_tx_request_store: Arc<VerifyForeignTransactionRequestStorage>,
-        ecdsa_signature_provider: Arc<EcdsaSignatureProvider>,
-        robust_ecdsa_signature_provider: Arc<RobustEcdsaSignatureProvider>,
-        eddsa_signature_provider: Arc<EddsaSignatureProvider>,
-        ckd_provider: Arc<CKDProvider>,
-        verify_foreign_tx_provider: Arc<VerifyForeignTxProvider>,
+        ecdsa_signature_provider: Arc<EcdsaSignatureProvider<ParticipantSelector>>,
+        robust_ecdsa_signature_provider: Arc<RobustEcdsaSignatureProvider<ParticipantSelector>>,
+        eddsa_signature_provider: Arc<EddsaSignatureProvider<ParticipantSelector>>,
+        ckd_provider: Arc<CKDProvider<ParticipantSelector>>,
+        verify_foreign_tx_provider: Arc<VerifyForeignTxProvider<ParticipantSelector>>,
         domain_to_protocol: HashMap<DomainId, Protocol>,
         gen_runtime_handle: tokio::runtime::Handle,
     ) -> Self {

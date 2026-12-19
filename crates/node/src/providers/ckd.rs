@@ -18,27 +18,30 @@ use zeroize::Zeroizing;
 use crate::{
     config::{MpcConfig, ParticipantsConfig},
     network::{MeshNetworkClient, NetworkTaskChannel},
+    providers::participant_selection::SelectParticipants,
     providers::{DomainKeyshare, SignatureProvider},
     storage::CKDRequestStorage,
     types::CKDId,
 };
 
 #[derive(Clone)]
-pub struct CKDProvider {
+pub struct CKDProvider<T> {
     config: Arc<ConfigFile>,
     mpc_config: Arc<MpcConfig>,
     client: Arc<MeshNetworkClient>,
+    participant_selector: T,
     ckd_request_store: Arc<CKDRequestStorage>,
     keyshares: HashMap<DomainId, CkdKeyshare>,
 }
 
 pub(super) type CkdKeyshare = DomainKeyshare<BLS12381SHA256>;
 
-impl CKDProvider {
+impl<T> CKDProvider<T> {
     pub fn new(
         config: Arc<ConfigFile>,
         mpc_config: Arc<MpcConfig>,
         client: Arc<MeshNetworkClient>,
+        participant_selector: T,
         ckd_request_store: Arc<CKDRequestStorage>,
         keyshares: HashMap<DomainId, CkdKeyshare>,
     ) -> Self {
@@ -46,6 +49,7 @@ impl CKDProvider {
             config,
             mpc_config,
             client,
+            participant_selector,
             ckd_request_store,
             keyshares,
         }
@@ -59,7 +63,7 @@ impl CKDProvider {
     }
 }
 
-impl SignatureProvider for CKDProvider {
+impl<T: SelectParticipants> SignatureProvider for CKDProvider<T> {
     type PublicKey = VerifyingKey;
     type SecretShare = SigningShare;
     type KeygenOutput = KeygenOutput;

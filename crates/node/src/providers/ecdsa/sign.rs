@@ -20,7 +20,7 @@ use threshold_signatures::frost_secp256k1::VerifyingKey;
 use threshold_signatures::participants::Participant;
 use tokio::time;
 
-impl EcdsaSignatureProvider {
+impl<T> EcdsaSignatureProvider<T> {
     pub(super) async fn make_signature_leader(
         &self,
         id: SignatureId,

@@ -10,6 +10,7 @@ use crate::providers::DomainKeyshare;
 #[cfg(test)]
 use crate::providers::PublicKeyConversion;
 use crate::providers::SignatureProvider;
+use crate::providers::participant_selection::SelectParticipants;
 use crate::storage::SignRequestStorage;
 use crate::types::SignatureId;
 #[cfg(test)]
@@ -27,21 +28,23 @@ use threshold_signatures::frost_ed25519::{Signature, VerifyingKey};
 use zeroize::Zeroizing;
 
 #[derive(Clone)]
-pub struct EddsaSignatureProvider {
+pub struct EddsaSignatureProvider<T> {
     config: Arc<ConfigFile>,
     mpc_config: Arc<MpcConfig>,
     client: Arc<MeshNetworkClient>,
+    participant_selector: T,
     sign_request_store: Arc<SignRequestStorage>,
     keyshares: HashMap<DomainId, EddsaKeyshare>,
 }
 
 pub(super) type EddsaKeyshare = DomainKeyshare<Ed25519Sha512>;
 
-impl EddsaSignatureProvider {
+impl<T> EddsaSignatureProvider<T> {
     pub fn new(
         config: Arc<ConfigFile>,
         mpc_config: Arc<MpcConfig>,
         client: Arc<MeshNetworkClient>,
+        participant_selector: T,
         sign_request_store: Arc<SignRequestStorage>,
         keyshares: HashMap<DomainId, EddsaKeyshare>,
     ) -> Self {
@@ -49,6 +52,7 @@ impl EddsaSignatureProvider {
             config,
             mpc_config,
             client,
+            participant_selector,
             sign_request_store,
             keyshares,
         }
@@ -62,7 +66,7 @@ impl EddsaSignatureProvider {
     }
 }
 
-impl SignatureProvider for EddsaSignatureProvider {
+impl<T: SelectParticipants> SignatureProvider for EddsaSignatureProvider<T> {
     type PublicKey = VerifyingKey;
     type SecretShare = SigningShare;
     type KeygenOutput = KeygenOutput;
