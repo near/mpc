@@ -1,0 +1,1098 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DKLs23 Integration Plan</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@600&display=swap">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css">
+<style>
+/* Layout: one reading column of about 70 characters. Tables and diagrams may run wider, up to 1040px. */
+:root {
+  --bg: #f5f8f9;
+  --surface: #ffffff;
+  --ink: #15222b;
+  --muted: #586a75;
+  --rule: #d3dce1;
+  --accent: #0b6e7a;
+  --reuse: #2a7a4d;
+  --adapt: #9a5b06;
+  --new: #6341c4;
+  --risk: #b03a2a;
+  --font-display: "IBM Plex Sans Condensed", "Arial Narrow", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f161b;
+    --surface: #172129;
+    --ink: #e3ebef;
+    --muted: #93a5af;
+    --rule: #2a3943;
+    --accent: #5cc3d0;
+    --reuse: #6cc694;
+    --adapt: #e2a64d;
+    --new: #ab93f2;
+    --risk: #f08c7a;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0f161b;
+  --surface: #172129;
+  --ink: #e3ebef;
+  --muted: #93a5af;
+  --rule: #2a3943;
+  --accent: #5cc3d0;
+  --reuse: #6cc694;
+  --adapt: #e2a64d;
+  --new: #ab93f2;
+  --risk: #f08c7a;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-size: 16px;
+  line-height: 1.6;
+  overflow-x: clip;
+}
+.page {
+  max-width: 1040px;
+  margin: 0 auto;
+  padding-block: 48px 80px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: flex;
+  flex-direction: column;
+  gap: 56px;
+}
+section, header { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+p, ul, ol, h1, h2, h3 { margin: 0; }
+p, li { max-width: 70ch; }
+ul, ol { padding-left: 1.2em; display: flex; flex-direction: column; gap: 6px; }
+h1, h2, h3 { font-family: var(--font-display); font-weight: 600; text-wrap: balance; line-height: 1.15; }
+h1 { font-size: 2.5rem; letter-spacing: -0.01em; }
+h2 { font-size: 1.6rem; padding-top: 20px; border-top: 2px solid var(--ink); }
+h3 { font-size: 1.15rem; margin-top: 8px; }
+a { color: var(--accent); }
+a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+code, .mono { font-family: var(--font-mono); font-size: 0.86em; }
+.eyebrow {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+.lede { font-size: 1.15rem; }
+.muted { color: var(--muted); }
+.note {
+  border: 1px solid var(--rule);
+  border-left: 4px solid var(--risk);
+  background: var(--surface);
+  padding: 12px 16px;
+  max-width: 76ch;
+}
+.note p { max-width: none; }
+
+/* Status chips */
+.chip {
+  display: inline-block;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding: 1px 8px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.chip.reuse { color: var(--reuse); background: color-mix(in srgb, var(--reuse) 12%, transparent); }
+.chip.adapt { color: var(--adapt); background: color-mix(in srgb, var(--adapt) 12%, transparent); }
+.chip.new { color: var(--new); background: color-mix(in srgb, var(--new) 12%, transparent); }
+.legend { display: flex; flex-wrap: wrap; gap: 8px 24px; color: var(--muted); font-size: 0.92rem; }
+.legend span { display: inline-flex; gap: 8px; align-items: center; }
+
+/* Layer stack */
+.stack { display: flex; flex-direction: column; gap: 6px; }
+.layer { display: grid; grid-template-columns: 150px 1fr; gap: 6px; }
+.layer-name {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  align-self: center;
+}
+.cells { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 6px; min-width: 0; }
+.cell {
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-top: 3px solid var(--rule);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.cell.reuse { border-top-color: var(--reuse); }
+.cell.adapt { border-top-color: var(--adapt); }
+.cell.new { border-top-color: var(--new); }
+.cell strong { font-weight: 600; }
+.cell small { color: var(--muted); font-size: 0.82rem; line-height: 1.4; overflow-wrap: anywhere; }
+.cell .chip { align-self: flex-start; }
+[hidden] { display: none !important; }
+button.cell { font: inherit; color: inherit; text-align: left; cursor: pointer; }
+button.cell:hover { box-shadow: 0 0 0 1px var(--muted); }
+button.cell[aria-expanded="true"] { box-shadow: 0 0 0 2px var(--ink); }
+button.cell:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.detail {
+  grid-column: 2;
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-top: 3px solid var(--rule);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.detail.reuse { border-top-color: var(--reuse); }
+.detail.adapt { border-top-color: var(--adapt); }
+.detail.new { border-top-color: var(--new); }
+.detail h3 { margin: 0; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.detail .prs { font-family: var(--font-mono); font-size: 0.82rem; color: var(--muted); }
+@media (max-width: 640px) {
+  .layer { grid-template-columns: 1fr; }
+  .detail { grid-column: 1; }
+  h1 { font-size: 2rem; }
+}
+
+/* Tables */
+.table-wrap { overflow-x: auto; border: 1px solid var(--rule); background: var(--surface); }
+table { border-collapse: collapse; width: 100%; min-width: 640px; font-size: 0.93rem; }
+th, td { text-align: left; vertical-align: top; padding: 10px 14px; border-bottom: 1px solid var(--rule); }
+tr:last-child td { border-bottom: 0; }
+th {
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  font-weight: 500;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+td.id { font-family: var(--font-mono); font-weight: 500; white-space: nowrap; }
+td.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+tr.wave td {
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: 1rem;
+}
+tr.wave td span { font-family: var(--font-body); font-weight: 400; font-size: 0.9rem; color: var(--muted); }
+
+.diagram { overflow-x: auto; border: 1px solid var(--rule); background: var(--surface); padding: 16px; }
+.diagram pre { margin: 0; min-width: 1100px; }
+
+
+/* Spec drafts */
+.navbar {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  background: var(--surface);
+  border-bottom: 1px solid var(--rule);
+}
+.navbar-inner {
+  max-width: 1040px;
+  margin: 0 auto;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.navbar-inner::-webkit-scrollbar { display: none; }
+@media (max-width: 640px) {
+  .nav-group { font-size: 0; padding: 0; margin: 0 4px; height: 20px; }
+}
+.nav-link {
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: 1.02rem;
+  color: var(--muted);
+  text-decoration: none;
+  padding: 12px 10px 9px;
+  border-bottom: 3px solid transparent;
+  white-space: nowrap;
+}
+.nav-link:hover { color: var(--ink); }
+.nav-link[aria-current="page"] { color: var(--ink); border-bottom-color: var(--accent); }
+.nav-group {
+  align-self: center;
+  margin-left: 10px;
+  padding: 0 6px 0 16px;
+  border-left: 1px solid var(--rule);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  white-space: nowrap;
+}
+section, .panel, [id] { scroll-margin-top: 64px; }
+.panel { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.panel h3 { font-size: 1.3rem; margin-top: 20px; padding-top: 14px; border-top: 1px solid var(--rule); }
+.panel h4 {
+  margin: 12px 0 0;
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  font-weight: 500;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+.src { font-family: var(--font-mono); font-size: 0.82rem; color: var(--muted); }
+.steps { display: flex; flex-direction: column; border: 1px solid var(--rule); background: var(--surface); }
+.step { display: grid; grid-template-columns: 44px 1fr; gap: 12px; padding: 10px 14px; border-bottom: 1px solid var(--rule); }
+.step:last-child { border-bottom: 0; }
+.step .n { font-family: var(--font-mono); font-size: 0.86rem; color: var(--muted); padding-top: 2px; }
+.step > div { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.eq { overflow-x: auto; overflow-y: hidden; padding: 2px 0; }
+.eq .katex-display { margin: 0.3em 0; }
+.eq .katex-display.fleqn > .katex { padding-left: 0; }
+/* Keeps KaTeX's hidden MathML inside scrolling containers. */
+.katex { font-size: 1.08em; position: relative; }
+.mk { font-weight: 600; margin-right: 4px; }
+.mk.send { color: var(--risk); }
+.mk.assert { color: var(--adapt); }
+
+/* Progress states */
+.state {
+  display: inline-block;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding: 1px 8px;
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.state.done { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+.state.wip { border-color: var(--accent); color: var(--accent); }
+</style>
+</head>
+<body>
+<nav class="navbar" aria-label="Plan and spec drafts">
+  <div class="navbar-inner">
+    <a class="nav-link" href="#top" aria-current="page">Plan</a>
+    <span class="nav-group">Spec drafts</span>
+    <a class="nav-link" href="#p-intro" data-doc="p-intro">Overview</a>
+    <a class="nav-link" href="#p-setup" data-doc="p-setup">Seed setup</a>
+    <a class="nav-link" href="#p-otkeys" data-doc="p-otkeys">OT keys</a>
+    <a class="nav-link" href="#p-signing" data-doc="p-signing">Signing</a>
+    <a class="nav-link" href="#p-rvole" data-doc="p-rvole">Random VOLE</a>
+  </div>
+</nav>
+<div class="page" id="top">
+
+<header>
+  <span class="eyebrow">crates/threshold-signatures · ECDSA</span>
+  <h1>DKLs23 Integration Plan</h1>
+  <p class="lede">DKLs23 fits on top of what the crate already has. The OT extension, the DKG and the protocol framework carry over. The base OT is PVW08, which is now on main. The new work is a random vector OLE layer, a zero-sharing step with a one-time seed setup, an OT keys step in every signing run, and the three-round signing protocol. Triples and the MtA code are not used.</p>
+  <p>The work splits into 21 small PRs: 13 in the crypto crate and 8 outside it. The PVW08 base OT was tracked separately and is done. After the spec PR, up to five tracks can run at the same time.</p>
+  <div class="note">
+    <p><strong>Checked on 9 December 2026, from secondary sources.</strong> The paper's PDF could not be fetched, so the protocol was checked against the authors' 2026 slides, a third-party implementation that follows the paper step by step, and the abstracts of two 2026 follow-up papers. Those follow-ups change the plan in two places: the round 3 check and the OLE parameters.</p>
+  </div>
+</header>
+
+<section id="status">
+  <span class="eyebrow">Progress · 16 December 2026</span>
+  <h2>What is already done</h2>
+  <p>The base OT is on main and the spec has a first draft. No DKLs23 code is written yet.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Item</th><th>State</th><th>Where</th></tr></thead>
+      <tbody>
+        <tr><td>PVW08 spec</td><td><span class="state done">Done</span></td><td>On main: <a href="https://github.com/near/mpc/pull/5210">#5210</a>, <a href="https://github.com/near/mpc/pull/5499">#5499</a></td></tr>
+        <tr><td>PVW08 common reference string, derived by hashing to the curve</td><td><span class="state done">Done</span></td><td>On main: <a href="https://github.com/near/mpc/pull/5481">#5481</a>, <a href="https://github.com/near/mpc/pull/5595">#5595</a></td></tr>
+        <tr><td>PVW08 batch OT: receiver, sender and the two-message protocol over a private channel</td><td><span class="state done">Done</span></td><td>On main since 14 December: <a href="https://github.com/near/mpc/pull/5496">#5496</a></td></tr>
+        <tr><td>PVW08 bench</td><td><span class="state wip">In review</span></td><td><a href="https://github.com/near/mpc/pull/5600">#5600</a>, open</td></tr>
+        <tr><td>S1: seed setup, OT keys, signing and random VOLE specs</td><td><span class="state wip">Draft</span></td><td>Branch <code>dkls23-1-spec</code>, not committed. <a href="#spec">Read the drafts</a></td></tr>
+        <tr><td>S1: Rust signatures, check against the paper text</td><td><span class="state">Not started</span></td><td>The check needs the PDF of the paper</td></tr>
+        <tr><td>Code PRs: O1, V1, V2, P1 to P3, G1 to G4, T1, T2, N1, N3 to N9</td><td><span class="state">Not started</span></td><td>They wait for S1</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>The base OT on main transfers chosen points and nothing outside its tests calls it yet. Turning its outputs into the key matrices of the OT extension is part of P3.</p>
+</section>
+
+<section id="layers">
+  <span class="eyebrow">Overview</span>
+  <h2>What sits on what</h2>
+  <div class="legend">
+    <span><span class="chip reuse">Reuse</span> used as it is</span>
+    <span><span class="chip adapt">Adapt</span> existing code, small change</span>
+    <span><span class="chip new">New</span> written from scratch</span>
+  </div>
+  <div class="stack">
+    <div class="layer">
+      <div class="layer-name">Node</div>
+      <div class="cells">
+        <button type="button" class="cell new" aria-expanded="false" aria-controls="d-provider"><span class="chip new">New</span><strong>Signing provider</strong><small>Runs the three-round protocol for a request</small></button>
+        <button type="button" class="cell new" aria-expanded="false" aria-controls="d-lifecycle"><span class="chip new">New</span><strong>Seed lifecycle</strong><small>Create, store and delete the pairwise zero-sharing seeds</small></button>
+        <button type="button" class="cell adapt" aria-expanded="false" aria-controls="d-variant"><span class="chip adapt">Adapt</span><strong>Protocol variant</strong><small>One more arm wherever the two ECDSA schemes are matched</small></button>
+      </div>
+      <div class="detail new" id="d-provider">
+        <h3>Signing provider <span class="chip new">New</span></h3>
+        <p>Write <code>crates/node/src/providers/dkls23.rs</code> and <code>dkls23/sign.rs</code>, modeled on <code>providers/robust_ecdsa</code>.</p><ul><li>The leader picks <code>t</code> random active participants and opens a channel for the new task id.</li><li>Leader and followers run the same sign computation from the crypto crate.</li><li>Key generation and resharing delegate to the ECDSA provider, as the robust provider does.</li><li>Wire it into signature dispatch, keyshare routing and provider construction in <code>mpc_client.rs</code>, <code>coordinator.rs</code> and <code>key_events.rs</code>.</li><li>End-to-end, devnet and parallel-sign contract tests mirror the robust ECDSA ones.</li></ul>
+        <p class="prs">PRs: N3, N4, N5</p>
+      </div>
+      <div class="detail new" id="d-lifecycle">
+        <h3>Seed lifecycle <span class="chip new">New</span></h3>
+        <p>The zero-sharing seeds are the only pairwise state the node stores. The OT keys are not stored. They are created in every signing run.</p><ul><li>An encrypted database column keyed by peer, added in <code>crates/node/src/db.rs</code>.</li><li>A background task that runs the seed setup over two-party channels.</li><li>Cleanup on epoch or TLS key change in <code>assets/cleanup.rs</code>, next to <code>delete_stale_triples</code>.</li><li>A failed signing check does not retire a seed, because an abort reveals nothing more about it.</li><li>Two nodes that hold different seeds cannot sign together. How they detect this is an open point of the spec.</li></ul><p>Until this lands, N4 runs the seed setup before each signature.</p>
+        <p class="prs">PRs: N6, N7, N8, N9</p>
+      </div>
+      <div class="detail adapt" id="d-variant">
+        <h3>Protocol variant <span class="chip adapt">Adapt</span></h3>
+        <p>DKLs23 is a new scheme next to the two current ones. It replaces neither.</p>
+        <ul><li>Append <code>Protocol::Dkls23</code> in <code>crates/primitives/src/domain.rs</code>, so the stored encoding stays compatible. It maps to Secp256k1 and <code>signing_threshold</code> returns <code>t</code>.</li><li>In the contract, allow it for the Sign purpose in <code>is_valid_protocol_for_purpose</code> and accept an ECDSA payload in <code>sign()</code>.</li><li>Add an <code>MpcTaskId</code> variant with discriminant 5 in <code>network/wire_format.rs</code> and a new <code>NetworkProtocolVersion</code>, since a new task id is an incompatible wire change.</li><li>Add the scheme label and task monitors in <code>metrics.rs</code> and <code>metrics/tokio_task_metrics.rs</code>.</li><li>Add the arms the compiler then requires in the node and in <code>crates/devnet</code>.</li><li>Review and accept the Borsh, ABI and wire-format snapshot changes.</li></ul>
+        <p class="prs">PR: N1</p>
+      </div>
+    </div>
+    <div class="layer">
+      <div class="layer-name">Signing</div>
+      <div class="cells">
+        <button type="button" class="cell new" aria-expanded="false" aria-controls="d-sign"><span class="chip new">New</span><strong>DKLs23 sign</strong><small>Three rounds, coordinator combines <code>(u_i, w_i)</code></small></button>
+        <button type="button" class="cell reuse" aria-expanded="false" aria-controls="d-signature"><span class="chip reuse">Reuse</span><strong>Signature type</strong><small><code>ecdsa/signature.rs</code>, verify before returning</small></button>
+        <button type="button" class="cell reuse" aria-expanded="false" aria-controls="d-tweak"><span class="chip reuse">Reuse</span><strong>Key derivation</strong><small><code>Tweak</code> shifts the share and the public key</small></button>
+      </div>
+      <div class="detail new" id="d-sign">
+        <h3>DKLs23 sign <span class="chip new">New</span></h3>
+        <p>Write <code>src/ecdsa/dkls23/sign.rs</code>, in a third module next to <code>ot_based_ecdsa</code> and <code>robust_ecdsa</code>. The trust model is the one of the current OT-based scheme: any number of malicious parties below the threshold, with abort.</p><ul><li><strong>Round 1:</strong> sample the nonce share and the mask, commit to the nonce point, send the receiver's OLE message to each peer.</li><li><strong>Round 2:</strong> open the nonce point, send the sender's OLE message with the nonce share and the key share as input, plus the check values.</li><li><strong>Round 3:</strong> run the three checks, then send <code>(u_i, w_i)</code> to the coordinator, who computes <code>s</code> and verifies the signature.</li><li><strong>2026 correction:</strong> the final verification must also cover the y-coordinate of the nonce point, and each party sends one more group element in round 3. This comes from ePrint 2026/929.</li></ul>
+        <p class="prs">PRs: G1, G2, G3, G4</p>
+      </div>
+      <div class="detail reuse" id="d-signature">
+        <h3>Signature type <span class="chip reuse">Reuse</span></h3>
+        <p><strong>Nothing to change.</strong> The coordinator builds a <code>Signature</code> from the nonce point and <code>s</code>, and verifies it under the derived public key before returning, as the existing <code>sign.rs</code> files do.</p>
+      </div>
+      <div class="detail reuse" id="d-tweak">
+        <h3>Key derivation <span class="chip reuse">Reuse</span></h3>
+        <p><strong>Nothing to change.</strong> Apply <code>Tweak::derive_signing_share</code> and <code>derive_verifying_key</code> before round 1. The protocol then runs on the derived key.</p>
+      </div>
+    </div>
+    <div class="layer">
+      <div class="layer-name">Building blocks</div>
+      <div class="cells">
+        <button type="button" class="cell new" aria-expanded="false" aria-controls="d-vole"><span class="chip new">New</span><strong>Random vector OLE</strong><small>Two messages per ordered pair, receiver first</small></button>
+        <button type="button" class="cell new" aria-expanded="false" aria-controls="d-zero"><span class="chip new">New</span><strong>Zero-sharing</strong><small>Shares that sum to zero, to refresh key shares</small></button>
+        <button type="button" class="cell reuse" aria-expanded="false" aria-controls="d-commit"><span class="chip reuse">Reuse</span><strong>Commitment</strong><small><code>crypto/commitment.rs</code> for the nonce points</small></button>
+      </div>
+      <div class="detail new" id="d-vole">
+        <h3>Random vector OLE <span class="chip new">New</span></h3>
+        <p>Write <code>src/ecdsa/ot/vole/</code> on top of the random OT extension.</p><ul><li>The receiver's choice bits define a random scalar through a gadget vector derived by hashing the session id.</li><li>The sender inputs two scalars and proves it used the same inputs in every OT.</li><li>Both sides end with additive shares of the two products.</li><li>The 2023 parameters give 416 OTs per instance on a 256-bit curve with statistical parameter 80. Two 2026 analyses say the original parameters must be adjusted, so the spec takes the count from them.</li></ul><p>The MtA in <code>triples/mta.rs</code> is not reused. Its receiver picks its input last and sends a correction, its sender's input is not checked for consistency, and each instance gives one product.</p>
+        <p class="prs">PRs: V1, V2, G4</p>
+      </div>
+      <div class="detail new" id="d-zero">
+        <h3>Zero-sharing <span class="chip new">New</span></h3>
+        <p>Write <code>src/ecdsa/dkls23/zero_sharing.rs</code>. From one seed per pair, derive a value per session. One side of the pair adds it and the other subtracts it, so all shares sum to zero. Each party adds its share to its additive key share before signing. The seed comes from the one-time seed setup and is stored, as in the paper. The seedless zero-sharing of ePrint 2026/929 is not used.</p>
+        <p class="prs">PR: P1</p>
+      </div>
+      <div class="detail reuse" id="d-commit">
+        <h3>Commitment <span class="chip reuse">Reuse</span></h3>
+        <p><strong>Nothing to change.</strong> Call <code>commit</code> on the nonce point in round 1 and <code>Commitment::check</code> on the opening in round 2.</p>
+      </div>
+    </div>
+    <div class="layer">
+      <div class="layer-name">Pairwise state</div>
+      <div class="cells">
+        <button type="button" class="cell new" aria-expanded="false" aria-controls="d-otkeys"><span class="chip new">New</span><strong>OT keys</strong><small>Every signing run: base OT in both directions, per peer</small></button>
+        <button type="button" class="cell new" aria-expanded="false" aria-controls="d-setup"><span class="chip new">New</span><strong>Seed setup</strong><small>Once per pair, stored: the zero-sharing seed</small></button>
+      </div>
+      <div class="detail new" id="d-otkeys">
+        <h3>OT keys <span class="chip new">New</span></h3>
+        <p>This step opens every signing run. It is where the base OT runs, and nothing from it is stored. Write <code>src/ecdsa/dkls23/ot_keys.rs</code>.</p><ul><li>One PVW08 batch in each direction with every other signer, with a fresh <code>Δ</code>.</li><li>Both sides hash the transferred points into the key matrices the OT extension takes.</li><li>The key type derives <code>ZeroizeOnDrop</code> and lives for one run.</li><li>It costs 128 base OTs per ordered pair and two rounds, or one if its second message travels with round 1 of signing.</li><li>A failed check has nothing to retire, because the keys are dropped with the run.</li></ul>
+        <p class="prs">PR: P3</p>
+      </div>
+      <div class="detail new" id="d-setup">
+        <h3>Seed setup <span class="chip new">New</span></h3>
+        <p>This is the only one-time setup, and it runs no OT. Write <code>src/ecdsa/dkls23/setup.rs</code>.</p><ul><li>Each pair commits to a seed share, opens it, and takes the exclusive or of the two shares.</li><li>The seed type is serializable and derives <code>ZeroizeOnDrop</code>. The node stores it.</li><li>The setup runs again when the set of participants changes.</li></ul>
+        <p class="prs">PRs: P1, P2</p>
+      </div>
+    </div>
+    <div class="layer">
+      <div class="layer-name">Oblivious transfer</div>
+      <div class="cells">
+        <button type="button" class="cell adapt" aria-expanded="false" aria-controls="d-rot"><span class="chip adapt">Adapt</span><strong>Random OT extension</strong><small><code>kos15_roy22/random.rs</code>, needs a one-message check</small></button>
+        <button type="button" class="cell reuse" aria-expanded="false" aria-controls="d-cot"><span class="chip reuse">Reuse</span><strong>Correlated OT extension</strong><small><code>kos15_roy22/correlated.rs</code>, already one message</small></button>
+        <button type="button" class="cell reuse" aria-expanded="false" aria-controls="d-base"><span class="chip reuse">Reuse</span><strong>Base OT: PVW08</strong><small><code>base/pvw08.rs</code>, on main since 14 December</small></button>
+      </div>
+      <div class="detail adapt" id="d-rot">
+        <h3>Random OT extension <span class="chip adapt">Adapt</span></h3>
+        <p>The extension stays <code>kos15_roy22</code>, which is KOS with the amended check from the SoftSpokenOT paper. The DKLs23 paper suggests SoftSpokenOT, and the authors' site calls plain KOS deprecated. S1 still has to confirm that <code>kos15_roy22</code> provides what the OLE proof needs.</p>
+        <p>Today the sender sends <code>transcript_seed</code> and the receiver answers with <code>(x, t)</code>, so the extension takes three messages.</p><ul><li>Add a second entry point where the challenge is a hash of the receiver's matrix and the session id.</li><li>The receiver then sends the matrix and the check values in one message, and the sender recomputes the challenge.</li><li>Keep the interactive entry point for triple generation, so its wire format does not change.</li><li>The 0xCarbon implementation derives these challenges the same way and cites the paper for it.</li></ul>
+        <p class="prs">PR: O1</p>
+      </div>
+      <div class="detail reuse" id="d-cot">
+        <h3>Correlated OT extension <span class="chip reuse">Reuse</span></h3>
+        <p><strong>Nothing to change.</strong> <code>correlated_ot_receiver</code> already sends a single message. The caller must pass a session id that is unique per signing attempt, because the pads depend only on the base keys and the session id.</p>
+      </div>
+      <div class="detail reuse" id="d-base">
+        <h3>Base OT: PVW08 <span class="chip reuse">Reuse</span></h3>
+        <p><strong>Done.</strong> The base OT is PVW08 in messy mode, specified in <code>docs/ecdsa/pvw08.md</code>. It is on main in <code>ot/base/pvw08.rs</code>.</p><ul><li>It takes one message each way, receiver first.</li><li><code>Crs::derive</code> hashes the session id and the two parties to the curve, so there is no trusted setup.</li><li>The OT keys step calls <code>batch_ot_sender</code> and <code>batch_ot_receiver</code> once per direction per peer, in every signing run.</li><li>The session id passed in is the one of the signing run, so every run gets fresh keys.</li><li>The sender's inputs are two points per transfer. The step samples them at random and hashes the outputs into the key matrices the extension takes.</li><li>Nothing outside the tests calls it yet.</li></ul>
+        <p class="prs">O2, done: #5210, #5481, #5496. Bench in review: #5600</p>
+      </div>
+    </div>
+    <div class="layer">
+      <div class="layer-name">Foundation</div>
+      <div class="cells">
+        <button type="button" class="cell reuse" aria-expanded="false" aria-controls="d-dkg"><span class="chip reuse">Reuse</span><strong>DKG, reshare, refresh</strong><small><code>dkg.rs</code></small></button>
+        <button type="button" class="cell reuse" aria-expanded="false" aria-controls="d-framework"><span class="chip reuse">Reuse</span><strong>Protocol framework</strong><small><code>protocol/</code>, channels and waitpoints</small></button>
+        <button type="button" class="cell reuse" aria-expanded="false" aria-controls="d-hash"><span class="chip reuse">Reuse</span><strong>Hashing and transcripts</strong><small><code>crypto/hash.rs</code>, <code>TranscriptRng</code></small></button>
+      </div>
+      <div class="detail reuse" id="d-dkg">
+        <h3>DKG, reshare, refresh <span class="chip reuse">Reuse</span></h3>
+        <p><strong>Nothing to change.</strong> Signing takes the existing <code>KeygenOutput</code>, and <code>ParticipantList::lagrange</code> turns the Shamir share into an additive share for the signing set. The stored seeds hold no key material. They are created again when the set of participants changes.</p>
+      </div>
+      <div class="detail reuse" id="d-framework">
+        <h3>Protocol framework <span class="chip reuse">Reuse</span></h3>
+        <p><strong>Nothing to change.</strong> Use one <code>PrivateChannel</code> per peer with a <code>child</code> channel per OLE direction, waitpoints for the rounds, and <code>recv_from_others</code> to collect each round.</p>
+      </div>
+      <div class="detail reuse" id="d-hash">
+        <h3>Hashing and transcripts <span class="chip reuse">Reuse</span></h3>
+        <p><strong>Nothing to change.</strong> Use <code>hash</code> for session ids and <code>TranscriptRng</code> for the check challenges and the gadget vector. New domain separation labels go in <code>crypto/constants.rs</code>.</p>
+      </div>
+    </div>
+    <div class="layer">
+      <div class="layer-name">Alongside</div>
+      <div class="cells">
+        <button type="button" class="cell new" aria-expanded="false" aria-controls="d-spec"><span class="chip new">New</span><strong>Spec</strong><small><code>docs/ecdsa/dkls23/</code>, first draft written</small></button>
+        <button type="button" class="cell new" aria-expanded="false" aria-controls="d-tests"><span class="chip new">New</span><strong>Tests and benches</strong><small>Cheating-party tests and bench entries</small></button>
+        <button type="button" class="cell adapt" aria-expanded="false" aria-controls="d-errors"><span class="chip adapt">Adapt</span><strong>Errors and READMEs</strong><small><code>src/errors.rs</code>, <code>ecdsa/README.md</code>, <code>ot/README.md</code></small></button>
+      </div>
+      <div class="detail new" id="d-spec">
+        <h3>Spec <span class="chip new">New</span></h3>
+        <p>A round-by-round spec in the style of the existing ones, covering the OLE, the setup and signing. It fixes the parameters and lists the Rust signatures the tracks code against. This is where the protocol is checked against the paper.</p>
+        <p>A first draft of the seed setup, OT keys, signing and random VOLE specs is written. <a href="#spec">Read the drafts.</a> The Rust signatures and the check against the paper are still missing.</p>
+        <p class="prs">PR: S1</p>
+      </div>
+      <div class="detail new" id="d-tests">
+        <h3>Tests and benches <span class="chip new">New</span></h3>
+        <ul><li>End-to-end and snapshot tests in <code>src/ecdsa/dkls23/test.rs</code>.</li><li>Cheating-party tests: wrong OLE input, inconsistent choice bits, wrong key share.</li><li>Bench entries in <code>benches/</code> next to the two existing schemes, and the results doc.</li></ul><p>The existing runners in <code>src/test_utils/</code> and the network simulator are reused as they are.</p>
+        <p class="prs">PRs: T1, T2</p>
+      </div>
+      <div class="detail adapt" id="d-errors">
+        <h3>Errors and READMEs <span class="chip adapt">Adapt</span></h3>
+        <ul><li>Add error variants for a failed OLE check and a failed round 3 check, each naming the peer.</li><li><code>ecdsa/README.md</code> compares two schemes. Add the third.</li><li><code>ot/README.md</code> says triple generation is the only consumer. Add the new one.</li></ul>
+        <p class="prs">Lands with the PRs that need each change</p>
+      </div>
+    </div>
+  </div>
+  <p class="muted">Select a box to see what to do with it. Select it again to close it.</p>
+</section>
+
+<section id="prs">
+  <span class="eyebrow">Sequencing</span>
+  <h2>PR plan and what runs in parallel</h2>
+  <p>Every PR stays under 200 lines of feature code, tests excluded. The line counts are rough estimates. Tracks in the same wave do not depend on each other and can be written at the same time.</p>
+  <p>Small PRs were merged where the sum stays under the limit: Z1 into P1, V3 into G4 and N2 into N1. P3 is new. It is the OT keys step of every signing run, split from the seed setup P2. The other ids are unchanged.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>ID</th><th>PR</th><th>Track</th><th>Needs</th><th>Est. lines</th></tr></thead>
+      <tbody>
+        <tr class="wave"><td colspan="5">Done <span>· on main</span></td></tr>
+        <tr><td class="id">O2</td><td>PVW08 base OT <span class="state done">Done</span></td><td>OT layer</td><td>none</td><td class="num">separate work</td></tr>
+
+        <tr class="wave"><td colspan="5">Wave 0 <span>· one PR, blocks everything else</span></td></tr>
+        <tr><td class="id">S1</td><td>Spec for OLE, setup and signing, with parameters, the 2026 corrections and agreed Rust signatures <span class="state wip">Draft</span></td><td>Spec</td><td>none</td><td class="num">docs only</td></tr>
+
+        <tr class="wave"><td colspan="5">Wave 1 <span>· five tracks in parallel</span></td></tr>
+        <tr><td class="id">O1</td><td>One-message consistency check for the random OT extension</td><td>OT layer</td><td>S1</td><td class="num">~120</td></tr>
+        <tr><td class="id">V1</td><td>Gadget vector and the receiver's scalar encoding</td><td>OLE</td><td>S1</td><td class="num">~80</td></tr>
+        <tr><td class="id">V2</td><td>OLE core for sender and receiver over given random OT outputs, with the sender's consistency check</td><td>OLE</td><td>V1</td><td class="num">~180</td></tr>
+        <tr><td class="id">P1</td><td>Zero-sharing from pairwise seeds, the stored seed type and the OT key type</td><td>Setup</td><td>S1</td><td class="num">~150</td></tr>
+        <tr><td class="id">G1</td><td>Sign arguments, validation, additive share conversion, and a test-only insecure OLE with the same two-message shape</td><td>Signing</td><td>S1</td><td class="num">~120</td></tr>
+        <tr><td class="id">G2</td><td>Rounds 1 and 2</td><td>Signing</td><td>G1</td><td class="num">~180</td></tr>
+        <tr><td class="id">G3</td><td>Round 3 checks, coordinator combine, final verification with the 2026/929 check</td><td>Signing</td><td>G2</td><td class="num">~180</td></tr>
+        <tr><td class="id">N1</td><td><code>Protocol::Dkls23</code> in primitives and contract, with the match arms the compiler then requires in the node and devnet. Task id, wire snapshot, network protocol version, metric labels and task monitors</td><td>Node</td><td>S1</td><td class="num">~180</td></tr>
+
+        <tr class="wave"><td colspan="5">Wave 2 <span>· joins the tracks</span></td></tr>
+        <tr><td class="id">P2</td><td>Seed setup protocol, run once per pair</td><td>Setup</td><td>P1</td><td class="num">~80</td></tr>
+        <tr><td class="id">P3</td><td>OT keys step of every signing run: PVW08 in both directions, hashed into the extension keys</td><td>Setup</td><td>P1</td><td class="num">~130</td></tr>
+        <tr><td class="id">G4</td><td>Two-message OLE wired to the one-message extension. It replaces the test-only OLE. End-to-end and snapshot tests</td><td>Signing</td><td>O1, V2, G3, P2, P3</td><td class="num">~150</td></tr>
+        <tr><td class="id">N3</td><td>Provider skeleton: key generation and resharing delegate to the ECDSA provider, wiring in coordinator, client and key events</td><td>Node</td><td>N1</td><td class="num">~150</td></tr>
+
+        <tr class="wave"><td colspan="5">Wave 3 <span>· three tracks in parallel</span></td></tr>
+        <tr><td class="id">T1</td><td>Cheating-party tests: wrong OLE input, inconsistent choice bits, wrong key share</td><td>Hardening</td><td>G4</td><td class="num">tests only</td></tr>
+        <tr><td class="id">T2</td><td>Bench entries and results doc</td><td>Hardening</td><td>G4</td><td class="num">benches only</td></tr>
+        <tr><td class="id">N4</td><td>Sign computation for leader and follower. The seed setup runs before each signature until N9</td><td>Node</td><td>G4, N3</td><td class="num">~180</td></tr>
+        <tr><td class="id">N5</td><td>End-to-end, devnet and parallel-sign contract coverage</td><td>Node</td><td>N4</td><td class="num">mostly tests</td></tr>
+
+        <tr class="wave"><td colspan="5">Wave 4 <span>· stored seeds</span></td></tr>
+        <tr><td class="id">N6</td><td>Encrypted database column and storage type for the pairwise seeds. Can start as soon as P1 lands</td><td>Node</td><td>P1</td><td class="num">~120</td></tr>
+        <tr><td class="id">N7</td><td>Background seed setup task over two-party channels</td><td>Node</td><td>N6, P2, N1</td><td class="num">~150</td></tr>
+        <tr><td class="id">N8</td><td>Seed cleanup on epoch or TLS key change</td><td>Node</td><td>N6</td><td class="num">~80</td></tr>
+        <tr><td class="id">N9</td><td>Signing reads the stored seed. End-to-end tests wait for the seed setup</td><td>Node</td><td>N4, N7, N8</td><td class="num">~80</td></tr>
+
+      </tbody>
+    </table>
+  </div>
+
+  <h3>Dependencies</h3>
+  <p>An arrow means that a PR builds on the code of another. The base OT feeds P3, the OT keys step that opens every signing run. The seed setup P2 is the only one-time step, and it runs no OT.</p>
+  <div class="diagram">
+<pre class="mermaid">
+flowchart LR
+  S1[S1 Spec]
+  S1 --> O1[O1 One-message check]
+  S1 --> V1[V1 Gadget encoding]
+  S1 --> P1[P1 Zero-sharing and setup state]
+  S1 --> G1[G1 Sign arguments]
+  V1 --> V2[V2 OLE core]
+  G1 --> G2[G2 Rounds 1 and 2]
+  G2 --> G3[G3 Round 3]
+  O1 --> G4[G4 Real OLE end to end]
+  V2 --> G4
+  P1 --> P2[P2 Seed setup run once]
+  P1 --> P3[P3 OT keys of every signing]
+  O2[O2 PVW08 base OT done] --> P3
+  G3 --> G4
+  P2 --> G4
+  P3 --> G4
+  G4 --> T1[T1 Cheating tests]
+  G4 --> T2[T2 Benches]
+  S1 --> N1[N1 Protocol variant and task id]
+  N1 --> N3[N3 Provider skeleton]
+  N3 --> N4[N4 Sign computation]
+  G4 --> N4
+  N4 --> N5[N5 End-to-end coverage]
+  P1 --> N6[N6 Seed storage]
+  N6 --> N7[N7 Background seed setup]
+  P2 --> N7
+  N1 --> N7
+  N6 --> N8[N8 Seed cleanup]
+  N7 --> N9[N9 Sign from stored seed]
+  N8 --> N9
+  N4 --> N9
+  classDef done fill:#2a7a4d,stroke:#2a7a4d,color:#ffffff
+  class O2 done
+</pre>
+  </div>
+
+  <h3>Why the signing track does not wait for the OLE</h3>
+  <p>G1 adds a test-only OLE in which the receiver sends its scalar in the clear and the sender answers with the shares. It is insecure, and it has the same two-message shape and the same function signatures as the real one. Rounds 1 to 3 can be written and tested against it while the OLE track is in progress. G4 removes it. The crate already uses this approach for the robust ECDSA stub.</p>
+
+  <h3>Node track</h3>
+  <p>A scheme is identified by one enum, <code>Protocol</code>, stored per domain in the contract. Most node changes are match arms that the compiler demands once the variant exists. The robust ECDSA provider is the template, because it also signs without stored assets. The node boxes at the top say where each change lands.</p>
+  <p><strong>No change needed:</strong> the contract's <code>respond()</code> verifies by curve, <code>KeyshareData</code> already holds a Secp256k1 key share, and leader selection does not depend on the protocol.</p>
+  <p><strong>Rollout order:</strong> the contract with the new variant is deployed first, then every node runs the new network protocol version, then a domain is added for the scheme.</p>
+</section>
+
+<section id="requirements">
+  <span class="eyebrow">From our own code</span>
+  <h2>Requirements</h2>
+  <p>The extension PRG is keyed by the session id, so a repeated id with the same base keys repeats the pads. The id has to be unique per signing attempt, aborted attempts included.</p>
+</section>
+
+<section id="spec">
+  <span class="eyebrow">S1 · first draft</span>
+  <h2>Spec drafts</h2>
+  <p>These are the five documents of S1 as they stand. The bar at the top switches between them. The source files are in <code>crates/threshold-signatures/docs/ecdsa/dkls23/</code> on the branch <code>dkls23-1-spec</code>. They are not committed.</p>
+  <div class="note">
+    <p><strong>Draft, not checked against the paper text.</strong> The documents were written from the authors' NIST talk of October 2026 and from the open-source implementation <code>0xCarbon/DKLs23</code>. Every formula was re-derived and checked for correctness, but not compared line by line with the paper. See the <a href="#open-points" data-tab="p-intro">open points</a>.</p>
+  </div>
+  <div class="legend">
+    <span><span class="mk send">⋆</span> send over a private channel</span>
+    <span><span class="mk">•</span> wait to receive</span>
+    <span><span class="mk assert">▲</span> assert, a failure aborts</span>
+  </div>
+
+  <div class="panel" id="p-intro">
+    <p class="src">intro.md</p>
+    <p>These docs specify the threshold ECDSA protocol of <a href="https://eprint.iacr.org/2023/765">[DKLs23]</a>, "Threshold ECDSA in Three Rounds".</p>
+
+    <h3>How the pieces fit</h3>
+    <p>Signing multiplies two pairs of secrets, \(k \cdot \phi\) and \(x \cdot \phi\), where \(k\) is the nonce, \(x\) the key and \(\phi\) a random mask. Each party can multiply its own shares locally. Each cross term between two parties goes through one random VOLE. The random VOLE consumes \(\xi\) random oblivious transfers. The transfers come from the OT extension, which the base OT seeds.</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Layer</th><th>Protocol</th><th>Where</th></tr></thead>
+        <tbody>
+          <tr><td>Signing</td><td>DKLs23</td><td><a href="#p-signing" data-tab="p-signing">Signing</a></td></tr>
+          <tr><td>Multiplication</td><td>Random VOLE from OT</td><td><a href="#p-rvole" data-tab="p-rvole">Random VOLE</a></td></tr>
+          <tr><td>OT extension</td><td>KOS15 with the Roy22 check</td><td><code>docs/ecdsa/ot_based_ecdsa/triples.md</code></td></tr>
+          <tr><td>OT keys</td><td>Base OT in both directions, in every signing run</td><td><a href="#p-otkeys" data-tab="p-otkeys">OT keys</a></td></tr>
+          <tr><td>Zero sharing seeds</td><td>Committed seed exchange, run once and stored</td><td><a href="#p-setup" data-tab="p-setup">Seed setup</a></td></tr>
+          <tr><td>Base OT</td><td>PVW08</td><td><code>docs/ecdsa/pvw08.md</code></td></tr>
+          <tr><td>Commitment</td><td>Hash commitment</td><td><code>src/crypto/commitment.rs</code></td></tr>
+          <tr><td>Key shares</td><td>PedPop+ DKG</td><td><code>docs/dkg.md</code></td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h3 id="pairwise-state">Pairwise state</h3>
+    <p>Every pair of signers \((P_i, P_j)\) needs three pieces of shared state before round 1:</p>
+    <ol>
+      <li>Base OT keys for the extension in which \(P_i\) is the receiver. \(P_j\) holds \(\Delta\).</li>
+      <li>Base OT keys for the extension in which \(P_j\) is the receiver. \(P_i\) holds \(\Delta\).</li>
+      <li>A seed \(\mathsf{seed}_{i,j}\) for zero sharing, known to both and to nobody else.</li>
+    </ol>
+    <p>The party that holds \(\Delta\) is the receiver of the base OT.</p>
+    <p>The base OT keys are created in every signing run and dropped with it, see <a href="#p-otkeys" data-tab="p-otkeys">OT keys</a>. This adds two rounds, or one if the second base OT message travels with round 1.</p>
+    <p>The seed comes from the <a href="#p-setup" data-tab="p-setup">seed setup</a>. That setup runs once for a set of participants and its output is stored.</p>
+
+    <h3>Security model</h3>
+    <p>The claims below are those of the authors for the full protocol stack.</p>
+    <ul>
+      <li>The adversary is static and malicious. It may corrupt all signers but one.</li>
+      <li>The network is asynchronous and point to point. No broadcast channel is needed.</li>
+      <li>Security is with abort. The adversary can block a signature but cannot bias the nonce.</li>
+      <li>The proof is in the universal composability framework, in the random oracle model.</li>
+      <li>Beyond the random oracle, the only computational assumption is the one of the base OT. For PVW08 it is DDH.</li>
+    </ul>
+
+    <h3 id="open-points">Open points</h3>
+    <ol>
+      <li><strong>Paper text.</strong> Compare the signing spec with Protocol 3.6 of DKLs23, and the random VOLE spec with its VOLE protocol, line by line.</li>
+      <li><strong>Random VOLE variant.</strong> The random VOLE spec follows DKLs19 Protocol 1, with a random pad and an adjustment. DKLs23 may feed the sender's input into the OT corrections directly. Both are correct. Pick the one the proof covers.</li>
+      <li><strong>Value of</strong> \(\xi\). <a href="https://eprint.iacr.org/2026/976">ePrint 2026/976</a> states that the parameters of the OT-based VOLE have to be adjusted. The authors refer to a new analysis of the inner product extractor. \(\xi = 416\) is the 2023 value.</li>
+      <li><strong>Round 3 correction.</strong> <a href="https://eprint.iacr.org/2026/929">ePrint 2026/929</a> shows that DKLs23 as published is secure only against a bounded adversary. The correction costs one group element per party in round 3. The authors summarize it as verifying the signature on the full point \(R\) and echoing the commitments. Step 3.13 does the first. The echo is not specified yet.</li>
+      <li><strong>One-message OT extension.</strong> With a Fiat-Shamir seed, a malicious receiver can retry the consistency check offline. The DKLs19 reference code runs \(128 + 80\) base OTs. Ours runs \(128\). Confirm the number that the one-message variant needs.</li>
+      <li><strong>OT extension.</strong> We keep <code>kos15_roy22</code>. The authors use SoftSpokenOT. Confirm that <code>kos15_roy22</code> realizes the OT functionality that the VOLE proof assumes.</li>
+      <li><strong>OT keys.</strong> The <a href="#p-otkeys" data-tab="p-otkeys">OT keys spec</a> hashes the transferred points into keys. It also allows sending its second message with round 1 of signing. Both are our own composition. Check them against the proofs.</li>
+      <li><strong>Seed setup.</strong> The <a href="#p-setup" data-tab="p-setup">seed setup spec</a> is our reading of the setup of the paper, with committed seed shares. Check it against the paper. Decide how two parties detect that their stored seeds differ.</li>
+      <li><strong>Our deviations.</strong> Review the coordinator-only output and the signer set of size \(N_1 \geq t\), see <a href="#spec-differences" data-tab="p-signing">Differences from the paper</a>.</li>
+      <li><strong>Rust signatures.</strong> List the entry points that the implementation PRs code against.</li>
+    </ol>
+  </div>
+
+  <div class="panel" id="p-setup">
+    <p class="src">setup.md</p>
+    <p>This document specifies the seed setup of DKLs23, <code>setup</code>. Every pair of participants agrees on a secret seed. <a href="#p-signing" data-tab="p-signing">Signing</a> expands the seeds into its zero shares.</p>
+    <p>The setup runs once for a set of participants. Its output is stored and serves many signing runs. It runs no oblivious transfer. The OT keys are created in every signing run, see <a href="#p-otkeys" data-tab="p-otkeys">OT keys</a>.</p>
+    <p>A set of parties \(\mathcal{P}_0\) runs the setup. In this document we write \(j \neq i\) for \(P_j \in \mathcal{P}_0 \setminus \{P_i\}\). \(\lambda = 128\) is the security parameter.</p>
+    <p>The inputs to this protocol are:</p>
+    <ol>
+      <li>The set of participants \(\mathcal{P}_0\).</li>
+      <li>The setup identifier \(\mathsf{sid}_\mathsf{setup}\), public, derived by the caller from \(\mathcal{P}_0\) and a value unique to this run of the setup.</li>
+    </ol>
+
+    <h3>Protocol</h3>
+    <p>\(\mathsf{Commit}\) and \(\mathsf{Open}\) are those of <a href="#p-signing" data-tab="p-signing">signing</a>. A failed assertion aborts the protocol.</p>
+
+    <h4>Round 1</h4>
+    <div class="steps">
+      <div class="step"><span class="n">1.1</span><div><p>For each \(j \neq i\), \(P_i\) samples a seed share \(\sigma_{i,j} \xleftarrow{\$} \{0, 1\}^{2\lambda}\).</p></div></div>
+      <div class="step"><span class="n">1.2</span><div><p>For each \(j \neq i\), \(P_i\) computes \((D_{i,j}, \omega_{i,j}) \gets \mathsf{Commit}(\mathsf{sid}_\mathsf{setup}, i, j, \sigma_{i,j})\).</p></div></div>
+      <div class="step"><span class="n">1.3</span><div><p><span class="mk send">⋆</span> Each \(P_i\) sends \(D_{i,j}\) to each \(P_j\).</p></div></div>
+    </div>
+
+    <h4>Round 2</h4>
+    <div class="steps">
+      <div class="step"><span class="n">2.1</span><div><p><span class="mk">•</span> Each \(P_i\) waits to receive \(D_{j,i}\) from each \(P_j\).</p></div></div>
+      <div class="step"><span class="n">2.2</span><div><p><span class="mk send">⋆</span> Each \(P_i\) sends \((\sigma_{i,j}, \omega_{i,j})\) to each \(P_j\).</p></div></div>
+    </div>
+
+    <h4>Round 3</h4>
+    <div class="steps">
+      <div class="step"><span class="n">3.1</span><div><p><span class="mk">•</span> Each \(P_i\) waits to receive \((\sigma_{j,i}, \omega_{j,i})\) from each \(P_j\).</p></div></div>
+      <div class="step"><span class="n">3.2</span><div><p><span class="mk assert">▲</span> Each \(P_i\) <em>asserts</em> that \(\mathsf{Open}(D_{j,i}, (\mathsf{sid}_\mathsf{setup}, j, i, \sigma_{j,i}), \omega_{j,i})\) accepts, for each \(j \neq i\).</p></div></div>
+      <div class="step"><span class="n">3.3</span><div><p>For each \(j \neq i\), \(P_i\) sets \(\mathsf{seed}_{i,j} \gets \sigma_{i,j} \oplus \sigma_{j,i}\).</p></div></div>
+    </div>
+    <p><strong>Output:</strong> \(P_i\) stores \(\mathsf{seed}_{i,j}\) for each \(j \neq i\).</p>
+    <p>The protocol is correct because the exclusive or is symmetric, so \(\mathsf{seed}_{i,j} = \mathsf{seed}_{j,i}\).</p>
+
+    <h3>Requirements on storage</h3>
+    <ol>
+      <li>A seed is secret. Only its two parties may know it. It is stored and wiped with the same care as a key share.</li>
+      <li>A seed belongs to one pair and one run of the setup. When the set of participants changes, the setup runs again and the old seeds are deleted.</li>
+      <li>The two parties of a pair must hold the same seed. If they do not, every signing run with both of them aborts at step 3.5 of signing.</li>
+    </ol>
+
+    <h3>Rationale</h3>
+    <p><strong>Stored, unlike the OT keys.</strong> A signing run uses a seed only through \(H_\zeta(\mathsf{sid}, \mathsf{seed}_{i,j})\), with a fresh \(\mathsf{sid}\). An aborted run reveals no more about the seed than a completed one. The OT keys are different. A failed check can leak bits of \(\Delta\), so they are fresh in every run.</p>
+    <p><strong>One seed per pair.</strong> A corrupted party knows only the seeds of its own pairs. The zero share of an honest party also depends on its seeds with the other honest parties. It stays hidden as long as two parties are honest.</p>
+    <p><strong>Committed seed shares.</strong> Without the commitment, the party that speaks last chooses the seed.</p>
+    <p><strong>Exclusive or.</strong> The seed is uniform as soon as one of the two shares is.</p>
+
+    <h3>After an assertion fails</h3>
+    <p>A failed assertion aborts the setup and no seed is stored. The parties run it again with a new \(\mathsf{sid}_\mathsf{setup}\).</p>
+  </div>
+
+  <div class="panel" id="p-otkeys">
+    <p class="src">ot_keys.md</p>
+    <p>This document specifies how DKLs23 signing creates its OT keys, <code>ot_keys</code>. It runs inside every signing run, before round 1 of <a href="#p-signing" data-tab="p-signing">signing</a>. Nothing it produces is stored or used in another run.</p>
+    <p>Every pair of signers runs the PVW08 base OT of <code>docs/ecdsa/pvw08.md</code> once in each direction. The resulting keys seed the OT extension of the <a href="#p-rvole" data-tab="p-rvole">random VOLE</a>.</p>
+    <p>We write \(j \neq i\) for \(P_j \in \mathcal{P}_1 \setminus \{P_i\}\). \(\lambda = 128\) is the security parameter.</p>
+    <p>The inputs to this protocol are:</p>
+    <ol>
+      <li>The set of signers \(\mathcal{P}_1\).</li>
+      <li>The session identifier \(\mathsf{sid}\) of the signing run.</li>
+    </ol>
+    <p><strong>Requirement:</strong> \(\mathsf{sid}\) must be unique per run, aborted runs included.</p>
+
+    <h3>Output</h3>
+    <p>The ordered pair \((i, j)\) names the random VOLE in which \(P_i\) receives the random scalar \(\chi_{i,j}\). In that instance \(P_i\) is the receiver of the OT extension and \(P_j\) is its sender. Every value of that instance carries the subscript \(i, j\).</p>
+    <p>For each \(j \neq i\), \(P_i\) outputs:</p>
+    <ol>
+      <li>The key matrices \(K^0_{i,j}, K^1_{i,j} \in \mathbb{F}_2^{\lambda \times \lambda}\) of the instance \((i, j)\).</li>
+      <li>The vector \(\Delta_{j,i} \in \mathbb{F}_2^\lambda\) and the key matrix \(K^\Delta_{j,i}\) of the instance \((j, i)\).</li>    </ol>
+    <p>Row \(t\) of \(K^\Delta_{j,i}\) is row \(t\) of \(K^b_{j,i}\) for \(b = \Delta_{j,i}[t]\).</p>
+    <p>These are the values that <code>Random-OT-Extension</code> of <code>docs/ecdsa/ot_based_ecdsa/triples.md</code> takes from its setup phase.</p>
+
+    <h3>Building blocks</h3>
+    <p><strong>Base OT.</strong> We write \(\mathsf{OT.Recv}_1\), \(\mathsf{OT.Send}\) and \(\mathsf{OT.Recv}_2\) for the three local computations of the PVW08 base OT, with \(\ell = \lambda\) transfers. They are its steps 1.1 to 1.3, 1.4 to 1.8 and 2.1 to 2.3. Each takes \(\mathsf{sid}\) and the ordered pair (sender, receiver), from which it derives the common reference string.</p>
+    <p><strong>Key derivation.</strong> \(H_\mathsf{key}\) is a domain separated hash function from the group to \(\mathbb{F}_2^\lambda\).</p>
+
+    <h3>Protocol</h3>
+    <p>A failed assertion aborts the signing run.</p>
+
+    <h4>Round 1</h4>
+    <div class="steps">
+      <div class="step"><span class="n">1.1</span><div><p>For each \(j \neq i\), \(P_i\) samples \(\Delta_{j,i} \xleftarrow{\$} \mathbb{F}_2^\lambda\).</p></div></div>
+      <div class="step"><span class="n">1.2</span><div><p>For each \(j \neq i\), \(P_i\) runs \((r_{j,i}, A_{j,i}) \gets \mathsf{OT.Recv}_1(\mathsf{sid}, P_j, P_i, \Delta_{j,i})\). \(P_j\) is the sender and \(P_i\) is the receiver of this base OT.</p></div></div>
+      <div class="step"><span class="n">1.3</span><div><p><span class="mk send">⋆</span> Each \(P_i\) sends \(A_{j,i}\) to each \(P_j\).</p></div></div>
+    </div>
+
+    <h4>Round 2</h4>
+    <div class="steps">
+      <div class="step"><span class="n">2.1</span><div><p><span class="mk">•</span> Each \(P_i\) waits to receive \(A_{i,j}\) from each \(P_j\).</p></div></div>
+      <div class="step"><span class="n">2.2</span><div><p>For each \(j \neq i\), \(t \in [\lambda]\) and \(b \in \{0, 1\}\), \(P_i\) samples a message \(M^b_{i,j,t} \xleftarrow{\$} \mathbb{G}\).</p></div></div>
+      <div class="step"><span class="n">2.3</span><div><p><span class="mk assert">▲</span> For each \(j \neq i\), \(P_i\) runs \(B_{i,j} \gets \mathsf{OT.Send}(\mathsf{sid}, P_i, P_j, M_{i,j}, A_{i,j})\), which <em>asserts</em> step 1.5 of the base OT.</p></div></div>
+      <div class="step"><span class="n">2.4</span><div><p>For each \(j \neq i\), \(t \in [\lambda]\) and \(b \in \{0, 1\}\), \(P_i\) sets row \(t\) of \(K^b_{i,j}\) to \(H_\mathsf{key}(\mathsf{sid}, i, j, t, M^b_{i,j,t})\).</p></div></div>
+      <div class="step"><span class="n">2.5</span><div><p><span class="mk send">⋆</span> Each \(P_i\) sends \(B_{i,j}\) to each \(P_j\).</p></div></div>
+    </div>
+
+    <h4>Round 3</h4>
+    <div class="steps">
+      <div class="step"><span class="n">3.1</span><div><p><span class="mk">•</span> Each \(P_i\) waits to receive \(B_{j,i}\) from each \(P_j\).</p></div></div>
+      <div class="step"><span class="n">3.2</span><div><p><span class="mk assert">▲</span> For each \(j \neq i\), \(P_i\) runs \(M'_{j,i} \gets \mathsf{OT.Recv}_2(r_{j,i}, B_{j,i})\), which <em>asserts</em> step 2.2 of the base OT.</p></div></div>
+      <div class="step"><span class="n">3.3</span><div><p>For each \(j \neq i\) and \(t \in [\lambda]\), \(P_i\) sets row \(t\) of \(K^\Delta_{j,i}\) to \(H_\mathsf{key}(\mathsf{sid}, j, i, t, M'_{j,i,t})\).</p></div></div>    </div>
+    <p><strong>Output:</strong> \(P_i\) outputs \((K^0_{i,j}, K^1_{i,j}, \Delta_{j,i}, K^\Delta_{j,i})\) for each \(j \neq i\).</p>
+    <p>The protocol is correct because the base OT returns \(M'_{j,i,t} = M^b_{j,i,t}\) for \(b = \Delta_{j,i}[t]\). The two parties then hash the same point with the same inputs.</p>
+
+    <h3>Placement in the signing run</h3>
+    <p>The signers run rounds 1 and 2 of this protocol, then the three rounds of signing. Round 3 of this protocol sends nothing. The run then takes five rounds.</p>
+    <p>Round 1 of signing uses only \(K^0_{i,j}\) and \(K^1_{i,j}\), which \(P_i\) knows after step 2.4. \(P_i\) can therefore send the message of step 2.5 together with the message of step 1.4 of signing. The run then takes four rounds. Round 3 of this protocol must finish before step 2.3 of signing.</p>
+    <p>This merge is our own composition. It is not adopted until it is checked, see the <a href="#open-points" data-tab="p-intro">open points</a>.</p>
+
+    <h3>Cost</h3>
+    <p>Per ordered pair, the base OT receiver sends \(2\lambda = 256\) points and the base OT sender sends \(4\lambda = 512\) points. Each party plays both roles with every other signer. It sends \(768\) points to each of them, about 25 kB with 33-byte points.</p>
+
+    <h3>Rationale</h3>
+    <p><strong>Fresh per run.</strong> A failed consistency check in the OT extension can leak bits of \(\Delta\). A fresh \(\Delta\) in every run limits that leakage to the run that aborted. The crate makes the same choice for triple generation.</p>
+    <p><strong>Who holds</strong> \(\Delta\). The sender of the OT extension holds \(\Delta\). The choice bits of the base OT are the bits of \(\Delta\). The roles are therefore swapped between the base OT and the extension.</p>
+    <p><strong>Random messages, then a hash.</strong> PVW08 transfers group elements. The extension takes strings of \(\lambda\) bits. The sender picks random points and both sides hash them. A corrupt sender can pick its two messages freely. It could also pick its two keys in an ideal oblivious transfer, so this gives it nothing new.</p>
+    <p><strong>Hash inputs.</strong> \(i\), \(j\) and \(t\) give each pair, each direction and each transfer its own keys. \(\mathsf{sid}\) gives each run its own keys.</p>
+    <p><strong>Common reference string.</strong> The base OT derives it from \(\mathsf{sid}\) and the ordered pair. Each run, each pair and each direction gets its own string.</p>
+
+    <h3>After an assertion fails</h3>
+    <p>Any failed assertion aborts the signing run. Every value of this protocol is dropped with it.</p>
+  </div>
+
+  <div class="panel" id="p-signing">
+    <p class="src">signing.md</p>
+    <p>This document specifies the signing protocol of <a href="https://eprint.iacr.org/2023/765">[DKLs23]</a>, <code>sign</code>. Once the message is known, the signers create their <a href="#p-otkeys" data-tab="p-otkeys">OT keys</a> and then run three rounds, over one channel. No presignature and no triple is consumed.</p>
+    <p class="muted">Note: this protocol computes \(R\) as in \(R \gets k \cdot G\) and \(s\) as in \(s \gets \frac{w}{u}\) with \(u = k \cdot \phi\) and \(w = (H(m) + r x) \cdot \phi\), for a random mask \(\phi\). This is the formula of <code>docs/ecdsa/preliminaries.md</code> with numerator and denominator multiplied by \(\phi\). It requires no change on the verifier's end.</p>
+    <p>The threshold is \(t = \mathsf{MaxMalicious} + 1\). A set of parties \(\mathcal{P}_1 \subseteq \mathcal{P}_0\) of size \(N_1 \geq t\) wishes to generate an ECDSA signature. We write \(j \neq i\) for \(P_j \in \mathcal{P}_1 \setminus \{P_i\}\).</p>
+    <p>The inputs to this protocol are:</p>
+    <ol>
+      <li>The secret key share \(x_i\).</li>
+      <li>The public key \(X\) corresponding to the master secret key \(x\).</li>
+      <li>A tweak \(\epsilon\) used during key derivation.</li>
+      <li>The message hash \(h = H(m)\).</li>
+      <li>The session identifier \(\mathsf{sid}\), derived by the caller from \(\mathcal{P}_1\), \(X\), \(\epsilon\), \(h\) and a value unique to this run.</li>
+      <li>The <a href="#p-otkeys" data-tab="p-otkeys">OT keys</a> of \(P_i\) with every other \(P_j\), created in this run.</li>
+      <li>The stored seed \(\mathsf{seed}_{i,j} = \mathsf{seed}_{j,i}\) of the <a href="#p-setup" data-tab="p-setup">seed setup</a>, for every other \(P_j\).</li>
+    </ol>
+    <p><strong>Requirement:</strong> \(\mathsf{sid}\) must be unique per run, aborted runs included. The OT extension PRG and the zero shares are keyed by it.</p>
+
+    <h3>Building blocks</h3>
+    <p><strong>Commitment.</strong> \(\mathsf{Commit}(v)\) returns a commitment \(C\) and a randomizer \(\rho\). \(\mathsf{Open}(C, v, \rho)\) accepts or rejects. This is <code>commit</code> and <code>Commitment::check</code> of <code>src/crypto/commitment.rs</code>.</p>
+    <p><strong>Random VOLE.</strong> For each ordered pair \((P_i, P_j)\) the parties run one instance of <a href="#p-rvole" data-tab="p-rvole">random VOLE</a> with session id \(\mathsf{sid}_{i,j} \gets H_\mathsf{vole}(\mathsf{sid}, i, j)\). \(P_i\) is the receiver and \(P_j\) is the sender. \(P_i\) receives a random \(\chi_{i,j}\). \(P_j\) inputs \((k_j, x'_j)\). \(P_j\) receives \((c^\mathsf{u}_{j,i}, c^\mathsf{v}_{j,i})\) and \(P_i\) receives \((d^\mathsf{u}_{i,j}, d^\mathsf{v}_{i,j})\) such that:</p>
+    <div class="eq">\[\begin{aligned}
+c^\mathsf{u}_{j,i} + d^\mathsf{u}_{i,j} &amp;= k_j \cdot \chi_{i,j}\\
+c^\mathsf{v}_{j,i} + d^\mathsf{v}_{i,j} &amp;= x'_j \cdot \chi_{i,j}
+\end{aligned}\]</div>
+    <p>We write \(\mathsf{VOLE.Recv}_1\), \(\mathsf{VOLE.Send}\) and \(\mathsf{VOLE.Recv}_2\) for the three local computations of that protocol. \(E_{i,j}\) is the receiver's message and \(M_{j,i} = (\tau, \eta, \mu, \gamma)\) is the sender's message.</p>
+    <p><strong>Zero sharing.</strong> Each \(P_i\) derives a share \(\zeta_i\) such that \(\sum_i \zeta_i = 0\):</p>
+    <div class="eq">\[\zeta_i \gets \sum_{j &lt; i} H_\zeta(\mathsf{sid}, \mathsf{seed}_{i,j}) - \sum_{j &gt; i} H_\zeta(\mathsf{sid}, \mathsf{seed}_{i,j})\]</div>
+    <p>The sums range over the parties of \(\mathcal{P}_1\) only.</p>
+
+    <h3>Protocol</h3>
+    <p>A failed assertion aborts the protocol.</p>
+
+    <h4>Round 1</h4>
+    <div class="steps">
+      <div class="step"><span class="n">1.1</span><div><p>Each \(P_i\) samples a nonce share \(k_i \xleftarrow{\$} \mathbb{F}_q\) and a mask share \(\phi_i \xleftarrow{\$} \mathbb{F}_q\).</p></div></div>
+      <div class="step"><span class="n">1.2</span><div><p>Each \(P_i\) computes \(R_i \gets k_i \cdot G\) and \((C_i, \rho_i) \gets \mathsf{Commit}(\mathsf{sid}, i, R_i)\).</p></div></div>
+      <div class="step"><span class="n">1.3</span><div><p>For each \(j \neq i\), \(P_i\) runs \((\chi_{i,j}, E_{i,j}) \gets \mathsf{VOLE.Recv}_1(\mathsf{sid}_{i,j})\).</p></div></div>
+      <div class="step"><span class="n">1.4</span><div><p><span class="mk send">⋆</span> Each \(P_i\) sends \((C_i, E_{i,j})\) to each \(P_j\). The commitment \(C_i\) is the same for every \(P_j\).</p></div></div>
+    </div>
+
+    <h4>Round 2</h4>
+    <div class="steps">
+      <div class="step"><span class="n">2.1</span><div><p><span class="mk">•</span> Each \(P_i\) waits to receive \((C_j, E_{j,i})\) from each \(P_j\).</p></div></div>
+      <div class="step"><span class="n">2.2</span><div><p>Each \(P_i\) computes its zero share \(\zeta_i\), then its additive key share and public share:</p>
+        <div class="eq">\[x'_i \gets \lambda(\mathcal{P}_1)_i \cdot (x_i + \epsilon) + \zeta_i \qquad X_i \gets x'_i \cdot G\]</div></div></div>
+      <div class="step"><span class="n">2.3</span><div><p><span class="mk assert">▲</span> For each \(j \neq i\), \(P_i\) runs \((c^\mathsf{u}_{i,j}, c^\mathsf{v}_{i,j}, M_{i,j}) \gets \mathsf{VOLE.Send}(\mathsf{sid}_{j,i}, (k_i, x'_i), E_{j,i})\), which <em>asserts</em> the OT extension check.</p></div></div>
+      <div class="step"><span class="n">2.4</span><div><p>For each \(j \neq i\), \(P_i\) computes:</p>
+        <div class="eq">\[\Gamma^\mathsf{u}_{i,j} \gets c^\mathsf{u}_{i,j} \cdot G \qquad \Gamma^\mathsf{v}_{i,j} \gets c^\mathsf{v}_{i,j} \cdot G \qquad \psi_{i,j} \gets \phi_i - \chi_{i,j}\]</div></div></div>
+      <div class="step"><span class="n">2.5</span><div><p><span class="mk send">⋆</span> Each \(P_i\) sends \((R_i, \rho_i, X_i, \Gamma^\mathsf{u}_{i,j}, \Gamma^\mathsf{v}_{i,j}, \psi_{i,j}, M_{i,j})\) to each \(P_j\).</p></div></div>
+    </div>
+
+    <h4>Round 3</h4>
+    <div class="steps">
+      <div class="step"><span class="n">3.1</span><div><p><span class="mk">•</span> Each \(P_i\) waits to receive \((R_j, \rho_j, X_j, \Gamma^\mathsf{u}_{j,i}, \Gamma^\mathsf{v}_{j,i}, \psi_{j,i}, M_{j,i})\) from each \(P_j\).</p></div></div>
+      <div class="step"><span class="n">3.2</span><div><p><span class="mk assert">▲</span> Each \(P_i\) <em>asserts</em> that \(\mathsf{Open}(C_j, (\mathsf{sid}, j, R_j), \rho_j)\) accepts, for each \(j \neq i\).</p></div></div>
+      <div class="step"><span class="n">3.3</span><div><p><span class="mk assert">▲</span> For each \(j \neq i\), \(P_i\) runs \((d^\mathsf{u}_{i,j}, d^\mathsf{v}_{i,j}) \gets \mathsf{VOLE.Recv}_2(\mathsf{sid}_{i,j}, M_{j,i})\), which <em>asserts</em> the VOLE consistency check.</p></div></div>
+      <div class="step"><span class="n">3.4</span><div><p><span class="mk assert">▲</span> Each \(P_i\) <em>asserts</em> that, for each \(j \neq i\):</p>
+        <div class="eq">\[\begin{aligned}
+\chi_{i,j} \cdot R_j &amp;= d^\mathsf{u}_{i,j} \cdot G + \Gamma^\mathsf{u}_{j,i}\\
+\chi_{i,j} \cdot X_j &amp;= d^\mathsf{v}_{i,j} \cdot G + \Gamma^\mathsf{v}_{j,i}
+\end{aligned}\]</div></div></div>
+      <div class="step"><span class="n">3.5</span><div><p><span class="mk assert">▲</span> Each \(P_i\) <em>asserts</em> that \(\sum_{P_j \in \mathcal{P}_1} X_j = X + \epsilon \cdot G\).</p></div></div>
+      <div class="step"><span class="n">3.6</span><div><p>Each \(P_i\) sets \(R \gets \sum_{P_j \in \mathcal{P}_1} R_j\).</p></div></div>
+      <div class="step"><span class="n">3.7</span><div><p><span class="mk assert">▲</span> Each \(P_i\) <em>asserts</em> that \(R \neq \mathit{Identity}\) and \(R_\mathsf{x} \neq 0\), where \(R_\mathsf{x}\) is the x coordinate of \(R\) reduced modulo \(q\).</p></div></div>
+      <div class="step"><span class="n">3.8</span><div><p>Each \(P_i\) computes:</p>
+        <div class="eq">\[\begin{aligned}
+u_i &amp;\gets k_i \cdot \Big(\phi_i + \sum_{j \neq i} \psi_{j,i}\Big) + \sum_{j \neq i} \big(c^\mathsf{u}_{i,j} + d^\mathsf{u}_{i,j}\big)\\
+v_i &amp;\gets x'_i \cdot \Big(\phi_i + \sum_{j \neq i} \psi_{j,i}\Big) + \sum_{j \neq i} \big(c^\mathsf{v}_{i,j} + d^\mathsf{v}_{i,j}\big)\\
+w_i &amp;\gets h \cdot \phi_i + R_\mathsf{x} \cdot v_i
+\end{aligned}\]</div></div></div>
+      <div class="step"><span class="n">3.9</span><div><p><span class="mk send">⋆</span> Each \(P_i\) sends \((u_i, w_i)\) <strong>only to the coordinator</strong>.</p></div></div>
+    </div>
+
+    <h4>Round 3 (coordinator)</h4>
+    <div class="steps">
+      <div class="step"><span class="n">3.10</span><div><p><span class="mk">•</span> The coordinator waits to receive \((u_j, w_j)\) from every party.</p></div></div>
+      <div class="step"><span class="n">3.11</span><div><p>The coordinator sets \(u \gets \sum_j u_j\) and \(w \gets \sum_j w_j\).</p></div></div>
+      <div class="step"><span class="n">3.12</span><div><p><span class="mk assert">▲</span> The coordinator <em>asserts</em> that \(u \neq 0\) and sets \(s \gets \frac{w}{u}\).</p></div></div>
+      <div class="step"><span class="n">3.13</span><div><p><span class="mk assert">▲</span> The coordinator <em>asserts</em> that \(s \neq 0\) and that \(s \cdot R = h \cdot G + R_\mathsf{x} \cdot (X + \epsilon \cdot G)\).</p></div></div>
+      <div class="step"><span class="n">3.14</span><div><p>Perform the low-S normalization, i.e. \(s \gets -s\) if \(s \in \{\frac{q}{2}..~q-1\}\).</p></div></div>
+    </div>
+    <p><strong>Output:</strong> the signature \((R, s)\), known only to the coordinator.</p>
+    <p class="muted">Note that such a message-signature pair is only accepted by a verifier that uses the derived public key \(X + \epsilon \cdot G\).</p>
+
+    <h3>Correctness</h3>
+    <p>Let \(k = \sum_i k_i\), \(\phi = \sum_i \phi_i\) and \(x' = \sum_i x'_i\). The Lagrange coefficients sum to one and the zero shares sum to zero, so \(x' = x + \epsilon\).</p>
+    <p>Each cross term \(k_i \cdot \phi_j\) splits as \(k_i \cdot \psi_{j,i} + k_i \cdot \chi_{j,i}\). \(P_i\) holds the first part. The second part is shared between \(P_i\) and \(P_j\) as \(c^\mathsf{u}_{i,j} + d^\mathsf{u}_{j,i}\). Summing over all parties gives \(u = k \cdot \phi\), and in the same way \(\sum_i v_i = x' \cdot \phi\).</p>
+    <p>Then \(w = (h + R_\mathsf{x} \cdot x') \cdot \phi\) and \(s = \frac{h + R_\mathsf{x} \cdot x'}{k}\) with \(R = k \cdot G\).</p>
+
+    <h3>Rationale</h3>
+    <p><strong>Commitment to</strong> \(R_i\). No party can choose its \(R_i\) after seeing the others, so \(R\) is unbiased.</p>
+    <p><strong>The mask</strong> \(\phi\). Revealing \(u = k \cdot \phi\) reveals nothing about \(k\), because \(\phi\) is uniform. Dividing by \(u\) replaces the inversion of a shared secret.</p>
+    <p><strong>The checks of step 3.4.</strong> \(\chi_{i,j}\) acts as a one-time MAC key that \(P_j\) never sees. The first check binds the nonce share \(P_j\) multiplied to the \(R_j\) it opened. The second binds the key share \(P_j\) multiplied to the \(X_j\) it announced. A cheating \(P_j\) passes a check with probability \(1/q\).</p>
+    <p><strong>The check of step 3.5.</strong> It binds the announced \(X_j\) to the public key. The zero shares make each \(X_j\) look random, so the parties cannot check them one by one.</p>
+    <p><strong>The check of step 3.13.</strong> It is ECDSA verification on the full point \(R\), not only on \(R_\mathsf{x}\). Parties that were sent different openings compute different \(R\). The signature then fails this check, unless the adversary is computationally unbounded. See the <a href="#open-points" data-tab="p-intro">open points</a> for the correction that removes this condition.</p>
+    <p><strong>Zero shares.</strong> \(\lambda(\mathcal{P}_1)_i \cdot x_i\) alone is a fixed function of the key share. The zero share makes \(x'_i\) a fresh additive sharing in every run.</p>
+
+    <h3>After an assertion fails</h3>
+    <p>Any failed assertion aborts the run and no signature is output. A failure in steps 2.3, 3.3 or 3.4 means that \(P_j\) cheated in a multiplication. It may have learned OT choice bits or bits of \(\Delta\). The OT keys are created inside the run and are dropped with it. These bits are of no use in a later run. The stored seeds are not affected.</p>
+
+    <h3 id="spec-differences">Differences from the paper</h3>
+    <ol>
+      <li><strong>Coordinator.</strong> The paper sends \((u_i, w_i)\) to every party and every party outputs. Here only the coordinator receives them, as in the other schemes of this crate.</li>
+      <li><strong>Key derivation.</strong> The tweak \(\epsilon\) is our addition. It is added to the key share before linearization.</li>
+      <li><strong>Signer set.</strong> The paper signs with exactly \(t\) parties. Here any \(N_1 \geq t\) parties sign.</li>
+      <li><strong>Notation.</strong> The paper writes \(r_i\), \(\mathsf{sk}_i\), \(\mathsf{pk}_i\) and \(e\) for our \(k_i\), \(x'_i\), \(X_i\) and \(h\).</li>
+    </ol>
+  </div>
+
+  <div class="panel" id="p-rvole">
+    <p class="src">rvole.md</p>
+    <p>This document specifies the random vector oblivious linear evaluation (random VOLE) that <a href="#p-signing" data-tab="p-signing">signing</a> uses for its two secret multiplications. It is the OT-based multiplier of <a href="https://eprint.iacr.org/2019/523">[DKLs19]</a>, in the two-message form that <a href="https://eprint.iacr.org/2023/765">[DKLs23]</a> uses.</p>
+    <p>It is a two-party protocol between a receiver \(\mathcal{R}\) and a sender \(\mathcal{S}\). \(\mathcal{S}\) inputs a vector \(a \in \mathbb{F}_q^\ell\). \(\mathcal{R}\) has no input and receives a random scalar \(b\). \(\mathcal{R}\) is also the receiver of the underlying oblivious transfers. The receiver sends the first message. The output of the protocol if a trusted dealer existed would be:</p>
+    <div class="eq">\[\begin{aligned}
+&amp;b \xleftarrow{\$} \mathbb{F}_q, \quad c \xleftarrow{\$} \mathbb{F}_q^\ell\\
+&amp;d_k \gets a_k \cdot b - c_k \quad (k \in [\ell])\\
+&amp;\mathcal{S} \texttt{ gets } c\\
+&amp;\mathcal{R} \texttt{ gets } b, d
+\end{aligned}\]</div>
+    <p>Both products use the same \(b\). This is what makes it a <em>vector</em> OLE.</p>
+
+    <h3>Parameters</h3>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Symbol</th><th>Meaning</th><th>Value</th></tr></thead>
+        <tbody>
+          <tr><td>\(\kappa\)</td><td>Bit length of \(q\)</td><td>\(256\)</td></tr>
+          <tr><td>\(\lambda_s\)</td><td>Statistical security parameter</td><td>\(80\)</td></tr>
+          <tr><td>\(\ell\)</td><td>Length of the sender's input vector</td><td>\(2\)</td></tr>
+          <tr><td>\(\xi\)</td><td>Number of oblivious transfers per run</td><td>\(\kappa + 2\lambda_s = 416\)</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="muted">The value of \(\xi\) is the one of DKLs23. It is under revision, see the <a href="#open-points" data-tab="p-intro">open points</a>.</p>
+    <p>\(H_\mathsf{g}\), \(H_\theta\) and \(H_\mu\) are domain separated hash functions. \(H_\mathsf{g}\) and \(H_\theta\) output elements of \(\mathbb{F}_q\).</p>
+
+    <h3>Oblivious transfer correlation</h3>
+    <p>Each run consumes a fresh batch of \(\xi\) random oblivious transfers in which \(\mathcal{R}\) is the receiver. Each transfer carries \(2\ell\) pads that share one choice bit:</p>
+    <div class="eq">\[\begin{aligned}
+&amp;\beta_i \xleftarrow{\$} \{0, 1\}, \quad v^0_{i,m}, v^1_{i,m} \xleftarrow{\$} \mathbb{F}_q \quad (i \in [\xi],\ m \in [2\ell])\\
+&amp;\mathcal{S} \texttt{ gets } (v^0_{i,m}, v^1_{i,m})\\
+&amp;\mathcal{R} \texttt{ gets } (\beta_i, v^{\beta_i}_{i,m})
+\end{aligned}\]</div>
+    <p>The batch comes from <code>Random-OT-Extension</code> of <code>docs/ecdsa/ot_based_ecdsa/triples.md</code>, with two changes.</p>
+    <p><strong>One message.</strong> The sender no longer samples the seed \(s\) of the consistency check. Both parties set \(s \gets H(\mathsf{sid}, U)\), where \(U\) is the receiver's correlated extension message. The receiver then sends \(U\), \(x\) and \(t_1, \ldots, t_\lambda\) in a single message, which we call \(E\).</p>
+    <p><strong>Wide pads.</strong> The last two steps hash each row once per pad. The sender sets \(v^0_{i,m} \gets H_{i,m}(Q_{i\bullet})\) and \(v^1_{i,m} \gets H_{i,m}(Q_{i\bullet} + \Delta_\bullet)\). The receiver sets \(v^{\beta_i}_{i,m} \gets H_{i,m}(T_{i\bullet})\).</p>
+
+    <h3>Protocol</h3>
+    <p>The inputs to this protocol are:</p>
+    <ol>
+      <li>The session identifier \(\mathsf{sid}\), public, shared by both parties, and unique to this run.</li>
+      <li>The vector \(a \in \mathbb{F}_q^\ell\), held by \(\mathcal{S}\) only.</li>
+      <li>The <a href="#p-otkeys" data-tab="p-otkeys">OT keys</a> of the pair, in which \(\mathcal{S}\) holds \(\Delta\).</li>
+    </ol>
+    <p>A failed assertion aborts the protocol.</p>
+
+    <h4>Round 1 (receiver)</h4>
+    <div class="steps">
+      <div class="step"><span class="n">1.1</span><div><p>Run <code>Random-OT-Extension</code> as the receiver with batch size \(\xi\) and session id \(\mathsf{sid}\). Obtain \(\beta_i\), the pads \(v^{\beta_i}_{i,m}\) and the message \(E\).</p></div></div>
+      <div class="step"><span class="n">1.2</span><div><p>For \(i \in [\xi]\), compute the public gadget element \(g_i \gets H_\mathsf{g}(\mathsf{sid}, i)\).</p></div></div>
+      <div class="step"><span class="n">1.3</span><div><p>Compute \(b \gets \sum_{i \in [\xi]} \beta_i \cdot g_i\).</p></div></div>
+      <div class="step"><span class="n">1.4</span><div><p><span class="mk send">⋆</span> send \(E\).</p></div></div>
+    </div>
+    <p>\(\mathcal{R}\) knows its output \(b\) at this point, before \(\mathcal{S}\) has sent anything.</p>
+
+    <h4>Round 1 (sender)</h4>
+    <div class="steps">
+      <div class="step"><span class="n">1.5</span><div><p><span class="mk">•</span> wait to receive \(E\).</p></div></div>
+      <div class="step"><span class="n">1.6</span><div><p><span class="mk assert">▲</span> Finish <code>Random-OT-Extension</code> as the sender, which <em>asserts</em> its consistency check. Obtain the pads \((v^0_{i,m}, v^1_{i,m})\).</p></div></div>
+      <div class="step"><span class="n">1.7</span><div><p>For \(k \in [\ell]\), sample a pad \(\tilde{a}_k \xleftarrow{\$} \mathbb{F}_q\) and a check value \(\hat{a}_k \xleftarrow{\$} \mathbb{F}_q\). Set \(\alpha \gets (\tilde{a}_1, \ldots, \tilde{a}_\ell, \hat{a}_1, \ldots, \hat{a}_\ell)\).</p></div></div>
+      <div class="step"><span class="n">1.8</span><div><p>For \(i \in [\xi]\) and \(m \in [2\ell]\), compute:</p>
+        <div class="eq">\[z^\mathcal{S}_{i,m} \gets -v^0_{i,m} \qquad \tau_{i,m} \gets v^0_{i,m} - v^1_{i,m} + \alpha_m\]</div></div></div>
+      <div class="step"><span class="n">1.9</span><div><p>For \(k \in [\ell]\), compute the challenge \((\tilde{\theta}_k, \hat{\theta}_k) \gets H_\theta(\mathsf{sid}, k, E, \tau)\).</p></div></div>
+      <div class="step"><span class="n">1.10</span><div><p>For \(k \in [\ell]\), compute:</p>
+        <div class="eq">\[\begin{aligned}
+r_{i,k} &amp;\gets \tilde{\theta}_k \cdot z^\mathcal{S}_{i,k} + \hat{\theta}_k \cdot z^\mathcal{S}_{i,\ell+k} \quad (i \in [\xi])\\
+\eta_k &amp;\gets \tilde{\theta}_k \cdot \tilde{a}_k + \hat{\theta}_k \cdot \hat{a}_k
+\end{aligned}\]</div></div></div>
+      <div class="step"><span class="n">1.11</span><div><p>Compute \(\mu \gets H_\mu(\mathsf{sid}, r)\).</p></div></div>
+      <div class="step"><span class="n">1.12</span><div><p>For \(k \in [\ell]\), compute the adjustment \(\gamma_k \gets a_k - \tilde{a}_k\).</p></div></div>
+      <div class="step"><span class="n">1.13</span><div><p><span class="mk send">⋆</span> send \((\tau, \eta, \mu, \gamma)\).</p></div></div>
+      <div class="step"><span class="n">1.14</span><div><p>For \(k \in [\ell]\), compute \(c_k \gets \sum_{i \in [\xi]} g_i \cdot z^\mathcal{S}_{i,k}\).</p></div></div>
+    </div>
+
+    <h4>Round 2 (receiver)</h4>
+    <div class="steps">
+      <div class="step"><span class="n">2.1</span><div><p><span class="mk">•</span> wait to receive \((\tau, \eta, \mu, \gamma)\).</p></div></div>
+      <div class="step"><span class="n">2.2</span><div><p>For \(i \in [\xi]\) and \(m \in [2\ell]\), compute \(z^\mathcal{R}_{i,m} \gets v^{\beta_i}_{i,m} + \beta_i \cdot \tau_{i,m}\).</p></div></div>
+      <div class="step"><span class="n">2.3</span><div><p>For \(k \in [\ell]\), compute \((\tilde{\theta}_k, \hat{\theta}_k) \gets H_\theta(\mathsf{sid}, k, E, \tau)\).</p></div></div>
+      <div class="step"><span class="n">2.4</span><div><p>For \(i \in [\xi]\) and \(k \in [\ell]\), compute:</p>
+        <div class="eq">\[r'_{i,k} \gets \beta_i \cdot \eta_k - \tilde{\theta}_k \cdot z^\mathcal{R}_{i,k} - \hat{\theta}_k \cdot z^\mathcal{R}_{i,\ell+k}\]</div></div></div>
+      <div class="step"><span class="n">2.5</span><div><p><span class="mk assert">▲</span> <em>assert</em> that \(H_\mu(\mathsf{sid}, r') = \mu\).</p></div></div>
+      <div class="step"><span class="n">2.6</span><div><p>For \(k \in [\ell]\), compute \(d_k \gets b \cdot \gamma_k + \sum_{i \in [\xi]} g_i \cdot z^\mathcal{R}_{i,k}\).</p></div></div>
+    </div>
+    <p><strong>Output:</strong> \(\mathcal{S}\) outputs \(c\). \(\mathcal{R}\) outputs \(b\) and \(d\).</p>
+    <p>The protocol is correct because \(z^\mathcal{S}_{i,m} + z^\mathcal{R}_{i,m} = \beta_i \cdot \alpha_m\). Then \(r'_{i,k} = r_{i,k}\), and</p>
+    <div class="eq">\[c_k + d_k = \tilde{a}_k \cdot \sum_i \beta_i \cdot g_i + b \cdot (a_k - \tilde{a}_k) = a_k \cdot b\]</div>
+
+    <h3>Cost</h3>
+    <p>\(\mathcal{R}\) sends the extension message \(E\). \(\mathcal{S}\) sends \(2\ell\xi + 2\ell\) scalars and one hash. For the parameters above this is \(1668\) scalars, about 53 kB.</p>
+
+    <h3>Rationale</h3>
+    <p><strong>The receiver sends first.</strong> \(\mathcal{R}\) learns \(b\) from its own choice bits. A caller can therefore use \(b\) in its first round. Signing relies on this to finish in three rounds.</p>
+    <p><strong>One batch for all pads.</strong> \(\mathcal{S}\) could cheat by using a different \(b\) for each entry of \(a\). Tying the \(2\ell\) pads of a transfer to one choice bit removes that freedom.</p>
+    <p><strong>Random pad and adjustment.</strong> The transfers multiply the random \(\tilde{a}_k\) by \(b\). The adjustment \(\gamma_k\) turns this into a product with \(a_k\). \(\gamma_k\) is masked by \(\tilde{a}_k\), and \(\eta_k\) is masked by \(\hat{a}_k\).</p>
+    <p><strong>Consistency check.</strong> A malicious \(\mathcal{S}\) can use different values of \(\alpha_m\) in different transfers. The check catches this unless \(\mathcal{S}\) guesses the choice bits of the transfers it tampered with. Each guess passes with probability \(1/2\), and a passed check tells it that the guesses were right. The \(2\lambda_s\) extra transfers leave \(b\) close to uniform after this leakage.</p>
+    <p><strong>Challenge after commitment.</strong> The challenge hashes \(\tau\), which fixes every value \(\mathcal{S}\) is tested on. It must also hash \(E\) and \(\mathsf{sid}\), so that a proof cannot be replayed in another run.</p>
+    <p><strong>Malicious receiver.</strong> \(\mathcal{R}\) can only sample \(\beta\) from the wrong distribution. This is the same as choosing a non-uniform \(b\), which the functionality allows.</p>
+
+    <h3>Requirements on the caller</h3>
+    <ol>
+      <li>\(\mathsf{sid}\) must be unique per run, aborted runs included. The extension PRG is keyed by it.</li>
+      <li>A run consumes its batch of transfers. Pads are never reused.</li>
+      <li>When \(\mathcal{R}\)'s assertion fails, \(\mathcal{S}\) may have learned choice bits. \(\mathcal{R}\) discards \(b\) and every value derived from it.</li>
+      <li>The base OT keys are created for one signing run. They are never used in another run.</li>
+    </ol>
+  </div>
+</section>
+
+</div>
+<script>
+(function () {
+  var cells = document.querySelectorAll("button.cell");
+  var details = document.querySelectorAll(".detail");
+  details.forEach(function (d) { d.hidden = true; });
+  cells.forEach(function (cell) {
+    cell.addEventListener("click", function () {
+      var wasOpen = cell.getAttribute("aria-expanded") === "true";
+      cells.forEach(function (c) { c.setAttribute("aria-expanded", "false"); });
+      details.forEach(function (d) { d.hidden = true; });
+      if (!wasOpen) {
+        cell.setAttribute("aria-expanded", "true");
+        document.getElementById(cell.getAttribute("aria-controls")).hidden = false;
+      }
+    });
+  });
+})();
+</script>
+<script>
+(function () {
+  var links = document.querySelectorAll(".nav-link");
+  var spec = document.getElementById("spec");
+  var panels = spec.querySelectorAll(".panel");
+  var plan = document.querySelectorAll(".page > header, .page > section:not(#spec)");
+  // A falsy doc shows the plan. A panel id shows that spec document.
+  function show(doc) {
+    plan.forEach(function (el) { el.hidden = !!doc; });
+    spec.hidden = !doc;
+    panels.forEach(function (p) { p.hidden = p.id !== doc; });
+    links.forEach(function (a) {
+      if ((a.getAttribute("data-doc") || "") === (doc || "")) {
+        a.setAttribute("aria-current", "page");
+        a.scrollIntoView({ block: "nearest", inline: "nearest" });
+      } else {
+        a.removeAttribute("aria-current");
+      }
+    });
+  }
+  links.forEach(function (a) {
+    a.addEventListener("click", function (e) {
+      e.preventDefault();
+      show(a.getAttribute("data-doc"));
+      window.scrollTo(0, 0);
+    });
+  });
+  document.querySelectorAll("a[data-tab]").forEach(function (a) {
+    a.addEventListener("click", function () { show(a.getAttribute("data-tab")); });
+  });
+  document.querySelectorAll('a[href="#spec"]').forEach(function (a) {
+    a.addEventListener("click", function () { show("p-intro"); });
+  });
+  show(null);
+})();
+</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/contrib/auto-render.min.js"></script>
+<script>
+  if (window.renderMathInElement) {
+    renderMathInElement(document.getElementById("spec"), {
+      delimiters: [
+        { left: "\\[", right: "\\]", display: true },
+        { left: "\\(", right: "\\)", display: false }
+      ],
+      fleqn: true,
+      throwOnError: false
+    });
+  }
+</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mermaid/10.9.1/mermaid.min.js"></script>
+<script>
+  if (window.mermaid) {
+    var dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+    mermaid.initialize({ startOnLoad: true, theme: dark ? "dark" : "neutral" });
+  }
+</script>
+</body>
+</html>
