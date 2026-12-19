@@ -3868,6 +3868,7 @@ dependencies = [
  "mpc-primitives",
  "near-mpc-bounded-collections",
  "near-mpc-contract-interface",
+ "proptest",
  "rstest",
  "serde",
  "serde_json",
