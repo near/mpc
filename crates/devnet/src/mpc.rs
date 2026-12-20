@@ -35,7 +35,8 @@ use near_mpc_sdk::update;
 use near_primitives::types::{BlockReference, Finality, FunctionArgs};
 use near_primitives::views::QueryRequest;
 use node_types::http_server::StaticWebData;
-use rand::rngs::OsRng;
+use rand::rand_core::UnwrapErr;
+use rand::rngs::SysRng;
 use reqwest::Client;
 use std::sync::Arc;
 
@@ -84,7 +85,7 @@ async fn update_mpc_network(
 
     let num_existing = mpc_setup.participants.len();
     for account_id in funded_accounts.into_iter().skip(num_existing) {
-        let p2p_private_key = SigningKey::generate(&mut OsRng);
+        let p2p_private_key = SigningKey::generate(&mut UnwrapErr(SysRng));
         let p2p_public_key = p2p_private_key.verifying_key();
         accounts
             .account_mut(&account_id)

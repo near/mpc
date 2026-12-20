@@ -1,18 +1,17 @@
 use super::foreign_chain::{self, ForeignChainWhitelist};
 use super::handler;
 use super::migrations::{self, ContractMigrationInfo};
-use super::near_data_wipe;
 use super::participants;
 use super::stats;
 use super::{IndexerAPI, IndexerState};
 #[cfg(feature = "network-hardship-simulation")]
 use crate::config;
-use crate::home_paths;
 use crate::indexer::configs::IndexerConfigExt;
 use crate::indexer::tee;
 use crate::indexer::tx_sender::{TransactionProcessorHandle, TransactionSender};
 use crate::types::LogTransaction;
 use chain_gateway::ChainGateway;
+use chain_gateway::near_data_wipe;
 use ed25519_dalek::{SigningKey, VerifyingKey};
 use mpc_node_config::IndexerConfig;
 use near_account_id::AccountId;
@@ -65,6 +64,7 @@ pub fn spawn_real_indexer(
     tls_public_key: VerifyingKey,
     tx_logger: impl LogTransaction,
     shutdown_token: CancellationToken,
+    actor_system: ActorSystem,
 ) -> IndexerAPI<impl TransactionSender> {
     let (contract_state_sender_oneshot, contract_state_receiver_oneshot) = oneshot::channel();
     let (migration_info_sender_oneshot, migration_info_receiver_oneshot) = oneshot::channel();
@@ -102,6 +102,9 @@ pub fn spawn_real_indexer(
                 .load_near_config()
                 .expect("near config is present");
 
+            // TODO(#2112): once the node is started with `ChainGateway::start`, set the token with
+            // `NodeConfig::with_wipe_near_data_token` and remove everything from here to the
+            // `expect` below.
             // Operator-driven one-time wipe: when `wipe_near_data_token` is non-zero
             // and differs from the last applied value, wipe the data dir. Must run
             // here, after the config is loaded but before `start_near_node` below
@@ -110,7 +113,7 @@ pub fn spawn_real_indexer(
             // the next restart.
             let hot_store_path = match near_config.config.store.path.as_deref() {
                 Some(path) => home_dir.join(path),
-                None => home_paths::near_data_dir(&home_dir),
+                None => chain_gateway::near_data_dir(&home_dir),
             };
             near_data_wipe::wipe_near_data_if_requested(
                 &home_dir,
@@ -126,7 +129,7 @@ pub fn spawn_real_indexer(
             let near_node = Indexer::start_near_node(
                 &near_indexer_config,
                 near_config.clone(),
-                ActorSystem::new(),
+                actor_system,
             )
             .await
             .expect("near node has started");

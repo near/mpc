@@ -2,7 +2,8 @@ use crate::network::wire_format::CKDTaskId;
 use std::time::Duration;
 
 use anyhow::Context;
-use rand::rngs::OsRng;
+use rand::rand_core::UnwrapErr;
+use rand::rngs::SysRng;
 use tokio::time;
 
 use near_mpc_contract_interface::types as dtos;
@@ -50,9 +51,12 @@ impl CKDProvider {
             )
             .context("Could not choose active participants for a ckd")?;
 
-        let channel = self
-            .client
-            .new_channel_for_task(CKDTaskId::Ckd { id }, participants)?;
+        let channel = self.client.new_channel_for_task(
+            CKDTaskId::Ckd {
+                id: id.yield_receipt_id(),
+            },
+            participants,
+        )?;
 
         let keygen_output = keyshare.keygen_output;
         let public_key = keygen_output.public_key;
@@ -167,7 +171,7 @@ impl MpcLeaderCentricComputation<Option<(ElementG1, ElementG1)>> for CKDComputat
                     self.keygen_output,
                     app_id,
                     ElementG1::try_from(&pk)?,
-                    OsRng,
+                    UnwrapErr(SysRng),
                 )?;
                 Ckd::run(channel, protocol).await?
             }
@@ -181,7 +185,7 @@ impl MpcLeaderCentricComputation<Option<(ElementG1, ElementG1)>> for CKDComputat
                     self.keygen_output,
                     app_id,
                     PublicVerificationKey::new(pk1, pk2),
-                    OsRng,
+                    UnwrapErr(SysRng),
                 )?;
                 CkdPv::run(channel, protocol).await?
             }

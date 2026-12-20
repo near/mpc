@@ -2,7 +2,7 @@ use crate::participant_count::ParticipantCount;
 use borsh::{BorshDeserialize, BorshSerialize};
 use serde::{Deserialize, Serialize};
 
-/// One definition for both thresholds so their API and encodings cannot drift apart.
+/// One definition for all thresholds so their API and encodings cannot drift apart.
 macro_rules! define_threshold {
     ($(#[$meta:meta])* $name:ident) => {
         $(#[$meta])*
@@ -66,23 +66,42 @@ impl From<GovernanceThreshold> for ReconstructionThreshold {
     }
 }
 
+define_threshold!(
+    /// Per-domain number of participants that must be online to produce an output. Distinct from
+    /// the domain's [`ReconstructionThreshold`].
+    SigningThreshold
+);
+
 #[cfg(test)]
 #[expect(non_snake_case)]
 mod tests {
-    use super::{GovernanceThreshold, ParticipantCount, ReconstructionThreshold};
+    use super::{GovernanceThreshold, ParticipantCount, ReconstructionThreshold, SigningThreshold};
 
     #[test]
     fn is_met_by__should_hold_at_and_above_the_threshold_only() {
         // Given
         let governance = GovernanceThreshold::new(3);
         let reconstruction = ReconstructionThreshold::new(3);
+        let signing = SigningThreshold::new(3);
         let counts = [2, 3, 4].map(ParticipantCount::new);
 
         // When
-        let met =
-            counts.map(|count| (governance.is_met_by(count), reconstruction.is_met_by(count)));
+        let met = counts.map(|count| {
+            (
+                governance.is_met_by(count),
+                reconstruction.is_met_by(count),
+                signing.is_met_by(count),
+            )
+        });
 
         // Then
-        assert_eq!(met, [(false, false), (true, true), (true, true)]);
+        assert_eq!(
+            met,
+            [
+                (false, false, false),
+                (true, true, true),
+                (true, true, true)
+            ]
+        );
     }
 }

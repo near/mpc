@@ -1,3 +1,5 @@
+#![expect(non_snake_case)]
+
 use std::assert_matches;
 use std::path::PathBuf;
 
@@ -7,7 +9,7 @@ use mpc_attestation::attestation::{Attestation, VerificationError};
 use near_mpc_crypto_types::Ed25519PublicKey;
 use node_types::http_server::StaticWebData;
 use rstest::rstest;
-use test_utils::attestation::{self, AttestationFixture, DSTACK_0_5_8, DSTACK_0_6_5};
+use test_utils::attestation::{self, AttestationFixture, DSTACK_0_5_8, DSTACK_0_6_5, DSTACK_0_6_8};
 
 fn make_static_web_data(fixture: &AttestationFixture) -> StaticWebData {
     StaticWebData {
@@ -35,7 +37,7 @@ fn make_args(
 
 #[rstest]
 fn full_verification_succeeds_with_valid_attestation(
-    #[values(&DSTACK_0_5_8, &DSTACK_0_6_5)] fixture: &AttestationFixture,
+    #[values(&DSTACK_0_5_8, &DSTACK_0_6_5, &DSTACK_0_6_8)] fixture: &AttestationFixture,
 ) {
     let static_data = make_static_web_data(fixture);
 
@@ -67,7 +69,7 @@ fn full_verification_succeeds_with_valid_attestation(
 
 #[rstest]
 fn verification_fails_with_wrong_image_hash(
-    #[values(&DSTACK_0_5_8, &DSTACK_0_6_5)] fixture: &AttestationFixture,
+    #[values(&DSTACK_0_5_8, &DSTACK_0_6_5, &DSTACK_0_6_8)] fixture: &AttestationFixture,
 ) {
     let static_data = make_static_web_data(fixture);
 
@@ -94,7 +96,7 @@ fn verification_fails_with_wrong_image_hash(
 
 #[rstest]
 fn verification_fails_with_wrong_compose_file(
-    #[values(&DSTACK_0_5_8, &DSTACK_0_6_5)] fixture: &AttestationFixture,
+    #[values(&DSTACK_0_5_8, &DSTACK_0_6_5, &DSTACK_0_6_8)] fixture: &AttestationFixture,
 ) {
     let static_data = make_static_web_data(fixture);
 
@@ -172,7 +174,6 @@ fn run_verification_rejects_mock_attestation() {
 }
 
 #[test]
-#[expect(non_snake_case)]
 fn verify_at_timestamp__should_reject_dev_image_attestation_with_default_measurements() {
     // Given
     let fixture = &DSTACK_0_5_8;
@@ -195,11 +196,11 @@ fn verify_at_timestamp__should_reject_dev_image_attestation_with_default_measure
     );
 }
 
-#[test]
-#[expect(non_snake_case)]
-fn verify_at_timestamp__should_accept_dstack_0_6_5_attestation_with_default_measurements() {
+#[rstest]
+fn verify_at_timestamp__should_accept_release_image_attestation_with_default_measurements(
+    #[values(&DSTACK_0_6_5, &DSTACK_0_6_8)] fixture: &AttestationFixture,
+) {
     // Given
-    let fixture = &DSTACK_0_6_5;
     let static_data = make_static_web_data(fixture);
     let dir = tempfile::tempdir().unwrap();
     let compose_path = dir.path().join("launcher-compose.yaml");

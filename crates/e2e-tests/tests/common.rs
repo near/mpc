@@ -331,7 +331,7 @@ pub fn must_load_tee_verifier_wasm() -> Vec<u8> {
 
 /// Payload matching the signature scheme of `domain`. Panics for
 /// non-signing curves.
-pub fn must_get_payload_for_domain(domain: &DomainConfig, rng: &mut impl rand::Rng) -> Payload {
+pub fn must_get_payload_for_domain(domain: &DomainConfig, rng: &mut impl rand::RngExt) -> Payload {
     match Curve::from(domain.protocol) {
         Curve::Secp256k1 => generate_ecdsa_payload(rng),
         Curve::Edwards25519 => generate_eddsa_payload(rng),
@@ -339,19 +339,19 @@ pub fn must_get_payload_for_domain(domain: &DomainConfig, rng: &mut impl rand::R
     }
 }
 
-pub fn generate_ecdsa_payload(rng: &mut impl rand::Rng) -> Payload {
+pub fn generate_ecdsa_payload(rng: &mut impl rand::RngExt) -> Payload {
     let mut bytes = [0u8; 32];
     rng.fill(&mut bytes);
     Payload::Ecdsa(bytes.into())
 }
 
-pub fn generate_eddsa_payload(rng: &mut impl rand::Rng) -> Payload {
+pub fn generate_eddsa_payload(rng: &mut impl rand::RngExt) -> Payload {
     let mut bytes = [0u8; 32];
     rng.fill(&mut bytes);
     Payload::Eddsa(bytes.into())
 }
 
-pub fn generate_ckd_app_public_key(rng: &mut impl rand::Rng) -> CKDAppPublicKey {
+pub fn generate_ckd_app_public_key(rng: &mut impl rand::RngExt) -> CKDAppPublicKey {
     let point = G1Projective::generator() * Scalar::from(rng.next_u64());
     CKDAppPublicKey::AppPublicKey(Bls12381G1PublicKey::from(&point))
 }
@@ -420,7 +420,7 @@ pub fn must_get_domain(running: &RunningContractState, protocol_type: Protocol) 
 pub async fn send_sign_request(
     cluster: &e2e_tests::MpcCluster,
     running: &RunningContractState,
-    rng: &mut impl rand::Rng,
+    rng: &mut impl rand::RngExt,
     account_id: &near_kit::AccountId,
 ) -> anyhow::Result<()> {
     let domain = running
@@ -446,7 +446,7 @@ pub async fn send_sign_request(
 pub async fn sign_all_domains(
     cluster: &MpcCluster,
     running: &RunningContractState,
-    rng: &mut impl rand::Rng,
+    rng: &mut impl rand::RngExt,
 ) {
     let sign_domains = running
         .domains
@@ -482,7 +482,7 @@ pub async fn sign_all_domains(
 pub async fn send_ckd_request(
     cluster: &e2e_tests::MpcCluster,
     running: &RunningContractState,
-    rng: &mut impl rand::Rng,
+    rng: &mut impl rand::RngExt,
     account_id: &near_account_id::AccountId,
 ) -> anyhow::Result<()> {
     let domain = running

@@ -134,8 +134,6 @@ struct ForeignChainsProviderCounts {
     bitcoin: usize,
     #[serde(skip_serializing_if = "is_zero")]
     ethereum: usize,
-    #[serde(rename = "abstract", skip_serializing_if = "is_zero")]
-    abstract_chain: usize,
     #[serde(skip_serializing_if = "is_zero")]
     starknet: usize,
     #[serde(skip_serializing_if = "is_zero")]
@@ -166,7 +164,6 @@ impl From<ForeignChainsConfig> for ForeignChainsProviderCounts {
             solana: config.solana.map_or(0, |c| c.providers.len()),
             bitcoin: config.bitcoin.map_or(0, |c| c.providers.len()),
             ethereum: config.ethereum.map_or(0, |c| c.providers.len()),
-            abstract_chain: config.abstract_chain.map_or(0, |c| c.providers.len()),
             starknet: config.starknet.map_or(0, |c| c.providers.len()),
             bnb: config.bnb.map_or(0, |c| c.providers.len()),
             base: config.base.map_or(0, |c| c.providers.len()),
@@ -200,7 +197,6 @@ async fn debug_nearcore_config(State(state): State<WebServerState>) -> Json<serd
 
 #[derive(Clone)]
 pub struct DebugRequest {
-    pub kind: DebugRequestKind,
     responder: mpsc::Sender<String>,
 }
 
@@ -210,22 +206,9 @@ impl DebugRequest {
     }
 }
 
-#[derive(Clone)]
-pub enum DebugRequestKind {
-    RecentSignatures,
-    RecentCKDs,
-    RecentVerifyForeignTxs,
-}
-
-async fn debug_request_from_node(
-    State(state): State<WebServerState>,
-    request: DebugRequestKind,
-) -> Result<String, AnyhowErrorWrapper> {
+async fn debug_requests(State(state): State<WebServerState>) -> Result<String, AnyhowErrorWrapper> {
     let (sender, mut receiver) = mpsc::channel(1);
-    let request = DebugRequest {
-        kind: request,
-        responder: sender,
-    };
+    let request = DebugRequest { responder: sender };
     if state.debug_request_sender.send(request).is_err() {
         return Err(anyhow::anyhow!("Error: node not in the Running state").into());
     }
@@ -233,14 +216,6 @@ async fn debug_request_from_node(
         return Err(anyhow::anyhow!("Node dropped the debug request").into());
     };
     Ok(response)
-}
-
-async fn debug_signatures(state: State<WebServerState>) -> Result<String, AnyhowErrorWrapper> {
-    debug_request_from_node(state, DebugRequestKind::RecentSignatures).await
-}
-
-async fn debug_ckds(state: State<WebServerState>) -> Result<String, AnyhowErrorWrapper> {
-    debug_request_from_node(state, DebugRequestKind::RecentCKDs).await
 }
 
 async fn migrations(state: State<WebServerState>) -> Json<(u64, ContractMigrationInfo)> {
@@ -330,8 +305,7 @@ pub async fn start_web_server(
     let router = axum::Router::new()
         .route("/metrics", axum::routing::get(metrics))
         .route("/debug/tasks", axum::routing::get(debug_tasks))
-        .route("/debug/signatures", axum::routing::get(debug_signatures))
-        .route("/debug/ckds", axum::routing::get(debug_ckds))
+        .route("/debug/requests", axum::routing::get(debug_requests))
         .route("/debug/contract", axum::routing::get(contract_state))
         .route(
             "/debug/recent_transactions",
@@ -395,7 +369,6 @@ mod tests {
     const SOLANA_RPC_URL: &str = "https://solana-mainnet.g.alchemy.com/v2/";
     const BITCOIN_RPC_URL: &str = "https://rpc.ankr.com/btc/{api_key}";
     const ETHEREUM_RPC_URL: &str = "https://eth-mainnet.g.alchemy.com/v2/";
-    const ABSTRACT_RPC_URL: &str = "https://api.testnet.abs.xyz";
     const BNB_RPC_URL: &str = "https://bsc-rpc.publicnode.com";
     const BASE_RPC_URL: &str = "https://base.publicnode.com";
     const STARKNET_RPC_URL: &str = "https://starknet-mainnet.blastapi.io/";
@@ -492,11 +465,6 @@ mod tests {
                         },
                     },
                 )),
-                abstract_chain: Some(test_chain(
-                    PROVIDER_PUBLIC,
-                    ABSTRACT_RPC_URL,
-                    AuthConfig::None,
-                )),
                 bnb: Some(test_chain(PROVIDER_PUBLIC, BNB_RPC_URL, AuthConfig::None)),
                 base: Some(test_chain(PROVIDER_PUBLIC, BASE_RPC_URL, AuthConfig::None)),
                 starknet: Some(test_chain(
@@ -577,7 +545,6 @@ mod tests {
             "solana",
             "bitcoin",
             "ethereum",
-            "abstract",
             "starknet",
             "bnb",
             "base",
@@ -607,7 +574,6 @@ mod tests {
             SOLANA_RPC_URL,
             BITCOIN_RPC_URL,
             ETHEREUM_RPC_URL,
-            ABSTRACT_RPC_URL,
             BNB_RPC_URL,
             BASE_RPC_URL,
             STARKNET_RPC_URL,

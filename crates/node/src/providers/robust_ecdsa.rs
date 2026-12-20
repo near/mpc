@@ -85,6 +85,7 @@ impl SignatureProvider for RobustEcdsaSignatureProvider {
     type KeygenOutput = KeygenOutput;
     type Signature = Signature;
     type TaskId = RobustEcdsaTaskId;
+    type RequestId = SignatureId;
 
     async fn make_signature(
         &self,
@@ -138,7 +139,7 @@ impl SignatureProvider for RobustEcdsaSignatureProvider {
                 RobustEcdsaTaskId::Signature { id } => {
                     ROBUST_ECDSA_TASK_MONITORS
                         .make_signature_follower
-                        .instrument(self.make_signature_follower(channel, id))
+                        .instrument(self.make_signature_follower(channel, id.into()))
                         .await?;
                 }
             },
@@ -158,7 +159,7 @@ impl SignatureProvider for RobustEcdsaSignatureProvider {
 
 /// Derives `(num_signers, max_malicious)` for robust-ECDSA from the domain's
 /// reconstruction threshold `t`, with `num_signers` taken from
-/// [`Protocol::required_active_signers`] so node and contract agree on it.
+/// [`Protocol::signing_threshold`] so node and contract agree on it.
 /// Returns an error if `t < 2`, which the contract's threshold validation
 /// already rejects.
 pub(super) fn compute_thresholds(
@@ -173,7 +174,8 @@ pub(super) fn compute_thresholds(
         .checked_sub(1)
         .ok_or_else(|| anyhow::anyhow!("robust-ECDSA max_malicious underflow for t={t}"))?;
     let num_signers: usize = Protocol::RobustEcdsa
-        .required_active_signers(reconstruction_threshold)
+        .signing_threshold(reconstruction_threshold)
+        .value()
         .try_into()?;
     Ok((num_signers, MaxMalicious::from(max_malicious)))
 }

@@ -8,11 +8,11 @@ pub mod sandbox;
 /// Single source of truth shared by the e2e-tests crate and the contract test crates.
 /// `scripts/check-sandbox-image-version.sh` enforces that this stays in lockstep with
 /// the workspace's nearcore tag.
-pub const DEFAULT_SANDBOX_VERSION: &str = "2.15.0-rc.1";
+pub const DEFAULT_SANDBOX_VERSION: &str = "2.15.0";
 
 /// Protocol version mainnet runs. It can lag behind [`DEFAULT_SANDBOX_VERSION`]'s
 /// protocol until validators vote the upgrade in.
-pub const MAINNET_PROTOCOL_VERSION: u32 = 88;
+pub const MAINNET_PROTOCOL_VERSION: u32 = 89;
 
 /// Genesis overrides that start a sandbox at `protocol_version` instead of its
 /// binary's latest protocol.
