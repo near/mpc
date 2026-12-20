@@ -304,15 +304,15 @@ impl MpcClient {
                             }
                             Request::VerifyForeignTx(request) => {
                                 if let Err(err) = self.verify_foreign_tx_request_store.add(request) {
-                                            tracing
-                                }::warn!(?err, "verify foreign tx request not stored");
-                                    }
+                                    tracing::warn!(?err, "verify foreign tx request not stored");
+                                }
                             }
                         }
                     }
 
                     // TODO(#3032): remove completed & finalized requests from store
                     pending_requests.notify_new_block(requests_update);
+                }
                 debug_request = debug_receiver.recv() => {
                     if let Ok(debug_request) = debug_request {
                         debug_request.respond(format!("{:?}", pending_requests));
