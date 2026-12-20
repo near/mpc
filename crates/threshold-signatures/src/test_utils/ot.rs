@@ -8,9 +8,7 @@ use rand_core::CryptoRng;
 pub use crate::ecdsa::ot::bits::BitVector;
 
 use crate::crypto::{constants::SECURITY_PARAMETER, hash, session_id::SessionId};
-use crate::ecdsa::ot::base::co15::{self, BatchRandomOTOutputSender};
 use crate::ecdsa::ot::base::pvw08::{self, ChosenMessages, Crs};
-use crate::ecdsa::ot::bits::SquareBitMatrix;
 use crate::ecdsa::{Field, ProjectivePoint, Secp256K1ScalarField};
 use crate::errors::ProtocolError;
 use crate::participants::Participant;
@@ -57,32 +55,6 @@ pub fn run_pvw08_batch_ot(
         &mut internal::make_protocol(comms_r, receiver),
     )?;
     Ok(output)
-}
-
-/// Runs the CO15 batch random OT between two parties.
-pub fn run_co15_batch_random_ot()
--> Result<(BatchRandomOTOutputSender, (BitVector, SquareBitMatrix)), ProtocolError> {
-    let mut rng = MockCryptoRng::seed_from_u64(42);
-    let (s, r) = parties();
-    let comms_s = Comms::with_buffer_capacity(usize::MAX);
-    let comms_r = Comms::with_buffer_capacity(usize::MAX);
-
-    let y = co15::batch_random_ot_sender_helper(&mut rng);
-    let (delta, x) = co15::batch_random_ot_receiver_random_helper(&mut rng);
-    let chan_s = comms_s.private_channel(s, r);
-    let chan_r = comms_r.private_channel(r, s);
-    let sender = async move { co15::batch_random_ot_sender(chan_s, &y).await };
-    let receiver = async move {
-        let k = co15::batch_random_ot_receiver(chan_r, &delta, &x).await?;
-        Ok((delta, k))
-    };
-
-    run_two_party_protocol(
-        s,
-        r,
-        &mut internal::make_protocol(comms_s, sender),
-        &mut internal::make_protocol(comms_r, receiver),
-    )
 }
 
 fn parties() -> (Participant, Participant) {

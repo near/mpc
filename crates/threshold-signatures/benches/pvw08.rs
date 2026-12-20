@@ -52,10 +52,10 @@ fn bench_steps(c: &mut Criterion) {
     group.finish();
 }
 
-/// Both base OTs end to end, with both parties. The PVW08 run excludes the
-/// derivation of the string and the sampling of its inputs.
-fn bench_against_co15(c: &mut Criterion) {
-    let mut group = c.benchmark_group("Base_OT_128");
+/// One batch end to end, with both parties. It excludes the derivation of
+/// the string and the sampling of its inputs.
+fn bench_batch(c: &mut Criterion) {
+    let mut group = c.benchmark_group("PVW08");
     let mut rng = MockCryptoRng::seed_from_u64(42);
     let sender = Participant::from(0u32);
     let receiver = Participant::from(1u32);
@@ -64,7 +64,7 @@ fn bench_against_co15(c: &mut Criterion) {
     let messages = ot::random_pvw08_messages(&mut rng);
     let choices = ot::BitVector::random(&mut rng);
 
-    group.bench_function("pvw08", |b| {
+    group.bench_function("batch_ot", |b| {
         b.iter_batched(
             || (derive(), derive()),
             |(sender_crs, receiver_crs)| {
@@ -76,14 +76,9 @@ fn bench_against_co15(c: &mut Criterion) {
             BatchSize::SmallInput,
         );
     });
-    group.bench_function("co15", |b| {
-        b.iter(|| {
-            hint::black_box(ot::run_co15_batch_random_ot().expect("protocol should succeed"))
-        });
-    });
     group.finish();
 }
 
-criterion_group!(benches, bench_steps, bench_against_co15);
+criterion_group!(benches, bench_steps, bench_batch);
 
 criterion_main!(benches);

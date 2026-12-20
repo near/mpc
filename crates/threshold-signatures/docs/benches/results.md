@@ -250,23 +250,18 @@ NUM_PARTICIPANTS=15 THRESHOLD=8 LATENCY_MS=100 cargo bench -p threshold-signatur
 ## PVW08 base OT
 
 The `pvw08` bench measures the PVW08 messy-mode batch OT (see [pvw08.md](../ecdsa/pvw08.md)) on
-secp256k1 and compares it with the CO15 base OT that triple generation uses today. The numbers
-below were measured in December 2026 on an **Intel Core Ultra 9 288V** with **32 GB RAM**. Each
-time is the Criterion point estimate over 100 samples, for a batch of 128 transfers.
+secp256k1. The numbers below were measured in December 2026 on an **Intel Core Ultra 9 288V**
+with **32 GB RAM**. Each time is the Criterion point estimate over 100 samples, for a batch of
+128 transfers.
 
-The first table runs both protocols end to end. This is a naive measurement in the sense of
+The first table runs one batch end to end. This is a naive measurement in the sense of
 [Naive Technique](#naive-technique): both parties run in one process, without network latency.
-The time includes the sampling of each party's randomness. For PVW08 it excludes the derivation
-of the common reference string, which a pair of parties computes once for many batches, and the
+The time includes the sampling of each party's randomness. It excludes the derivation of the
+common reference string, which a pair of parties computes once for many batches, and the
 sampling of the sender's messages.
-
-The two runs do not do the same work, so the ratio is not that of a drop-in replacement. CO15 is
-a random OT: it hashes its outputs into 128-bit keys within the measured time. The PVW08 run
-transfers messages that it is given and outputs group elements, without deriving keys from them.
 
 | Base OT | Transfers | Sender + receiver |
 |:-------:|:---------:|------------------:|
-| **CO15**  | 128 | 25.09 ms |
 | **PVW08** | 128 | 73.86 ms |
 
 The second table splits PVW08 into its steps, each measured in isolation. The step numbers are
@@ -280,9 +275,9 @@ those of the specification.
 | Sender message masking (1.7) | 0.05 ms |
 | Receiver decryption (2.3) | 5.27 ms |
 
-Reading: PVW08 costs about three times the computation of CO15 for the same batch. The sender's
-randomization is the largest step: it computes eight scalar multiplications per transfer, against
-two for the receiver's public keys and one for its decryption. The four steps add up to about
+Reading: the sender's randomization is the largest step. It computes eight scalar
+multiplications per transfer, against two for the receiver's public keys and one for its
+decryption. The four steps add up to about
 57 ms. The end-to-end run also serializes and deserializes both messages, which the steps do not
 measure.
 
