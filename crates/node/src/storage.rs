@@ -36,7 +36,7 @@ impl SignRequestStorage {
     /// request before our indexer has caught up to the request. We need proof of the request
     /// from on-chain in order to participate in the computation.
     pub async fn get(&self, id: SignatureId) -> Result<SignatureRequest, anyhow::Error> {
-        let key = borsh::to_vec(&id)?;
+        let key = borsh::to_vec(&id.yield_receipt_id())?;
         let mut rx = self.add_sender.subscribe();
         if let Some(request_ser) = self.db.get(DBCol::SignRequest, &key)? {
             return Ok(serde_json::from_slice(&request_ser)?);
@@ -98,7 +98,7 @@ impl CKDRequestStorage {
     /// request before our indexer has caught up to the request. We need proof of the request
     /// from on-chain in order to participate in the computation.
     pub async fn get(&self, id: CKDId) -> Result<CKDRequest, anyhow::Error> {
-        let key = borsh::to_vec(&id)?;
+        let key = borsh::to_vec(&id.yield_receipt_id())?;
         let mut rx = self.add_sender.subscribe();
         if let Some(request_ser) = self.db.get(DBCol::CKDRequest, &key)? {
             return Ok(serde_json::from_slice(&request_ser)?);
@@ -163,7 +163,7 @@ impl VerifyForeignTransactionRequestStorage {
         &self,
         id: VerifyForeignTxId,
     ) -> Result<VerifyForeignTxRequest, anyhow::Error> {
-        let key = borsh::to_vec(&id)?;
+        let key = borsh::to_vec(&id.yield_receipt_id())?;
         let mut rx = self.add_sender.subscribe();
         if let Some(request_ser) = self.db.get(DBCol::VerifyForeignTxRequest, &key)? {
             return Ok(serde_json::from_slice(&request_ser)?);
@@ -203,7 +203,7 @@ mod tests {
     use mpc_primitives::domain::DomainId;
     use near_indexer_primitives::CryptoHash;
     use near_mpc_contract_interface::types::{Payload, Tweak};
-    use rand::{Rng, SeedableRng, rngs::StdRng};
+    use rand::{RngExt, SeedableRng, rngs::StdRng};
 
     use crate::types::CKDRequest;
     use crate::{
@@ -220,7 +220,7 @@ mod tests {
         let storage = SignRequestStorage::new(db).unwrap();
 
         let req1 = SignatureRequest {
-            id: CryptoHash(rng.r#gen()),
+            id: CryptoHash(rng.random()).into(),
             // All other fields are irrelevant for the test.
             receipt_id: CryptoHash([0; 32]),
             payload: Payload::from_legacy_ecdsa([0; 32]),
@@ -236,7 +236,7 @@ mod tests {
             .await
             .expect("Stored signature request should be retrievable");
         let req2 = SignatureRequest {
-            id: CryptoHash(rng.r#gen()),
+            id: CryptoHash(rng.random()).into(),
             // All other fields are irrelevant for the test.
             receipt_id: CryptoHash([0; 32]),
             payload: Payload::from_legacy_ecdsa([0; 32]),
@@ -263,7 +263,7 @@ mod tests {
         let storage = CKDRequestStorage::new(db).unwrap();
 
         let req1 = CKDRequest {
-            id: CryptoHash(rng.r#gen()),
+            id: CryptoHash(rng.random()).into(),
             // All other fields are irrelevant for the test.
             receipt_id: CryptoHash([0; 32]),
             app_public_key: near_mpc_contract_interface::types::CKDAppPublicKey::AppPublicKey(
@@ -283,7 +283,7 @@ mod tests {
             .await
             .expect("Stored CKD request should be retrievable");
         let req2 = CKDRequest {
-            id: CryptoHash(rng.r#gen()),
+            id: CryptoHash(rng.random()).into(),
             // All other fields are irrelevant for the test.
             receipt_id: CryptoHash([0; 32]),
             app_public_key: near_mpc_contract_interface::types::CKDAppPublicKey::AppPublicKey(

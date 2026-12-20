@@ -393,18 +393,17 @@ async fn test_key_resharing_multistage() {
     );
 
     // The remaining nodes hold only the keyshares of the current and the previous epoch.
-    let expected =
-        [3, 4].map(|epoch_id| StorageIdentifier::new(EpochId::new(epoch_id), 1).to_string());
+    let expected = [3, 4].map(|epoch_id| StorageIdentifier::new(EpochId::new(epoch_id), 1));
     let deadline = tokio::time::Instant::now() + DEFAULT_MAX_PROTOCOL_WAIT_TIME;
     for node in 2..NUM_PARTICIPANTS {
         let home_dir = temp_dir.path().join(node.to_string());
-        while test_utils::list_permanent_key_files(&home_dir) != expected
+        while test_utils::list_permanent_keysets(&home_dir) != expected
             && tokio::time::Instant::now() < deadline
         {
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         }
         assert_eq!(
-            test_utils::list_permanent_key_files(&home_dir),
+            test_utils::list_permanent_keysets(&home_dir),
             expected,
             "node {node}"
         );

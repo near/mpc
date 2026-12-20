@@ -178,7 +178,7 @@ impl ParticipantList {
 
     #[cfg(test)]
     #[allow(clippy::missing_panics_doc)]
-    pub fn shuffle(&self, mut rng: impl rand_core::CryptoRngCore) -> Option<Self> {
+    pub fn shuffle(&self, mut rng: impl rand_core::CryptoRng) -> Option<Self> {
         let mut participants = self.participants().to_vec();
         let len = self.participants.len();
         for i in (1..len).rev() {

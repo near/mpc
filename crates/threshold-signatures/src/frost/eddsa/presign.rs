@@ -5,7 +5,7 @@ use crate::{
     participants::Participant,
     protocol::Protocol,
 };
-use rand_core::CryptoRngCore;
+use rand_core::CryptoRng;
 
 pub use frost_ed25519::Ed25519Sha512;
 
@@ -32,7 +32,7 @@ pub fn presign<R>(
     rng: R,
 ) -> Result<impl Protocol<Output = PresignOutput> + use<R>, InitializationError>
 where
-    R: CryptoRngCore + Send + 'static,
+    R: CryptoRng + Send + 'static,
 {
     crate::frost::presign(participants, me, args, rng)
 }

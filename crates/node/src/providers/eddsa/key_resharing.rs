@@ -4,7 +4,8 @@ use crate::network::computation::MpcLeaderCentricComputation;
 use crate::primitives::ParticipantId;
 use crate::protocol::NamedProtocol;
 use crate::providers::eddsa::EddsaSignatureProvider;
-use rand::rngs::OsRng;
+use rand::rand_core::UnwrapErr;
+use rand::rngs::SysRng;
 use threshold_signatures::ReconstructionThreshold;
 use threshold_signatures::frost::eddsa::KeygenOutput;
 use threshold_signatures::frost_ed25519::keys::SigningShare;
@@ -86,9 +87,9 @@ impl MpcLeaderCentricComputation<KeygenOutput> for KeyResharingComputation {
             &new_participants,
             self.reconstruction_threshold,
             me.into(),
-            OsRng,
+            UnwrapErr(SysRng),
         )?;
-        Self::run(channel, protocol).await
+        Ok(Self::run(channel, protocol).await?.keygen_output)
     }
 
     fn leader_waits_for_success(&self) -> bool {
@@ -108,7 +109,7 @@ mod tests {
     use crate::tracking::testing;
     use mpc_primitives::domain::DomainId;
     use near_mpc_contract_interface::types::{AttemptId, EpochId, KeyEventId};
-    use rand::{Rng as _, SeedableRng as _};
+    use rand::{RngExt as _, SeedableRng as _};
     use std::sync::Arc;
     use threshold_signatures::ReconstructionThreshold;
     use threshold_signatures::frost_ed25519::Ed25519Sha512;
@@ -133,7 +134,7 @@ mod tests {
         .into_iter()
         .collect();
         let mut new_participants = tests::into_participant_ids(&participants);
-        new_participants.push(ParticipantId::from_raw(rng.r#gen()));
+        new_participants.push(ParticipantId::from_raw(rng.random()));
 
         let key_resharing_client_runner =
             move |client: Arc<MeshNetworkClient>,

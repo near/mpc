@@ -11,7 +11,7 @@ use near_mpc_contract_interface::types::{
     DomainConfig, DomainPurpose, Protocol, ReconstructionThreshold,
 };
 use near_time::Clock;
-use rand::{Rng, SeedableRng, rngs::StdRng};
+use rand::{RngExt, SeedableRng, rngs::StdRng};
 
 // Make a cluster of four nodes. Test the following:
 // 1. Shut down one node and confirms that signatures can still be generated.
@@ -82,7 +82,7 @@ async fn test_faulty_cluster() {
     );
 
     // first step: drop one node, and make sure signatures can still be generated
-    let to_drop: usize = rng.gen_range(0..NUM_PARTICIPANTS);
+    let to_drop: usize = rng.random_range(0..NUM_PARTICIPANTS);
     tracing::info!("Bringing down one node #{}", to_drop);
     let disabled1 = setup.indexer.disable(to_drop.into()).await;
 
@@ -101,7 +101,7 @@ async fn test_faulty_cluster() {
 
     // Second step: drop another node, and make sure signatures cannot be generated
     let another_to_drop = loop {
-        let i = rng.gen_range(0..NUM_PARTICIPANTS);
+        let i = rng.random_range(0..NUM_PARTICIPANTS);
         if i != to_drop {
             break i;
         }

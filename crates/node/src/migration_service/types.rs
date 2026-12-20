@@ -410,7 +410,7 @@ pub mod tests {
     }
 
     impl OnboardingJobConstructorTestSetup {
-        fn new(rng: &mut impl rand::Rng) -> Self {
+        fn new(rng: &mut impl rand::RngExt) -> Self {
             let active_migration = MigrationInfo {
                 backup_service_info: None,
                 active_migration: true,
@@ -501,7 +501,7 @@ pub mod tests {
     const NUM_DOMAINS: usize = 5;
     pub(crate) fn make_resharing_contract_case(
         onboarding_node_p2p_public_key: VerifyingKey,
-        rng: &mut impl rand::Rng,
+        rng: &mut impl rand::RngExt,
     ) -> ContractCase {
         let contract = from_internal_contract_state(
             &ProtocolContractState::Resharing(test_utils::gen_resharing_state(NUM_DOMAINS, rng).1),
@@ -513,7 +513,7 @@ pub mod tests {
     }
     pub(crate) fn make_running_contract_case(
         onboarding_node_p2p_public_key: VerifyingKey,
-        rng: &mut impl rand::Rng,
+        rng: &mut impl rand::RngExt,
     ) -> (ContractCase, Keyset) {
         let running_state = test_utils::gen_running_state(NUM_DOMAINS, rng);
         let contract = from_internal_contract_state(
@@ -530,7 +530,7 @@ pub mod tests {
     }
     pub(crate) fn make_initializing_contract_case(
         onboarding_node_p2p_public_key: VerifyingKey,
-        rng: &mut impl rand::Rng,
+        rng: &mut impl rand::RngExt,
     ) -> ContractCase {
         let contract = from_internal_contract_state(
             &ProtocolContractState::Initializing(

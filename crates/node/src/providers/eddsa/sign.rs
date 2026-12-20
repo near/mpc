@@ -7,7 +7,8 @@ use crate::providers::eddsa::EddsaSignatureProvider;
 use crate::types::SignatureId;
 use anyhow::Context;
 use near_mpc_contract_interface::types::Tweak;
-use rand::rngs::OsRng;
+use rand::rand_core::UnwrapErr;
+use rand::rngs::SysRng;
 use std::time::Duration;
 use threshold_signatures::ReconstructionThreshold;
 use threshold_signatures::frost::eddsa::KeygenOutput;
@@ -45,9 +46,12 @@ impl EddsaSignatureProvider {
             )
             .context("Can't choose active participants for a eddsa signature")?;
 
-        let channel = self
-            .client
-            .new_channel_for_task(EddsaTaskId::Signature { id }, participants.clone())?;
+        let channel = self.client.new_channel_for_task(
+            EddsaTaskId::Signature {
+                id: id.yield_receipt_id(),
+            },
+            participants.clone(),
+        )?;
 
         let result = SignComputation {
             keygen_output: keyshare.keygen_output,
@@ -170,7 +174,7 @@ impl MpcLeaderCentricComputation<Option<(Signature, VerifyingKey)>> for SignComp
             channel.sender().get_leader().into(),
             derived_keygen_output.clone(),
             self.message,
-            OsRng,
+            UnwrapErr(SysRng),
         )?;
 
         let _timer = metrics::MPC_SIGNATURE_TIME_ELAPSED.start_timer();

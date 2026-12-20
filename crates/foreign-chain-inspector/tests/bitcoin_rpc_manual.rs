@@ -1,3 +1,5 @@
+pub mod common;
+
 use foreign_chain_inspector::Verdict;
 use foreign_chain_inspector::{
     BlockConfirmations, ForeignChainInspector, NetworkFingerprintInspector,
@@ -41,6 +43,7 @@ async fn inspector_extracts_block_hash_against_live_rpc_provider(
             rpc_url: PUBLIC_NODE_URL.to_string(),
             auth: mpc_node_config::AuthConfig::None,
         },
+        common::RPC_REQUEST_TIMEOUT,
     )
     .unwrap();
     let (transaction_id, expected_block_hash) =
@@ -138,6 +141,7 @@ async fn network_fingerprint_matches_the_shipped_config_value_against_live_rpc_p
             rpc_url: PUBLIC_NODE_URL.to_string(),
             auth: mpc_node_config::AuthConfig::None,
         },
+        common::RPC_REQUEST_TIMEOUT,
     )
     .unwrap();
     let inspector = BitcoinInspector::new(http_client);

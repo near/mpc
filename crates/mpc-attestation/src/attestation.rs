@@ -83,7 +83,8 @@ impl AcceptedAttestation {
     /// so a [`MockAttestation::Valid`] mock does not pass re-verification forever and can be
     /// cleaned up.
     fn mock(mock_attestation: &MockAttestation, current_timestamp_seconds: u64) -> Self {
-        let expiry_timestamp_seconds = current_timestamp_seconds + MOCK_EXPIRATION_DURATION_SECONDS;
+        let expiry_timestamp_seconds =
+            current_timestamp_seconds.saturating_add(MOCK_EXPIRATION_DURATION_SECONDS);
         Self {
             attestation: VerifiedAttestation::Mock(
                 mock_attestation
@@ -319,9 +320,11 @@ pub fn default_measurements() -> ExpectedMeasurements {
 }
 
 /// Returns the compiled-in TCB measurements of every production OS image that nodes may run.
-pub fn production_measurements() -> [ExpectedMeasurements; 2] {
+pub fn production_measurements() -> [ExpectedMeasurements; 3] {
     [
         default_measurements(),
+        // TODO(#5610): drop dstack 0.6.5 once every node runs dstack 0.6.8.
+        include_measurements!("assets/tcb_info_dstack_0.6.5.json"),
         // TODO(#5237): drop dstack 0.5.8 once every node runs dstack 0.6.
         include_measurements!("assets/tcb_info_dstack_0.5.8.json"),
     ]
