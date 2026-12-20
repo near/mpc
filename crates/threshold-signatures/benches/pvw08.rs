@@ -69,7 +69,7 @@ fn bench_against_co15(c: &mut Criterion) {
             || (derive(), derive()),
             |(sender_crs, receiver_crs)| {
                 hint::black_box(
-                    ot::run_pvw08_batch_ot_on(sender_crs, receiver_crs, messages, choices)
+                    ot::run_pvw08_batch_ot(sender_crs, receiver_crs, messages, choices)
                         .expect("protocol should succeed"),
                 )
             },
@@ -77,7 +77,9 @@ fn bench_against_co15(c: &mut Criterion) {
         );
     });
     group.bench_function("co15", |b| {
-        b.iter(|| hint::black_box(ot::run_batch_random_ot().expect("protocol should succeed")));
+        b.iter(|| {
+            hint::black_box(ot::run_co15_batch_random_ot().expect("protocol should succeed"))
+        });
     });
     group.finish();
 }

@@ -6,6 +6,7 @@
     clippy::indexing_slicing
 )]
 
+pub mod ot;
 pub mod simulator_bench;
 
 mod ckd;
@@ -28,9 +29,6 @@ pub type GenOutput<C> = Vec<(Participant, KeygenOutput<C>)>;
 pub type GenProtocol<C> = Vec<(Participant, Box<dyn crate::protocol::Protocol<Output = C>>)>;
 /// Type for a deterministic RNG
 pub use mockrng::MockCryptoRng;
-
-/// Runners and inputs of the base OT protocols
-pub use crate::ecdsa::ot::test as ot;
 
 pub use ckd::{generate_ckd_app_package, run_ckd, run_ckd_pv};
 #[cfg(test)]

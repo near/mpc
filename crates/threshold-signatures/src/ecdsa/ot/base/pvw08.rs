@@ -116,7 +116,7 @@ mod test {
     const RECEIVER: u32 = 1;
 
     fn session_id(label: &str) -> SessionId {
-        test::pvw08_session_id(label).unwrap()
+        hash::hash(&label).unwrap().into()
     }
 
     static CRS: LazyLock<Crs> = LazyLock::new(|| {
