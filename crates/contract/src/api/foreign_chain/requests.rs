@@ -374,8 +374,31 @@ mod tests {
         }
     }
 
-    #[test]
-    fn respond_verify_foreign_tx__should_reject_response_with_unexpected_payload_hash() {
+    #[rstest]
+    #[case::unexpected_payload_hash(
+        Some(dtos::Hash256([1u8; 32])),
+        sign_foreign_tx_payload,
+        unexpected_payload_hash
+    )]
+    #[case::signed_with_another_key(None, sign_with_another_key, invalid_signature)]
+    #[case::signed_over_another_payload_hash(
+        None,
+        sign_over_another_payload_hash,
+        invalid_signature
+    )]
+    #[case::ed25519_signature_for_a_secp256k1_domain(
+        None,
+        sign_with_ed25519,
+        ed25519_scheme_mismatch
+    )]
+    fn respond_verify_foreign_tx__should_reject_invalid_response_and_keep_the_request_pending(
+        #[case] expected_payload_hash: Option<dtos::Hash256>,
+        #[case] respond: fn(
+            &k256::Scalar,
+            &ForeignTxSignPayload,
+        ) -> dtos::VerifyForeignTransactionResponse,
+        #[case] expected_error: fn(&MpcContract) -> Error,
+    ) {
         // Given
         let mut rng = rand::rngs::StdRng::from_seed([42u8; 32]);
         let (context, mut contract, secret_key) = test_utils::basic_setup_with_protocol(
@@ -391,7 +414,7 @@ mod tests {
         let request_args = dtos::VerifyForeignTransactionRequestArgs {
             domain_id: DomainId::default().0.into(),
             payload_version: ForeignTxPayloadVersion::V1,
-            expected_payload_hash: Some(dtos::Hash256([1u8; 32])),
+            expected_payload_hash,
             request: dtos::ForeignChainRpcRequest::Bitcoin(BitcoinRpcRequest {
                 tx_id: [7u8; 32].into(),
                 confirmations: 2.into(),
@@ -406,17 +429,14 @@ mod tests {
                 BitcoinExtractedValue::BlockHash([42u8; 32].into()),
             )],
         });
-        let response = sign_foreign_tx_payload(&secret_key, &payload);
+        let response = respond(&secret_key, &payload);
         test_utils::with_active_participant_and_attested_context(&contract);
 
         // When
         let result = contract.respond_verify_foreign_tx(request.clone(), response);
 
         // Then
-        assert_matches!(
-            result.unwrap_err(),
-            Error::Respond(RespondError::UnexpectedPayloadHash)
-        );
+        assert_eq!(result, Err(expected_error(&contract)));
         assert!(
             contract
                 .get_pending_verify_foreign_tx_request(&request)
@@ -524,6 +544,55 @@ mod tests {
                 .is_some(),
             "the pending request must remain unresolved",
         );
+    }
+
+    fn sign_with_another_key(
+        _secret_key: &k256::Scalar,
+        payload: &ForeignTxSignPayload,
+    ) -> dtos::VerifyForeignTransactionResponse {
+        sign_foreign_tx_payload(&k256::Scalar::from(7u64), payload)
+    }
+
+    fn sign_over_another_payload_hash(
+        secret_key: &k256::Scalar,
+        payload: &ForeignTxSignPayload,
+    ) -> dtos::VerifyForeignTransactionResponse {
+        dtos::VerifyForeignTransactionResponse {
+            payload_hash: dtos::Hash256([2u8; 32]),
+            ..sign_foreign_tx_payload(secret_key, payload)
+        }
+    }
+
+    fn sign_with_ed25519(
+        secret_key: &k256::Scalar,
+        payload: &ForeignTxSignPayload,
+    ) -> dtos::VerifyForeignTransactionResponse {
+        dtos::VerifyForeignTransactionResponse {
+            signature: ed25519_signature(),
+            ..sign_foreign_tx_payload(secret_key, payload)
+        }
+    }
+
+    fn ed25519_signature() -> dtos::SignatureResponse {
+        dtos::SignatureResponse::Ed25519 {
+            signature: dtos::Ed25519Signature::from([0; 64]),
+        }
+    }
+
+    fn unexpected_payload_hash(_contract: &MpcContract) -> Error {
+        RespondError::UnexpectedPayloadHash.into()
+    }
+
+    fn invalid_signature(_contract: &MpcContract) -> Error {
+        RespondError::InvalidSignature.into()
+    }
+
+    fn ed25519_scheme_mismatch(contract: &MpcContract) -> Error {
+        RespondError::SignatureSchemeMismatch {
+            mpc_scheme: Box::new(ed25519_signature()),
+            user_scheme: Box::new(contract.public_key_extended(DomainId::default()).unwrap()),
+        }
+        .into()
     }
 
     fn sign_foreign_tx_payload(

@@ -99,7 +99,7 @@ impl Keyshare {
 /// will promote the keys into permanent storage if needed.
 pub struct KeyshareStorage {
     temporary: TemporaryKeyStorage,
-    permanent: PermanentKeyStorage,
+    permanent: PermanentKeyStorage<local::LocalPermanentKeyStorageBackend>,
 }
 
 enum LoadedKeyset {
@@ -245,12 +245,9 @@ impl KeyshareStorage {
                 continue;
             }
 
-            let key_id = KeyEventId::new(keyset.epoch_id, domain.domain_id, domain.attempt);
             let keyshare = self
-                .temporary
-                .load_keyshare(key_id)
-                .await?
-                .ok_or_else(|| anyhow::anyhow!("Missing temporary keyshare {:?}", key_id))?;
+                .load_keyshare_from_temporary(keyset.epoch_id, domain)
+                .await?;
 
             keyshares.push(keyshare);
             has_temporary = true;
@@ -476,7 +473,7 @@ impl KeyStorageConfig {
             &self.local_encryption_key,
         )
         .await?;
-        let permanent = PermanentKeyStorage::new(Box::new(backend)).await?;
+        let permanent = PermanentKeyStorage::new(backend).await?;
         let temporary =
             TemporaryKeyStorage::new(self.home_dir.clone(), &self.local_encryption_key)?;
         Ok(KeyshareStorage {
@@ -519,7 +516,7 @@ pub mod tests {
     use rand::SeedableRng as _;
 
     use super::KeyshareStorage;
-    use crate::keyshare::permanent::{PermanentKeyStorageBackend, PermanentKeyshareData};
+    use crate::keyshare::permanent::PermanentKeyshareData;
     use crate::keyshare::test_utils;
     use crate::keyshare::{Keyshare, test_utils::KeysetBuilder};
 
@@ -1166,6 +1163,34 @@ pub mod tests {
     }
 
     #[tokio::test]
+    async fn keyshare_storage__should_reject_temporary_keyshare_with_mismatched_public_key() {
+        // Given
+        let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
+        let epoch_id = 1;
+        let stored = test_utils::generate_dummy_keyshare(epoch_id, 1, 0, &mut rng);
+        let other = test_utils::generate_dummy_keyshare(epoch_id, 1, 0, &mut rng);
+        assert_ne!(stored.public_key().unwrap(), other.public_key().unwrap());
+        let (mut storage, _tempdir) = super::generate_key_storage().await;
+        storage
+            .start_generating_key(&[], stored.key_id)
+            .await
+            .unwrap()
+            .commit_keyshare(stored)
+            .await
+            .unwrap();
+        let contract_keyset = KeysetBuilder::from_keyshares(epoch_id, &[other]).keyset();
+
+        // When
+        let get_result = storage.get_keyshares(&contract_keyset).await;
+        let update_result = storage.update_permanent_keyshares(&contract_keyset).await;
+
+        // Then
+        get_result.expect_err("mismatched temporary keyshare must not be returned");
+        update_result.expect_err("mismatched temporary keyshare must not be promoted");
+        assert_eq!(storage.permanent.load().await.unwrap(), None);
+    }
+
+    #[tokio::test]
     async fn test_get_keyshare_does_not_mutate_state() {
         let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
         let epoch_id = 1;
@@ -1298,16 +1323,11 @@ pub mod tests {
             .iter()
             .map(KeysetBuilder::permanent_key_data)
             .collect();
-        let identifiers: Vec<String> = stored
+        let identifiers: Vec<_> = stored
             .iter()
-            .map(|keyset| keyset.storage_identifier().to_string())
+            .map(PermanentKeyshareData::storage_identifier)
             .collect();
-        for (keyset, identifier) in stored.iter().zip(&identifiers) {
-            backend
-                .store(&serde_json::to_vec(keyset).unwrap(), identifier)
-                .await
-                .unwrap();
-        }
+        test_utils::store_without_pruning(&backend, &stored).await;
         let mut storage = storage_config.create().await.unwrap();
 
         // When
@@ -1318,7 +1338,7 @@ pub mod tests {
 
         // Then
         assert_eq!(
-            test_utils::list_permanent_key_files(&storage_config.home_dir),
+            test_utils::list_permanent_keysets(&storage_config.home_dir),
             identifiers[1..]
         );
     }
