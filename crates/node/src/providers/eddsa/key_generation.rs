@@ -25,7 +25,7 @@ impl EddsaSignatureProvider {
     }
 }
 
-/// Runs the key generation protocol, returning the key generated.
+/// Runs the key generation protocol, returning the generated key and the DKG transcript hash.
 /// This protocol is identical for the leader and the followers.
 pub struct KeyGenerationComputation {
     reconstruction_threshold: ReconstructionThreshold,
@@ -74,8 +74,9 @@ mod tests {
     use mpc_primitives::domain::DomainId;
     use near_mpc_contract_interface::types::{AttemptId, EpochId, KeyEventId};
     use std::sync::Arc;
+    use threshold_signatures::DkgOutput;
     use threshold_signatures::ReconstructionThreshold;
-    use threshold_signatures::frost::eddsa::KeygenOutput;
+    use threshold_signatures::frost_ed25519::Ed25519Sha512;
     use threshold_signatures::test_utils;
     use tokio::sync::mpsc;
 
@@ -88,7 +89,11 @@ mod tests {
             )
             .await
             .unwrap();
-            println!("{:?}", results);
+            let hashes: Vec<_> = results
+                .iter()
+                .map(|output| output.transcript_hash)
+                .collect();
+            assert_eq!(hashes, vec![hashes[0]; hashes.len()]);
         })
         .await;
     }
@@ -96,7 +101,7 @@ mod tests {
     async fn run_keygen_client(
         client: Arc<MeshNetworkClient>,
         mut channel_receiver: mpsc::UnboundedReceiver<NetworkTaskChannel>,
-    ) -> anyhow::Result<KeygenOutput> {
+    ) -> anyhow::Result<DkgOutput<Ed25519Sha512>> {
         let participant_id = client.my_participant_id();
         let all_participant_ids = client.all_participant_ids();
         // We'll have the first participant be the leader.
@@ -123,6 +128,6 @@ mod tests {
         .perform_leader_centric_computation(channel, std::time::Duration::from_mins(1))
         .await?;
 
-        Ok(key.keygen_output)
+        Ok(key)
     }
 }

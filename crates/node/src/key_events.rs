@@ -39,7 +39,7 @@ use zeroize::Zeroizing;
 /// - reserves the key_id in keyshare_storage and performs sanity checks
 /// - runs the distributed computation with other participants
 /// - commits the new keyshare to storage.
-/// - votes for the generated public key.
+/// - votes for the generated public key and the DKG transcript hash.
 pub async fn keygen_computation_inner(
     channel: NetworkTaskChannel,
     keyshare_storage: Arc<RwLock<KeyshareStorage>>,
@@ -216,7 +216,7 @@ pub struct ResharingArgs {
 /// - reserves the key_id in keyshare_storage and performs sanity checks
 /// - runs the key resharing distributed computation with other participants
 /// - commits the new keyshare to storage
-/// - votes on the contract to conclude the resharing.
+/// - votes on the contract with the DKG transcript hash to conclude the resharing.
 ///
 /// If existing keyshares in [`ResharingArgs`] is not None, then they must contain a matching keyshare
 /// of same domain as `key_id`.
@@ -834,17 +834,25 @@ impl KeyEventLeaderClient for Arc<MeshNetworkClient> {
 #[expect(non_snake_case)]
 mod tests {
     use super::*;
+    use crate::config;
     use crate::indexer::participants::{ContractKeyEventInstance, KeyEventIdComparisonResult};
     use crate::indexer::tx_sender::TransactionProcessorError;
     use crate::keyshare;
     use crate::network::testing;
+    use crate::tests::common;
+    use crate::tracking;
     use mpc_primitives::domain::DomainId;
     use mpc_primitives::{AttemptId, EpochId, KeyEventId};
     use near_mpc_contract_interface::types::{
         DomainConfig, DomainPurpose, Protocol, ReconstructionThreshold,
     };
+    use rand::SeedableRng as _;
+    use rand::rngs::StdRng;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::{assert_matches, collections::BTreeSet};
+    use threshold_signatures::frost_secp256k1::Secp256K1Sha256;
+    use threshold_signatures::participants::Participant;
+    use threshold_signatures::test_utils;
 
     #[rstest::rstest]
     #[tokio::test(start_paused = true)]
@@ -1046,7 +1054,44 @@ mod tests {
         assert_eq!(txn_sender_handle.count(), 0);
     }
 
+    #[rstest::rstest]
+    #[case::keygen(None)]
+    #[case::resharing(Some(make_resharing_args_by_participant()))]
+    #[tokio::test]
+    async fn key_event_computation__should_vote_with_the_same_transcript_hash_on_every_participant(
+        #[case] resharing_args: Option<HashMap<ParticipantId, ResharingArgs>>,
+    ) {
+        // Given
+        let key_event_id = make_key_event_id(6, 1, 0);
+        let domain = common::sign_domain(1, Protocol::CaitSith, 3);
+        let participants = make_participant_ids(&PARTICIPANT_IDS);
+
+        // When
+        let hashes = tracking::testing::start_root_task_with_periodic_dump(async move {
+            testing::run_test_clients(participants, move |client, channel_receiver| {
+                let resharing_args = resharing_args
+                    .as_ref()
+                    .map(|args| args[&client.my_participant_id()].clone());
+                run_key_event_and_return_voted_hash(
+                    client,
+                    channel_receiver,
+                    key_event_id,
+                    domain.clone(),
+                    resharing_args,
+                )
+            })
+            .await
+            .unwrap()
+        })
+        .await;
+
+        // Then
+        assert_eq!(hashes, vec![hashes[0]; hashes.len()]);
+    }
+
     // -- Mocks and helpers --
+
+    const PARTICIPANT_IDS: [u32; 4] = [1, 2, 3, 4];
 
     struct MockKeyEventLeaderClient;
 
@@ -1145,5 +1190,138 @@ mod tests {
 
     fn make_participant_id_set(ids: &[u32]) -> BTreeSet<ParticipantId> {
         ids.iter().copied().map(ParticipantId::from_raw).collect()
+    }
+
+    /// Opens the task channel as the first participant and receives it otherwise.
+    async fn open_or_receive_channel(
+        client: &MeshNetworkClient,
+        channel_receiver: &mut mpsc::UnboundedReceiver<NetworkTaskChannel>,
+        task_id: EcdsaTaskId,
+    ) -> anyhow::Result<NetworkTaskChannel> {
+        let all_participant_ids = client.all_participant_ids();
+        if client.my_participant_id() == all_participant_ids[0] {
+            client.new_channel_for_task(task_id, all_participant_ids)
+        } else {
+            channel_receiver
+                .recv()
+                .await
+                .ok_or_else(|| anyhow::anyhow!("No channel"))
+        }
+    }
+
+    /// Builds each participant's resharing arguments for a key they generated together.
+    fn make_resharing_args_by_participant() -> HashMap<ParticipantId, ResharingArgs> {
+        let mut rng = StdRng::from_seed([1; 32]);
+        let previous_key_id = make_key_event_id(5, 1, 0);
+        let participants = make_participant_ids(&PARTICIPANT_IDS);
+        let cs_participants: Vec<Participant> = participants
+            .iter()
+            .copied()
+            .map(Participant::from)
+            .collect();
+        let keyshares: Vec<(ParticipantId, Keyshare)> =
+            test_utils::run_keygen::<Secp256K1Sha256, _>(
+                &cs_participants,
+                TSReconstructionThreshold::from(3),
+                &mut rng,
+            )
+            .into_iter()
+            .map(|(participant, keygen_output)| {
+                let keyshare = Keyshare {
+                    key_id: previous_key_id,
+                    data: KeyshareData::Secp256k1(keygen_output),
+                };
+                (participant.into(), keyshare)
+            })
+            .collect();
+        let previous_key = KeyForDomain {
+            domain_id: previous_key_id.domain_id,
+            key: keyshares[0].1.public_key().unwrap().into(),
+            attempt: previous_key_id.attempt_id,
+        };
+        let old_participants = participants
+            .iter()
+            .map(|id| config::ParticipantInfo {
+                id: *id,
+                ..config::tests::gen_participant(&mut rng)
+            })
+            .collect();
+        let shared_args = ResharingArgs {
+            previous_keyset: Keyset::new(previous_key_id.epoch_id, vec![previous_key]),
+            existing_keyshares: None,
+            old_reconstruction_thresholds: HashMap::from([(
+                DomainId(1),
+                ReconstructionThreshold::new(3),
+            )]),
+            old_participants: ParticipantsConfig {
+                threshold: 3,
+                participants: old_participants,
+            },
+            new_participant_ids: participants.iter().copied().collect(),
+        };
+        keyshares
+            .into_iter()
+            .map(|(participant_id, keyshare)| {
+                let args = ResharingArgs {
+                    existing_keyshares: Some(vec![keyshare]),
+                    ..shared_args.clone()
+                };
+                (participant_id, args)
+            })
+            .collect()
+    }
+
+    /// Runs resharing when given its arguments and keygen otherwise, then returns the voted hash.
+    async fn run_key_event_and_return_voted_hash(
+        client: Arc<MeshNetworkClient>,
+        mut channel_receiver: mpsc::UnboundedReceiver<NetworkTaskChannel>,
+        key_event_id: KeyEventId,
+        domain: DomainConfig,
+        resharing_args: Option<ResharingArgs>,
+    ) -> anyhow::Result<DkgTranscriptHash> {
+        let (keyshare_storage, _tempdir) = keyshare::generate_key_storage().await;
+        let keyshare_storage = Arc::new(RwLock::new(keyshare_storage));
+        let (transaction_sender, mut transactions) = mpsc::channel(1);
+        let chain_txn_sender = common::MockTransactionSender { transaction_sender };
+        match resharing_args {
+            None => {
+                let task_id = EcdsaTaskId::KeyGeneration {
+                    key_event: key_event_id,
+                };
+                let channel =
+                    open_or_receive_channel(&client, &mut channel_receiver, task_id).await?;
+                keygen_computation_inner(
+                    channel,
+                    keyshare_storage,
+                    chain_txn_sender,
+                    vec![],
+                    key_event_id,
+                    domain,
+                )
+                .await?;
+            }
+            Some(args) => {
+                let task_id = EcdsaTaskId::KeyResharing {
+                    key_event: key_event_id,
+                };
+                let channel =
+                    open_or_receive_channel(&client, &mut channel_receiver, task_id).await?;
+                resharing_computation_inner(
+                    channel,
+                    keyshare_storage,
+                    chain_txn_sender,
+                    vec![],
+                    key_event_id,
+                    domain,
+                    Arc::new(args),
+                )
+                .await?;
+            }
+        }
+        match transactions.recv().await {
+            Some(ChainSendTransactionRequest::VotePk(vote)) => Ok(vote.transcript_hash),
+            Some(ChainSendTransactionRequest::VoteReshared(vote)) => Ok(vote.transcript_hash),
+            other => anyhow::bail!("Expected a vote_pk or vote_reshared request, got {other:?}"),
+        }
     }
 }
