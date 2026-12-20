@@ -65,10 +65,8 @@ ignore = [
   "RUSTSEC-2026-0567", # wasmtime aborts on wait/notify in builds without the `threads` feature
   "RUSTSEC-2026-0569", # wasmtime `Caller::get_module_export` panics when not called from Wasm
   "RUSTSEC-2026-0571", # wasmtime-wasi-http unbounded heap usage from empty HTTP/2 body writes
-  # Safe to ignore: 0691 is only reachable with wasmtime's `component-model` feature and 0693
-  # with its `gc` feature, and the workspace builds wasmtime with both off. No patched 45.x exists.
-  "RUSTSEC-2026-0691", # wasmtime nested Wasm entry on an async fiber gets a fresh stack limit
-  "RUSTSEC-2026-0693", # wasmtime GC on another thread misses Wasm stack roots
+  "RUSTSEC-2026-0691", # unreachable: wasmtime is built without its `component-model` feature
+  "RUSTSEC-2026-0693", # unreachable: wasmtime is built without its `gc` feature
   ## TEMPORARY, TODO(#4957): near-global-contracts 0.3 (via near-sdk 5.30 and near-kit 0.20) needs ##
   ## proc-macro-error3 >= 3.0.2, while alloy-sol-macro 1.7.3 (via dstack-sdk) caps it at 3.0.1, so
   ## cargo falls back to alloy-sol 1.6, which uses proc-macro-error2. A build time proc macro, no
