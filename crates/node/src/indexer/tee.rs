@@ -10,6 +10,7 @@ use near_mpc_contract_interface::types::{
 };
 use tokio::sync::watch;
 
+use crate::indexer;
 use crate::tee::attestation_freshness_metrics;
 
 const TEE_STATE_REFRESH_INTERVAL: Duration = Duration::from_secs(1);
@@ -24,7 +25,7 @@ async fn monitor_tee_state<Fetcher, T, FetcherResponse, E>(
     Fetcher: Fn() -> FetcherResponse + Send + Sync,
     FetcherResponse: IntoFuture<Output = Result<ObservedState<T>, E>>,
     FetcherResponse::IntoFuture: Send,
-    E: std::fmt::Debug,
+    E: std::fmt::Debug + std::fmt::Display,
 {
     let fetch_tee_state_with_retry = {
         async move || {
@@ -41,7 +42,7 @@ async fn monitor_tee_state<Fetcher, T, FetcherResponse, E>(
                         break observed.value;
                     }
                     Err(e) => {
-                        tracing::error!(target: "mpc", "error reading tee state from chain: {:?}", e);
+                        indexer::log_contract_read_error("error reading tee state from chain", &e);
 
                         let backoff_duration = backoff.next().unwrap_or(MAX_BACKOFF_DURATION);
                         tokio::time::sleep(backoff_duration).await;

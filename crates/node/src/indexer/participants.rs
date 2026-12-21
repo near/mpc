@@ -1,4 +1,5 @@
 use crate::config::{ParticipantInfo, ParticipantStatus, ParticipantsConfig};
+use crate::indexer;
 use crate::primitives::ParticipantId;
 use anyhow::Context;
 use ed25519_dalek::VerifyingKey;
@@ -324,7 +325,10 @@ pub async fn monitor_contract_state<V: ViewContract + Clone + Send + Sync + 'sta
             let (height, protocol_state) = match contract.state().await {
                 Ok(observed) => (observed.observed_at, observed.value),
                 Err(e) => {
-                    tracing::error!(target: "mpc", "error reading config from chain during state: {:?}", e);
+                    indexer::log_contract_read_error(
+                        "error reading config from chain during state",
+                        &e,
+                    );
                     tokio::time::sleep(CONTRACT_STATE_REFRESH_INTERVAL).await;
                     continue;
                 }
