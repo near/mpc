@@ -1,23 +1,15 @@
-use crate::{
-    config::{
-        self, AesKey256, PersistentSecrets, SecretsConfig,
-        start::{self, StartConfigExt, TeeAuthorityImpl as _},
+use crate::tee::remote_attestation::run_periodic_attestation_submission;
+use crate::tee::{AllowedImageHashesFile, monitor_allowed_image_hashes, remote_attestation::AttestationSubmitter, remote_attestation};
+use crate::{config::{
+    self, AesKey256, PersistentSecrets, SecretsConfig,
+    start::{self, StartConfigExt, TeeAuthorityImpl as _},
+}, coordinator::Coordinator, db::SecretDB, home_paths, indexer::{IndexerAPI, real, tx_sender::TransactionSender}, keyshare::{KeyStorageConfig, KeyshareStorage}, log_server, migration_service, profiler, tee, tracking, types::SubmittedTransaction, web::{
+    self, DebugRequest,
+    recent_transactions::{
+        self, RECENT_TRANSACTIONS_CHANNEL_SIZE, RecentTransactionsLogger,
+        SharedRecentTransactions,
     },
-    coordinator::Coordinator,
-    db::SecretDB,
-    home_paths,
-    indexer::{IndexerAPI, real, tx_sender::TransactionSender},
-    keyshare::{KeyStorageConfig, KeyshareStorage},
-    migration_service, profiler, tracking,
-    types::SubmittedTransaction,
-    web::{
-        self, DebugRequest,
-        recent_transactions::{
-            self, RECENT_TRANSACTIONS_CHANNEL_SIZE, RecentTransactionsLogger,
-            SharedRecentTransactions,
-        },
-    },
-};
+}};
 use anyhow::{Context, anyhow};
 use itertools::Itertools;
 use mpc_attestation::report_data::ReportDataV1;
@@ -36,11 +28,7 @@ use tokio::sync::{RwLock, broadcast, mpsc, oneshot, watch};
 use tokio_util::sync::CancellationToken;
 use tracing::info;
 use zeroize::Zeroizing;
-
-use crate::tee::{
-    self, AllowedImageHashesFile,
-    remote_attestation::{self, AttestationSubmitter},
-};
+use crate::tracing::log_dir;
 
 pub const FOREIGN_CHAIN_PROBE_INTERVAL: Duration = Duration::from_hours(1);
 
@@ -58,7 +46,7 @@ fn resolve_foreign_chains(config: &StartConfig) -> anyhow::Result<ForeignChainsC
 }
 
 pub async fn run_mpc_node(mut config: StartConfig) -> anyhow::Result<()> {
-    crate::tracing::init_logging(&config.log);
+    let _log_guard = crate::tracing::init_logging(&config.log, &config.home_dir)?;
     config.node.foreign_chains = resolve_foreign_chains(&config)?;
 
     // Must run before `spawn_real_indexer` loads/validates the config, and
@@ -119,6 +107,9 @@ pub async fn run_mpc_node(mut config: StartConfig) -> anyhow::Result<()> {
     let persistent_secrets = PersistentSecrets::generate_or_get_existing(&config.home_dir)?;
 
     profiler::web_server::start_web_server(node_config.pprof_bind_address).await?;
+    if let Some(bind_address) = config.log.server_bind_address {
+        log_server::start_log_server(bind_address, log_dir(&config.home_dir)).await?;
+    }
     root_runtime.spawn(crate::metrics::tokio_task_metrics::run_monitor_loop());
 
     let backup_encryption_key_hex = config.secrets.backup_encryption_key_hex.take();
