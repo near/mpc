@@ -67,6 +67,7 @@ mod tests {
     use crate::requests::queue::{FilterLeaderCandidatesForRequest, ReadLeaderCandidates};
     use crate::types::{Request, VerifyForeignTxRequest};
     use near_mpc_contract_interface::types as dtos;
+    use rand::{SeedableRng, rngs::StdRng};
     use rstest::rstest;
     use std::collections::BTreeMap;
     use tokio::sync::watch;
@@ -156,17 +157,8 @@ mod tests {
 
     fn bitcoin_verify_foreign_tx_request(domain_id: dtos::DomainId) -> Request {
         Request::VerifyForeignTx(VerifyForeignTxRequest {
-            id: near_indexer_primitives::CryptoHash([1; 32]).into(),
-            receipt_id: near_indexer_primitives::CryptoHash([2; 32]),
-            request: dtos::ForeignChainRpcRequest::Bitcoin(dtos::BitcoinRpcRequest {
-                tx_id: dtos::BitcoinTxId([3; 32]),
-                confirmations: 2.into(),
-                extractors: [dtos::BitcoinExtractor::BlockHash].into(),
-            }),
-            payload_version: dtos::ForeignTxPayloadVersion::V1,
-            expected_payload_hash: None,
-            timestamp_nanosec: 0,
             domain_id,
+            ..VerifyForeignTxRequest::with_random_ids(&mut StdRng::seed_from_u64(0))
         })
     }
 }

@@ -10,7 +10,7 @@ use std::fmt::Debug;
 use std::fmt::Write;
 use std::sync::{Arc, Mutex};
 
-const NUM_COMPLETED_REQUESTS_TO_KEEP: usize = 100;
+const NUM_COMPLETED_REQUESTS_TO_KEEP: usize = 300;
 
 /// A completed request, kept for surfacing on the queue's debug
 /// endpoint (`/debug/requests`).
@@ -34,8 +34,8 @@ pub(super) struct CompletedRequests {
 
 impl PartialEq for CompletedRequest {
     fn eq(&self, other: &Self) -> bool {
-        self.indexed_block_height == other.indexed_block_height
-            && self.request.get_id() == other.request.get_id()
+        (self.indexed_block_height, self.request.get_id())
+            == (other.indexed_block_height, other.request.get_id())
     }
 }
 
@@ -205,7 +205,7 @@ mod tests {
         // Given
         let mut rng = StdRng::seed_from_u64(42);
         let mut completed = CompletedRequests::default();
-        let mut indices = (0..200).collect::<Vec<_>>();
+        let mut indices = (0..600).collect::<Vec<_>>();
         indices.shuffle(&mut rng);
 
         // When
@@ -234,7 +234,7 @@ mod tests {
         kept_indices.sort_unstable();
         assert_eq!(
             kept_indices,
-            (100..200).map(BlockHeight::new).collect::<Vec<_>>()
+            (300..600).map(BlockHeight::new).collect::<Vec<_>>()
         );
     }
 
@@ -243,7 +243,7 @@ mod tests {
         // Given
         let mut rng = StdRng::seed_from_u64(42);
         let mut completed = CompletedRequests::default();
-        let mut indices = (0..200).collect::<Vec<_>>();
+        let mut indices = (0..600).collect::<Vec<_>>();
         indices.shuffle(&mut rng);
 
         // When
@@ -272,7 +272,7 @@ mod tests {
         kept_indices.sort_unstable();
         assert_eq!(
             kept_indices,
-            (100..200).map(BlockHeight::new).collect::<Vec<_>>()
+            (300..600).map(BlockHeight::new).collect::<Vec<_>>()
         );
     }
 
@@ -289,7 +289,7 @@ mod tests {
         });
 
         // When
-        for i in 1..=200 {
+        for i in 1..=600 {
             completed.add_completed_request(CompletedRequest {
                 request: Request::Signature(SignatureRequest::with_random_ids(&mut rng)),
                 progress: Default::default(),
@@ -307,7 +307,7 @@ mod tests {
         kept_heights.sort_unstable();
         assert_eq!(
             kept_heights,
-            (101..=200).map(BlockHeight::new).collect::<Vec<_>>()
+            (301..=600).map(BlockHeight::new).collect::<Vec<_>>()
         );
     }
 }

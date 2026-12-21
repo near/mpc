@@ -118,7 +118,7 @@ pub fn spawn_real_indexer(
             near_data_wipe::wipe_near_data_if_requested(
                 &home_dir,
                 &hot_store_path,
-                mpc_indexer_config.wipe_near_data_token,
+                near_data_wipe::NearDataWipeToken::new(mpc_indexer_config.wipe_near_data_token),
                 near_config.client_config.archive,
             )
             .expect(
