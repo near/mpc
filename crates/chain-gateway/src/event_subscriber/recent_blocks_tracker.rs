@@ -780,6 +780,7 @@ pub mod test_utils {
 
 #[cfg(test)]
 mod tests {
+    use super::LastKnownBlockStatus::{Canonical, Final, NotCanonical, Pruned};
     use super::test_utils::{TestBlock, Tester};
     use super::{
         AddBlockResult, AtomicBlockStatus, BlockStatus, LastKnownBlockStatus,
@@ -824,13 +825,19 @@ mod tests {
             }
         }
 
-        fn statuses(&self, statuses: &[(&str, LastKnownBlockStatus)]) -> LastKnownBlockStatuses {
-            LastKnownBlockStatuses(
-                statuses
-                    .iter()
-                    .map(|(name, status)| (self.blocks[*name].hash, *status))
-                    .collect(),
-            )
+        fn expected(
+            &self,
+            block_status: LastKnownBlockStatus,
+            changes: &[(&str, LastKnownBlockStatus)],
+        ) -> AddBlockResult {
+            let changed_block_statuses = changes
+                .iter()
+                .map(|(name, status)| (self.blocks[*name].hash, *status))
+                .collect();
+            AddBlockResult {
+                block_status,
+                changed_block_statuses: LastKnownBlockStatuses(changed_block_statuses),
+            }
         }
     }
 
@@ -1151,13 +1158,7 @@ mod tests {
         let result = blocks.add(("b3", Some("b2"), 3));
 
         // Then
-        assert_eq!(
-            result,
-            AddBlockResult {
-                block_status: LastKnownBlockStatus::Canonical,
-                changed_block_statuses: blocks.statuses(&[("b1", LastKnownBlockStatus::Final)]),
-            }
-        );
+        assert_eq!(result, blocks.expected(Canonical, &[("b1", Final)]));
     }
 
     #[test]
@@ -1171,14 +1172,7 @@ mod tests {
         let result = blocks.add(("b3_fork", Some("b1"), 3));
 
         // Then
-        assert_eq!(
-            result,
-            AddBlockResult {
-                block_status: LastKnownBlockStatus::Canonical,
-                changed_block_statuses: blocks
-                    .statuses(&[("b2", LastKnownBlockStatus::NotCanonical)]),
-            }
-        );
+        assert_eq!(result, blocks.expected(Canonical, &[("b2", NotCanonical)]));
     }
 
     #[test]
@@ -1198,13 +1192,7 @@ mod tests {
         // Then
         assert_eq!(
             result,
-            AddBlockResult {
-                block_status: LastKnownBlockStatus::Canonical,
-                changed_block_statuses: blocks.statuses(&[
-                    ("b2", LastKnownBlockStatus::Canonical),
-                    ("b3_fork", LastKnownBlockStatus::NotCanonical)
-                ]),
-            }
+            blocks.expected(Canonical, &[("b2", Canonical), ("b3_fork", NotCanonical)])
         );
     }
 
@@ -1227,14 +1215,10 @@ mod tests {
         // Then
         assert_eq!(
             result,
-            AddBlockResult {
-                block_status: LastKnownBlockStatus::Canonical,
-                changed_block_statuses: blocks.statuses(&[
-                    ("b3", LastKnownBlockStatus::Final),
-                    ("b5_fork", LastKnownBlockStatus::Pruned),
-                    ("b4", LastKnownBlockStatus::Canonical)
-                ]),
-            }
+            blocks.expected(
+                Canonical,
+                &[("b3", Final), ("b5_fork", Pruned), ("b4", Canonical)]
+            )
         );
     }
 
@@ -1255,13 +1239,7 @@ mod tests {
         // Then
         assert_eq!(
             result,
-            AddBlockResult {
-                block_status: LastKnownBlockStatus::Canonical,
-                changed_block_statuses: blocks.statuses(&[
-                    ("b3", LastKnownBlockStatus::NotCanonical),
-                    ("b2", LastKnownBlockStatus::NotCanonical)
-                ]),
-            }
+            blocks.expected(Canonical, &[("b3", NotCanonical), ("b2", NotCanonical)])
         );
     }
 
@@ -1276,13 +1254,7 @@ mod tests {
         let result = blocks.add(("b2_fork", Some("b1"), 2));
 
         // Then
-        assert_eq!(
-            result,
-            AddBlockResult {
-                block_status: LastKnownBlockStatus::NotCanonical,
-                changed_block_statuses: LastKnownBlockStatuses::default(),
-            }
-        );
+        assert_eq!(result, blocks.expected(NotCanonical, &[]));
     }
 
     #[test]
@@ -1305,15 +1277,15 @@ mod tests {
         // Then
         assert_eq!(
             result,
-            AddBlockResult {
-                block_status: LastKnownBlockStatus::Canonical,
-                changed_block_statuses: blocks.statuses(&[
-                    ("b3", LastKnownBlockStatus::Final),
-                    ("b3_fork", LastKnownBlockStatus::Pruned),
-                    ("b4_fork", LastKnownBlockStatus::Pruned),
-                    ("b1", LastKnownBlockStatus::Pruned)
-                ]),
-            }
+            blocks.expected(
+                Canonical,
+                &[
+                    ("b3", Final),
+                    ("b3_fork", Pruned),
+                    ("b4_fork", Pruned),
+                    ("b1", Pruned)
+                ]
+            )
         );
     }
 
@@ -1335,14 +1307,7 @@ mod tests {
         // Then
         assert_eq!(
             result,
-            AddBlockResult {
-                block_status: LastKnownBlockStatus::Canonical,
-                changed_block_statuses: blocks.statuses(&[
-                    ("b1", LastKnownBlockStatus::Pruned),
-                    ("b2", LastKnownBlockStatus::Pruned),
-                    ("b4", LastKnownBlockStatus::Final)
-                ]),
-            }
+            blocks.expected(Canonical, &[("b1", Pruned), ("b2", Pruned), ("b4", Final)])
         );
     }
 
@@ -1363,13 +1328,7 @@ mod tests {
         let result = blocks.add(("b3_fork", Some("b2"), 3));
 
         // Then
-        assert_eq!(
-            result,
-            AddBlockResult {
-                block_status: LastKnownBlockStatus::Pruned,
-                changed_block_statuses: LastKnownBlockStatuses::default(),
-            }
-        );
+        assert_eq!(result, blocks.expected(Pruned, &[]));
     }
 
     #[test]
