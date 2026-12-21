@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 
 This changelog is maintained using [git-cliff](https://git-cliff.org/) and [conventional commits](https://www.conventionalcommits.org/en/v1.0.0/).
 
+## [3.20.2] - 2026-12-21
+
+### ⚙️ Miscellaneous Tasks
+
+- [#5686](https://github.com/near/mpc/pull/5686)(@netrome): Bump nearcore to 2.15.3 (#5686)
+
+
 ## [3.20.1] - 2026-12-07
 
 ### 🚀 Features
