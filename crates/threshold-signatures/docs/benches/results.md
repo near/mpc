@@ -262,24 +262,27 @@ sampling of the sender's messages.
 
 | Base OT | Transfers | Sender + receiver |
 |:-------:|:---------:|------------------:|
-| **PVW08** | 128 | 73.86 ms |
+| **PVW08** | 128 | 99.52 ms |
 
 The second table splits PVW08 into its steps, each measured in isolation. The step numbers are
-those of the specification.
+those of the specification. The decoding steps deserialize the received message and check its
+points.
 
 | Step | Time |
 |:-----|-----:|
-| Common reference string derivation | 0.23 ms |
-| Receiver public keys (1.2) | 10.70 ms |
-| Sender randomization (1.6) | 40.93 ms |
-| Sender message masking (1.7) | 0.05 ms |
-| Receiver decryption (2.3) | 5.27 ms |
+| Common reference string derivation | 0.20 ms |
+| Receiver public keys (1.2) | 15.44 ms |
+| Sender decoding of the public keys (1.4–1.5) | 3.48 ms |
+| Sender randomization (1.6) | 59.19 ms |
+| Sender message masking (1.7) | 0.08 ms |
+| Receiver decoding of the ciphertexts (2.1–2.2) | 7.02 ms |
+| Receiver decryption (2.3) | 7.44 ms |
 
 Reading: the sender's randomization is the largest step. It computes eight scalar
 multiplications per transfer, against two for the receiver's public keys and one for its
-decryption. The four steps add up to about
-57 ms. The end-to-end run also serializes and deserializes both messages, which the steps do not
-measure.
+decryption. The protocol steps (every row but the string derivation) add up to about 93 ms. The
+remaining 7 ms of the end-to-end run are an estimate of the serialization, the sampling of the
+receiver's secrets and the protocol plumbing.
 
 Reproduce with:
 

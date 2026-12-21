@@ -2,7 +2,7 @@ use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
 use rand::SeedableRng;
 use std::hint;
 use threshold_signatures::{
-    ecdsa::pvw08::{self, Crs, Masks, ReceiverSecrets},
+    ecdsa::pvw08::{self, Crs, Masks, ReceiverPublicKey, ReceiverSecrets, SenderCiphertext},
     participants::Participant,
     test_utils::{MockCryptoRng, ot},
 };
@@ -21,12 +21,14 @@ fn bench_steps(c: &mut Criterion) {
     let secrets = ReceiverSecrets::new(&ot::BitVector::random(&mut rng), &mut rng);
     let messages = ot::random_pvw08_messages(&mut rng);
     let public_keys = secrets.public_keys(&crs);
+    let public_keys_bytes = rmp_serde::to_vec(&public_keys).expect("encoding should succeed");
     let public_keys = public_keys
         .as_slice()
         .try_into()
         .expect("there should be one key per transfer");
     let masks = Masks::sample(&crs, public_keys, &mut rng);
     let ciphertexts = pvw08::mask_messages(&masks, &messages);
+    let ciphertexts_bytes = rmp_serde::to_vec(&ciphertexts).expect("encoding should succeed");
     let ciphertexts = ciphertexts
         .as_slice()
         .try_into()
@@ -40,11 +42,27 @@ fn bench_steps(c: &mut Criterion) {
     group.bench_function("receiver_public_keys", |b| {
         b.iter(|| hint::black_box(secrets.public_keys(&crs)));
     });
+    group.bench_function("sender_decode_public_keys", |b| {
+        b.iter(|| {
+            hint::black_box(
+                rmp_serde::from_slice::<Vec<ReceiverPublicKey>>(&public_keys_bytes)
+                    .expect("decoding should succeed"),
+            )
+        });
+    });
     group.bench_function("sender_randomize", |b| {
         b.iter(|| hint::black_box(Masks::sample(&crs, public_keys, &mut rng)));
     });
     group.bench_function("sender_mask_messages", |b| {
         b.iter(|| hint::black_box(pvw08::mask_messages(&masks, &messages)));
+    });
+    group.bench_function("receiver_decode_ciphertexts", |b| {
+        b.iter(|| {
+            hint::black_box(
+                rmp_serde::from_slice::<Vec<SenderCiphertext>>(&ciphertexts_bytes)
+                    .expect("decoding should succeed"),
+            )
+        });
     });
     group.bench_function("receiver_decrypt", |b| {
         b.iter(|| hint::black_box(secrets.decrypt(ciphertexts)));
