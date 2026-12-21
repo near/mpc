@@ -261,7 +261,7 @@ pprof, and the node's internal neard RPC/network.
 The allocator is `test_port_allocator::TestPorts`, the same struct the
 `mpc-node` integration tests use — each constructor pins its scheme, and the
 e2e scheme's range (20000+) is kept disjoint from `TestPorts::mpc_node_tests`
-(10000+) and `reserve_port` (40000+).
+(10000+) and `reserve_port` (61000+).
 
 Centralising seeds in `tests/common.rs` (e.g. `CKD_VERIFICATION_PORT_SEED = 9`)
 keeps parallel tests from colliding. If a test crashes and leaves an orphan
