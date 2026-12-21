@@ -6,6 +6,7 @@
     clippy::indexing_slicing
 )]
 
+pub mod ot;
 pub mod simulator_bench;
 
 mod ckd;

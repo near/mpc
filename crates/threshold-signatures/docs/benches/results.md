@@ -246,3 +246,46 @@ Reproduce with:
 NUM_PARTICIPANTS=7 LATENCY_MS=100 cargo bench -p threshold-signatures --features test-utils --bench simulate_ecdsa
 NUM_PARTICIPANTS=15 THRESHOLD=8 LATENCY_MS=100 cargo bench -p threshold-signatures --features test-utils --bench simulate_ecdsa
 ```
+
+## PVW08 base OT
+
+The `pvw08` bench measures the PVW08 messy-mode batch OT (see [pvw08.md](../ecdsa/pvw08.md)) on
+secp256k1. The numbers below were measured in December 2026 on an **Intel Core Ultra 9 288V**
+with **32 GB RAM**. Each time is the Criterion point estimate over 100 samples, for a batch of
+128 transfers.
+
+The first table runs one batch end to end. This is a naive measurement in the sense of
+[Naive Technique](#naive-technique): both parties run in one process, without network latency.
+The time includes the sampling of each party's randomness. It excludes the derivation of the
+common reference string, which a pair of parties computes once for many batches, and the
+sampling of the sender's messages.
+
+| Base OT | Transfers | Sender + receiver |
+|:-------:|:---------:|------------------:|
+| **PVW08** | 128 | 99.52 ms |
+
+The second table splits PVW08 into its steps, each measured in isolation. The step numbers are
+those of the specification. The decoding steps deserialize the received message and check its
+points.
+
+| Step | Time |
+|:-----|-----:|
+| Common reference string derivation | 0.20 ms |
+| Receiver public keys (1.2) | 15.44 ms |
+| Sender decoding of the public keys (1.4–1.5) | 3.48 ms |
+| Sender randomization (1.6) | 59.19 ms |
+| Sender message masking (1.7) | 0.08 ms |
+| Receiver decoding of the ciphertexts (2.1–2.2) | 7.02 ms |
+| Receiver decryption (2.3) | 7.44 ms |
+
+Reading: the sender's randomization is the largest step. It computes eight scalar
+multiplications per transfer, against two for the receiver's public keys and one for its
+decryption. The protocol steps (every row but the string derivation) add up to about 93 ms. The
+remaining 7 ms of the end-to-end run are an estimate of the serialization, the sampling of the
+receiver's secrets and the protocol plumbing.
+
+Reproduce with:
+
+```sh
+cargo bench -p threshold-signatures --features test-utils --bench pvw08
+```
