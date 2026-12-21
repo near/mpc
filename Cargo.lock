@@ -419,7 +419,7 @@ dependencies = [
  "alloy-rlp",
  "alloy-serde",
  "alloy-sol-types",
- "itertools 0.13.0",
+ "itertools 0.14.0",
  "serde",
  "serde_json",
  "serde_with",
@@ -3232,7 +3232,7 @@ dependencies = [
  "near-mpc-contract-interface",
  "near-mpc-crypto-types",
  "near-mpc-sdk",
- "near-sandbox",
+ "near-sandbox 0.5.1",
  "rand 0.10.5",
  "rcgen",
  "regex",
@@ -7577,9 +7577,31 @@ dependencies = [
 
 [[package]]
 name = "near-sandbox"
-version = "0.4.1"
+version = "0.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "739518dec1824a85391d926cd87f452970c7b04e126764c435d29ab1303947ea"
+checksum = "58ec5e5914c17d4bece70f33d8b24b182647a1a8dbab18743730a4fd405bd18a"
+dependencies = [
+ "flate2",
+ "fs4",
+ "json-patch 4.2.0",
+ "libc",
+ "near-account-id",
+ "near-token",
+ "serde",
+ "serde_json",
+ "tar",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "ureq",
+]
+
+[[package]]
+name = "near-sandbox"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "87a299d8a23b0c6d84c9282110ed806dbee1331b3b7b2163515b30367969110b"
 dependencies = [
  "flate2",
  "fs4",
@@ -7982,7 +8004,7 @@ dependencies = [
  "near-jsonrpc-client",
  "near-jsonrpc-primitives 0.38.1",
  "near-primitives 0.38.1",
- "near-sandbox",
+ "near-sandbox 0.4.2",
  "near-token",
  "rand 0.8.8",
  "reqwest 0.13.5",
@@ -9202,7 +9224,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b570b25f7617e43d59005d0990ccb79e950a423952cea19671b7a876da390adf"
 dependencies = [
  "anyhow",
- "itertools 0.10.5",
+ "itertools 0.14.0",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
@@ -11451,7 +11473,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix 1.1.6",
  "windows-sys 0.61.2",
@@ -11545,7 +11567,7 @@ dependencies = [
  "mpc-primitives",
  "near-mpc-bounded-collections",
  "near-mpc-contract-interface",
- "near-sandbox",
+ "near-sandbox 0.5.1",
  "near-sdk",
  "near-workspaces",
  "rstest",
