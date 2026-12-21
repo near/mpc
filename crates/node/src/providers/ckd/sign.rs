@@ -21,10 +21,11 @@ use crate::{
     network::{NetworkTaskChannel, computation::MpcLeaderCentricComputation},
     protocol::NamedProtocol,
     providers::ckd::CKDProvider,
+    providers::participant_selection::SelectParticipants,
     types::CKDId,
 };
 
-impl CKDProvider {
+impl<T: SelectParticipants> CKDProvider<T> {
     pub(super) async fn make_ckd_leader(
         &self,
         id: CKDId,
@@ -44,12 +45,13 @@ impl CKDProvider {
             .collect();
 
         let participants = self
-            .client
-            .select_random_active_participants_including_me(
-                reconstruction_threshold.value(),
+            .participant_selector
+            .select_participants(
+                self.client.my_participant_id(),
                 &running_participants,
+                reconstruction_threshold.value(),
             )
-            .context("Could not choose active participants for a ckd")?;
+            .context("Could not choose alive participants for a ckd")?;
 
         let channel = self.client.new_channel_for_task(
             CKDTaskId::Ckd {

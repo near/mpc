@@ -12,6 +12,7 @@ use crate::primitives::{ParticipantId, UniqueId};
 use crate::protocol::NamedProtocol;
 use crate::providers::HasParticipants;
 use crate::providers::ecdsa::EcdsaSignatureProvider;
+use crate::providers::participant_selection::SelectParticipants;
 use crate::tracking::AutoAbortTaskCollection;
 use mpc_node_config::{TripleBatchSize, TripleConfig};
 use mpc_primitives::ReconstructionThreshold;
@@ -81,7 +82,7 @@ impl Deref for TripleStorage {
     }
 }
 
-impl EcdsaSignatureProvider {
+impl<T: SelectParticipants> EcdsaSignatureProvider<T> {
     /// Continuously runs triple generation in the background, using the number of threads
     /// specified in the config, trying to maintain some number of available triples all the
     /// time as specified in the config. Generated triples will be written to `triple_store`
@@ -92,6 +93,7 @@ impl EcdsaSignatureProvider {
     /// separately handled.
     pub(super) async fn run_background_triple_generation(
         client: Arc<MeshNetworkClient>,
+        participant_selector: T,
         mpc_config: Arc<MpcConfig>,
         config: Arc<TripleConfig>,
         triple_store: Arc<TripleStorage>,
@@ -118,14 +120,15 @@ impl EcdsaSignatureProvider {
                 && in_flight_generations.num_in_flight()
                     < config.concurrency * 2 * *config.batch_size
             {
-                let participants = match client.select_random_active_participants_including_me(
-                    reconstruction_threshold.value(),
+                let participants = match participant_selector.select_participants(
+                    client.my_participant_id(),
                     &running_participants,
+                    reconstruction_threshold.value(),
                 ) {
                     Ok(participants) => participants,
                     Err(e) => {
                         tracing::warn!(
-                            "Can't choose active participants for a triple: {}. Sleeping.",
+                            "Can't choose alive participants for a triple: {}. Sleeping.",
                             e
                         );
                         // that should not happen often, so sleeping here is okay

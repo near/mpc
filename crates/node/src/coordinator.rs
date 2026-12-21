@@ -21,6 +21,7 @@ use crate::primitives::ParticipantId;
 use crate::providers::ckd::CKDProvider;
 use crate::providers::ecdsa::triple;
 use crate::providers::eddsa::EddsaSignatureProvider;
+use crate::providers::participant_selection::AliveParticipantSelector;
 use crate::providers::robust_ecdsa::RobustEcdsaSignatureProvider;
 use crate::providers::verify_foreign_tx::VerifyForeignTxProvider;
 use crate::providers::{DomainKeyshare, EcdsaSignatureProvider};
@@ -671,10 +672,13 @@ where
                     .map(|(id, (protocol, _))| (id, protocol))
                     .collect();
 
+                let participant_selector = AliveParticipantSelector::new(network_client.clone());
+
                 let ecdsa_signature_provider = Arc::new(EcdsaSignatureProvider::new(
                     config_file.clone().into(),
                     running_mpc_config.clone().into(),
                     network_client.clone(),
+                    participant_selector.clone(),
                     clock.clone(),
                     secret_db.clone(),
                     sign_request_store.clone(),
@@ -685,6 +689,7 @@ where
                     config_file.clone().into(),
                     running_mpc_config.clone().into(),
                     network_client.clone(),
+                    participant_selector.clone(),
                     sign_request_store.clone(),
                     robust_ecdsa_keyshares,
                 ));
@@ -693,6 +698,7 @@ where
                     config_file.clone().into(),
                     running_mpc_config.clone().into(),
                     network_client.clone(),
+                    participant_selector.clone(),
                     sign_request_store.clone(),
                     eddsa_keyshares,
                 ));
@@ -701,6 +707,7 @@ where
                     config_file.clone().into(),
                     running_mpc_config.clone().into(),
                     network_client.clone(),
+                    participant_selector,
                     ckd_request_store.clone(),
                     ckd_keyshares,
                 ));
