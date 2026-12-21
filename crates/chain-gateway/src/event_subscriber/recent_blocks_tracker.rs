@@ -818,6 +818,12 @@ mod tests {
             self.tester.add(&block)
         }
 
+        fn add_many(&mut self, block_specs: &[BlockSpec]) {
+            for &block_spec in block_specs {
+                self.add(block_spec);
+            }
+        }
+
         fn statuses(&self, statuses: &[(&str, LastKnownBlockStatus)]) -> LastKnownBlockStatuses {
             LastKnownBlockStatuses(
                 statuses
@@ -1139,8 +1145,7 @@ mod tests {
     fn add_block__should_report_the_blocks_that_became_final() {
         // Given
         let mut blocks = NamedBlocks::new(4);
-        blocks.add(("b1", None, 1));
-        blocks.add(("b2", Some("b1"), 2));
+        blocks.add_many(&[("b1", None, 1), ("b2", Some("b1"), 2)]);
 
         // When
         let result = blocks.add(("b3", Some("b2"), 3));
@@ -1160,8 +1165,7 @@ mod tests {
     fn add_block__should_report_the_blocks_that_left_the_canonical_chain() {
         // Given
         let mut blocks = NamedBlocks::new(4);
-        blocks.add(("b1", None, 1));
-        blocks.add(("b2", Some("b1"), 2));
+        blocks.add_many(&[("b1", None, 1), ("b2", Some("b1"), 2)]);
 
         // When
         let result = blocks.add(("b3_fork", Some("b1"), 3));
@@ -1182,9 +1186,11 @@ mod tests {
     fn add_block__should_report_the_blocks_that_returned_to_the_canonical_chain() {
         // Given
         let mut blocks = NamedBlocks::new(4);
-        blocks.add(("b1", None, 1));
-        blocks.add(("b2", Some("b1"), 2));
-        blocks.add(("b3_fork", Some("b1"), 3));
+        blocks.add_many(&[
+            ("b1", None, 1),
+            ("b2", Some("b1"), 2),
+            ("b3_fork", Some("b1"), 3),
+        ]);
 
         // When
         let result = blocks.add(("b4", Some("b2"), 4));
@@ -1207,11 +1213,13 @@ mod tests {
     fn add_block__should_report_the_new_canonical_chain_when_the_canonical_head_is_pruned() {
         // Given
         let mut blocks = NamedBlocks::new(5);
-        blocks.add(("b1", None, 1));
-        blocks.add(("b2", Some("b1"), 2));
-        blocks.add(("b3", Some("b2"), 3));
-        blocks.add(("b5_fork", Some("b2"), 5));
-        blocks.add(("b4", Some("b3"), 4));
+        blocks.add_many(&[
+            ("b1", None, 1),
+            ("b2", Some("b1"), 2),
+            ("b3", Some("b2"), 3),
+            ("b5_fork", Some("b2"), 5),
+            ("b4", Some("b3"), 4),
+        ]);
 
         // When
         let result = blocks.add(("b5", Some("b4"), 5));
@@ -1235,9 +1243,11 @@ mod tests {
     fn add_block__should_not_report_that_a_final_block_left_the_canonical_chain() {
         // Given
         let mut blocks = NamedBlocks::new(4);
-        blocks.add(("b1", None, 1));
-        blocks.add(("b2", Some("b1"), 2));
-        blocks.add(("b3", Some("b2"), 3));
+        blocks.add_many(&[
+            ("b1", None, 1),
+            ("b2", Some("b1"), 2),
+            ("b3", Some("b2"), 3),
+        ]);
 
         // When
         let result = blocks.add(("b4_without_parent", None, 4));
@@ -1260,8 +1270,7 @@ mod tests {
     fn add_block__should_report_a_block_off_the_canonical_chain_as_not_canonical() {
         // Given
         let mut blocks = NamedBlocks::new(4);
-        blocks.add(("b1", None, 1));
-        blocks.add(("b2", Some("b1"), 2));
+        blocks.add_many(&[("b1", None, 1), ("b2", Some("b1"), 2)]);
 
         // When
         let result = blocks.add(("b2_fork", Some("b1"), 2));
@@ -1281,12 +1290,14 @@ mod tests {
     fn add_block__should_report_the_blocks_pruned_on_a_dead_fork_and_below_the_window() {
         // Given
         let mut blocks = NamedBlocks::new(4);
-        blocks.add(("b1", None, 1));
-        blocks.add(("b2", Some("b1"), 2));
-        blocks.add(("b3", Some("b2"), 3));
-        blocks.add(("b3_fork", Some("b2"), 3));
-        blocks.add(("b4", Some("b3"), 4));
-        blocks.add(("b4_fork", Some("b3_fork"), 4));
+        blocks.add_many(&[
+            ("b1", None, 1),
+            ("b2", Some("b1"), 2),
+            ("b3", Some("b2"), 3),
+            ("b3_fork", Some("b2"), 3),
+            ("b4", Some("b3"), 4),
+            ("b4_fork", Some("b3_fork"), 4),
+        ]);
 
         // When
         let result = blocks.add(("b5", Some("b4"), 5));
@@ -1311,10 +1322,12 @@ mod tests {
     fn add_block__should_report_only_the_last_status_change_of_a_block() {
         // Given
         let mut blocks = NamedBlocks::new(2);
-        blocks.add(("b1", None, 1));
-        blocks.add(("b2", Some("b1"), 2));
-        blocks.add(("b4", Some("b2"), 4));
-        blocks.add(("b5", Some("b4"), 5));
+        blocks.add_many(&[
+            ("b1", None, 1),
+            ("b2", Some("b1"), 2),
+            ("b4", Some("b2"), 4),
+            ("b5", Some("b4"), 5),
+        ]);
 
         // When
         let result = blocks.add(("b6", Some("b5"), 6));
@@ -1338,11 +1351,13 @@ mod tests {
     fn add_block__should_report_the_added_block_as_pruned_when_it_is_below_the_window() {
         // Given
         let mut blocks = NamedBlocks::new(2);
-        blocks.add(("b1", None, 1));
-        blocks.add(("b2", Some("b1"), 2));
-        blocks.add(("b4", Some("b2"), 4));
-        blocks.add(("b5", Some("b4"), 5));
-        blocks.add(("b6", Some("b5"), 6));
+        blocks.add_many(&[
+            ("b1", None, 1),
+            ("b2", Some("b1"), 2),
+            ("b4", Some("b2"), 4),
+            ("b5", Some("b4"), 5),
+            ("b6", Some("b5"), 6),
+        ]);
 
         // When
         let result = blocks.add(("b3_fork", Some("b2"), 3));
