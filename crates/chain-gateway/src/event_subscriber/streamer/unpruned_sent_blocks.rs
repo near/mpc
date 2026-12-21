@@ -55,27 +55,43 @@ mod tests {
     #[rstest]
     #[case::status_change_of_tracked_block(
         LastKnownBlockStatus::Canonical,
+        None,
         LastKnownBlockStatus::Final,
         true
     )]
     #[case::pruning_of_tracked_block(
         LastKnownBlockStatus::NotCanonical,
+        None,
         LastKnownBlockStatus::Pruned,
         true
     )]
     #[case::block_added_as_pruned(
         LastKnownBlockStatus::Pruned,
+        None,
+        LastKnownBlockStatus::Canonical,
+        false
+    )]
+    #[case::change_after_block_was_pruned(
+        LastKnownBlockStatus::NotCanonical,
+        Some(LastKnownBlockStatus::Pruned),
         LastKnownBlockStatus::Canonical,
         false
     )]
     fn prune_and_filter__should_forward_only_changes_of_tracked_blocks(
         #[case] added_status: LastKnownBlockStatus,
+        #[case] earlier_change: Option<LastKnownBlockStatus>,
         #[case] changed_status: LastKnownBlockStatus,
         #[case] should_forward: bool,
     ) {
         // Given
         let mut unpruned_sent_blocks = UnprunedSentBlocks::default();
         unpruned_sent_blocks.add(ADDED_BLOCK_HASH, added_status);
+        if let Some(earlier_status) = earlier_change {
+            unpruned_sent_blocks.prune_and_filter(make_changed_block_statuses([(
+                ADDED_BLOCK_HASH,
+                earlier_status,
+            )]));
+        }
 
         // When
         let forwarded_block_statuses =
@@ -91,24 +107,5 @@ mod tests {
             LastKnownBlockStatuses::default()
         };
         assert_eq!(forwarded_block_statuses, expected);
-    }
-
-    #[test]
-    fn prune_and_filter__should_forget_a_block_after_reporting_it_pruned() {
-        // Given
-        let mut unpruned_sent_blocks = UnprunedSentBlocks::default();
-        unpruned_sent_blocks.add(ADDED_BLOCK_HASH, LastKnownBlockStatus::NotCanonical);
-        unpruned_sent_blocks.prune_and_filter(make_changed_block_statuses([(
-            ADDED_BLOCK_HASH,
-            LastKnownBlockStatus::Pruned,
-        )]));
-
-        // When
-        let later_block_statuses = unpruned_sent_blocks.prune_and_filter(
-            make_changed_block_statuses([(ADDED_BLOCK_HASH, LastKnownBlockStatus::Canonical)]),
-        );
-
-        // Then
-        assert_eq!(later_block_statuses, LastKnownBlockStatuses::default());
     }
 }
