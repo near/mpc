@@ -43,7 +43,7 @@ pub fn validate_domain_purpose(domain: &DomainConfig) -> Result<(), Error> {
 
 /// Validates `domains` against a participant set of `n = num_participants` governed at
 /// `governance`: each domain's ReconstructionThreshold `t` satisfies `2 <= t <= n` and
-/// [`Protocol::required_active_signers`]` <= n`, and `governance` meets the absolute and
+/// [`Protocol::signing_threshold`]` <= n`, and `governance` meets the absolute and
 /// relative bounds for `n` and is at least the largest `t` among them. Call this at every
 /// point where the participant set, the GovernanceThreshold, or a ReconstructionThreshold
 /// changes.
@@ -64,7 +64,7 @@ pub fn validate_domains_against_governance(
 
 /// Validates the per-domain reconstruction threshold against the participant
 /// count. Universal bound `2 <= t <= n` plus the per-scheme bound
-/// [`Protocol::required_active_signers`]` <= n`.
+/// [`Protocol::signing_threshold`]` <= n`.
 fn validate_domain_reconstruction_threshold(
     domain: &DomainConfig,
     num_participants: ParticipantCount,
@@ -80,13 +80,13 @@ fn validate_domain_reconstruction_threshold(
         }
         .into());
     }
-    let required = domain
+    let signing_threshold = domain
         .protocol
-        .required_active_signers(domain.reconstruction_threshold);
-    if required > num_participants.value() {
+        .signing_threshold(domain.reconstruction_threshold);
+    if !signing_threshold.is_met_by(num_participants) {
         return Err(DomainError::InsufficientParticipantsForProtocol {
             protocol: domain.protocol,
-            required,
+            required: signing_threshold.value(),
             participants: num_participants,
         }
         .into());

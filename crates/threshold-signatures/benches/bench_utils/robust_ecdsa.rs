@@ -4,8 +4,8 @@
 
 use std::collections::HashMap;
 
-use rand::Rng;
-use rand_core::{CryptoRngCore, SeedableRng};
+use rand::RngExt;
+use rand_core::{CryptoRng, SeedableRng};
 
 use threshold_signatures::{
     ecdsa::{
@@ -20,13 +20,13 @@ use threshold_signatures::{
 use super::MAX_MALICIOUS;
 
 /// Used to prepare robust ecdsa signatures for benchmarking
-pub fn robust_ecdsa_prepare_sign<R: CryptoRngCore + SeedableRng + Send + 'static>(
+pub fn robust_ecdsa_prepare_sign<R: CryptoRng + SeedableRng + Send + 'static>(
     num_participants: usize,
     rng: &mut R,
 ) -> RobustECDSAPreparedSig {
     let participants = test_utils::generate_participants_with_random_ids(num_participants, rng);
     let key_packages = test_utils::run_keygen(&participants, *MAX_MALICIOUS + 1, rng);
-    let coordinator = participants[rng.gen_range(0..participants.len())];
+    let coordinator = participants[rng.random_range(0..participants.len())];
     let tweak = ecdsa::Tweak::new(frost_core::random_nonzero::<ecdsa::Secp256K1Sha256, _>(rng));
     let msg_hash = frost_core::random_nonzero::<ecdsa::Secp256K1Sha256, _>(rng);
 

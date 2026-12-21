@@ -83,7 +83,7 @@ This ensures that your TDX setup is correctly configured.
 #### 2. Dstack Setup and Configuration
 
 This section will guide you through installing and configuring `dstack-vmm`, which is the only dstack component needed for running MPC nodes in TDX environments.
-The instructions are based on the [dstack deployment guide](https://github.com/Dstack-TEE/dstack/blob/v0.6.5/docs/deployment.md).
+The instructions are based on the [dstack deployment guide](https://github.com/Dstack-TEE/dstack/blob/v0.6.8/docs/deployment.md).
 
 **Prerequisites:**
 
@@ -93,12 +93,15 @@ The instructions are based on the [dstack deployment guide](https://github.com/D
 
 ```bash
 sudo apt update
-sudo apt install build-essential qemu-system-x86=1:8.2.2* docker.io docker-compose-v2 docker-buildx
+sudo apt install build-essential qemu-system-x86=1:8.2.2* docker.io docker-compose-v2 docker-buildx nodejs npm
 ```
 
 > **Note:** `docker-compose-v2` and `docker-buildx` are required by the
 > key-provider build (`key-provider-build/run.sh` runs `docker compose up
 > --build`); the `docker.io` package alone does not include them.
+
+> **Note:** `nodejs` and `npm` are required by the `dstack-vmm` build, which
+> compiles the VMM web UI.
 
 > **Note:** The QEMU version is pinned to **8.2.2** because TDX attestation measurements
 > (MRTD/RTMR0) depend on the QEMU version. Using a different version will produce different
@@ -134,14 +137,14 @@ All steps below assume the current user is `mpc` and the current directory is
 `/opt/mpc`.
 
 > **dstack versions.** `dstack-vmm` and the **guest OS image** are both
-> **v0.6.5** (their `MRTD`/`RTMR0-2` are pinned on-chain, so use exactly that
-> version). Only the **`key-provider-build/`** recipe is taken from dstack
+> `v0.6.8`. The image's `MRTD`/`RTMR0-2` are pinned on-chain, so use exactly that
+> image; a `v0.6.5` `dstack-vmm` runs it with the same measurements. Only the **`key-provider-build/`** recipe is taken from dstack
 > **v0.5.11** (see the [key-provider step](#3-local-gramine-sealing-key-provider-setup)),
 > which builds a reproducible `mr_enclave` from build-args.
 >
-> **This guide is for dstack 0.6.5.** MPC nodes are moving from dstack 0.5.8 to 0.6.5.
+> **This guide is for dstack `0.6.8`.** MPC nodes are moving from dstack `0.5.8` to `0.6.8`.
 > Moving an existing node? See
-> [Upgrading from dstack 0.5.8 to 0.6.5](#upgrading-from-dstack-058-to-065).
+> [Upgrading from dstack `0.5.8` to `0.6.8`](#upgrading-from-dstack-058-to-068).
 > If you still need to deploy a dstack 0.5.8 node, use
 > [the guide from release 3.19.0](https://github.com/near/mpc/blob/3.19.0/docs/guide/running-an-mpc-node-in-tdx-external-guide/running-an-mpc-node-in-tdx-external-guide.md).
 
@@ -155,7 +158,7 @@ All steps below assume the current user is `mpc` and the current directory is
 
    ```bash
    cd dstack
-   git checkout 350a0a73ffdb6041bda69118f13d81591870b565 # dstack v0.6.5
+   git checkout 5c93a28b3ee73f0da5c74686d4d80425afcf78bf # dstack v0.6.8
 
    cargo build --release --manifest-path dstack/Cargo.toml -p dstack-vmm -p supervisor
    mkdir -p vmm-data
@@ -201,10 +204,11 @@ range = [
 ]
 
 # What the CVM's guest agent (port 8090) serves without a token. The list replaces the default;
-# guest:containers and guest:logs let you read the container logs from the host. Host-side, not
-# measured, so changing it doesn't affect attestation.
+# guest:containers and guest:logs let you read the container logs from the host; guest:metrics shows
+# CPU and memory on the dashboard and serves /metrics. Host-side, not measured, so changing it
+# doesn't affect attestation.
 [cvm.guest_agent_api]
-anonymous_scopes = ["guest:dashboard", "guest:version", "guest:health", "guest:info", "guest:containers", "guest:logs"]
+anonymous_scopes = ["guest:dashboard", "guest:version", "guest:health", "guest:info", "guest:containers", "guest:logs", "guest:metrics"]
 
 [host_api]
 address = "vsock:2"
@@ -215,8 +219,8 @@ EOF
 4. **Download Guest OS images:**
 
    ```bash
-   DSTACK_VERSION=0.6.5
-   wget "https://github.com/Dstack-TEE/dstack/releases/download/mkosi-os-v${DSTACK_VERSION}/dstack-${DSTACK_VERSION}.tar.gz"
+   DSTACK_VERSION=0.6.8
+   wget "https://github.com/Dstack-TEE/dstack/releases/download/os-v${DSTACK_VERSION}/dstack-${DSTACK_VERSION}.tar.gz"
    mkdir -p images/
    tar -xvf dstack-${DSTACK_VERSION}.tar.gz -C images/
    rm -f dstack-${DSTACK_VERSION}.tar.gz
@@ -301,7 +305,7 @@ Nothing else should stop this unit on its own; see
 > **Important:** The guest OS image that runs inside the CVM must be **identical across all nodes**.
 > The image is **measured**, and those measurements are **hardcoded in the contract**.
 
-The guest OS image was downloaded automatically during **Step 4** of the installation process using version **0.6.5**. This version ensures **compatibility** and **reproducibility** across all MPC nodes.
+The guest OS image was downloaded automatically during **Step 4** of the installation process using version `0.6.8`. This version ensures **compatibility** and **reproducibility** across all MPC nodes.
 
 If you need to **verify**, **re-download**, or **rebuild** the image, follow one of the methods below.
 
@@ -312,14 +316,14 @@ If you need to **verify**, **re-download**, or **rebuild** the image, follow one
 Use this method to retrieve the official pre-built image provided by the Dstack project.
 
 ```bash
-DSTACK_VERSION=0.6.5
-wget "https://github.com/Dstack-TEE/dstack/releases/download/mkosi-os-v${DSTACK_VERSION}/dstack-${DSTACK_VERSION}.tar.gz"
+DSTACK_VERSION=0.6.8
+wget "https://github.com/Dstack-TEE/dstack/releases/download/os-v${DSTACK_VERSION}/dstack-${DSTACK_VERSION}.tar.gz"
 mkdir -p images/
 tar -xvf dstack-${DSTACK_VERSION}.tar.gz -C images/
 rm -f dstack-${DSTACK_VERSION}.tar.gz
 ```
 
-This ensures you are using the verified release image corresponding to version **0.6.5**.
+This ensures you are using the verified release image corresponding to version `0.6.8`.
 
 ---
 
@@ -327,13 +331,13 @@ This ensures you are using the verified release image corresponding to version *
 
 This method is intended for advanced users who wish to inspect, rebuild, or reproduce the image for verification purposes.
 The 0.6 image is built with `mkosi` from the dstack repository: follow
-[Building the guest OS](https://github.com/Dstack-TEE/dstack/blob/v0.6.5/docs/building-guest-os.md)
-at tag `v0.6.5` (commit `350a0a73ffdb6041bda69118f13d81591870b565`, the `git_revision` in the
+[Building the guest OS](https://github.com/Dstack-TEE/dstack/blob/v0.6.8/docs/building-guest-os.md)
+at tag `v0.6.8` (commit `5c93a28b3ee73f0da5c74686d4d80425afcf78bf`, the `git_revision` in the
 image's `metadata.json`).
 
 ###### Verification Steps
 
-Run these commands from inside your image folder (e.g., `dstack-0.6.5`).
+Run these commands from inside your image folder (e.g., `dstack-0.6.8`).
 
 **1. Verify file hashes against expected values:**
 
@@ -344,11 +348,11 @@ set -euo pipefail
 # Hard-coded expected hashes
 declare -A EXPECTED
 EXPECTED["ovmf.fd"]="ca9f1ac2ff25096f0363f85450dc7db58c2dc270c27198d790c0e30eabd01c8c"
-EXPECTED["bzImage"]="6f88788ddf13be71bb39ef31bafed9610464fb8245a0d0ff021a97d47a991e96"
-EXPECTED["initramfs.cpio.gz"]="63207bde974005087efbc7d4c7771d9c1d73edcc7425fb02f488d8ffc05e7af1"
-EXPECTED["metadata.json"]="90f4e4933eef51d4c419d2c41001c7dfb2b101466818c99421b7faea3fb159fc"
+EXPECTED["bzImage"]="50f7b3e17e7e18af0a4d107a699b9e5125baffa42ab64a6a651ae663fe7c812e"
+EXPECTED["initramfs.cpio.gz"]="a00ef330f36e11a53cafc4debd5e32fa54b6d71d89a3d1abdc672020845c1cef"
+EXPECTED["metadata.json"]="67ad9dd71ad43f59cab2c29506d447ffd36f3f7b427c1d0bf567799567930e92"
 # sha256 of this file is the `os_image_hash` a node reports in its attestation
-EXPECTED["sha256sum.txt"]="4771a29e03e93f0e2d5e37174cd8bb1112942c9689deb36b16c5df9e183d8623"
+EXPECTED["sha256sum.txt"]="c85866a6d545383b7dfd3d8b87196b441a6db420074e7d63ba67bf1b8025785b"
 
 ALL_OK=1
 for FILE in "${!EXPECTED[@]}"; do
@@ -416,7 +420,7 @@ echo "✅ Verification succeeded"
 
 **3. Check actual vs. expected RTMR values:**
 
-Build `dstack-mr` from the same dstack checkout as `dstack-vmm` (v0.6.5), so its measurement
+Build `dstack-mr` from the same dstack checkout as `dstack-vmm` (`v0.6.8`; a `v0.6.5` one computes the same values), so its measurement
 logic matches the image and the on-chain values:
 
 ```bash
@@ -424,7 +428,7 @@ cd /opt/mpc/dstack
 cargo build --release --manifest-path dstack/Cargo.toml -p dstack-mr-cli
 ```
 
-For more details, see the [Dstack attestation guide](https://github.com/Dstack-TEE/dstack/blob/v0.6.5/docs/attestation-tdx.md).
+For more details, see the [Dstack attestation guide](https://github.com/Dstack-TEE/dstack/blob/v0.6.8/docs/attestation-tdx.md).
 
 Run:
 
@@ -445,7 +449,7 @@ Run:
 ```bash
 /opt/mpc/dstack/dstack/target/release/dstack-mr measure \
   -c 8 -m 64G --qemu-version 8.2.2 --hotplug-off false \
-  /opt/mpc/dstack/vmm-data/images/dstack-0.6.5/metadata.json
+  /opt/mpc/dstack/vmm-data/images/dstack-0.6.8/metadata.json
 ```
 
 Example output:
@@ -454,8 +458,8 @@ Example output:
 Machine measurements:
 MRTD: 2a674327c50218dba880066b349b8d559d749ed68dce33fd651c184a877d084b07a9e583767a7ad5da13ed91deec2b70
 RTMR0: e673be2f70beefb70b48a6109eed4715d7270d4683b3bf356fa25fafbf1aa76e39e9127e6e688ccda98bdab1d4d47f46
-RTMR1: 2f72a4db2f7de90adeabe55607b0c1cf209fc243bc773f5862d1b00d3bb198e835e99d502e90a24005f0d1368dd24f29
-RTMR2: 3d9910a33a26a769c5146dea31bea0d2924a7746ad09e121dabe709eddd5c647716f4d89279e0e24d8dbb93f9cdb605b
+RTMR1: 4c3239e73b9c939ac889c0edf769accc69e3e2ddbc20851c9bb59760f2b0607a8bf4ba33d5a9f01486fa1380130f0891
+RTMR2: b21c4d93c00acdda53178417a45f3196fbd2a879802f477ad3e968b451c9201ebc5359a1825af19b43d3bec5dc5824c9
 ```
 
 ---
@@ -474,7 +478,7 @@ sudo setcap 'cap_net_bind_service=+ep' $(which qemu-system-x86_64)
 
 * The `max_disk_size = 1000` setting is configured in the `[cvm]` section
 * `qemu_hotplug_off = false` is set in the `[cvm]` section. The on-chain OS measurements are taken with it; the VMM default (`true`) changes RTMR0 and the CVM then fails attestation
-* `[cvm.guest_agent_api]` lets you read the container list and logs from the host
+* `[cvm.guest_agent_api]` lets you read the container list and logs from the host, and shows the CVM's CPU and memory on its dashboard
 * KMS and Gateway are not used in this MPC setup
 
 If you need to modify the configuration later, ensure these settings remain in your `vmm.toml`:
@@ -493,7 +497,7 @@ range = [
 ]
 
 [cvm.guest_agent_api]
-anonymous_scopes = ["guest:dashboard", "guest:version", "guest:health", "guest:info", "guest:containers", "guest:logs"]
+anonymous_scopes = ["guest:dashboard", "guest:version", "guest:health", "guest:info", "guest:containers", "guest:logs", "guest:metrics"]
 ```
 
 
@@ -504,7 +508,7 @@ This key is derived from TDX measurements and the SGX enclave’s hardware seali
 
 > **Note:** This key is tied to the platform. Losing it will prevent the CVM from decrypting the drive on subsequent VM boots.
 
-For more information, see [local-key-provider-from-phala](https://github.com/Dstack-TEE/dstack/tree/v0.6.5/dstack/kms#local-key-provider-mode-1).
+For more information, see [local-key-provider-from-phala](https://github.com/Dstack-TEE/dstack/tree/v0.6.8/dstack/kms#local-key-provider-mode-1).
 
 ##### Setup Instructions
 
@@ -520,7 +524,7 @@ For more information, see [local-key-provider-from-phala](https://github.com/Dst
    `rustup-init` are pinned inside the recipe).
 
    The `APT_SNAPSHOT` build-arg is available in `key-provider-build/` as of
-   dstack **v0.5.11**. Since `dstack-vmm` and the OS image are on v0.6.5, add a
+   dstack **v0.5.11**. Since `dstack-vmm` and the OS image are on `v0.6.8`, add a
    v0.5.11 worktree just for this build (it does not change your vmm or image):
 
     ```bash
@@ -646,9 +650,11 @@ Exclude the unit:
 sudo mkdir -p /etc/needrestart/conf.d
 sudo tee /etc/needrestart/conf.d/dstack-vmm.conf <<'EOF'
 # The MPC CVMs run under dstack-vmm; never bounce it from an apt transaction.
-$nrconf{override_rc}{qr(^dstack-vmm\.service$)} = 0;
+$nrconf{override_rc}{qr(^dstack-vmm(-[0-9.]+)?\.service$)} = 0;
 EOF
 ```
+
+The pattern also covers a versioned unit such as `dstack-vmm-0.6.8.service`, the second VMM of an upgrade (see [Option B](#option-b-same-machine-second-vmm)).
 
 This is defense in depth on top of `KillMode=process` in the unit: the drop-in
 keeps the restart from being triggered, `KillMode=process` keeps a restart that
@@ -687,7 +693,7 @@ archive from moving these packages.
 
 The measurements have no other host-package inputs: the guest firmware, kernel
 and rootfs come from the dstack image directory. `pgrep -af qemu-system-x86_64`
-shows the CVM started with `-bios .../images/dstack-0.6.5/ovmf.fd`,
+shows the CVM started with `-bios .../images/dstack-0.6.8/ovmf.fd`,
 `-kernel .../bzImage` and `-drive file=.../rootfs.img.parted.verity`. The host's own
 `ovmf` and `qemu-efi-*` are held above as PPA members, but nothing measured
 comes from them.
@@ -987,28 +993,6 @@ Replace the `YOUR_*` placeholders with your actual keys and `YOUR-SLUG` with you
 **Testnet:**
 
 ```toml
-[mpc_node_config.node.foreign_chains.abstract]
-timeout_sec = 30
-max_retries = 3
-expected_network_fingerprint = "11124"
-
-[mpc_node_config.node.foreign_chains.abstract.providers.abstract-testnet]
-rpc_url = "https://api.testnet.abs.xyz"
-
-[mpc_node_config.node.foreign_chains.abstract.providers.alchemy]
-rpc_url = "https://abstract-testnet.g.alchemy.com/v2/{API_KEY}"
-[mpc_node_config.node.foreign_chains.abstract.providers.alchemy.auth]
-kind = "path"
-placeholder = "{API_KEY}"
-token = { val = "YOUR_ALCHEMY_API_KEY" }
-
-[mpc_node_config.node.foreign_chains.abstract.providers.quicknode]
-rpc_url = "https://YOUR-SLUG.abstract-testnet.quiknode.pro/{api_key}"
-[mpc_node_config.node.foreign_chains.abstract.providers.quicknode.auth]
-kind = "path"
-placeholder = "{api_key}"
-token = { val = "YOUR_QUICKNODE_API_KEY" }
-
 [mpc_node_config.node.foreign_chains.starknet]
 timeout_sec = 30
 max_retries = 3
@@ -1281,28 +1265,6 @@ rpc_url = "https://testnet.fogo.io"
 **Mainnet:**
 
 ```toml
-[mpc_node_config.node.foreign_chains.abstract]
-timeout_sec = 30
-max_retries = 3
-expected_network_fingerprint = "2741"
-
-[mpc_node_config.node.foreign_chains.abstract.providers.abstract-mainnet]
-rpc_url = "https://api.mainnet.abs.xyz"
-
-[mpc_node_config.node.foreign_chains.abstract.providers.alchemy]
-rpc_url = "https://abstract-mainnet.g.alchemy.com/v2/{API_KEY}"
-[mpc_node_config.node.foreign_chains.abstract.providers.alchemy.auth]
-kind = "path"
-placeholder = "{API_KEY}"
-token = { val = "YOUR_ALCHEMY_API_KEY" }
-
-[mpc_node_config.node.foreign_chains.abstract.providers.quicknode]
-rpc_url = "https://YOUR-SLUG.abstract-mainnet.quiknode.pro/{api_key}"
-[mpc_node_config.node.foreign_chains.abstract.providers.quicknode.auth]
-kind = "path"
-placeholder = "{api_key}"
-token = { val = "YOUR_QUICKNODE_API_KEY" }
-
 [mpc_node_config.node.foreign_chains.starknet]
 timeout_sec = 30
 max_retries = 3
@@ -1600,7 +1562,6 @@ numeric. A chain configured without it has all of its providers reported unhealt
 | hyper_evm | EIP-155 chain id, decimal | `"999"` | `"998"` |
 | avalanche | EIP-155 chain id, decimal | `"43114"` | `"43113"` (Fuji) |
 | adi | EIP-155 chain id, decimal | `"36900"` | `"99999"` (AB testnet) |
-| abstract | EIP-155 chain id, decimal | `"2741"` | `"11124"` |
 | starknet | chain id felt, lowercase `0x` hex | `"0x534e5f4d41494e"` | `"0x534e5f5345504f4c4941"` (Sepolia) |
 | aptos | ledger chain id, decimal | `"1"` | `"2"` |
 | sui | genesis checkpoint digest, base58 | `"4btiuiMPvEENsttpZC7CZ53DruC3MAgfznDbASZ7DR6S"` | `"69WiPg3DAQiwdxfncX6wYQ2siKwAe6L9BZthQea3JNMD"` |
@@ -1637,7 +1598,8 @@ and serves a chain only while enough of them conform to reach the quorum:
 
 The presets use the voted URLs. With a full `foreign_chains` block, keep every `rpc_url` as given
 in the examples and add providers only when the vote lists them: an extra provider can only fail a
-verdict, never help reach the quorum.
+verdict, never help reach the quorum. One that hangs also makes every verify request on its chain
+wait up to the node's 5 second inspection limit.
 
 The gauges `mpc_foreign_chain_rpc_quorum_required` and `mpc_foreign_chain_rpc_providers_whitelisted`
 show, per chain, the quorum and how many of your providers count, see
@@ -2018,7 +1980,7 @@ If the verdict is FAIL, **do not use the keys**. See the [attestation-cli troubl
 attestation-cli tcb-status --url http://<IP>:8080/public_data
 ```
 
-It needs no image hash or compose file, prints the platform's SVNs, and reports the node's own verdict alongside the ones Intel's current and next TCB info give. [TDX platform TCB status](../tdx-tcb-status.md) explains the output and what to do when your host is out of date, or about to be.
+It needs no image hash or compose file, prints the platform's SVNs, and reports the node's own verdict alongside the ones Intel's current and upcoming TCB info give. [TDX platform TCB status](../tdx-tcb-status.md) explains the output and what to do when your host is out of date, or about to be.
 
 ### Add the Node Account Key to Your Account
 
@@ -2598,11 +2560,13 @@ For full design details, see the [CVM Upgrades section in the TEE design doc](..
 4. Operator migrates key shares from the old CVM to the new one using the [migration service](../node-migration-guide.md).
 5. The old launcher manifest digest is retired at the first TEE verification after its TTL (`launcher_hash_unused_ttl_seconds`, default 14 days) once no current participant uses it; after all operators have migrated, participants may vote to remove it immediately and/or remove old OS measurements (OS measurements do not auto-expire).
 
-### Upgrading from dstack 0.5.8 to 0.6.5
+### Upgrading from dstack `0.5.8` to `0.6.8`
 
-The move to dstack 0.6.5 is a CVM upgrade as above, with a new launcher and new OS measurements.
+The move to dstack `0.6.8` is a CVM upgrade as above, with a new launcher and new OS measurements.
 
-- The new CVM runs on a `dstack-vmm` 0.6.5, either on a spare TDX machine (option A) or next to your current one (option B).
+- The new CVM runs on a `dstack-vmm` `0.6.8`, either on a spare TDX machine (option A) or next to your current one (option B).
+- Already built a `0.6.5` `dstack-vmm` for this move? It runs the `0.6.8` image with the same measurements, so you only need the new image (step 4 of [Dstack Setup](#2-dstack-setup-and-configuration), run in that VMM's `vmm-data` directory).
+- Already running a CVM on `0.6.5`? Don't switch its image: that changes its OS measurements, so it could no longer decrypt its key shares. Deploy a new `0.6.8` CVM next to it on the same VMM, as in [Running multiple MPC nodes on one host](../running-multiple-mpc-nodes-on-one-host.md). If the old CVM binds its public ports on `0.0.0.0`, first re-bind it to its own IP as in Option B step 3, using your `0.6.5` VMM's URL and CLI (`dstack/vmm/src/vmm-cli.py` in its checkout, see [Via Command Line](#via-command-line)). Once the `0.6.8` OS measurements are voted in, migrate to it with the [node migration guide](../node-migration-guide.md).
 - Don't upgrade the 0.5.8 VMM in place. The old CVM stays on it, untouched, until you migrate.
 - You can bring up the new CVM before the votes. It only attests, and takes over, once they are in.
 
@@ -2611,15 +2575,19 @@ The new CVM needs a launcher compose rendered from the new template. Check out t
 - run `deploy-launcher.sh` from that checkout, which renders the template for you; or
 - render it by hand, as in [Preparing a Docker Compose File](#preparing-a-docker-compose-file).
 
+If you reuse your current `user-config.toml`, remove `home_dir`, `mpc_contract_id`, `genesis_hash` and any `[tee]` section: the new launcher sets them itself and refuses to start if they're there.
+
 #### Option A: spare TDX machine
 
-1. **Install `dstack-vmm` 0.6.5** on the spare machine, following [Dstack Setup](#2-dstack-setup-and-configuration).
-2. **Deploy a new CVM** there, with `OS_IMAGE=dstack-0.6.5` and the new launcher compose.
+1. **Install `dstack-vmm` `0.6.8`** on the spare machine, following [Dstack Setup](#2-dstack-setup-and-configuration).
+2. **Deploy a new CVM** there, with `OS_IMAGE=dstack-0.6.8` and the new launcher compose.
 3. **Check it** with [`attestation-cli verify`](#verify-node-attestation). Until the votes are in, the contract still rejects it.
 
 #### Option B: same machine, second VMM
 
-1. **Install `dstack-vmm` 0.6.5 next to the 0.5.8 one.** Follow [Dstack Setup](#2-dstack-setup-and-configuration), steps 1–4, in a separate directory: clone with `git clone https://github.com/Dstack-TEE/dstack dstack-0.6.5`, so you get `/opt/mpc/dstack-0.6.5` next to `/opt/mpc/dstack`. Run it as a second systemd unit (for example `dstack-vmm-0.6.5.service`). The key provider stays as it is; both VMMs use it.
+**Before you start:** re-run [Keep upgrades from restarting `dstack-vmm`](#keep-upgrades-from-restarting-dstack-vmm). An exclusion from an older version of this guide only matches `dstack-vmm.service`, and step 1 runs `apt install`.
+
+1. **Install `dstack-vmm` `0.6.8` next to the `0.5.8` one.** First install `nodejs` and `npm` (`sudo apt install nodejs npm`), which the `0.6.8` `dstack-vmm` build needs and the `0.5.8` setup didn't install. Then follow [Dstack Setup](#2-dstack-setup-and-configuration), steps 1–4, in a separate directory: clone with `git clone https://github.com/Dstack-TEE/dstack dstack-0.6.8`, so you get `/opt/mpc/dstack-0.6.8` next to `/opt/mpc/dstack`. Run it as a second unit named `dstack-vmm-<version>.service` (for example `dstack-vmm-0.6.8.service`), set up as in [VMM service persistence](#vmm-service-persistence). The key provider stays as it is; both VMMs use it.
 2. **Give it its own ports.** In its `vmm.toml`, change these so they don't clash with the 0.5.8 VMM:
    - `port`, for example `11000` instead of `10000`;
    - `cid_start`, for example `31000`: the CID ranges (`cid_start` to `cid_start + cid_pool_size`) of the two VMMs must not overlap;
@@ -2638,16 +2606,16 @@ The new CVM needs a launcher compose rendered from the new template. Check out t
    ```
 
    `update-ports` replaces the whole list, so pass every forward the CVM has today (`$VMM_CLI lsvm --json` shows them under `ports`).
-4. **Deploy a new CVM on the 0.6.5 VMM**, bound to IP 2: use the IP and port-binding steps of [Running multiple MPC nodes on one host](../running-multiple-mpc-nodes-on-one-host.md). That guide prefers one VMM for both CVMs; here you run two, as in its "Two `dstack-vmm` instances" note, since the versions differ. Use `OS_IMAGE=dstack-0.6.5`, the new launcher compose, and `VMM_RPC` and `--base-path` pointing at the 0.6.5 VMM (for example `http://127.0.0.1:11000` and `/opt/mpc/dstack-0.6.5/dstack`). Its local ports (`3030`, the agent port) must differ from the old CVM's. Apart from the re-bind, leave the 0.5.8 VMM and its CVM running as they are.
+4. **Deploy a new CVM on the `0.6.8` VMM**, bound to IP 2: use the IP and port-binding steps of [Running multiple MPC nodes on one host](../running-multiple-mpc-nodes-on-one-host.md). That guide prefers one VMM for both CVMs; here you run two, as in its "Two `dstack-vmm` instances" note, since the versions differ. Use `OS_IMAGE=dstack-0.6.8`, the new launcher compose, and `VMM_RPC` and `--base-path` pointing at the `0.6.8` VMM (for example `http://127.0.0.1:11000` and `/opt/mpc/dstack-0.6.8/dstack`). Its local ports (`3030`, the agent port) must differ from the old CVM's. Apart from the re-bind, leave the 0.5.8 VMM and its CVM running as they are.
 5. **Check it** with [`attestation-cli verify`](#verify-node-attestation). Until the votes are in, the contract still rejects it.
 
 #### Then, for both options
 
-1. **Wait for the votes.** The 0.6.5 OS measurements and the new launcher must be allowed on-chain (see [OS Measurement Voting](#os-measurement-voting) and [Launcher Image Voting](#launcher-image-voting)).
+1. **Wait for the votes.** The `0.6.8` OS measurements and the new launcher must be allowed on-chain (see [OS Measurement Voting](#os-measurement-voting) and [Launcher Image Voting](#launcher-image-voting)).
 2. **Migrate the key shares** to the new CVM with the [node migration guide](../node-migration-guide.md), then stop the old CVM.
-3. **Option B only:** stop and disable the 0.5.8 VMM. From now on, wherever this guide says `/opt/mpc/dstack`, `:10000` or `dstack-vmm.service`, use the 0.6.5 ones (`/opt/mpc/dstack-0.6.5`, `:11000`, `dstack-vmm-0.6.5.service`).
+3. **Option B only:** stop and disable the `0.5.8` VMM. From now on, wherever this guide says `/opt/mpc/dstack`, `:10000` or `dstack-vmm.service`, use the new VMM's (for example `/opt/mpc/dstack-0.6.8`, `:11000`, `dstack-vmm-0.6.8.service`).
 
-> **Don't use dstack 0.5.8 with the new launcher**: it needs a dstack 0.6 guest. Once the contract runs the new launcher template, deploy new CVMs on 0.6.5 only. A 0.5.8 CVM that is already running keeps working with its old launcher, and takes new MPC images on restart.
+> **Don't use dstack `0.5.8` with the new launcher**: it needs a dstack `0.6` guest. Once the contract runs the new launcher template, deploy new CVMs on `0.6.8` only. A `0.5.8` CVM that is already running keeps working with its old launcher, and takes new MPC images on restart.
 
 ### Launcher Image Voting
 
@@ -2836,7 +2804,7 @@ Don't use **Kill** to stop the CVM: it ends the VM without letting the MPC node 
 
 ### Via Command Line
 
-See the [VMM CLI user guide](https://github.com/Dstack-TEE/dstack/blob/v0.6.5/docs/vmm-cli-user-guide.md). The CLI script is at `/opt/mpc/dstack/dstack/vmm/src/vmm-cli.py`.
+See the [VMM CLI user guide](https://github.com/Dstack-TEE/dstack/blob/v0.6.8/docs/vmm-cli-user-guide.md). The CLI script is at `/opt/mpc/dstack/dstack/vmm/src/vmm-cli.py`.
 
 First, define environment variables (once per shell session):
 

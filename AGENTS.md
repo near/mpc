@@ -132,6 +132,11 @@ Do not suggest using `checked_add`, `checked_mul`, `checked_sub`, `saturating_ad
 ### Numeric Conversions
 Do not convert numbers with `as`: it silently truncates, wraps or loses precision. Use `From` for lossless conversions and `TryFrom` otherwise, handling a failed conversion as `docs/development/engineering-standards.md` §Don't panic describes.
 
+### Expect Messages
+An `.expect()` message says what should hold, not what failed: `expect("participant id should be smaller than u32::MAX")`, not `expect("participant id overflow")`. The panic already shows the failure.
+
+See `docs/development/engineering-standards.md` §Don't panic.
+
 ### Test-Only Code
 Code that only unit tests use must be `#[cfg(test)]`, whether it is a function, method, type, constant or import. Production builds then skip it, and the dead-code lint keeps catching code nothing uses. Do not keep such code compiled in with `#[allow(dead_code)]`.
 
@@ -165,6 +170,11 @@ Aim for less than 500 lines per hand-written source file, and never go past 1,00
 
 ### Current Rust Features
 Where they make the code simpler, prefer the newest language features and std APIs of the toolchain pinned in `rust-toolchain.toml` over older idioms or third-party crates, e.g. `Duration::from_hours(1)` over `Duration::from_secs(3600)`, or a let chain over nested `if let`s.
+
+### Deprecated Crates
+Do not add a dependency on a deprecated or unmaintained crate. cargo-deny does not catch all of them, so check the crate's crates.io page and README. Some crates also say so in their version, e.g. `serde_yaml 0.9.34+deprecated`. When a change moves or narrows a dependency on such a crate, check whether it can be removed instead.
+
+See `docs/development/engineering-standards.md` §Avoid deprecated crates.
 
 ### Secrets in Memory
 Secret material must be wiped from memory when it is dropped. This covers private keys, key shares, symmetric keys and nonces, and their serialized, hex-encoded or decrypted forms.

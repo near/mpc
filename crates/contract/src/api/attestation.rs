@@ -513,7 +513,7 @@ mod tests {
     }
 
     fn participant_setup(
-        rng: &mut impl rand_core::CryptoRngCore,
+        rng: &mut impl rand_core::CryptoRng,
     ) -> (MpcContract, AccountId, Ed25519PublicKey) {
         let (_, contract, _) = api::test_utils::basic_setup(Curve::Secp256k1, rng);
         let (participant, _, participant_info) =
@@ -646,7 +646,9 @@ mod tests {
         );
     }
 
-    fn dstack_verification_setup(rng: &mut impl rand::Rng) -> (MpcContract, VerificationContext) {
+    fn dstack_verification_setup(
+        rng: &mut impl rand::RngExt,
+    ) -> (MpcContract, VerificationContext) {
         let mut contract =
             MpcContract::new_from_protocol_state(api::test_utils::running_state(rng));
         let context = prepare_dstack_verification(&mut contract);
@@ -1039,7 +1041,7 @@ mod tests {
 
     /// A Running contract with three participants, where the last participant's attestation has
     /// expired at the block time of a `verify_tee` call by the first participant.
-    fn running_contract_with_expired_last_attestation(rng: &mut impl rand::Rng) -> MpcContract {
+    fn running_contract_with_expired_last_attestation(rng: &mut impl rand::RngExt) -> MpcContract {
         const ATTESTATION_EXPIRY_SECONDS: u64 = 5;
         const TEE_UPGRADE_DURATION: Duration = Duration::MAX;
 
@@ -1174,7 +1176,7 @@ mod tests {
     /// so this is the worst case for the given attestation variant.
     fn measure_stored_entry_bytes(
         verified_attestation: VerifiedAttestation,
-        rng: &mut impl rand::Rng,
+        rng: &mut impl rand::RngExt,
     ) -> u64 {
         testing_env!(VMContextBuilder::new().build());
         let tls_public_key = primitives::test_utils::bogus_ed25519_public_key(rng);

@@ -12,7 +12,6 @@ use foreign_chain_inspector::{
     base::inspector::Base,
     evm::inspector::{EvmChain, EvmExtractedValue, EvmExtractor, EvmInspector},
 };
-use mpc_node_config::{AuthConfig, ForeignChainProviderConfig};
 
 use foreign_chain_rpc_interfaces::evm::{
     GetBlockByNumberResponse, GetTransactionReceiptResponse, H160, H256, Log, U64,
@@ -384,11 +383,7 @@ macro_rules! evm_inspector_tests {
                     });
                 });
 
-                let client = foreign_chain_rpc_factory::build_http_client(&ForeignChainProviderConfig {
-                    rpc_url: server.url("/"),
-                    auth: AuthConfig::None,
-                })
-                .unwrap();
+                let client = common::http_client_for(&server);
                 let inspector = Inspector::new(client);
 
                 // when
@@ -633,10 +628,6 @@ macro_rules! evm_inspector_tests {
     };
 }
 
-evm_inspector_tests!(
-    foreign_chain_inspector::abstract_chain::inspector::Abstract,
-    abstract_chain
-);
 evm_inspector_tests!(foreign_chain_inspector::base::inspector::Base, base);
 evm_inspector_tests!(foreign_chain_inspector::bnb::inspector::Bnb, bnb);
 evm_inspector_tests!(
@@ -696,11 +687,7 @@ async fn network_fingerprint__should_ask_the_provider_for_its_chain_id() {
             }));
         })
         .await;
-    let client = foreign_chain_rpc_factory::build_http_client(&ForeignChainProviderConfig {
-        rpc_url: server.url("/"),
-        auth: AuthConfig::None,
-    })
-    .unwrap();
+    let client = common::http_client_for(&server);
     let inspector = EvmInspector::<_, Base>::new(client);
 
     // When

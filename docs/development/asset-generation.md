@@ -62,7 +62,7 @@ throughput. Borrowers are passive.
 A participant is **online** from the perspective of another participant if
 it has an active, bidirectional P2P connection with it and is within a
 few blocks of its indexer height (see
-`all_alive_participant_ids()` on `MeshNetworkClient`). An asset is
+`ReadAllAliveParticipants` in `crates/node/src/network/liveness.rs`). An asset is
 **online** if all of its borrowers are online from the perspective of
 the asset owner, and **offline** otherwise.
 

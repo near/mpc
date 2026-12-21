@@ -16,7 +16,7 @@ use frost_ed25519::{
     keys::{KeyPackage, PublicKeyPackage, SigningShare},
     rand_core, round1, round2,
 };
-use rand_core::CryptoRngCore;
+use rand_core::CryptoRng;
 use std::collections::BTreeMap;
 use zeroize::Zeroizing;
 
@@ -56,7 +56,7 @@ pub fn sign_v1<T, R>(
 ) -> Result<impl Protocol<Output = SignatureOption> + use<T, R>, InitializationError>
 where
     T: Into<ReconstructionThreshold>,
-    R: CryptoRngCore + Send + 'static,
+    R: CryptoRng + Send + 'static,
 {
     let threshold = threshold.into();
     let participants = frost::assert_sign_inputs(participants, threshold, me, coordinator)?;
@@ -121,7 +121,7 @@ async fn do_sign_coordinator_v1(
     me: Participant,
     keygen_output: KeygenOutput,
     message: Vec<u8>,
-    rng: &mut impl CryptoRngCore,
+    rng: &mut impl CryptoRng,
 ) -> Result<SignatureOption, ProtocolError> {
     // --- Round 1.
     // * Compute and (implicitly) send commitments.
@@ -278,7 +278,7 @@ async fn do_sign_participant_v1(
     coordinator: Participant,
     keygen_output: KeygenOutput,
     message: Vec<u8>,
-    rng: &mut impl CryptoRngCore,
+    rng: &mut impl CryptoRng,
 ) -> Result<SignatureOption, ProtocolError> {
     // --- Round 1.
     // * Compute and send commitments.
@@ -423,7 +423,7 @@ async fn fut_wrapper_v1(
     coordinator: Participant,
     keygen_output: KeygenOutput,
     message: Vec<u8>,
-    mut rng: impl CryptoRngCore,
+    mut rng: impl CryptoRng,
 ) -> Result<SignatureOption, ProtocolError> {
     if me == coordinator {
         do_sign_coordinator_v1(
@@ -503,8 +503,8 @@ mod test {
     };
     use frost_core::{Field, Group, Scalar};
     use frost_ed25519::{Ed25519Group, Ed25519ScalarField, Ed25519Sha512, VerifyingKey};
-    use rand::seq::SliceRandom as _;
-    use rand::{RngCore, SeedableRng};
+    use rand::seq::IndexedRandom as _;
+    use rand::{Rng, SeedableRng};
     use rstest::rstest;
 
     #[test]

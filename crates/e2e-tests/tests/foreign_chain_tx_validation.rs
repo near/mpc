@@ -5,7 +5,9 @@ use crate::common;
 
 use anyhow::Context;
 use e2e_tests::cluster;
-use e2e_tests::foreign_chain_mock::{self, MOCK_BLOCK_HASH, MockAuthExpectation, MockServerExt};
+use e2e_tests::foreign_chain_mock::{
+    self, MOCK_BLOCK_HASH, MOCK_SVM_ACCOUNT_PUBKEY, MockAuthExpectation, MockServerExt,
+};
 use e2e_tests::https_proxy::HttpsProxy;
 use httpmock::prelude::*;
 use mpc_node_config::{
@@ -16,10 +18,10 @@ use near_mpc_bounded_collections::NonEmptyBTreeMap;
 use near_mpc_contract_interface::types::{
     BitcoinExtractor, BitcoinRpcRequest, BitcoinTxId, BlockConfirmations, DomainConfig, DomainId,
     DomainPurpose, EvmExtractor, EvmFinality, EvmRpcRequest, EvmTxId, ForeignChain,
-    ForeignChainRpcRequest, ForeignTxPayloadVersion, Protocol, ReconstructionThreshold,
+    ForeignChainRpcRequest, ForeignTxPayloadVersion, Hash256, Protocol, ReconstructionThreshold,
     StarknetExtractor, StarknetFelt, StarknetFinality, StarknetRpcRequest, StarknetTxId,
-    SvmFinality, SvmRpcRequest, SvmTxId, VerifyForeignTransactionRequestArgs,
-    VerifyForeignTransactionResponse,
+    SvmFinality, SvmTxId, TonAddress, TonFinality, TonRpcRequest, TonTxId,
+    VerifyForeignTransactionRequestArgs, VerifyForeignTransactionResponse,
 };
 use near_mpc_sdk::foreign_chain::ForeignChainRequestBuilder;
 
@@ -48,7 +50,6 @@ struct ForeignTxTestEnv {
 
 struct MockServerUrls {
     bitcoin: String,
-    abstract_chain: String,
     bnb: String,
     starknet: String,
     base: String,
@@ -58,6 +59,7 @@ struct MockServerUrls {
     adi: String,
     ethereum: String,
     polygon: Vec<String>,
+    solana: String,
 }
 
 /// A chain served by a single `"mock"` provider at `rpc_url`.
@@ -94,7 +96,6 @@ fn build_foreign_chains_config(urls: &MockServerUrls) -> ForeignChainsConfig {
                 },
             },
         )),
-        abstract_chain: Some(mock_chain(&urls.abstract_chain, Default::default())),
         bnb: Some(mock_chain(
             &urls.bnb,
             AuthConfig::Query {
@@ -123,13 +124,13 @@ fn build_foreign_chains_config(urls: &MockServerUrls) -> ForeignChainsConfig {
         polygon: Some(mock_chain_with_providers(
             common::build_providers_from_urls(&urls.polygon, "polygon"),
         )),
+        solana: Some(mock_chain(&urls.solana, Default::default())),
         ..Default::default()
     }
 }
 
 async fn must_setup_foreign_tx_cluster() -> ForeignTxTestEnv {
     let bitcoin_server = MockServer::start();
-    let abstract_server = MockServer::start();
     let bnb_server = MockServer::start();
     let starknet_server = MockServer::start();
     let base_server = MockServer::start();
@@ -138,6 +139,7 @@ async fn must_setup_foreign_tx_cluster() -> ForeignTxTestEnv {
     let avalanche_server = MockServer::start();
     let adi_server = MockServer::start();
     let ethereum_server = MockServer::start();
+    let solana_server = MockServer::start();
 
     let bitcoin_mock_id = foreign_chain_mock::setup_bitcoin_mock(
         &bitcoin_server,
@@ -159,13 +161,13 @@ async fn must_setup_foreign_tx_cluster() -> ForeignTxTestEnv {
             value: QUERY_AUTH_TOKEN.to_string(),
         },
     );
-    foreign_chain_mock::setup_evm_mock(&abstract_server, MockAuthExpectation::None);
     foreign_chain_mock::setup_starknet_mock(&starknet_server, MockAuthExpectation::None);
     foreign_chain_mock::setup_evm_mock(&arbitrum_server, MockAuthExpectation::None);
     foreign_chain_mock::setup_evm_mock(&hyper_evm_server, MockAuthExpectation::None);
     foreign_chain_mock::setup_evm_mock(&avalanche_server, MockAuthExpectation::None);
     foreign_chain_mock::setup_evm_mock(&adi_server, MockAuthExpectation::None);
     foreign_chain_mock::setup_evm_mock(&ethereum_server, MockAuthExpectation::None);
+    foreign_chain_mock::setup_svm_mock(&solana_server, MockAuthExpectation::None);
 
     let ethereum_https_proxy = HttpsProxy::start(*ethereum_server.address())
         .await
@@ -185,7 +187,6 @@ async fn must_setup_foreign_tx_cluster() -> ForeignTxTestEnv {
         // The configured URL carries the literal placeholder; the node must
         // substitute the API key into it before any request can match the mock.
         bitcoin: bitcoin_server.url(format!("/{PATH_AUTH_PLACEHOLDER}")),
-        abstract_chain: abstract_server.url("/"),
         bnb: bnb_server.url("/"),
         starknet: starknet_server.url("/"),
         base: base_server.url("/"),
@@ -200,19 +201,20 @@ async fn must_setup_foreign_tx_cluster() -> ForeignTxTestEnv {
             ethereum_server.url("/")
         },
         polygon: polygon_mocks.iter().map(|m| m.server.url("/")).collect(),
+        solana: solana_server.url("/"),
     };
 
     let bitcoin_mock = MockServerExt::new(bitcoin_server, bitcoin_mock_id);
     let base_mock = MockServerExt::new(base_server, base_mock_id);
     let bnb_mock = MockServerExt::new(bnb_server, bnb_mock_id);
     let mock_servers = vec![
-        abstract_server,
         starknet_server,
         arbitrum_server,
         hyper_evm_server,
         avalanche_server,
         adi_server,
         ethereum_server,
+        solana_server,
     ];
 
     let fc_config = build_foreign_chains_config(&urls);
@@ -342,11 +344,6 @@ async fn verify_bitcoin(env: &ForeignTxTestEnv) -> anyhow::Result<()> {
     verify_foreign_tx_response(&outcome)
 }
 
-/// Submits a request built by the SDK, bound to the payload hash the SDK derives
-/// from the expected extracted values. The nodes derive the payload independently
-/// and the contract rejects a response whose hash differs from the request's
-/// expectation, so this passing proves the SDK and the node agree on the payload
-/// encoding.
 async fn verify_bitcoin_bound_to_expected_payload_hash(
     env: &ForeignTxTestEnv,
 ) -> anyhow::Result<()> {
@@ -361,17 +358,22 @@ async fn verify_bitcoin_bound_to_expected_payload_hash(
         .with_domain_id(env.foreign_tx_domain_id)
         .build()
         .context("SDK request builder failed")?;
-    anyhow::ensure!(
-        request.expected_payload_hash.is_some(),
-        "the SDK builder must bind the request to an expected payload hash"
-    );
 
     let outcome = env
         .cluster
         .send_verify_foreign_transaction(&request)
         .await
         .context("verify_foreign_transaction (Bitcoin, hash-bound) failed")?;
-    verify_foreign_tx_response(&outcome)?;
+    verify_hash_bound_response(&outcome, &request)
+}
+
+/// Passing verification proves the SDK and the nodes agree on the payload encoding: the contract
+/// rejects a response whose hash differs from the SDK-derived `expected_payload_hash`.
+fn verify_hash_bound_response(
+    outcome: &near_kit::rpc::FinalExecutionOutcome,
+    request: &VerifyForeignTransactionRequestArgs,
+) -> anyhow::Result<()> {
+    verify_foreign_tx_response(outcome)?;
 
     let response: VerifyForeignTransactionResponse = outcome
         .json()
@@ -381,25 +383,6 @@ async fn verify_bitcoin_bound_to_expected_payload_hash(
         "response payload hash must equal the SDK-computed expectation"
     );
     Ok(())
-}
-
-async fn verify_abstract(env: &ForeignTxTestEnv) -> anyhow::Result<()> {
-    let request = VerifyForeignTransactionRequestArgs {
-        request: ForeignChainRpcRequest::Abstract(EvmRpcRequest {
-            tx_id: EvmTxId([0xbb; 32]),
-            extractors: [EvmExtractor::BlockHash, EvmExtractor::Log { log_index: 0 }].into(),
-            finality: EvmFinality::Finalized,
-        }),
-        domain_id: env.foreign_tx_domain_id,
-        payload_version: ForeignTxPayloadVersion::V1,
-        expected_payload_hash: None,
-    };
-    let outcome = env
-        .cluster
-        .send_verify_foreign_transaction(&request)
-        .await
-        .context("verify_foreign_transaction (Abstract) failed")?;
-    verify_foreign_tx_response(&outcome)
 }
 
 async fn verify_bnb(env: &ForeignTxTestEnv) -> anyhow::Result<()> {
@@ -554,6 +537,27 @@ async fn verify_ethereum(env: &ForeignTxTestEnv) -> anyhow::Result<()> {
     verify_foreign_tx_response(&outcome)
 }
 
+async fn verify_solana(env: &ForeignTxTestEnv) -> anyhow::Result<()> {
+    let (_, request) = ForeignChainRequestBuilder::new_solana()
+        .with_tx_id(SvmTxId([0xbb; 64]))
+        .with_finality(SvmFinality::Finalized)
+        .with_expected_inner_instruction(0, 0, foreign_chain_mock::mock_svm_inner_instruction())
+        .with_expected_account_state(
+            MOCK_SVM_ACCOUNT_PUBKEY,
+            foreign_chain_mock::mock_svm_account(),
+        )
+        .with_domain_id(env.foreign_tx_domain_id)
+        .build()
+        .context("SDK request builder failed")?;
+
+    let outcome = env
+        .cluster
+        .send_verify_foreign_transaction(&request)
+        .await
+        .context("verify_foreign_transaction (Solana) failed")?;
+    verify_hash_bound_response(&outcome, &request)
+}
+
 /// A successful verification implies the credentialed mock answered,
 /// so this is a backstop against the mock setup being loosened to answer unauthenticated requests.
 fn assert_authenticated_provider_was_queried(mock: &MockServerExt, provider: &str) {
@@ -608,8 +612,8 @@ async fn verify_polygon(env: &ForeignTxTestEnv) -> anyhow::Result<()> {
 #[tokio::test]
 #[expect(non_snake_case)]
 async fn verify_foreign_transaction__should_sign_all_supported_chains() {
-    // Given — 2-node cluster with Bitcoin, Abstract, BNB, Base, Starknet,
-    // Arbitrum, HyperEVM, Avalanche, ADI, Ethereum, and Polygon configured
+    // Given — 2-node cluster with Bitcoin, BNB, Base, Starknet,
+    // Arbitrum, HyperEVM, Avalanche, ADI, Ethereum, Polygon, and Solana configured
     let env = must_setup_foreign_tx_cluster().await;
 
     // When/Then — all configured chains produce valid signed responses
@@ -620,9 +624,6 @@ async fn verify_foreign_transaction__should_sign_all_supported_chains() {
     verify_bitcoin_bound_to_expected_payload_hash(&env)
         .await
         .expect("hash-bound bitcoin verification failed");
-    verify_abstract(&env)
-        .await
-        .expect("abstract verification failed");
     verify_bnb(&env).await.expect("bnb verification failed");
     assert_authenticated_provider_was_queried(&env.bnb_mock, "bnb (query auth)");
     verify_base(&env).await.expect("base verification failed");
@@ -647,12 +648,19 @@ async fn verify_foreign_transaction__should_sign_all_supported_chains() {
         .await
         .expect("polygon verification failed");
     assert_fan_out_queried_every_polygon_provider(&env);
+    verify_solana(&env)
+        .await
+        .expect("solana verification failed");
 
-    // When — requesting Solana, which is not in the foreign chain config
+    // When — requesting TON, which this cluster does not configure
     let request = VerifyForeignTransactionRequestArgs {
-        request: ForeignChainRpcRequest::Solana(SvmRpcRequest {
-            tx_id: SvmTxId([0xbb; 64]),
-            finality: SvmFinality::Finalized,
+        request: ForeignChainRpcRequest::Ton(TonRpcRequest {
+            tx_id: TonTxId([0xbb; 32]),
+            account: TonAddress {
+                workchain: 0,
+                hash: Hash256([0xbb; 32]),
+            },
+            finality: TonFinality::MasterchainIncluded,
             extractors: [].into(),
         }),
         domain_id: env.foreign_tx_domain_id,
@@ -672,7 +680,7 @@ async fn verify_foreign_transaction__should_sign_all_supported_chains() {
     );
     let failure = outcome.failure_message().unwrap_or_default();
     assert!(
-        failure.contains("Requested foreign chain, Solana, is not available"),
+        failure.contains("Requested foreign chain, Ton, is not available"),
         "expected 'is not available' error, got: {failure}"
     );
 

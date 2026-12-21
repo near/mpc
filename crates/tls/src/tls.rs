@@ -1,6 +1,7 @@
 use crate::constants;
 use crate::keygen;
 use anyhow::Context;
+use rustls::crypto::{CryptoProvider, aws_lc_rs};
 use rustls::pki_types::PrivateKeyDer;
 use rustls::{pki_types::PrivatePkcs8KeyDer, server::WebPkiClientVerifier};
 use std::sync::Arc;
@@ -50,6 +51,8 @@ fn issue_peer_certificate(
 ///   that chain back to one of the roots in `root_cert_store`.
 ///
 /// # Parameters
+/// - `provider`: Crypto provider supplying the key exchange groups, cipher suites and signature
+///   verification algorithms.
 /// - `root_cert_store`: Root certificate store used to verify client certificates.
 /// - `p2p_cert`: Leaf certificate representing this server in the P2P network.
 /// - `p2p_private_key`: DER-encoded private key matching the public key contained in `p2p_cert`.
@@ -63,11 +66,11 @@ fn issue_peer_certificate(
 /// - Building the client verifier fails (e.g., invalid `root_cert_store`),
 /// - Or if the server certificate + private key cannot be combined into a valid identity.
 fn server_tls_config(
+    provider: Arc<CryptoProvider>,
     root_cert_store: Arc<rustls::RootCertStore>,
     p2p_cert: &rcgen::Certificate,
     p2p_private_key: &PrivateKeyDer,
 ) -> anyhow::Result<rustls::server::ServerConfig> {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
     let client_verifier =
         WebPkiClientVerifier::builder_with_provider(root_cert_store, provider.clone()).build()?;
     Ok(rustls::ServerConfig::builder_with_provider(provider)
@@ -86,6 +89,8 @@ fn server_tls_config(
 ///   so that both peers verify each other’s identity (mutual TLS).
 ///
 /// # Parameters
+/// - `provider`: Crypto provider supplying the key exchange groups, cipher suites and signature
+///   verification algorithms.
 /// - `root_cert_store`: Store of trusted root certificates used to verify server certificates.
 /// - `p2p_cert`: Client certificate representing this node in the P2P network.
 /// - `p2p_private_key`: DER-encoded private key matching the public key contained in `p2p_cert`.
@@ -97,16 +102,15 @@ fn server_tls_config(
 /// # Errors
 /// Returns an error if the provided client certificate and private key do not form a valid identity.
 fn client_tls_config(
+    provider: Arc<CryptoProvider>,
     root_cert_store: Arc<rustls::RootCertStore>,
     p2p_cert: &rcgen::Certificate,
     p2p_private_key: &PrivateKeyDer,
 ) -> anyhow::Result<rustls::client::ClientConfig> {
-    Ok(rustls::ClientConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_protocol_versions(&[constants::TLS_PROTOCOL_VERSION])?
-    .with_root_certificates(root_cert_store)
-    .with_client_auth_cert(vec![p2p_cert.der().clone()], p2p_private_key.clone_key())?)
+    Ok(rustls::ClientConfig::builder_with_provider(provider)
+        .with_protocol_versions(&[constants::TLS_PROTOCOL_VERSION])?
+        .with_root_certificates(root_cert_store)
+        .with_client_auth_cert(vec![p2p_cert.der().clone()], p2p_private_key.clone_key())?)
 }
 
 /// Builds both server and client TLS configurations for a P2P node.
@@ -116,6 +120,8 @@ fn client_tls_config(
 /// - Derives a keypair from the provided `p2p_private_key`.
 /// - Issues a peer certificate for that keypair, signed by the dummy authority.
 /// - Converts the private key into DER format for use with rustls.
+/// - Prefers the hybrid post-quantum `X25519MLKEM768` key exchange, falling back to `X25519`
+///   for peers that do not support it.
 /// - Constructs:
 ///   - a [`rustls::server::ServerConfig`] that requires client certificates chaining to the dummy root (mTLS),
 ///   - a [`rustls::client::ClientConfig`] that presents the issued peer certificate and trusts the same root.
@@ -131,6 +137,28 @@ fn client_tls_config(
 /// Returns an error if certificate creation, key conversion, or TLS configuration fails.
 pub fn configure_tls(
     p2p_private_key: &ed25519_dalek::SigningKey,
+) -> anyhow::Result<(rustls::server::ServerConfig, rustls::client::ClientConfig)> {
+    configure_tls_with_provider(p2p_private_key, Arc::new(post_quantum_provider()))
+}
+
+/// Crypto provider that prefers the hybrid post-quantum `X25519MLKEM768` key exchange and falls
+/// back to `X25519` for peers that do not support it.
+///
+/// The groups are listed explicitly because rustls' default order depends on its Cargo features.
+fn post_quantum_provider() -> CryptoProvider {
+    CryptoProvider {
+        kx_groups: vec![
+            aws_lc_rs::kx_group::X25519MLKEM768,
+            // TODO(#5529): remove the X25519 fallback once all peers support X25519MLKEM768.
+            aws_lc_rs::kx_group::X25519,
+        ],
+        ..aws_lc_rs::default_provider()
+    }
+}
+
+fn configure_tls_with_provider(
+    p2p_private_key: &ed25519_dalek::SigningKey,
+    provider: Arc<CryptoProvider>,
 ) -> anyhow::Result<(rustls::server::ServerConfig, rustls::client::ClientConfig)> {
     // Generate a self-signed certificate from the dummy key.
     let dummy_issuer_cert: SelfSignedCert = self_signed_dummy_certificate()?;
@@ -149,9 +177,18 @@ pub fn configure_tls(
         PrivatePkcs8KeyDer::from(p2p_keypair.serialize_der()),
     );
 
-    let server_config =
-        server_tls_config(root_cert_store.clone(), &peer_certificate, &p2p_private_key)?;
-    let client_config = client_tls_config(root_cert_store, &peer_certificate, &p2p_private_key)?;
+    let server_config = server_tls_config(
+        provider.clone(),
+        root_cert_store.clone(),
+        &peer_certificate,
+        &p2p_private_key,
+    )?;
+    let client_config = client_tls_config(
+        provider,
+        root_cert_store,
+        &peer_certificate,
+        &p2p_private_key,
+    )?;
 
     Ok((server_config, client_config))
 }
@@ -213,4 +250,91 @@ pub fn extract_public_key(
         .context("Connection with invalid public key.")?;
 
     Ok(public_key)
+}
+
+#[cfg(test)]
+#[expect(non_snake_case)]
+mod tests {
+    use super::*;
+    use rand::{SeedableRng, rngs::StdRng};
+    use rstest::rstest;
+    use rustls::{
+        ClientConnection, Connection, NamedGroup, ServerConnection, pki_types::ServerName,
+    };
+
+    type BuildTlsConfigs = fn(
+        &ed25519_dalek::SigningKey,
+    ) -> anyhow::Result<(rustls::ServerConfig, rustls::ClientConfig)>;
+
+    #[rstest]
+    #[case::both_upgraded(configure_tls, configure_tls, NamedGroup::X25519MLKEM768)]
+    #[case::legacy_client(configure_legacy_ring_tls, configure_tls, NamedGroup::X25519)]
+    #[case::legacy_server(configure_tls, configure_legacy_ring_tls, NamedGroup::X25519)]
+    #[case::both_upgraded_after_legacy_handshake(
+        configure_tls_after_legacy_handshake,
+        configure_tls,
+        NamedGroup::X25519MLKEM768
+    )]
+    fn configure_tls__should_negotiate_strongest_common_key_exchange_group(
+        #[case] configure_client: BuildTlsConfigs,
+        #[case] configure_server: BuildTlsConfigs,
+        #[case] expected_group: NamedGroup,
+    ) {
+        // Given
+        let client_key = ed25519_dalek::SigningKey::generate(&mut StdRng::seed_from_u64(1));
+        let server_key = ed25519_dalek::SigningKey::generate(&mut StdRng::seed_from_u64(2));
+        let (_, client_config) = configure_client(&client_key).unwrap();
+        let (server_config, _) = configure_server(&server_key).unwrap();
+
+        // When
+        let negotiated_group = complete_handshake(client_config, server_config);
+
+        // Then
+        assert_eq!(negotiated_group, expected_group);
+    }
+
+    fn configure_legacy_ring_tls(
+        p2p_private_key: &ed25519_dalek::SigningKey,
+    ) -> anyhow::Result<(rustls::ServerConfig, rustls::ClientConfig)> {
+        configure_tls_with_provider(
+            p2p_private_key,
+            Arc::new(rustls::crypto::ring::default_provider()),
+        )
+    }
+
+    fn configure_tls_after_legacy_handshake(
+        p2p_private_key: &ed25519_dalek::SigningKey,
+    ) -> anyhow::Result<(rustls::ServerConfig, rustls::ClientConfig)> {
+        let (server_config, client_config) = configure_tls(p2p_private_key)?;
+        let (legacy_server_config, _) = configure_legacy_ring_tls(p2p_private_key)?;
+        // rustls caches the negotiated group per server name and all peers share one name, so the
+        // client's next handshake offers only an X25519 key share, whoever the server is.
+        complete_handshake(client_config.clone(), legacy_server_config);
+        Ok((server_config, client_config))
+    }
+
+    fn complete_handshake(
+        client_config: rustls::ClientConfig,
+        server_config: rustls::ServerConfig,
+    ) -> NamedGroup {
+        let server_name = ServerName::try_from(constants::SERVER_NAME).unwrap();
+        let mut client =
+            Connection::from(ClientConnection::new(Arc::new(client_config), server_name).unwrap());
+        let mut server = Connection::from(ServerConnection::new(Arc::new(server_config)).unwrap());
+        while client.is_handshaking() || server.is_handshaking() {
+            transfer(&mut client, &mut server);
+            transfer(&mut server, &mut client);
+        }
+        client.negotiated_key_exchange_group().unwrap().name()
+    }
+
+    fn transfer(from: &mut Connection, to: &mut Connection) {
+        let mut bytes = Vec::new();
+        from.write_tls(&mut bytes).unwrap();
+        let mut remaining = bytes.as_slice();
+        while !remaining.is_empty() {
+            to.read_tls(&mut remaining).unwrap();
+            to.process_new_packets().unwrap();
+        }
+    }
 }

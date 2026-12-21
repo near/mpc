@@ -25,8 +25,9 @@ docs/design/securing-mpc-with-tee/securing-mpc-with-tee.md. Past audits: audits/
    chain, keyshare storage (`keyshare/`, `db.rs`), the migration/backup service
    (`migration_service/`), foreign-chain RPC verification, and the HTTP server
    (`web.rs`).
-   `crates/chain-gateway` holds the NEAR indexer's event subscriber and the
-   transaction sender. `crates/foreign-chain-inspector` and
+   `crates/chain-gateway` holds the NEAR indexer's event subscriber, the
+   transaction sender and the wipe of nearcore's data dir.
+   `crates/foreign-chain-inspector` and
    `crates/foreign-chain-rpc-*` query and parse each foreign chain's RPC
    responses; this is the code a malicious RPC provider reaches.
    `crates/backup-cli` is its counterpart for node migration: the operator's
@@ -99,9 +100,8 @@ other values; a bypass of that check is in scope.
 - **Critical**: recovery of a private key or of enough key shares to sign;
   signature forgery or signing on behalf of another account/path; theft of
   contract funds; bypass of participant/threshold governance; bricking the
-  contract so that no vote or upgrade can recover it; a TEE node exposing
-  plaintext keyshares to its host. Reachable by any NEAR account or a
-  network attacker, or by a single malicious participant.
+  contract so that no vote or upgrade can recover it. Reachable by any NEAR
+  account or a network attacker, or by a single malicious participant.
 - **High**: key or share recovery, forgery, fund theft or a governance bypass
   that needs several colluding participants (still below the threshold);
   halting the whole network's signing or key events by a non-participant; a
@@ -111,7 +111,9 @@ other values; a bypass of that check is in scope.
   verification.
 - **Medium**: denial of service against one node or one request type by a
   non-participant; griefing that costs the attacker gas proportional to the
-  damage; leaks of non-secret but private operational data.
+  damage; leaks of non-secret but private operational data; a TEE node
+  exposing its plaintext keyshares to its host (one node's shares, with
+  threshold security still protecting the key).
 - **Low**: temporary denial of service by malicious participants; hardening
   issues without a demonstrated impact; issues needing operator
   misconfiguration on a non-TEE node.
@@ -121,10 +123,11 @@ Account for gas costs, deposits and existing limits in resource attacks.
 Production `mpc-node` and `tee-launcher` binaries use the `reproducible`
 profile (`Cargo.toml`): overflow checks are on and `panic = "abort"`, so an
 arithmetic overflow or any other panic, including one inside a spawned task,
-kills the node. The contract uses `release-contract`: overflow checks are off,
-so overflow wraps silently. `debug_assert!` is off in every production build,
-so a failing debug assertion alone is not a crash. A contract panic reverts
-that receipt only and is not a crash unless it blocks progress.
+kills the node. The contract and the TEE verifier use `release-contract`:
+overflow checks are on, so an overflow panics. `debug_assert!` is off in
+every production build, so a failing debug assertion alone is not a crash.
+A contract panic reverts that receipt only and is not a crash unless it
+blocks progress.
 
 Tests ignore `panic = "abort"` and unwind, so a panic inside a spawned task
 does not fail a test unless something awaits that task. A reproducer for such

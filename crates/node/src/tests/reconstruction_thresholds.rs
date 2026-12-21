@@ -35,7 +35,7 @@ async fn request_and_await_response(
     user: &str,
     domain: &DomainConfig,
     budget: std::time::Duration,
-    rng: &mut impl rand::Rng,
+    rng: &mut impl rand::RngExt,
 ) -> Option<std::time::Duration> {
     match Curve::from(domain.protocol) {
         Curve::Secp256k1 | Curve::Edwards25519 => {
@@ -54,7 +54,7 @@ async fn request_and_await_response(
 async fn warm_up(
     indexer: &mut FakeIndexerManager,
     domains: &[&DomainConfig],
-    rng: &mut impl rand::Rng,
+    rng: &mut impl rand::RngExt,
 ) {
     for domain in domains {
         for _ in 0..WARMUP_SIGNATURES {
@@ -68,7 +68,7 @@ async fn assert_can_sign(
     indexer: &mut FakeIndexerManager,
     user: &str,
     domain: &DomainConfig,
-    rng: &mut impl rand::Rng,
+    rng: &mut impl rand::RngExt,
 ) {
     assert!(
         request_and_await_response(indexer, user, domain, REQUEST_WAIT_BUDGET, rng)
@@ -84,7 +84,7 @@ async fn assert_cannot_sign(
     indexer: &mut FakeIndexerManager,
     user: &str,
     domain: &DomainConfig,
-    rng: &mut impl rand::Rng,
+    rng: &mut impl rand::RngExt,
 ) {
     assert!(
         request_and_await_response(indexer, user, domain, REQUEST_WAIT_BUDGET, rng)
@@ -106,7 +106,7 @@ async fn assert_availability(
     indexer: &mut FakeIndexerManager,
     stage: &str,
     expectations: &[(&DomainConfig, Availability)],
-    rng: &mut impl rand::Rng,
+    rng: &mut impl rand::RngExt,
 ) {
     for (domain, expected) in expectations {
         let user = format!("user_{stage}_{}", domain.id.0);
