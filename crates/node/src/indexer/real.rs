@@ -6,6 +6,7 @@ use super::stats;
 use super::{IndexerAPI, IndexerState};
 #[cfg(feature = "network-hardship-simulation")]
 use crate::config;
+use crate::home_paths;
 use crate::indexer::configs::IndexerConfigExt;
 use crate::indexer::tee;
 use crate::indexer::tx_sender::{TransactionProcessorHandle, TransactionSender};
@@ -16,7 +17,7 @@ use ed25519_dalek::{SigningKey, VerifyingKey};
 use mpc_node_config::IndexerConfig;
 use near_account_id::AccountId;
 use near_async::ActorSystem;
-use near_indexer::Indexer;
+use near_indexer::{Indexer, NearConfig};
 use near_mpc_contract_interface::types::{Ed25519PublicKey, ProtocolContractState};
 use std::future::Future;
 use std::path::PathBuf;
@@ -54,8 +55,10 @@ pub async fn check_block_processing(process_blocks_sender: watch::Sender<bool>, 
 #[expect(clippy::too_many_arguments)]
 pub fn spawn_real_indexer(
     home_dir: PathBuf,
-    mpc_indexer_config: IndexerConfig,
     my_near_account_id: AccountId,
+    mpc_indexer_config: IndexerConfig,
+    near_indexer_config: near_indexer::IndexerConfig,
+    near_config: NearConfig,
     account_secret_key: SigningKey,
     indexer_exit_sender: oneshot::Sender<anyhow::Result<()>>,
     protocol_state_sender: watch::Sender<ProtocolContractState>,
@@ -96,11 +99,6 @@ pub fn spawn_real_indexer(
         // as we can't block the main thread for waiting on the `txn_sender`.
         // Thus we instead initialize a `txn_sender`, which runs as a spawned task, to await on the indexer state being ready.
         indexer_tokio_runtime.block_on(async {
-            let near_indexer_config = mpc_indexer_config.to_near_indexer_config(home_dir.clone());
-
-            let near_config = near_indexer_config
-                .load_near_config()
-                .expect("near config is present");
 
             // TODO(#2112): once the node is started with `ChainGateway::start`, set the token with
             // `NodeConfig::with_wipe_near_data_token` and remove everything from here to the
