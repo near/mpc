@@ -144,7 +144,7 @@ pub async fn keygen_computation_inner(
             contract_args::VotePkArgs::new(
                 key_id,
                 public_key,
-                Some(DkgTranscriptHash::new(transcript_hash.into())),
+                DkgTranscriptHash::new(transcript_hash.into()),
             ),
         ))
         .await?;
@@ -397,7 +397,7 @@ async fn resharing_computation_inner(
         .send(ChainSendTransactionRequest::VoteReshared(
             contract_args::VoteResharedArgs::new(
                 key_id,
-                Some(DkgTranscriptHash::new(transcript_hash.into())),
+                DkgTranscriptHash::new(transcript_hash.into()),
             ),
         ))
         .await?;
@@ -1054,7 +1054,6 @@ mod tests {
         assert_eq!(txn_sender_handle.count(), 0);
     }
 
-    /// The contract accepts a vote without a hash, so only this test catches a missing one.
     #[rstest::rstest]
     #[case::keygen(None)]
     #[case::resharing(Some(make_resharing_args_by_participant()))]
@@ -1087,7 +1086,6 @@ mod tests {
         .await;
 
         // Then
-        assert_matches!(hashes[0], Some(_));
         assert_eq!(hashes, vec![hashes[0]; hashes.len()]);
     }
 
@@ -1280,7 +1278,7 @@ mod tests {
         key_event_id: KeyEventId,
         domain: DomainConfig,
         resharing_args: Option<ResharingArgs>,
-    ) -> anyhow::Result<Option<DkgTranscriptHash>> {
+    ) -> anyhow::Result<DkgTranscriptHash> {
         let (keyshare_storage, _tempdir) = keyshare::generate_key_storage().await;
         let keyshare_storage = Arc::new(RwLock::new(keyshare_storage));
         let (transaction_sender, mut transactions) = mpsc::channel(1);

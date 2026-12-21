@@ -1,3 +1,5 @@
+// The leading `::` selects the crate over the local `mpc_contract` module.
+use ::mpc_contract::primitives;
 use dtos::KeyEventId;
 use near_mpc_contract_interface::types::DomainConfig;
 use near_mpc_contract_interface::types::{self as dtos};
@@ -65,7 +67,15 @@ pub async fn vote_public_key(
 ) -> anyhow::Result<()> {
     transactions::execute_async_handle_calls(accounts, contract, |handle| {
         let public_key = public_key.clone();
-        async move { handle.vote_pk(key_event_id, public_key, None).await }
+        async move {
+            handle
+                .vote_pk(
+                    key_event_id,
+                    public_key,
+                    primitives::test_utils::bogus_dkg_transcript_hash(),
+                )
+                .await
+        }
     })
     .await
 }

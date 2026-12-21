@@ -4,6 +4,7 @@ use crate::sandbox::utils::{
     transactions::{self, CallMpcContract},
 };
 use dtos::{AttemptId, EpochId, KeyEventId};
+use mpc_contract::primitives;
 use mpc_contract::primitives::thresholds::{
     GovernanceThresholdParameters, ProposedGovernanceThresholdParameters,
 };
@@ -128,7 +129,12 @@ pub async fn vote_reshared(
     key_event_id: KeyEventId,
 ) -> anyhow::Result<()> {
     transactions::execute_async_handle_calls(accounts, contract, |handle| async move {
-        handle.vote_reshared(key_event_id, None).await
+        handle
+            .vote_reshared(
+                key_event_id,
+                primitives::test_utils::bogus_dkg_transcript_hash(),
+            )
+            .await
     })
     .await
 }
