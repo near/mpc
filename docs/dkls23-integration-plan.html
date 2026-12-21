@@ -312,8 +312,8 @@ section, .panel, [id] { scroll-margin-top: 64px; }
 <header>
   <span class="eyebrow">crates/threshold-signatures · ECDSA</span>
   <h1>DKLs23 Integration Plan</h1>
-  <p class="lede">DKLs23 fits on top of what the crate already has. The OT extension, the DKG and the protocol framework carry over. The base OT is PVW08, which is now on main. The new work is a random vector OLE layer, a zero-sharing step with a one-time seed setup, an OT keys step in every signing run, and the three-round signing protocol. Triples and the MtA code are not used.</p>
-  <p>The work splits into 21 small PRs: 13 in the crypto crate and 8 outside it. The PVW08 base OT was tracked separately and is done. After the spec PR, up to five tracks can run at the same time.</p>
+  <p class="lede">DKLs23 fits on top of what the crate already has. The OT extension, the DKG and the protocol framework carry over. The base OT is PVW08, which is now on main. The new work is a random vector OLE layer, a zero-sharing step, a seed setup and an OT keys step that both run in every signing run, and the three-round signing protocol. The scheme is stateless. A node keeps its key share between signatures and nothing else. Triples and the MtA code are not used.</p>
+  <p>The work splits into 17 small PRs: 13 in the crypto crate and 4 outside it. The PVW08 base OT was tracked separately and is done. After the spec PR, up to five tracks can run at the same time.</p>
   <div class="note">
     <p><strong>Checked on 9 December 2026, from secondary sources.</strong> The paper's PDF could not be fetched, so the protocol was checked against the authors' 2026 slides, a third-party implementation that follows the paper step by step, and the abstracts of two 2026 follow-up papers. Those follow-ups change the plan in two places: the round 3 check and the OLE parameters.</p>
   </div>
@@ -333,7 +333,7 @@ section, .panel, [id] { scroll-margin-top: 64px; }
         <tr><td>PVW08 bench</td><td><span class="state wip">In review</span></td><td><a href="https://github.com/near/mpc/pull/5600">#5600</a>, open</td></tr>
         <tr><td>S1: seed setup, OT keys, signing and random VOLE specs</td><td><span class="state wip">Draft</span></td><td>Branch <code>dkls23-1-spec</code>, not committed. <a href="#spec">Read the drafts</a></td></tr>
         <tr><td>S1: Rust signatures, check against the paper text</td><td><span class="state">Not started</span></td><td>The check needs the PDF of the paper</td></tr>
-        <tr><td>Code PRs: O1, V1, V2, P1 to P3, G1 to G4, T1, T2, N1, N3 to N9</td><td><span class="state">Not started</span></td><td>They wait for S1</td></tr>
+        <tr><td>Code PRs: O1, V1, V2, P1 to P3, G1 to G4, T1, T2, N1, N3 to N5</td><td><span class="state">Not started</span></td><td>They wait for S1</td></tr>
       </tbody>
     </table>
   </div>
@@ -354,18 +354,12 @@ section, .panel, [id] { scroll-margin-top: 64px; }
       <div class="layer-name">Node</div>
       <div class="cells">
         <button type="button" class="cell new" aria-expanded="false" aria-controls="d-provider"><span class="chip new">New</span><strong>Signing provider</strong><small>Runs the three-round protocol for a request</small></button>
-        <button type="button" class="cell new" aria-expanded="false" aria-controls="d-lifecycle"><span class="chip new">New</span><strong>Seed lifecycle</strong><small>Create, store and delete the pairwise zero-sharing seeds</small></button>
         <button type="button" class="cell adapt" aria-expanded="false" aria-controls="d-variant"><span class="chip adapt">Adapt</span><strong>Protocol variant</strong><small>One more arm wherever the two ECDSA schemes are matched</small></button>
       </div>
       <div class="detail new" id="d-provider">
         <h3>Signing provider <span class="chip new">New</span></h3>
-        <p>Write <code>crates/node/src/providers/dkls23.rs</code> and <code>dkls23/sign.rs</code>, modeled on <code>providers/robust_ecdsa</code>.</p><ul><li>The leader picks <code>t</code> random active participants and opens a channel for the new task id.</li><li>Leader and followers run the same sign computation from the crypto crate.</li><li>Key generation and resharing delegate to the ECDSA provider, as the robust provider does.</li><li>Wire it into signature dispatch, keyshare routing and provider construction in <code>mpc_client.rs</code>, <code>coordinator.rs</code> and <code>key_events.rs</code>.</li><li>End-to-end, devnet and parallel-sign contract tests mirror the robust ECDSA ones.</li></ul>
+        <p>Write <code>crates/node/src/providers/dkls23.rs</code> and <code>dkls23/sign.rs</code>, modeled on <code>providers/robust_ecdsa</code>.</p><ul><li>The leader picks <code>t</code> random active participants and opens a channel for the new task id.</li><li>Leader and followers run the same sign computation from the crypto crate.</li><li>Key generation and resharing delegate to the ECDSA provider, as the robust provider does.</li><li>The provider stores nothing for this scheme. Each signature creates its OT keys and its seeds inside the run.</li><li>Wire it into signature dispatch, keyshare routing and provider construction in <code>mpc_client.rs</code>, <code>coordinator.rs</code> and <code>key_events.rs</code>.</li><li>End-to-end, devnet and parallel-sign contract tests mirror the robust ECDSA ones.</li></ul>
         <p class="prs">PRs: N3, N4, N5</p>
-      </div>
-      <div class="detail new" id="d-lifecycle">
-        <h3>Seed lifecycle <span class="chip new">New</span></h3>
-        <p>The zero-sharing seeds are the only pairwise state the node stores. The OT keys are not stored. They are created in every signing run.</p><ul><li>An encrypted database column keyed by peer, added in <code>crates/node/src/db.rs</code>.</li><li>A background task that runs the seed setup over two-party channels.</li><li>Cleanup on epoch or TLS key change in <code>assets/cleanup.rs</code>, next to <code>delete_stale_triples</code>.</li><li>A failed signing check does not retire a seed, because an abort reveals nothing more about it.</li><li>Two nodes that hold different seeds cannot sign together. How they detect this is an open point of the spec.</li></ul><p>Until this lands, N4 runs the seed setup before each signature.</p>
-        <p class="prs">PRs: N6, N7, N8, N9</p>
       </div>
       <div class="detail adapt" id="d-variant">
         <h3>Protocol variant <span class="chip adapt">Adapt</span></h3>
@@ -409,7 +403,7 @@ section, .panel, [id] { scroll-margin-top: 64px; }
       </div>
       <div class="detail new" id="d-zero">
         <h3>Zero-sharing <span class="chip new">New</span></h3>
-        <p>Write <code>src/ecdsa/dkls23/zero_sharing.rs</code>. From one seed per pair, derive a value per session. One side of the pair adds it and the other subtracts it, so all shares sum to zero. Each party adds its share to its additive key share before signing. The seed comes from the one-time seed setup and is stored, as in the paper. The seedless zero-sharing of ePrint 2026/929 is not used.</p>
+        <p>Write <code>src/ecdsa/dkls23/zero_sharing.rs</code>. From one seed per pair, derive a value per session. One side of the pair adds it and the other subtracts it, so all shares sum to zero. Each party adds its share to its additive key share before signing. The seed comes from the seed setup of the same signing run, and nothing is stored. The paper runs that setup once and stores the seeds. The seedless zero-sharing of ePrint 2026/929 is not used.</p>
         <p class="prs">PR: P1</p>
       </div>
       <div class="detail reuse" id="d-commit">
@@ -418,10 +412,10 @@ section, .panel, [id] { scroll-margin-top: 64px; }
       </div>
     </div>
     <div class="layer">
-      <div class="layer-name">Pairwise state</div>
+      <div class="layer-name">Per-run setup</div>
       <div class="cells">
         <button type="button" class="cell new" aria-expanded="false" aria-controls="d-otkeys"><span class="chip new">New</span><strong>OT keys</strong><small>Every signing run: base OT in both directions, per peer</small></button>
-        <button type="button" class="cell new" aria-expanded="false" aria-controls="d-setup"><span class="chip new">New</span><strong>Seed setup</strong><small>Once per pair, stored: the zero-sharing seed</small></button>
+        <button type="button" class="cell new" aria-expanded="false" aria-controls="d-setup"><span class="chip new">New</span><strong>Seed setup</strong><small>Every signing run: the zero-sharing seed, per peer</small></button>
       </div>
       <div class="detail new" id="d-otkeys">
         <h3>OT keys <span class="chip new">New</span></h3>
@@ -430,7 +424,7 @@ section, .panel, [id] { scroll-margin-top: 64px; }
       </div>
       <div class="detail new" id="d-setup">
         <h3>Seed setup <span class="chip new">New</span></h3>
-        <p>This is the only one-time setup, and it runs no OT. Write <code>src/ecdsa/dkls23/setup.rs</code>.</p><ul><li>Each pair commits to a seed share, opens it, and takes the exclusive or of the two shares.</li><li>The seed type is serializable and derives <code>ZeroizeOnDrop</code>. The node stores it.</li><li>The setup runs again when the set of participants changes.</li></ul>
+        <p>This step runs in every signing run, and nothing from it is stored. It runs no OT. Write <code>src/ecdsa/dkls23/setup.rs</code>.</p><ul><li>Each pair commits to a seed share, opens it, and takes the exclusive or of the two shares.</li><li>Its two messages travel with the two messages of the OT keys step, so it adds no round.</li><li>The seed type derives <code>ZeroizeOnDrop</code> and lives for one run.</li><li>The paper runs this setup once and stores the seeds. Running it in every signing run is our own composition, and S1 checks it.</li></ul>
         <p class="prs">PRs: P1, P2</p>
       </div>
     </div>
@@ -466,7 +460,7 @@ section, .panel, [id] { scroll-margin-top: 64px; }
       </div>
       <div class="detail reuse" id="d-dkg">
         <h3>DKG, reshare, refresh <span class="chip reuse">Reuse</span></h3>
-        <p><strong>Nothing to change.</strong> Signing takes the existing <code>KeygenOutput</code>, and <code>ParticipantList::lagrange</code> turns the Shamir share into an additive share for the signing set. The stored seeds hold no key material. They are created again when the set of participants changes.</p>
+        <p><strong>Nothing to change.</strong> Signing takes the existing <code>KeygenOutput</code>, and <code>ParticipantList::lagrange</code> turns the Shamir share into an additive share for the signing set. Signing stores nothing besides the key share, so a reshare or a refresh needs no extra step.</p>
       </div>
       <div class="detail reuse" id="d-framework">
         <h3>Protocol framework <span class="chip reuse">Reuse</span></h3>
@@ -509,7 +503,7 @@ section, .panel, [id] { scroll-margin-top: 64px; }
   <span class="eyebrow">Sequencing</span>
   <h2>PR plan and what runs in parallel</h2>
   <p>Every PR stays under 200 lines of feature code, tests excluded. The line counts are rough estimates. Tracks in the same wave do not depend on each other and can be written at the same time.</p>
-  <p>Small PRs were merged where the sum stays under the limit: Z1 into P1, V3 into G4 and N2 into N1. P3 is new. It is the OT keys step of every signing run, split from the seed setup P2. The other ids are unchanged.</p>
+  <p>Small PRs were merged where the sum stays under the limit: Z1 into P1, V3 into G4 and N2 into N1. P3 is new. It is the OT keys step of every signing run, split from the seed setup P2. N6 to N9 are dropped, because the scheme stores no seed. The other ids are unchanged.</p>
   <div class="table-wrap">
     <table>
       <thead><tr><th>ID</th><th>PR</th><th>Track</th><th>Needs</th><th>Est. lines</th></tr></thead>
@@ -524,50 +518,44 @@ section, .panel, [id] { scroll-margin-top: 64px; }
         <tr><td class="id">O1</td><td>One-message consistency check for the random OT extension</td><td>OT layer</td><td>S1</td><td class="num">~120</td></tr>
         <tr><td class="id">V1</td><td>Gadget vector and the receiver's scalar encoding</td><td>OLE</td><td>S1</td><td class="num">~80</td></tr>
         <tr><td class="id">V2</td><td>OLE core for sender and receiver over given random OT outputs, with the sender's consistency check</td><td>OLE</td><td>V1</td><td class="num">~180</td></tr>
-        <tr><td class="id">P1</td><td>Zero-sharing from pairwise seeds, the stored seed type and the OT key type</td><td>Setup</td><td>S1</td><td class="num">~150</td></tr>
+        <tr><td class="id">P1</td><td>Zero-sharing from pairwise seeds, the seed type and the OT key type. Both types live for one run</td><td>Setup</td><td>S1</td><td class="num">~150</td></tr>
         <tr><td class="id">G1</td><td>Sign arguments, validation, additive share conversion, and a test-only insecure OLE with the same two-message shape</td><td>Signing</td><td>S1</td><td class="num">~120</td></tr>
         <tr><td class="id">G2</td><td>Rounds 1 and 2</td><td>Signing</td><td>G1</td><td class="num">~180</td></tr>
         <tr><td class="id">G3</td><td>Round 3 checks, coordinator combine, final verification with the 2026/929 check</td><td>Signing</td><td>G2</td><td class="num">~180</td></tr>
         <tr><td class="id">N1</td><td><code>Protocol::Dkls23</code> in primitives and contract, with the match arms the compiler then requires in the node and devnet. Task id, wire snapshot, network protocol version, metric labels and task monitors</td><td>Node</td><td>S1</td><td class="num">~180</td></tr>
 
         <tr class="wave"><td colspan="5">Wave 2 <span>· joins the tracks</span></td></tr>
-        <tr><td class="id">P2</td><td>Seed setup protocol, run once per pair</td><td>Setup</td><td>P1</td><td class="num">~80</td></tr>
+        <tr><td class="id">P2</td><td>Seed setup step of every signing run: committed seed exchange per pair</td><td>Setup</td><td>P1</td><td class="num">~80</td></tr>
         <tr><td class="id">P3</td><td>OT keys step of every signing run: PVW08 in both directions, hashed into the extension keys</td><td>Setup</td><td>P1</td><td class="num">~130</td></tr>
-        <tr><td class="id">G4</td><td>Two-message OLE wired to the one-message extension. It replaces the test-only OLE. End-to-end and snapshot tests</td><td>Signing</td><td>O1, V2, G3, P2, P3</td><td class="num">~150</td></tr>
+        <tr><td class="id">G4</td><td>Two-message OLE wired to the one-message extension. It replaces the test-only OLE. The run opens with the OT keys and the seed setup, sent in the same messages. End-to-end and snapshot tests</td><td>Signing</td><td>O1, V2, G3, P2, P3</td><td class="num">~180</td></tr>
         <tr><td class="id">N3</td><td>Provider skeleton: key generation and resharing delegate to the ECDSA provider, wiring in coordinator, client and key events</td><td>Node</td><td>N1</td><td class="num">~150</td></tr>
 
         <tr class="wave"><td colspan="5">Wave 3 <span>· three tracks in parallel</span></td></tr>
         <tr><td class="id">T1</td><td>Cheating-party tests: wrong OLE input, inconsistent choice bits, wrong key share</td><td>Hardening</td><td>G4</td><td class="num">tests only</td></tr>
         <tr><td class="id">T2</td><td>Bench entries and results doc</td><td>Hardening</td><td>G4</td><td class="num">benches only</td></tr>
-        <tr><td class="id">N4</td><td>Sign computation for leader and follower. The seed setup runs before each signature until N9</td><td>Node</td><td>G4, N3</td><td class="num">~180</td></tr>
+        <tr><td class="id">N4</td><td>Sign computation for leader and follower. Nothing is read from or written to storage besides the key share</td><td>Node</td><td>G4, N3</td><td class="num">~180</td></tr>
         <tr><td class="id">N5</td><td>End-to-end, devnet and parallel-sign contract coverage</td><td>Node</td><td>N4</td><td class="num">mostly tests</td></tr>
-
-        <tr class="wave"><td colspan="5">Wave 4 <span>· stored seeds</span></td></tr>
-        <tr><td class="id">N6</td><td>Encrypted database column and storage type for the pairwise seeds. Can start as soon as P1 lands</td><td>Node</td><td>P1</td><td class="num">~120</td></tr>
-        <tr><td class="id">N7</td><td>Background seed setup task over two-party channels</td><td>Node</td><td>N6, P2, N1</td><td class="num">~150</td></tr>
-        <tr><td class="id">N8</td><td>Seed cleanup on epoch or TLS key change</td><td>Node</td><td>N6</td><td class="num">~80</td></tr>
-        <tr><td class="id">N9</td><td>Signing reads the stored seed. End-to-end tests wait for the seed setup</td><td>Node</td><td>N4, N7, N8</td><td class="num">~80</td></tr>
 
       </tbody>
     </table>
   </div>
 
   <h3>Dependencies</h3>
-  <p>An arrow means that a PR builds on the code of another. The base OT feeds P3, the OT keys step that opens every signing run. The seed setup P2 is the only one-time step, and it runs no OT.</p>
+  <p>An arrow means that a PR builds on the code of another. The base OT feeds P3, the OT keys step that opens every signing run. The seed setup P2 travels in the same messages and runs no OT. No PR adds storage.</p>
   <div class="diagram">
 <pre class="mermaid">
 flowchart LR
   S1[S1 Spec]
   S1 --> O1[O1 One-message check]
   S1 --> V1[V1 Gadget encoding]
-  S1 --> P1[P1 Zero-sharing and setup state]
+  S1 --> P1[P1 Zero-sharing and setup types]
   S1 --> G1[G1 Sign arguments]
   V1 --> V2[V2 OLE core]
   G1 --> G2[G2 Rounds 1 and 2]
   G2 --> G3[G3 Round 3]
   O1 --> G4[G4 Real OLE end to end]
   V2 --> G4
-  P1 --> P2[P2 Seed setup run once]
+  P1 --> P2[P2 Seed setup of every signing]
   P1 --> P3[P3 OT keys of every signing]
   O2[O2 PVW08 base OT done] --> P3
   G3 --> G4
@@ -580,14 +568,6 @@ flowchart LR
   N3 --> N4[N4 Sign computation]
   G4 --> N4
   N4 --> N5[N5 End-to-end coverage]
-  P1 --> N6[N6 Seed storage]
-  N6 --> N7[N7 Background seed setup]
-  P2 --> N7
-  N1 --> N7
-  N6 --> N8[N8 Seed cleanup]
-  N7 --> N9[N9 Sign from stored seed]
-  N8 --> N9
-  N4 --> N9
   classDef done fill:#2a7a4d,stroke:#2a7a4d,color:#ffffff
   class O2 done
 </pre>
@@ -635,7 +615,7 @@ flowchart LR
           <tr><td>Multiplication</td><td>Random VOLE from OT</td><td><a href="#p-rvole" data-tab="p-rvole">Random VOLE</a></td></tr>
           <tr><td>OT extension</td><td>KOS15 with the Roy22 check</td><td><code>docs/ecdsa/ot_based_ecdsa/triples.md</code></td></tr>
           <tr><td>OT keys</td><td>Base OT in both directions, in every signing run</td><td><a href="#p-otkeys" data-tab="p-otkeys">OT keys</a></td></tr>
-          <tr><td>Zero sharing seeds</td><td>Committed seed exchange, run once and stored</td><td><a href="#p-setup" data-tab="p-setup">Seed setup</a></td></tr>
+          <tr><td>Zero sharing seeds</td><td>Committed seed exchange, in every signing run</td><td><a href="#p-setup" data-tab="p-setup">Seed setup</a></td></tr>
           <tr><td>Base OT</td><td>PVW08</td><td><code>docs/ecdsa/pvw08.md</code></td></tr>
           <tr><td>Commitment</td><td>Hash commitment</td><td><code>src/crypto/commitment.rs</code></td></tr>
           <tr><td>Key shares</td><td>PedPop+ DKG</td><td><code>docs/dkg.md</code></td></tr>
@@ -651,8 +631,9 @@ flowchart LR
       <li>A seed \(\mathsf{seed}_{i,j}\) for zero sharing, known to both and to nobody else.</li>
     </ol>
     <p>The party that holds \(\Delta\) is the receiver of the base OT.</p>
-    <p>The base OT keys are created in every signing run and dropped with it, see <a href="#p-otkeys" data-tab="p-otkeys">OT keys</a>. This adds two rounds, or one if the second base OT message travels with round 1.</p>
-    <p>The seed comes from the <a href="#p-setup" data-tab="p-setup">seed setup</a>. That setup runs once for a set of participants and its output is stored.</p>
+    <p>The protocol is stateless. All three pieces are created in every signing run and dropped with it. A party keeps its key share between runs and nothing else.</p>
+    <p>The base OT keys come from the <a href="#p-otkeys" data-tab="p-otkeys">OT keys</a> step. This adds two rounds, or one if the second base OT message travels with round 1.</p>
+    <p>The seed comes from the <a href="#p-setup" data-tab="p-setup">seed setup</a>. Its messages travel with those of the OT keys, so it adds no round.</p>
 
     <h3>Security model</h3>
     <p>The claims below are those of the authors for the full protocol stack.</p>
@@ -673,30 +654,31 @@ flowchart LR
       <li><strong>One-message OT extension.</strong> With a Fiat-Shamir seed, a malicious receiver can retry the consistency check offline. The DKLs19 reference code runs \(128 + 80\) base OTs. Ours runs \(128\). Confirm the number that the one-message variant needs.</li>
       <li><strong>OT extension.</strong> We keep <code>kos15_roy22</code>. The authors use SoftSpokenOT. Confirm that <code>kos15_roy22</code> realizes the OT functionality that the VOLE proof assumes.</li>
       <li><strong>OT keys.</strong> The <a href="#p-otkeys" data-tab="p-otkeys">OT keys spec</a> hashes the transferred points into keys. It also allows sending its second message with round 1 of signing. Both are our own composition. Check them against the proofs.</li>
-      <li><strong>Seed setup.</strong> The <a href="#p-setup" data-tab="p-setup">seed setup spec</a> is our reading of the setup of the paper, with committed seed shares. Check it against the paper. Decide how two parties detect that their stored seeds differ.</li>
-      <li><strong>Our deviations.</strong> Review the coordinator-only output and the signer set of size \(N_1 \geq t\), see <a href="#spec-differences" data-tab="p-signing">Differences from the paper</a>.</li>
+      <li><strong>Seed setup.</strong> The <a href="#p-setup" data-tab="p-setup">seed setup spec</a> is our reading of the seed exchange of the paper, with committed seed shares. The paper runs it once and stores the seeds. We run it in every signing run and send it with the OT keys messages. This is our own composition. Check it against the proof.</li>
+      <li><strong>Our deviations.</strong> Review the coordinator-only output, the signer set of size \(N_1 \geq t\) and the absence of stored state, see <a href="#spec-differences" data-tab="p-signing">Differences from the paper</a>.</li>
       <li><strong>Rust signatures.</strong> List the entry points that the implementation PRs code against.</li>
     </ol>
   </div>
 
   <div class="panel" id="p-setup">
     <p class="src">setup.md</p>
-    <p>This document specifies the seed setup of DKLs23, <code>setup</code>. Every pair of participants agrees on a secret seed. <a href="#p-signing" data-tab="p-signing">Signing</a> expands the seeds into its zero shares.</p>
-    <p>The setup runs once for a set of participants. Its output is stored and serves many signing runs. It runs no oblivious transfer. The OT keys are created in every signing run, see <a href="#p-otkeys" data-tab="p-otkeys">OT keys</a>.</p>
-    <p>A set of parties \(\mathcal{P}_0\) runs the setup. In this document we write \(j \neq i\) for \(P_j \in \mathcal{P}_0 \setminus \{P_i\}\). \(\lambda = 128\) is the security parameter.</p>
+    <p>This document specifies the seed setup of DKLs23, <code>setup</code>. Every pair of signers agrees on a secret seed. <a href="#p-signing" data-tab="p-signing">Signing</a> expands the seeds into its zero shares.</p>
+    <p>The setup runs inside every signing run, next to the <a href="#p-otkeys" data-tab="p-otkeys">OT keys</a>. Nothing it produces is stored or used in another run. It runs no oblivious transfer.</p>
+    <p>We write \(j \neq i\) for \(P_j \in \mathcal{P}_1 \setminus \{P_i\}\). \(\lambda = 128\) is the security parameter.</p>
     <p>The inputs to this protocol are:</p>
     <ol>
-      <li>The set of participants \(\mathcal{P}_0\).</li>
-      <li>The setup identifier \(\mathsf{sid}_\mathsf{setup}\), public, derived by the caller from \(\mathcal{P}_0\) and a value unique to this run of the setup.</li>
+      <li>The set of signers \(\mathcal{P}_1\).</li>
+      <li>The session identifier \(\mathsf{sid}\) of the signing run.</li>
     </ol>
+    <p><strong>Requirement:</strong> \(\mathsf{sid}\) must be unique per run, aborted runs included.</p>
 
     <h3>Protocol</h3>
-    <p>\(\mathsf{Commit}\) and \(\mathsf{Open}\) are those of <a href="#p-signing" data-tab="p-signing">signing</a>. A failed assertion aborts the protocol.</p>
+    <p>\(\mathsf{Commit}\) and \(\mathsf{Open}\) are those of <a href="#p-signing" data-tab="p-signing">signing</a>. The commitments of this protocol are domain separated from the one of step 1.2 of signing. A failed assertion aborts the signing run.</p>
 
     <h4>Round 1</h4>
     <div class="steps">
       <div class="step"><span class="n">1.1</span><div><p>For each \(j \neq i\), \(P_i\) samples a seed share \(\sigma_{i,j} \xleftarrow{\$} \{0, 1\}^{2\lambda}\).</p></div></div>
-      <div class="step"><span class="n">1.2</span><div><p>For each \(j \neq i\), \(P_i\) computes \((D_{i,j}, \omega_{i,j}) \gets \mathsf{Commit}(\mathsf{sid}_\mathsf{setup}, i, j, \sigma_{i,j})\).</p></div></div>
+      <div class="step"><span class="n">1.2</span><div><p>For each \(j \neq i\), \(P_i\) computes \((D_{i,j}, \omega_{i,j}) \gets \mathsf{Commit}(\mathsf{sid}, i, j, \sigma_{i,j})\).</p></div></div>
       <div class="step"><span class="n">1.3</span><div><p><span class="mk send">⋆</span> Each \(P_i\) sends \(D_{i,j}\) to each \(P_j\).</p></div></div>
     </div>
 
@@ -709,27 +691,34 @@ flowchart LR
     <h4>Round 3</h4>
     <div class="steps">
       <div class="step"><span class="n">3.1</span><div><p><span class="mk">•</span> Each \(P_i\) waits to receive \((\sigma_{j,i}, \omega_{j,i})\) from each \(P_j\).</p></div></div>
-      <div class="step"><span class="n">3.2</span><div><p><span class="mk assert">▲</span> Each \(P_i\) <em>asserts</em> that \(\mathsf{Open}(D_{j,i}, (\mathsf{sid}_\mathsf{setup}, j, i, \sigma_{j,i}), \omega_{j,i})\) accepts, for each \(j \neq i\).</p></div></div>
+      <div class="step"><span class="n">3.2</span><div><p><span class="mk assert">▲</span> Each \(P_i\) <em>asserts</em> that \(\mathsf{Open}(D_{j,i}, (\mathsf{sid}, j, i, \sigma_{j,i}), \omega_{j,i})\) accepts, for each \(j \neq i\).</p></div></div>
       <div class="step"><span class="n">3.3</span><div><p>For each \(j \neq i\), \(P_i\) sets \(\mathsf{seed}_{i,j} \gets \sigma_{i,j} \oplus \sigma_{j,i}\).</p></div></div>
     </div>
-    <p><strong>Output:</strong> \(P_i\) stores \(\mathsf{seed}_{i,j}\) for each \(j \neq i\).</p>
+    <p><strong>Output:</strong> \(P_i\) outputs \(\mathsf{seed}_{i,j}\) for each \(j \neq i\).</p>
     <p>The protocol is correct because the exclusive or is symmetric, so \(\mathsf{seed}_{i,j} = \mathsf{seed}_{j,i}\).</p>
 
-    <h3>Requirements on storage</h3>
+    <h3>Placement in the signing run</h3>
+    <p>The two messages of this protocol travel with the two messages of the <a href="#p-otkeys" data-tab="p-otkeys">OT keys</a>. The message of step 1.3 is sent with the one of step 1.3 of the OT keys. The message of step 2.2 is sent with the one of step 2.5 of the OT keys. The setup adds no round to the signing run.</p>
+    <p>Signing uses the seeds in its step 2.2. Round 3 of this protocol must finish before that step. This also holds when step 2.5 of the OT keys travels with round 1 of signing.</p>
+    <p>Running the setup inside the signing run is our own composition, see the <a href="#open-points" data-tab="p-intro">open points</a>.</p>
+
+    <h3>Cost</h3>
+    <p>Each party sends one commitment, one seed share of \(2\lambda\) bits and one randomizer to each other signer.</p>
+
+    <h3>Requirements</h3>
     <ol>
-      <li>A seed is secret. Only its two parties may know it. It is stored and wiped with the same care as a key share.</li>
-      <li>A seed belongs to one pair and one run of the setup. When the set of participants changes, the setup runs again and the old seeds are deleted.</li>
-      <li>The two parties of a pair must hold the same seed. If they do not, every signing run with both of them aborts at step 3.5 of signing.</li>
+      <li>A seed is secret. Only its two parties may know it.</li>
+      <li>A seed serves one signing run. It is wiped when the run ends.</li>
     </ol>
 
     <h3>Rationale</h3>
-    <p><strong>Stored, unlike the OT keys.</strong> A signing run uses a seed only through \(H_\zeta(\mathsf{sid}, \mathsf{seed}_{i,j})\), with a fresh \(\mathsf{sid}\). An aborted run reveals no more about the seed than a completed one. The OT keys are different. A failed check can leak bits of \(\Delta\), so they are fresh in every run.</p>
+    <p><strong>Fresh per run.</strong> A party keeps its key share between runs and nothing else. There is no pairwise state to store, to wipe or to renew when the participants change. Two honest parties can never hold different seeds.</p>
     <p><strong>One seed per pair.</strong> A corrupted party knows only the seeds of its own pairs. The zero share of an honest party also depends on its seeds with the other honest parties. It stays hidden as long as two parties are honest.</p>
     <p><strong>Committed seed shares.</strong> Without the commitment, the party that speaks last chooses the seed.</p>
     <p><strong>Exclusive or.</strong> The seed is uniform as soon as one of the two shares is.</p>
 
     <h3>After an assertion fails</h3>
-    <p>A failed assertion aborts the setup and no seed is stored. The parties run it again with a new \(\mathsf{sid}_\mathsf{setup}\).</p>
+    <p>Any failed assertion aborts the signing run. Every value of this protocol is dropped with it.</p>
   </div>
 
   <div class="panel" id="p-otkeys">
@@ -787,6 +776,7 @@ flowchart LR
     <h3>Placement in the signing run</h3>
     <p>The signers run rounds 1 and 2 of this protocol, then the three rounds of signing. Round 3 of this protocol sends nothing. The run then takes five rounds.</p>
     <p>Round 1 of signing uses only \(K^0_{i,j}\) and \(K^1_{i,j}\), which \(P_i\) knows after step 2.4. \(P_i\) can therefore send the message of step 2.5 together with the message of step 1.4 of signing. The run then takes four rounds. Round 3 of this protocol must finish before step 2.3 of signing.</p>
+    <p>The <a href="#p-setup" data-tab="p-setup">seed setup</a> sends its two messages with those of steps 1.3 and 2.5. It adds no round.</p>
     <p>This merge is our own composition. It is not adopted until it is checked, see the <a href="#open-points" data-tab="p-intro">open points</a>.</p>
 
     <h3>Cost</h3>
@@ -805,7 +795,7 @@ flowchart LR
 
   <div class="panel" id="p-signing">
     <p class="src">signing.md</p>
-    <p>This document specifies the signing protocol of <a href="https://eprint.iacr.org/2023/765">[DKLs23]</a>, <code>sign</code>. Once the message is known, the signers create their <a href="#p-otkeys" data-tab="p-otkeys">OT keys</a> and then run three rounds, over one channel. No presignature and no triple is consumed.</p>
+    <p>This document specifies the signing protocol of <a href="https://eprint.iacr.org/2023/765">[DKLs23]</a>, <code>sign</code>. Once the message is known, the signers create their <a href="#p-otkeys" data-tab="p-otkeys">OT keys</a> and their <a href="#p-setup" data-tab="p-setup">seeds</a>, and then run three rounds, over one channel. No presignature and no triple is consumed. The protocol is stateless. A party keeps its key share between runs and nothing else.</p>
     <p class="muted">Note: this protocol computes \(R\) as in \(R \gets k \cdot G\) and \(s\) as in \(s \gets \frac{w}{u}\) with \(u = k \cdot \phi\) and \(w = (H(m) + r x) \cdot \phi\), for a random mask \(\phi\). This is the formula of <code>docs/ecdsa/preliminaries.md</code> with numerator and denominator multiplied by \(\phi\). It requires no change on the verifier's end.</p>
     <p>The threshold is \(t = \mathsf{MaxMalicious} + 1\). A set of parties \(\mathcal{P}_1 \subseteq \mathcal{P}_0\) of size \(N_1 \geq t\) wishes to generate an ECDSA signature. We write \(j \neq i\) for \(P_j \in \mathcal{P}_1 \setminus \{P_i\}\).</p>
     <p>The inputs to this protocol are:</p>
@@ -816,7 +806,7 @@ flowchart LR
       <li>The message hash \(h = H(m)\).</li>
       <li>The session identifier \(\mathsf{sid}\), derived by the caller from \(\mathcal{P}_1\), \(X\), \(\epsilon\), \(h\) and a value unique to this run.</li>
       <li>The <a href="#p-otkeys" data-tab="p-otkeys">OT keys</a> of \(P_i\) with every other \(P_j\), created in this run.</li>
-      <li>The stored seed \(\mathsf{seed}_{i,j} = \mathsf{seed}_{j,i}\) of the <a href="#p-setup" data-tab="p-setup">seed setup</a>, for every other \(P_j\).</li>
+      <li>The seed \(\mathsf{seed}_{i,j} = \mathsf{seed}_{j,i}\) of the <a href="#p-setup" data-tab="p-setup">seed setup</a>, for every other \(P_j\), created in this run.</li>
     </ol>
     <p><strong>Requirement:</strong> \(\mathsf{sid}\) must be unique per run, aborted runs included. The OT extension PRG and the zero shares are keyed by it.</p>
 
@@ -901,13 +891,14 @@ w_i &amp;\gets h \cdot \phi_i + R_\mathsf{x} \cdot v_i
     <p><strong>Zero shares.</strong> \(\lambda(\mathcal{P}_1)_i \cdot x_i\) alone is a fixed function of the key share. The zero share makes \(x'_i\) a fresh additive sharing in every run.</p>
 
     <h3>After an assertion fails</h3>
-    <p>Any failed assertion aborts the run and no signature is output. A failure in steps 2.3, 3.3 or 3.4 means that \(P_j\) cheated in a multiplication. It may have learned OT choice bits or bits of \(\Delta\). The OT keys are created inside the run and are dropped with it. These bits are of no use in a later run. The stored seeds are not affected.</p>
+    <p>Any failed assertion aborts the run and no signature is output. A failure in steps 2.3, 3.3 or 3.4 means that \(P_j\) cheated in a multiplication. It may have learned OT choice bits or bits of \(\Delta\). The OT keys and the seeds are created inside the run and are dropped with it. These bits are of no use in a later run.</p>
 
     <h3 id="spec-differences">Differences from the paper</h3>
     <ol>
       <li><strong>Coordinator.</strong> The paper sends \((u_i, w_i)\) to every party and every party outputs. Here only the coordinator receives them, as in the other schemes of this crate.</li>
       <li><strong>Key derivation.</strong> The tweak \(\epsilon\) is our addition. It is added to the key share before linearization.</li>
       <li><strong>Signer set.</strong> The paper signs with exactly \(t\) parties. Here any \(N_1 \geq t\) parties sign.</li>
+      <li><strong>No stored state.</strong> The paper runs the pairwise setup once and stores its output. Here the OT keys and the seeds are created in every run.</li>
       <li><strong>Notation.</strong> The paper writes \(r_i\), \(\mathsf{sk}_i\), \(\mathsf{pk}_i\) and \(e\) for our \(k_i\), \(x'_i\), \(X_i\) and \(h\).</li>
     </ol>
   </div>
