@@ -810,7 +810,11 @@ mod tests {
                 Some(parent) => self.blocks[parent].descendant(height),
                 None => self.tester.block(height),
             };
-            self.blocks.insert(name, block.clone());
+            let previous = self.blocks.insert(name, block.clone());
+            assert!(
+                previous.is_none(),
+                "block names should be unique within a test"
+            );
             self.tester.add(&block)
         }
 
