@@ -419,7 +419,7 @@ dependencies = [
  "alloy-rlp",
  "alloy-serde",
  "alloy-sol-types",
- "itertools 0.13.0",
+ "itertools 0.14.0",
  "serde",
  "serde_json",
  "serde_with",
@@ -4658,7 +4658,6 @@ version = "0.4.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "27f864f10dfb56725ce5ce5472bc52252c8f93a4ab86327122cebf62c5f59a17"
 dependencies = [
- "ctutils",
  "subtle",
  "typenum",
  "zeroize",
@@ -5955,19 +5954,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "ml-dsa"
-version = "0.1.1"
+name = "ml-dsa-lean"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "add6b9d92e496f16f4526d68ff29da1483aba4b119baeab8bed3b9e3544a6f3d"
-dependencies = [
- "crypto-common 0.2.2",
- "ctutils",
- "hybrid-array",
- "module-lattice",
- "pkcs8 0.11.0",
- "shake",
- "signature 3.0.0",
-]
+checksum = "6392301b8d61365b4479a144b31dc5f50372558f5e732ddf4c038f617ec26dbd"
 
 [[package]]
 name = "mockall"
@@ -5993,17 +5983,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
-]
-
-[[package]]
-name = "module-lattice"
-version = "0.2.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0c61b87c9683ab7cb1c6871d261ad5479b6b10ceb52c4352aaca3b5d35a8febe"
-dependencies = [
- "ctutils",
- "hybrid-array",
- "num-traits",
 ]
 
 [[package]]
@@ -7069,12 +7048,11 @@ dependencies = [
 
 [[package]]
 name = "near-kit"
-version = "0.34.1"
+version = "0.35.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7380787ae63b5ed6306ba1e58bb37c7894df3ad2761fce4f6b408bcdde8b8f14"
+checksum = "8d7130b26978aaf97392ec8724b2a19499c3fee17970fe8840597db43ed40f53"
 dependencies = [
  "base64 0.23.1",
- "borsh",
  "gloo-timers",
  "hyper",
  "near-kit-primitives",
@@ -7087,9 +7065,9 @@ dependencies = [
 
 [[package]]
 name = "near-kit-primitives"
-version = "0.34.1"
+version = "0.35.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "31fe0a6014c8d89c1d9a6e4bd3cfa7e32dd27e8f0276fed355c9650faf8c5dff"
+checksum = "c537c8172646324024335c72003917e5bbb87f72d54cd279f97107c96484970f"
 dependencies = [
  "base64 0.23.1",
  "borsh",
@@ -7097,9 +7075,8 @@ dependencies = [
  "ed25519-dalek 3.0.0",
  "getrandom 0.4.3",
  "hex",
- "js-sys",
  "k256 0.14.0",
- "ml-dsa",
+ "ml-dsa-lean",
  "near-account-id",
  "near-gas",
  "near-global-contracts",
@@ -9202,7 +9179,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b570b25f7617e43d59005d0990ccb79e950a423952cea19671b7a876da390adf"
 dependencies = [
  "anyhow",
- "itertools 0.10.5",
+ "itertools 0.14.0",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
@@ -11451,7 +11428,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix 1.1.6",
  "windows-sys 0.61.2",
