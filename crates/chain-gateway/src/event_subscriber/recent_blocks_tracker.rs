@@ -780,14 +780,66 @@ pub mod test_utils {
 
 #[cfg(test)]
 mod tests {
-    use super::test_utils::Tester;
+    use super::LastKnownBlockStatus::{Canonical, Final, NotCanonical, Pruned};
+    use super::test_utils::{TestBlock, Tester};
     use super::{
         AddBlockResult, AtomicBlockStatus, BlockStatus, LastKnownBlockStatus,
         LastKnownBlockStatuses,
     };
-    use std::collections::BTreeMap;
+    use std::collections::HashMap;
     use std::sync::Arc;
     use std::sync::atomic::AtomicU8;
+
+    type BlockSpec = (&'static str, Option<&'static str>, u64);
+
+    /// Wraps [`Tester`] so that test cases can refer to blocks by name.
+    struct NamedBlocks {
+        tester: Tester,
+        blocks: HashMap<&'static str, Arc<TestBlock>>,
+    }
+
+    impl NamedBlocks {
+        fn new(heights_to_keep: u64) -> Self {
+            Self {
+                tester: Tester::new(heights_to_keep),
+                blocks: HashMap::new(),
+            }
+        }
+
+        fn add(&mut self, (name, parent, height): BlockSpec) -> AddBlockResult {
+            let block = match parent {
+                Some(parent) => self.blocks[parent].descendant(height),
+                None => self.tester.block(height),
+            };
+            let previous = self.blocks.insert(name, block.clone());
+            assert!(
+                previous.is_none(),
+                "block names should be unique within a test"
+            );
+            self.tester.add(&block)
+        }
+
+        fn add_many(&mut self, block_specs: &[BlockSpec]) {
+            for &block_spec in block_specs {
+                self.add(block_spec);
+            }
+        }
+
+        fn expected(
+            &self,
+            block_status: LastKnownBlockStatus,
+            changes: &[(&str, LastKnownBlockStatus)],
+        ) -> AddBlockResult {
+            let changed_block_statuses = changes
+                .iter()
+                .map(|(name, status)| (self.blocks[*name].hash, *status))
+                .collect();
+            AddBlockResult {
+                block_status,
+                changed_block_statuses: LastKnownBlockStatuses(changed_block_statuses),
+            }
+        }
+    }
 
     #[test]
     fn test_no_forks() {
@@ -1099,82 +1151,48 @@ mod tests {
     #[expect(non_snake_case)]
     fn add_block__should_report_the_blocks_that_became_final() {
         // Given
-        let mut tester = Tester::new(4);
-        let b1 = tester.block(1);
-        let b2 = b1.child();
-        let b3 = b2.child();
-        tester.add(&b1);
-        tester.add(&b2);
+        let mut blocks = NamedBlocks::new(4);
+        blocks.add_many(&[("b1", None, 1), ("b2", Some("b1"), 2)]);
 
         // When
-        let result = tester.add(&b3);
+        let result = blocks.add(("b3", Some("b2"), 3));
 
         // Then
-        assert_eq!(
-            result,
-            AddBlockResult {
-                block_status: LastKnownBlockStatus::Canonical,
-                changed_block_statuses: LastKnownBlockStatuses(BTreeMap::from([(
-                    b1.hash,
-                    LastKnownBlockStatus::Final
-                ),])),
-            }
-        );
+        assert_eq!(result, blocks.expected(Canonical, &[("b1", Final)]));
     }
 
     #[test]
     #[expect(non_snake_case)]
     fn add_block__should_report_the_blocks_that_left_the_canonical_chain() {
         // Given
-        let mut tester = Tester::new(4);
-        let b1 = tester.block(1);
-        let b2 = b1.child();
-        let b3_fork = b1.descendant(3);
-        tester.add(&b1);
-        tester.add(&b2);
+        let mut blocks = NamedBlocks::new(4);
+        blocks.add_many(&[("b1", None, 1), ("b2", Some("b1"), 2)]);
 
         // When
-        let result = tester.add(&b3_fork);
+        let result = blocks.add(("b3_fork", Some("b1"), 3));
 
         // Then
-        assert_eq!(
-            result,
-            AddBlockResult {
-                block_status: LastKnownBlockStatus::Canonical,
-                changed_block_statuses: LastKnownBlockStatuses(BTreeMap::from([(
-                    b2.hash,
-                    LastKnownBlockStatus::NotCanonical
-                ),])),
-            }
-        );
+        assert_eq!(result, blocks.expected(Canonical, &[("b2", NotCanonical)]));
     }
 
     #[test]
     #[expect(non_snake_case)]
     fn add_block__should_report_the_blocks_that_returned_to_the_canonical_chain() {
         // Given
-        let mut tester = Tester::new(4);
-        let b1 = tester.block(1);
-        let b2 = b1.child();
-        let b3_fork = b1.descendant(3);
-        let b4 = b2.descendant(4);
-        tester.add(&b1);
-        tester.add(&b2);
-        tester.add(&b3_fork);
+        let mut blocks = NamedBlocks::new(4);
+        blocks.add_many(&[
+            ("b1", None, 1),
+            ("b2", Some("b1"), 2),
+            ("b3_fork", Some("b1"), 3),
+        ]);
 
         // When
-        let result = tester.add(&b4);
+        let result = blocks.add(("b4", Some("b2"), 4));
 
         // Then
         assert_eq!(
             result,
-            AddBlockResult {
-                block_status: LastKnownBlockStatus::Canonical,
-                changed_block_statuses: LastKnownBlockStatuses(BTreeMap::from([
-                    (b2.hash, LastKnownBlockStatus::Canonical),
-                    (b3_fork.hash, LastKnownBlockStatus::NotCanonical),
-                ])),
-            }
+            blocks.expected(Canonical, &[("b2", Canonical), ("b3_fork", NotCanonical)])
         );
     }
 
@@ -1182,33 +1200,25 @@ mod tests {
     #[expect(non_snake_case)]
     fn add_block__should_report_the_new_canonical_chain_when_the_canonical_head_is_pruned() {
         // Given
-        let mut tester = Tester::new(5);
-        let b1 = tester.block(1);
-        let b2 = b1.child();
-        let b3 = b2.child();
-        let b4 = b3.child();
-        let b5 = b4.child();
-        let b5_fork = b2.descendant(5);
-        tester.add(&b1);
-        tester.add(&b2);
-        tester.add(&b3);
-        tester.add(&b5_fork);
-        tester.add(&b4);
+        let mut blocks = NamedBlocks::new(5);
+        blocks.add_many(&[
+            ("b1", None, 1),
+            ("b2", Some("b1"), 2),
+            ("b3", Some("b2"), 3),
+            ("b5_fork", Some("b2"), 5),
+            ("b4", Some("b3"), 4),
+        ]);
 
         // When
-        let result = tester.add(&b5);
+        let result = blocks.add(("b5", Some("b4"), 5));
 
         // Then
         assert_eq!(
             result,
-            AddBlockResult {
-                block_status: LastKnownBlockStatus::Canonical,
-                changed_block_statuses: LastKnownBlockStatuses(BTreeMap::from([
-                    (b3.hash, LastKnownBlockStatus::Final),
-                    (b5_fork.hash, LastKnownBlockStatus::Pruned),
-                    (b4.hash, LastKnownBlockStatus::Canonical),
-                ])),
-            }
+            blocks.expected(
+                Canonical,
+                &[("b3", Final), ("b5_fork", Pruned), ("b4", Canonical)]
+            )
         );
     }
 
@@ -1216,28 +1226,20 @@ mod tests {
     #[expect(non_snake_case)]
     fn add_block__should_not_report_that_a_final_block_left_the_canonical_chain() {
         // Given
-        let mut tester = Tester::new(4);
-        let b1 = tester.block(1);
-        let b2 = b1.child();
-        let b3 = b2.child();
-        let b4_without_parent = tester.block(4);
-        tester.add(&b1);
-        tester.add(&b2);
-        tester.add(&b3);
+        let mut blocks = NamedBlocks::new(4);
+        blocks.add_many(&[
+            ("b1", None, 1),
+            ("b2", Some("b1"), 2),
+            ("b3", Some("b2"), 3),
+        ]);
 
         // When
-        let result = tester.add(&b4_without_parent);
+        let result = blocks.add(("b4_without_parent", None, 4));
 
         // Then
         assert_eq!(
             result,
-            AddBlockResult {
-                block_status: LastKnownBlockStatus::Canonical,
-                changed_block_statuses: LastKnownBlockStatuses(BTreeMap::from([
-                    (b3.hash, LastKnownBlockStatus::NotCanonical),
-                    (b2.hash, LastKnownBlockStatus::NotCanonical),
-                ])),
-            }
+            blocks.expected(Canonical, &[("b3", NotCanonical), ("b2", NotCanonical)])
         );
     }
 
@@ -1245,60 +1247,45 @@ mod tests {
     #[expect(non_snake_case)]
     fn add_block__should_report_a_block_off_the_canonical_chain_as_not_canonical() {
         // Given
-        let mut tester = Tester::new(4);
-        let b1 = tester.block(1);
-        let b2 = b1.child();
-        let b2_fork = b1.descendant(2);
-        tester.add(&b1);
-        tester.add(&b2);
+        let mut blocks = NamedBlocks::new(4);
+        blocks.add_many(&[("b1", None, 1), ("b2", Some("b1"), 2)]);
 
         // When
-        let result = tester.add(&b2_fork);
+        let result = blocks.add(("b2_fork", Some("b1"), 2));
 
         // Then
-        assert_eq!(
-            result,
-            AddBlockResult {
-                block_status: LastKnownBlockStatus::NotCanonical,
-                changed_block_statuses: LastKnownBlockStatuses::default(),
-            }
-        );
+        assert_eq!(result, blocks.expected(NotCanonical, &[]));
     }
 
     #[test]
     #[expect(non_snake_case)]
     fn add_block__should_report_the_blocks_pruned_on_a_dead_fork_and_below_the_window() {
         // Given
-        let mut tester = Tester::new(4);
-        let b1 = tester.block(1);
-        let b2 = b1.child();
-        let b3 = b2.child();
-        let b4 = b3.child();
-        let b5 = b4.child();
-        let b3_fork = b2.descendant(3);
-        let b4_fork = b3_fork.child();
-        tester.add(&b1);
-        tester.add(&b2);
-        tester.add(&b3);
-        tester.add(&b3_fork);
-        tester.add(&b4);
-        tester.add(&b4_fork);
+        let mut blocks = NamedBlocks::new(4);
+        blocks.add_many(&[
+            ("b1", None, 1),
+            ("b2", Some("b1"), 2),
+            ("b3", Some("b2"), 3),
+            ("b3_fork", Some("b2"), 3),
+            ("b4", Some("b3"), 4),
+            ("b4_fork", Some("b3_fork"), 4),
+        ]);
 
         // When
-        let result = tester.add(&b5);
+        let result = blocks.add(("b5", Some("b4"), 5));
 
         // Then
         assert_eq!(
             result,
-            AddBlockResult {
-                block_status: LastKnownBlockStatus::Canonical,
-                changed_block_statuses: LastKnownBlockStatuses(BTreeMap::from([
-                    (b3.hash, LastKnownBlockStatus::Final),
-                    (b3_fork.hash, LastKnownBlockStatus::Pruned),
-                    (b4_fork.hash, LastKnownBlockStatus::Pruned),
-                    (b1.hash, LastKnownBlockStatus::Pruned),
-                ])),
-            }
+            blocks.expected(
+                Canonical,
+                &[
+                    ("b3", Final),
+                    ("b3_fork", Pruned),
+                    ("b4_fork", Pruned),
+                    ("b1", Pruned)
+                ]
+            )
         );
     }
 
@@ -1306,31 +1293,21 @@ mod tests {
     #[expect(non_snake_case)]
     fn add_block__should_report_only_the_last_status_change_of_a_block() {
         // Given
-        let mut tester = Tester::new(2);
-        let b1 = tester.block(1);
-        let b2 = b1.child();
-        let b4 = b2.descendant(4);
-        let b5 = b4.child();
-        let b6 = b5.child();
-        tester.add(&b1);
-        tester.add(&b2);
-        tester.add(&b4);
-        tester.add(&b5);
+        let mut blocks = NamedBlocks::new(2);
+        blocks.add_many(&[
+            ("b1", None, 1),
+            ("b2", Some("b1"), 2),
+            ("b4", Some("b2"), 4),
+            ("b5", Some("b4"), 5),
+        ]);
 
         // When
-        let result = tester.add(&b6);
+        let result = blocks.add(("b6", Some("b5"), 6));
 
         // Then
         assert_eq!(
             result,
-            AddBlockResult {
-                block_status: LastKnownBlockStatus::Canonical,
-                changed_block_statuses: LastKnownBlockStatuses(BTreeMap::from([
-                    (b1.hash, LastKnownBlockStatus::Pruned),
-                    (b2.hash, LastKnownBlockStatus::Pruned),
-                    (b4.hash, LastKnownBlockStatus::Final),
-                ])),
-            }
+            blocks.expected(Canonical, &[("b1", Pruned), ("b2", Pruned), ("b4", Final)])
         );
     }
 
@@ -1338,30 +1315,20 @@ mod tests {
     #[expect(non_snake_case)]
     fn add_block__should_report_the_added_block_as_pruned_when_it_is_below_the_window() {
         // Given
-        let mut tester = Tester::new(2);
-        let b1 = tester.block(1);
-        let b2 = b1.child();
-        let b3_fork = b2.child();
-        let b4 = b2.descendant(4);
-        let b5 = b4.child();
-        let b6 = b5.child();
-        tester.add(&b1);
-        tester.add(&b2);
-        tester.add(&b4);
-        tester.add(&b5);
-        tester.add(&b6);
+        let mut blocks = NamedBlocks::new(2);
+        blocks.add_many(&[
+            ("b1", None, 1),
+            ("b2", Some("b1"), 2),
+            ("b4", Some("b2"), 4),
+            ("b5", Some("b4"), 5),
+            ("b6", Some("b5"), 6),
+        ]);
 
         // When
-        let result = tester.add(&b3_fork);
+        let result = blocks.add(("b3_fork", Some("b2"), 3));
 
         // Then
-        assert_eq!(
-            result,
-            AddBlockResult {
-                block_status: LastKnownBlockStatus::Pruned,
-                changed_block_statuses: LastKnownBlockStatuses::default(),
-            }
-        );
+        assert_eq!(result, blocks.expected(Pruned, &[]));
     }
 
     #[test]

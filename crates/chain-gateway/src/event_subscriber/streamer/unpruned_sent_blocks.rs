@@ -40,10 +40,11 @@ mod tests {
         LastKnownBlockStatus, LastKnownBlockStatuses,
     };
     use near_indexer_primitives::CryptoHash;
+    use rstest::rstest;
     use std::collections::BTreeMap;
 
-    const TRACKED_BLOCK_HASH: CryptoHash = CryptoHash([1; 32]);
-    const UNTRACKED_BLOCK_HASH: CryptoHash = CryptoHash([2; 32]);
+    const ADDED_BLOCK_HASH: CryptoHash = CryptoHash([1; 32]);
+    const NEVER_ADDED_BLOCK_HASH: CryptoHash = CryptoHash([2; 32]);
 
     fn make_changed_block_statuses<const N: usize>(
         changed_block_statuses: [(CryptoHash, LastKnownBlockStatus); N],
@@ -51,60 +52,58 @@ mod tests {
         LastKnownBlockStatuses(BTreeMap::from(changed_block_statuses))
     }
 
-    #[test]
-    fn prune_and_filter__should_keep_only_the_changes_to_blocks_that_need_tracking() {
+    #[rstest]
+    #[case::status_change_of_tracked_block(
+        LastKnownBlockStatus::Canonical,
+        LastKnownBlockStatus::Final,
+        make_changed_block_statuses([(ADDED_BLOCK_HASH, LastKnownBlockStatus::Final)])
+    )]
+    #[case::pruning_of_tracked_block(
+        LastKnownBlockStatus::NotCanonical,
+        LastKnownBlockStatus::Pruned,
+        make_changed_block_statuses([(ADDED_BLOCK_HASH, LastKnownBlockStatus::Pruned)])
+    )]
+    #[case::block_added_as_pruned(
+        LastKnownBlockStatus::Pruned,
+        LastKnownBlockStatus::Canonical,
+        LastKnownBlockStatuses::default()
+    )]
+    fn prune_and_filter__should_forward_only_changes_of_tracked_blocks(
+        #[case] added_status: LastKnownBlockStatus,
+        #[case] changed_status: LastKnownBlockStatus,
+        #[case] expected: LastKnownBlockStatuses,
+    ) {
         // Given
         let mut unpruned_sent_blocks = UnprunedSentBlocks::default();
-        unpruned_sent_blocks.add(TRACKED_BLOCK_HASH, LastKnownBlockStatus::Canonical);
+        unpruned_sent_blocks.add(ADDED_BLOCK_HASH, added_status);
 
         // When
-        let changed_block_statuses =
+        let forwarded_block_statuses =
             unpruned_sent_blocks.prune_and_filter(make_changed_block_statuses([
-                (UNTRACKED_BLOCK_HASH, LastKnownBlockStatus::Final),
-                (TRACKED_BLOCK_HASH, LastKnownBlockStatus::Final),
+                (ADDED_BLOCK_HASH, changed_status),
+                (NEVER_ADDED_BLOCK_HASH, LastKnownBlockStatus::Final),
             ]));
 
         // Then
-        assert_eq!(
-            changed_block_statuses,
-            make_changed_block_statuses([(TRACKED_BLOCK_HASH, LastKnownBlockStatus::Final)])
-        );
+        assert_eq!(forwarded_block_statuses, expected);
     }
 
     #[test]
-    fn prune_and_filter__should_report_a_pruned_block_and_then_forget_it() {
+    fn prune_and_filter__should_forget_a_block_after_reporting_it_pruned() {
         // Given
         let mut unpruned_sent_blocks = UnprunedSentBlocks::default();
-        unpruned_sent_blocks.add(TRACKED_BLOCK_HASH, LastKnownBlockStatus::NotCanonical);
+        unpruned_sent_blocks.add(ADDED_BLOCK_HASH, LastKnownBlockStatus::NotCanonical);
+        unpruned_sent_blocks.prune_and_filter(make_changed_block_statuses([(
+            ADDED_BLOCK_HASH,
+            LastKnownBlockStatus::Pruned,
+        )]));
 
         // When
-        let pruned_block_statuses = unpruned_sent_blocks.prune_and_filter(
-            make_changed_block_statuses([(TRACKED_BLOCK_HASH, LastKnownBlockStatus::Pruned)]),
-        );
-        let later_block_statuses = unpruned_sent_blocks.prune_and_filter(
-            make_changed_block_statuses([(TRACKED_BLOCK_HASH, LastKnownBlockStatus::Canonical)]),
+        let forwarded_block_statuses = unpruned_sent_blocks.prune_and_filter(
+            make_changed_block_statuses([(ADDED_BLOCK_HASH, LastKnownBlockStatus::Canonical)]),
         );
 
         // Then
-        assert_eq!(
-            pruned_block_statuses,
-            make_changed_block_statuses([(TRACKED_BLOCK_HASH, LastKnownBlockStatus::Pruned)])
-        );
-        assert_eq!(later_block_statuses, LastKnownBlockStatuses::default());
-    }
-
-    #[test]
-    fn add__should_not_track_a_pruned_block() {
-        // Given
-        let mut unpruned_sent_blocks = UnprunedSentBlocks::default();
-
-        // When
-        unpruned_sent_blocks.add(UNTRACKED_BLOCK_HASH, LastKnownBlockStatus::Pruned);
-
-        // Then
-        let changed_block_statuses = unpruned_sent_blocks.prune_and_filter(
-            make_changed_block_statuses([(UNTRACKED_BLOCK_HASH, LastKnownBlockStatus::Canonical)]),
-        );
-        assert_eq!(changed_block_statuses, LastKnownBlockStatuses::default());
+        assert_eq!(forwarded_block_statuses, LastKnownBlockStatuses::default());
     }
 }
