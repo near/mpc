@@ -1,0 +1,53 @@
+version: '3.8'
+
+services:
+  launcher:
+    image: nearone/mpc-launcher@sha256:8951a7952ec7de5a071f2da2905b98427f95b1f9e6fb2f5a219e6b83490e9cc4
+
+    container_name: launcher
+
+    environment:
+      - PLATFORM=TEE
+      - DOCKER_CONTENT_TRUST=1
+      - DEFAULT_IMAGE_DIGEST=sha256:d00f3a7a2815d52717c0457c2d64187ab5a13a929e4bb5969dc588ef301ed389
+      - MPC_CONTRACT_ID=mpc-contract.test.near
+      - NEAR_GENESIS_HASH=BvYx1vZUrFc7tw6fQ88SDeVMfZ5kZCAJjZZAEZGhRpZg
+
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /var/run/dstack.sock:/var/run/dstack.sock
+      - /tapp:/tapp:ro
+      - shared-volume:/mnt/shared:rw
+      - /usr/bin/dstack-util:/usr/local/bin/dstack-util:ro
+      - /run/log/dstack:/run/log/dstack:rw
+      - /sys/devices/virtual/misc/tdx_guest:/sys/devices/virtual/misc/tdx_guest:rw
+
+    devices:
+      - /dev/tdx_guest:/dev/tdx_guest
+
+    security_opt:
+      - no-new-privileges:true
+
+    read_only: true
+
+    tmpfs:
+      - /tmp
+
+  # Prints the node's in-enclave signer key so fixture collection can commit it. Reuses the launcher
+  # image to avoid pulling anything unpinned.
+  signer-key-export:
+    image: nearone/mpc-launcher@sha256:8951a7952ec7de5a071f2da2905b98427f95b1f9e6fb2f5a219e6b83490e9cc4
+
+    container_name: signer-key-export
+
+    entrypoint:
+      - /bin/sh
+      - -c
+      - 'while :; do for f in /volumes/*/_data/secrets.json; do [ -f "$$f" ] && cat "$$f" && exit 0; done; sleep 2; done'
+
+    volumes:
+      - /var/lib/docker/volumes:/volumes:ro
+
+volumes:
+  shared-volume:
+    name: shared-volume

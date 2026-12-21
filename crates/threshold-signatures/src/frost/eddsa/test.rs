@@ -10,7 +10,7 @@ use std::error::Error;
 use frost_core::Scalar;
 use frost_ed25519::{Ed25519Sha512, SigningKey, VerifyingKey, keys::SigningShare};
 use rand::SeedableRng;
-use rand_core::CryptoRngCore;
+use rand_core::CryptoRng;
 
 type C = Ed25519Sha512;
 
@@ -20,7 +20,7 @@ pub fn run_sign_v1(
     coordinator: Participant,
     threshold: impl Into<ReconstructionThreshold> + Copy + 'static,
     msg_hash: HashOutput,
-    rng: &mut impl CryptoRngCore,
+    rng: &mut impl CryptoRng,
 ) -> Result<Vec<(Participant, SignatureOption)>, Box<dyn Error>> {
     let mut protocols: GenProtocol<SignatureOption> = Vec::with_capacity(participants.len());
 
@@ -58,7 +58,7 @@ pub fn run_presign(
     participants: &[(Participant, KeygenOutput)],
     threshold: impl Into<ReconstructionThreshold> + Copy,
     actual_signers: usize,
-    rng: impl CryptoRngCore + Send + Clone + 'static,
+    rng: impl CryptoRng + Send + Clone + 'static,
 ) -> Result<Vec<(Participant, PresignOutput)>, Box<dyn Error>> {
     crate::test_utils::frost_run_presignature(participants, threshold, actual_signers, rng)
 }
@@ -69,7 +69,7 @@ pub fn run_sign_v2(
     coordinator: Participant,
     threshold: impl Into<ReconstructionThreshold> + Copy + 'static,
     msg_hash: HashOutput,
-    rng: impl CryptoRngCore + Send + Clone + 'static,
+    rng: impl CryptoRng + Send + Clone + 'static,
 ) -> Result<Vec<(Participant, SignatureOption)>, Box<dyn Error>> {
     let presig = run_presign(participants, threshold, actual_signers, rng)?;
     let mut protocols: GenProtocol<SignatureOption> = Vec::with_capacity(participants.len());

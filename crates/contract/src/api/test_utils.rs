@@ -27,7 +27,7 @@ use near_sdk::store::{IterableMap, Lazy, LookupMap};
 use near_sdk::test_utils::VMContextBuilder;
 use near_sdk::{NearToken, VMContext, env, testing_env};
 use rand::SeedableRng;
-use rand_core::CryptoRngCore;
+use rand_core::CryptoRng;
 use std::{assert_matches, str::FromStr, time::Duration};
 use threshold_signatures::confidential_key_derivation as ckd;
 use threshold_signatures::frost_core::Group as _;
@@ -44,9 +44,7 @@ pub(crate) enum SharedSecretKey {
     Bls12381(ckd::Scalar),
 }
 
-pub(crate) fn new_secp256k1(
-    rng: &mut impl CryptoRngCore,
-) -> (dtos::Secp256k1PublicKey, k256::Scalar) {
+pub(crate) fn new_secp256k1(rng: &mut impl CryptoRng) -> (dtos::Secp256k1PublicKey, k256::Scalar) {
     let scalar = k256::Scalar::random(rng);
     let public_key_element = Secp256K1Group::generator() * scalar;
 
@@ -57,7 +55,7 @@ pub(crate) fn new_secp256k1(
 }
 
 pub(crate) fn new_ed25519(
-    rng: &mut impl CryptoRngCore,
+    rng: &mut impl CryptoRng,
 ) -> (dtos::Ed25519PublicKey, curve25519_dalek::Scalar) {
     let scalar = curve25519_dalek::Scalar::random(rng);
     let public_key_element = Ed25519Group::generator() * scalar;
@@ -67,9 +65,7 @@ pub(crate) fn new_ed25519(
     (pk, scalar)
 }
 
-pub(crate) fn new_bls12381g2(
-    rng: &mut impl CryptoRngCore,
-) -> (dtos::Bls12381G2PublicKey, ckd::Scalar) {
+pub(crate) fn new_bls12381g2(rng: &mut impl CryptoRng) -> (dtos::Bls12381G2PublicKey, ckd::Scalar) {
     let scalar = ckd::Scalar::random(rng);
     let public_key_element = ckd::ElementG2::generator() * scalar;
 
@@ -80,7 +76,7 @@ pub(crate) fn new_bls12381g2(
 
 pub(crate) fn make_public_key_for_curve(
     curve: Curve,
-    rng: &mut impl CryptoRngCore,
+    rng: &mut impl CryptoRng,
 ) -> (dtos::PublicKey, SharedSecretKey) {
     match curve {
         Curve::Secp256k1 => {
@@ -100,7 +96,7 @@ pub(crate) fn make_public_key_for_curve(
 
 pub(crate) fn basic_setup(
     curve: Curve,
-    rng: &mut impl CryptoRngCore,
+    rng: &mut impl CryptoRng,
 ) -> (VMContext, MpcContract, SharedSecretKey) {
     let protocol = match curve {
         Curve::Secp256k1 => Protocol::CaitSith,
@@ -117,7 +113,7 @@ pub(crate) fn basic_setup(
 pub(crate) fn basic_setup_with_protocol(
     protocol: Protocol,
     purpose: DomainPurpose,
-    rng: &mut impl CryptoRngCore,
+    rng: &mut impl CryptoRng,
 ) -> (VMContext, MpcContract, SharedSecretKey) {
     let curve = Curve::from(protocol);
     let domain_id = DomainId::default();
@@ -199,7 +195,7 @@ pub(crate) fn init_running_with_domain(
 /// their nodes do right after initialization.
 pub(crate) fn prepay_and_attest_all_participants(
     contract: &mut MpcContract,
-    rng: &mut impl rand::Rng,
+    rng: &mut impl rand::RngExt,
 ) {
     let participants = contract
         .protocol_state
@@ -252,7 +248,7 @@ pub(crate) fn prepay_and_submit_mock_attestation(
     contract: &mut MpcContract,
     account_id: &AccountId,
     tls_public_key: dtos::Ed25519PublicKey,
-    rng: &mut impl rand::Rng,
+    rng: &mut impl rand::RngExt,
 ) -> Result<(), Error> {
     let fee = NearToken::from_millinear(u128::from(
         contract.config.attestation_storage_fee_millinear,
@@ -319,7 +315,7 @@ pub(crate) fn with_active_participant_and_attested_context(contract: &MpcContrac
 pub(crate) fn setup_tee_test_contract(
     num_participants: usize,
     threshold_value: u64,
-    rng: &mut impl rand::Rng,
+    rng: &mut impl rand::RngExt,
 ) -> (MpcContract, Participants, AccountId) {
     let participants = primitives::test_utils::gen_participants(num_participants, rng);
     let first_participant_id = participants.participants()[0].0.clone();
@@ -382,7 +378,7 @@ pub(crate) fn submit_valid_attestations(
 pub(crate) fn must_attest_new_node(
     contract: &mut MpcContract,
     account_id: &AccountId,
-    rng: &mut impl rand::Rng,
+    rng: &mut impl rand::RngExt,
 ) -> dtos::NodeInfo {
     let node = primitives::test_utils::node_for(account_id, rng);
     contract
@@ -409,7 +405,7 @@ pub(crate) fn destination_of(node: &dtos::NodeInfo) -> dtos::DestinationNodeInfo
 /// Returns a Running contract whose current call has its only participant as signer and
 /// [`FORWARDER_ACCOUNT_ID`] as predecessor.
 pub(crate) fn running_contract_called_by_participant_via_forwarder(
-    rng: &mut impl rand::Rng,
+    rng: &mut impl rand::RngExt,
 ) -> MpcContract {
     let running_state = test_utils::gen_running_state(1, rng);
     let participant = running_state.parameters.participants().participants()[0]
@@ -470,15 +466,15 @@ pub(crate) fn participant_account_ids(contract: &MpcContract) -> Vec<AccountId> 
         .collect()
 }
 
-pub(crate) fn running_state(rng: &mut impl rand::Rng) -> ProtocolContractState {
+pub(crate) fn running_state(rng: &mut impl rand::RngExt) -> ProtocolContractState {
     ProtocolContractState::Running(test_utils::gen_running_state(NUM_DOMAINS, rng))
 }
 
-pub(crate) fn resharing_state(rng: &mut impl rand::Rng) -> ProtocolContractState {
+pub(crate) fn resharing_state(rng: &mut impl rand::RngExt) -> ProtocolContractState {
     ProtocolContractState::Resharing(test_utils::gen_resharing_state(NUM_DOMAINS, rng).1)
 }
 
-pub(crate) fn initializing_state(rng: &mut impl rand::Rng) -> ProtocolContractState {
+pub(crate) fn initializing_state(rng: &mut impl rand::RngExt) -> ProtocolContractState {
     ProtocolContractState::Initializing(
         test_utils::gen_initializing_state(NUM_DOMAINS, NUM_GENERATED_DOMAINS, rng).1,
     )

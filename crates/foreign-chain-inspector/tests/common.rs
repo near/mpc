@@ -133,17 +133,33 @@ impl SequentialResponseMockClientBuilder {
 }
 
 pub const INSPECTION_TIMEOUT: Duration = Duration::from_secs(5);
+pub const RPC_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+
+pub fn http_client_for(server: &httpmock::MockServer) -> jsonrpsee::http_client::HttpClient {
+    foreign_chain_rpc_factory::build_http_client(
+        &mpc_node_config::ForeignChainProviderConfig {
+            rpc_url: server.url("/"),
+            auth: mpc_node_config::AuthConfig::None,
+        },
+        RPC_REQUEST_TIMEOUT,
+    )
+    .unwrap()
+}
 
 pub fn fan_out_of<Inspector>(inspectors: Vec<Inspector>) -> FanOut<Inspector> {
     let named: Vec<(ProviderId, Inspector)> = inspectors
         .into_iter()
         .enumerate()
-        .map(|(index, inspector)| (ProviderId(format!("provider-{index}")), inspector))
+        .map(|(index, inspector)| (provider_id(index), inspector))
         .collect();
     let inspectors: NonEmptyVec<(ProviderId, Inspector)> = named
         .try_into()
         .expect("test must provide at least one inspector");
     FanOut::new(inspectors)
+}
+
+pub fn provider_id(index: usize) -> ProviderId {
+    ProviderId(format!("provider-{index}"))
 }
 
 /// Quorum 1 over every provider of `fan_out`, so any single verdict is accepted.

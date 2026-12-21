@@ -7,6 +7,7 @@ use near_indexer_primitives::near_primitives::transaction::{
 use std::sync::Mutex;
 
 use crate::account_id_compat;
+use crate::signature_compat;
 use crate::types::LatestFinalBlockInfo;
 use near_contract_transport::FunctionCallArgs;
 
@@ -71,8 +72,7 @@ impl TransactionSigner {
         let tx_hash = transaction.get_hash_and_size().0;
 
         let signature: ed25519_dalek::Signature = self.signing_key.sign(&tx_hash.0);
-        let near_crypto_signature: near_crypto::Signature =
-            near_crypto::Signature::ED25519(signature);
+        let near_crypto_signature = signature_compat::to_near_crypto(signature);
 
         SignedTransaction::new(near_crypto_signature, transaction)
     }
@@ -96,7 +96,8 @@ mod tests {
     use rand::{SeedableRng, rngs::StdRng};
 
     use crate::{
-        account_id_compat, transaction_sender::TransactionSigner, types::LatestFinalBlockInfo,
+        account_id_compat, signature_compat, transaction_sender::TransactionSigner,
+        types::LatestFinalBlockInfo,
     };
 
     const TEST_GAS: NearGas = NearGas::from_gas(300_000_000_000_000);
@@ -200,13 +201,10 @@ mod tests {
 
         // additonnally, assert the signature is valid
         let tx_hash = signed_tx.get_hash();
-        match &signed_tx.signature {
-            near_crypto::Signature::ED25519(sig) => {
-                ed25519_dalek::Verifier::verify(&signer.public_key(), &tx_hash.0, sig)
-                    .expect("signature should be valid");
-            }
-            other => panic!("expected ED25519 signature, got {other:?}"),
-        }
+        let signature = signature_compat::from_near_crypto(&signed_tx.signature)
+            .expect("signature should be ed25519");
+        ed25519_dalek::Verifier::verify(&signer.public_key(), &tx_hash.0, &signature)
+            .expect("signature should be valid");
     }
 
     #[test]

@@ -90,7 +90,7 @@ impl TestSetupBuilder {
         self
     }
 
-    fn build(self, rng: &mut impl rand::Rng) -> TestSetup {
+    fn build(self, rng: &mut impl rand::RngExt) -> TestSetup {
         let participant_count = self.participant_count.unwrap_or(DEFAULT_PARTICIPANT_COUNT);
         let threshold = self.threshold.unwrap_or(DEFAULT_THRESHOLD_SIZE);
         let contract_protocol_state = self
@@ -213,7 +213,7 @@ impl TestSetup {
         }
     }
     /// Every participant's node, with a placeholder signer key these tests never read.
-    fn get_participant_nodes(&self, rng: &mut impl rand::Rng) -> Vec<NodeInfo> {
+    fn get_participant_nodes(&self, rng: &mut impl rand::RngExt) -> Vec<NodeInfo> {
         self.participants_list
             .iter()
             .map(|(account_id, _, participant_info)| {

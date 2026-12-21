@@ -14,8 +14,9 @@ use near_mpc_contract_interface::{
 use near_primitives::action::Action;
 use near_primitives::types::{Balance, Gas};
 use rand::Rng;
-use rand::RngCore;
-use rand::rngs::OsRng;
+use rand::RngExt;
+use rand::rand_core::UnwrapErr;
+use rand::rngs::SysRng;
 use serde::Serialize;
 
 /// Gas attached to a `sign` (or legacy `sign`) request. Matches the e2e
@@ -194,8 +195,8 @@ fn make_payload(protocol: Protocol) -> Payload {
             Payload::Ecdsa(rand::random::<[u8; 32]>().into())
         }
         Protocol::Frost => {
-            let mut rng = rand::thread_rng();
-            let len = rng.gen_range(0..=EDDSA_PAYLOAD_SIZE_UPPER_BOUND_BYTES);
+            let mut rng = rand::rng();
+            let len = rng.random_range(0..=EDDSA_PAYLOAD_SIZE_UPPER_BOUND_BYTES);
             let mut payload = vec![0; len];
             rng.fill_bytes(&mut payload);
 
@@ -213,7 +214,7 @@ fn make_payload(protocol: Protocol) -> Payload {
 }
 
 fn random_app_public_key() -> Bls12381G1PublicKey {
-    let point = G1Projective::random(&mut OsRng);
+    let point = G1Projective::random(&mut UnwrapErr(SysRng));
     (&point).into()
 }
 

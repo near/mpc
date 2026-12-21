@@ -9,8 +9,8 @@ use crate::crypto::hash::test;
 use crate::ecdsa::{KeygenOutput, Secp256K1Sha256, SignatureOption, Tweak};
 
 use k256::{PublicKey, ecdsa::VerifyingKey, ecdsa::signature::Verifier};
-use rand::seq::SliceRandom as _;
-use rand_core::{RngCore, SeedableRng};
+use rand::seq::IndexedRandom as _;
+use rand_core::{Rng, SeedableRng};
 
 /// Deals two triples to the parties in `key_packages` and signs `msg` with them, see
 /// `run_sign_with_triples_and_verify`.

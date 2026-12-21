@@ -6,7 +6,7 @@ use crate::{
     config::MpcConfig,
     metrics::networking_metrics::{
         self, INCOMING_CONNECTION, INCOMING_CONNECTIONS_REJECTED, MPC_P2P_TCP_WRITE_SIZE_BYTES,
-        OUTGOING_CONNECTION,
+        OUTGOING_CONNECTION, TLS_HANDSHAKES,
     },
     network::conn::{
         AllNodeConnectivities, ConnectionVersion, HasPeerNetworkProtocolVersion, NodeConnectivity,
@@ -241,6 +241,7 @@ impl OutgoingConnection {
         let mut tls_stream = Self::connect_tls(client_config, target_address).await?;
         let peer_id =
             Self::verify_expected_peer(&tls_stream, participant_identities, target_participant_id)?;
+        record_tls_handshake(tls_stream.get_ref().1, peer_id, OUTGOING_CONNECTION);
 
         tracing::info!("performing P2P handshake with: {:?}", target_address);
         let peer_network_protocol_version =
@@ -910,6 +911,7 @@ async fn incoming_connection_handler(
         .context("timed out accepting TLS connection")??;
 
     let peer_id = verify_peer_identity(tls_stream.get_ref().1, &participant_identities)?;
+    record_tls_handshake(tls_stream.get_ref().1, peer_id, INCOMING_CONNECTION);
     tracking::set_progress(&format!("Authenticated as {}", peer_id));
 
     let Some(_connection_slot) = incoming_connection_limits.try_reserve(peer_id) else {
@@ -1239,6 +1241,26 @@ fn verify_peer_identity(
     Ok(*peer_id)
 }
 
+fn record_tls_handshake(conn: &CommonState, peer_id: ParticipantId, connection_direction: &str) {
+    let key_exchange_group = conn.negotiated_key_exchange_group().map_or_else(
+        || "unknown".to_string(),
+        |group| format!("{:?}", group.name()),
+    );
+    tracing::debug!(
+        %peer_id,
+        connection_direction,
+        key_exchange_group,
+        "TLS handshake completed"
+    );
+    TLS_HANDSHAKES
+        .with_label_values(&[
+            peer_id.to_string().as_str(),
+            connection_direction,
+            key_exchange_group.as_str(),
+        ])
+        .inc();
+}
+
 #[async_trait::async_trait]
 impl MeshNetworkTransportSender for TlsMeshSender {
     fn my_participant_id(&self) -> ParticipantId {
@@ -1296,7 +1318,7 @@ pub mod testing {
     use crate::primitives::ParticipantId;
     use ed25519_dalek::SigningKey;
     use near_account_id::AccountId;
-    use rand::Rng;
+    use rand::RngExt;
     pub use test_port_allocator::{NodeTestPorts, TestPorts};
 
     /// Each place that passes a port seed into [`generate_test_p2p_configs`] or
@@ -1355,7 +1377,7 @@ pub mod testing {
         // this is a hack to make sure that when tests run in parallel, they don't
         // collide on the same port.
         ports: &TestPorts,
-        rng: &mut (impl rand::CryptoRng + rand::RngCore),
+        rng: &mut impl rand::CryptoRng,
     ) -> anyhow::Result<Vec<(MpcConfig, SigningKey)>> {
         let p2p_keypairs = participant_accounts
             .iter()
@@ -1368,7 +1390,7 @@ pub mod testing {
             .enumerate()
         {
             participants.push(ParticipantInfo {
-                id: ParticipantId::from_raw(rng.r#gen()),
+                id: ParticipantId::from_raw(rng.random()),
                 address: "127.0.0.1".to_string(),
                 port: ports.p2p_port(i),
                 p2p_public_key: p2p_signing_key.verifying_key(),
@@ -1407,8 +1429,10 @@ mod tests {
     use crate::tracking::testing::start_root_task_with_periodic_dump;
     use crate::{
         config::MpcConfig,
+        metrics::networking_metrics::{INCOMING_CONNECTION, TLS_HANDSHAKES},
         network::{
             conn::{AllNodeConnectivities, ConnectionVersion, NodeConnectivity},
+            handshake::{self, DialerData, MIN_EXPECTED_CONNECTION_ID},
             wire_format::{EcdsaTaskId, MpcTaskId, Packet},
             {MeshNetworkTransportReceiver, MeshNetworkTransportSender},
         },
@@ -1424,7 +1448,7 @@ mod tests {
     use futures::FutureExt;
     use mpc_primitives::{AttemptId, EpochId, KeyEventId, domain::DomainId};
     use mpc_tls::tls;
-    use rand::{Rng, SeedableRng, rngs::StdRng};
+    use rand::{RngExt, SeedableRng, rngs::StdRng};
     use rstest::rstest;
     use rustls::ClientConfig;
     use std::{collections::BTreeMap, sync::Arc, time::Duration};
@@ -1469,9 +1493,9 @@ mod tests {
 
             for _ in 0..100 {
                 // TODO: adjust test
-                let domain_id = rng.r#gen();
-                let epoch_id = rng.r#gen();
-                let n_attempts = rng.r#gen::<usize>() % 100;
+                let domain_id = rng.random();
+                let epoch_id = rng.random();
+                let n_attempts = rng.random::<u64>() % 100;
                 let mut attempt_id = AttemptId::new();
                 for _ in 0..n_attempts {
                     attempt_id = attempt_id.next();
@@ -2113,34 +2137,13 @@ mod tests {
      {
         testing::start_root_task_with_periodic_dump(async move {
             // Given
-            let my_id = ParticipantId::from_raw(0);
             let peer_id = ParticipantId::from_raw(1);
-            let mut participant_identities = ParticipantIdentities::default();
-            participant_identities
-                .key_to_participant_id
-                .insert(make_signing_key().verifying_key(), peer_id);
             let limits = Arc::new(IncomingConnectionLimits::new([peer_id]));
             let _held_slots: Vec<_> = (0..MAX_CONCURRENT_CONNECTIONS_PER_PARTICIPANT)
                 .map(|_| limits.try_reserve(peer_id).unwrap())
                 .collect();
-            let connectivities = Arc::new(AllNodeConnectivities::<
-                OutgoingConnection,
-                IncomingConnectionInfo,
-            >::new(my_id, &[my_id, peer_id]));
-            let (message_sender, _message_receiver) = mpsc::unbounded_channel();
             let (server_tcp, client_tcp) = must_accept_silent_connection().await;
-            let _handler = tracking::spawn(
-                "incoming connection handler",
-                super::incoming_connection_handler(
-                    message_sender,
-                    connectivities,
-                    server_tcp,
-                    make_tls_acceptor(),
-                    Arc::new(participant_identities),
-                    my_id,
-                    limits,
-                ),
-            );
+            let _handler = spawn_incoming_connection_handler(peer_id, limits, server_tcp);
 
             // When
             let mut client = tokio_rustls::TlsConnector::from(make_client_config())
@@ -2284,7 +2287,7 @@ mod tests {
         #[case(NetworkProtocolVersion::Oct2026, false)]
         #[case(NetworkProtocolVersion::Dec2026, true)]
         #[tokio::test(start_paused = true)]
-        async fn outgoing_connection__should_send_echos_only_to_Dec2026_peers(
+        async fn outgoing_connection__should_send_echos_only_to_dec2026_peers(
             #[case] peer_version: NetworkProtocolVersion,
             #[case] expected_sent: bool,
         ) {
@@ -2687,5 +2690,73 @@ mod tests {
             assert!(closed.is_cancelled());
             drop(queue);
         }
+    }
+
+    #[tokio::test]
+    #[test_log::test]
+    async fn incoming_connection_handler__should_count_tls_handshake_under_negotiated_key_exchange_group()
+     {
+        testing::start_root_task_with_periodic_dump(async move {
+            // Given
+            let peer_id = ParticipantId::from_raw(u32::MAX);
+            let limits = Arc::new(IncomingConnectionLimits::new([peer_id]));
+            let (server_tcp, client_tcp) = must_accept_silent_connection().await;
+            let _handler = spawn_incoming_connection_handler(peer_id, limits, server_tcp);
+
+            // When
+            let mut client = tokio_rustls::TlsConnector::from(make_client_config())
+                .connect("dummy".try_into().unwrap(), client_tcp)
+                .await
+                .unwrap();
+            // The handler answers the p2p handshake only after it has recorded the TLS handshake.
+            handshake::p2p_handshake_dialer(
+                DialerData {
+                    sender_connection_id: MIN_EXPECTED_CONNECTION_ID,
+                },
+                &mut client,
+            )
+            .await
+            .unwrap();
+
+            // Then
+            let recorded_handshakes = TLS_HANDSHAKES
+                .with_label_values(&[
+                    peer_id.to_string().as_str(),
+                    INCOMING_CONNECTION,
+                    "X25519MLKEM768",
+                ])
+                .get();
+            assert_eq!(recorded_handshakes, 1);
+        })
+        .await;
+    }
+
+    fn spawn_incoming_connection_handler(
+        peer_id: ParticipantId,
+        limits: Arc<IncomingConnectionLimits>,
+        server_tcp: TcpStream,
+    ) -> tracking::AutoAbortTask<anyhow::Result<()>> {
+        let my_id = ParticipantId::from_raw(0);
+        let mut participant_identities = ParticipantIdentities::default();
+        participant_identities
+            .key_to_participant_id
+            .insert(make_signing_key().verifying_key(), peer_id);
+        let connectivities = Arc::new(AllNodeConnectivities::<
+            OutgoingConnection,
+            IncomingConnectionInfo,
+        >::new(my_id, &[my_id, peer_id]));
+        let (message_sender, _message_receiver) = mpsc::unbounded_channel();
+        tracking::spawn(
+            "incoming connection handler",
+            super::incoming_connection_handler(
+                message_sender,
+                connectivities,
+                server_tcp,
+                make_tls_acceptor(),
+                Arc::new(participant_identities),
+                my_id,
+                limits,
+            ),
+        )
     }
 }

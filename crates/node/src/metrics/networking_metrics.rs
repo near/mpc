@@ -23,6 +23,7 @@ const LABEL_MY_PARTICIPANT_ID: &str = "my_participant_id";
 const LABEL_PEER_PARTICIPANT_ID: &str = "peer_participant_id";
 const LABEL_CONNECTION_DIRECTION: &str = "connection_direction";
 const LABEL_MESSAGE_TYPE: &str = "message_type";
+const LABEL_KEY_EXCHANGE_GROUP: &str = "key_exchange_group";
 
 // Conservative estimate of maximum transmission unit
 // https://en.wikipedia.org/wiki/Maximum_transmission_unit
@@ -90,6 +91,19 @@ pub(crate) static MPC_P2P_ECHO_RTT_SECONDS: LazyLock<HistogramVec> = LazyLock::n
         "RTT of an Echo/EchoAck with a peer",
         &[LABEL_PEER_PARTICIPANT_ID],
         ECHO_RTT_SECONDS_BUCKETS.to_vec()
+    )
+    .unwrap()
+});
+
+pub(crate) static TLS_HANDSHAKES: LazyLock<IntCounterVec> = LazyLock::new(|| {
+    register_int_counter_vec!(
+        "mpc_p2p_tls_handshakes_total",
+        "Completed P2P TLS handshakes by negotiated key exchange group",
+        &[
+            LABEL_PEER_PARTICIPANT_ID,
+            LABEL_CONNECTION_DIRECTION,
+            LABEL_KEY_EXCHANGE_GROUP,
+        ],
     )
     .unwrap()
 });

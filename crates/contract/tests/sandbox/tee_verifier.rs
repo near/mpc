@@ -48,7 +48,7 @@ struct VerifiedFixture {
     submitter: Account,
 }
 
-async fn setup(rng: &mut impl rand_core::CryptoRngCore) -> SandboxTestSetup {
+async fn setup(rng: &mut impl rand_core::CryptoRng) -> SandboxTestSetup {
     SandboxTestSetup::builder()
         .with_protocols(ALL_PROTOCOLS)
         .build(rng)
@@ -138,13 +138,13 @@ async fn prepay_grant_from_separate_payer(
     submitter_funds(&setup.contract, beneficiary).await
 }
 
-async fn setup_verified_fixture(rng: &mut impl rand_core::CryptoRngCore) -> VerifiedFixture {
+async fn setup_verified_fixture(rng: &mut impl rand_core::CryptoRng) -> VerifiedFixture {
     setup_fixture(Some(attestation::launcher_compose_digest()), rng).await
 }
 
 async fn setup_fixture(
     allowed_compose_hash: Option<LauncherDockerComposeHash>,
-    rng: &mut impl rand_core::CryptoRngCore,
+    rng: &mut impl rand_core::CryptoRng,
 ) -> VerifiedFixture {
     let setup = SandboxTestSetup::builder()
         .with_protocols(ALL_PROTOCOLS)
@@ -720,7 +720,7 @@ async fn submit_participant_info__should_resume_requests_within_the_resolve_veri
 async fn init_running_with_sign_domain(
     contract: &SandboxMpcContract,
     parameters: GovernanceThresholdParameters,
-    rng: &mut impl rand_core::CryptoRngCore,
+    rng: &mut impl rand_core::CryptoRng,
 ) -> DomainKey {
     let (public_key, secret_key) =
         shared_key_utils::make_key_for_domain(dtos::Curve::Secp256k1, rng);

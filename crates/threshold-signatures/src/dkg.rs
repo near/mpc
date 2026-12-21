@@ -2,12 +2,13 @@ use crate::crypto::{
     ciphersuite::Ciphersuite,
     hash::{self, DomainSeparator, HashOutput},
     polynomials::{Polynomial, PolynomialCommitment},
+    session_id::SessionId,
 };
 
 use crate::errors::{InitializationError, ProtocolError};
 use crate::participants::{Participant, ParticipantList, ParticipantMap};
 use crate::protocol::{echo_broadcast, helpers, internal::SharedChannel};
-use crate::{KeygenOutput, ReconstructionThreshold};
+use crate::{DkgOutput, KeygenOutput, ReconstructionThreshold};
 
 use frost_core::keys::{
     CoefficientCommitment, SecretShare, SigningShare, VerifiableSecretSharingCommitment,
@@ -15,7 +16,7 @@ use frost_core::keys::{
 use frost_core::{
     Challenge, Element, Error, Field, Group, Scalar, Signature, SigningKey, VerifyingKey,
 };
-use rand_core::CryptoRngCore;
+use rand_core::CryptoRng;
 use zeroize::Zeroizing;
 
 /// This function prevents calling keyshare function with inproper inputs
@@ -62,22 +63,21 @@ fn assert_keyshare_inputs<C: Ciphersuite>(
 fn generate_coefficient_commitment<C: Ciphersuite>(
     secret_coefficients: &Polynomial<C>,
 ) -> Result<PolynomialCommitment<C>, ProtocolError> {
-    let mut secret_coefficients = secret_coefficients.get_coefficients();
+    let coefficients = secret_coefficients.get_coefficients();
     // we skip the zero share as neither zero scalar
     // nor identity group element are serializable.
     // As in `assert_keyshare_inputs`, the secret compare only reveals whether this
     // is a new joiner in resharing, which is public.
-    if secret_coefficients.first() == Some(&<C::Group as Group>::Field::zero()) {
-        secret_coefficients.remove(0);
-    }
-    Polynomial::new(&secret_coefficients)?.commit_polynomial()
+    let zero = <C::Group as Group>::Field::zero();
+    let coefficients = coefficients.strip_prefix(&[zero]).unwrap_or(coefficients);
+    Polynomial::new(coefficients.to_vec())?.commit_polynomial()
 }
 
 /// Generates the challenge for the proof of knowledge
 /// H(`domain_separator`, id, g^{secret} , R)
 fn challenge<C: Ciphersuite>(
     domain_separator: &mut DomainSeparator,
-    session_id: &HashOutput,
+    session_id: &SessionId,
     id: Scalar<C>,
     vk_share: &CoefficientCommitment<C>,
     big_r: &Element<C>,
@@ -121,12 +121,12 @@ fn challenge<C: Ciphersuite>(
 /// Compute mu = k + `a_0` * H(id, `context_string`, `g^{a_0`} , R)
 /// Output (R, mu)
 fn proof_of_knowledge<C: Ciphersuite>(
-    session_id: &HashOutput,
+    session_id: &SessionId,
     domain_separator: &mut DomainSeparator,
     me: Participant,
     coefficients: &Polynomial<C>,
     coefficient_commitment: &PolynomialCommitment<C>,
-    rng: &mut impl CryptoRngCore,
+    rng: &mut impl CryptoRng,
 ) -> Result<Signature<C>, ProtocolError> {
     // creates an identifier for the participant
     let id = me.scalar::<C>();
@@ -148,7 +148,7 @@ fn proof_of_knowledge<C: Ciphersuite>(
 /// Verifies the proof of knowledge of the secret coefficients used to generate the
 /// public secret sharing commitment.
 fn internal_verify_proof_of_knowledge<C: Ciphersuite>(
-    session_id: &HashOutput,
+    session_id: &SessionId,
     domain_separator: &mut DomainSeparator,
     participant: Participant,
     commitment: &VerifiableSecretSharingCommitment<C>,
@@ -175,7 +175,7 @@ fn internal_verify_proof_of_knowledge<C: Ciphersuite>(
 /// if the proof of knowledge is none then make sure that the participant is
 /// performing reshare and does not exist in the set of old participants
 fn verify_proof_of_knowledge<C: Ciphersuite>(
-    session_id: &HashOutput,
+    session_id: &SessionId,
     domain_separator: &mut DomainSeparator,
     threshold: ReconstructionThreshold,
     participant: Participant,
@@ -225,7 +225,7 @@ fn verify_proof_of_knowledge<C: Ciphersuite>(
 /// Takes a commitment and a commitment hash and checks that
 /// H(commitment) = `commitment_hash`
 fn verify_commitment_hash<C: Ciphersuite>(
-    session_id: &HashOutput,
+    session_id: &SessionId,
     participant: Participant,
     domain_separator: &mut DomainSeparator,
     commitment: &VerifiableSecretSharingCommitment<C>,
@@ -313,7 +313,7 @@ async fn broadcast_success(
     chan: &mut SharedChannel,
     participants: &ParticipantList,
     me: Participant,
-    session_id: HashOutput,
+    session_id: SessionId,
 ) -> Result<(), ProtocolError> {
     // broadcast node me succeded
     let vote_list =
@@ -343,6 +343,18 @@ async fn broadcast_success(
     Ok(())
 }
 
+/// Binds the output to the session and to every broadcast commitment and proof.
+fn transcript_hash<C: Ciphersuite>(
+    domain_separator: &mut DomainSeparator,
+    session_id: &SessionId,
+    commitments_and_proofs_map: &ParticipantMap<
+        '_,
+        (VerifiableSecretSharingCommitment<C>, Option<Signature<C>>),
+    >,
+) -> Result<HashOutput, ProtocolError> {
+    hash::domain_separate_hash(domain_separator, &(session_id, commitments_and_proofs_map))
+}
+
 /// Performs the heart of DKG, Reshare and Refresh protocols
 #[allow(clippy::too_many_lines)]
 async fn do_keyshare<C: Ciphersuite>(
@@ -352,8 +364,8 @@ async fn do_keyshare<C: Ciphersuite>(
     threshold: ReconstructionThreshold,
     secret: Zeroizing<SigningShare<C>>,
     old_reshare_package: Option<(VerifyingKey<C>, ParticipantList)>,
-    rng: &mut impl CryptoRngCore,
-) -> Result<KeygenOutput<C>, ProtocolError> {
+    rng: &mut impl CryptoRng,
+) -> Result<DkgOutput<C>, ProtocolError> {
     let mut all_full_commitments = ParticipantMap::new(&participants);
     let mut domain_separator = DomainSeparator::new();
     // Make sure you do not call do_keyshare with zero as secret on an old participant
@@ -374,7 +386,8 @@ async fn do_keyshare<C: Ciphersuite>(
     // because the library does not allow serializing the zero and identity term,
     // this function does not add the zero coefficient
     // Step 2.2
-    let session_id = hash::domain_separate_hash(&mut domain_separator, &session_ids)?;
+    let session_id: SessionId =
+        hash::domain_separate_hash(&mut domain_separator, &session_ids)?.into();
     // Step 2.3
     // the degree of the polynomial is threshold - 1
     let degree = threshold
@@ -538,13 +551,21 @@ async fn do_keyshare<C: Ciphersuite>(
         chan.yield_point().await;
     }
 
+    let transcript_hash = transcript_hash(
+        &mut domain_separator,
+        &session_id,
+        &commitments_and_proofs_map,
+    )?;
+
     // Step 5.4 and Step 5.5
     broadcast_success(&mut chan, &participants, me, session_id).await?;
 
-    // Return the key pair
-    Ok(KeygenOutput {
-        private_share: SigningShare::new(my_signing_share),
-        public_key: verifying_key,
+    Ok(DkgOutput {
+        keygen_output: KeygenOutput {
+            private_share: SigningShare::new(my_signing_share),
+            public_key: verifying_key,
+        },
+        transcript_hash,
     })
 }
 
@@ -553,8 +574,8 @@ pub async fn do_keygen<C: Ciphersuite>(
     participants: ParticipantList,
     me: Participant,
     threshold: impl Into<ReconstructionThreshold>,
-    mut rng: impl CryptoRngCore,
-) -> Result<KeygenOutput<C>, ProtocolError> {
+    mut rng: impl CryptoRng,
+) -> Result<DkgOutput<C>, ProtocolError> {
     let threshold = threshold.into();
     // pick share at random
     let secret = Zeroizing::new(SigningShare::new(
@@ -618,8 +639,8 @@ pub async fn do_reshare<C: Ciphersuite>(
     old_signing_key: Option<Zeroizing<SigningShare<C>>>,
     old_public_key: VerifyingKey<C>,
     old_participants: ParticipantList,
-    mut rng: impl CryptoRngCore,
-) -> Result<KeygenOutput<C>, ProtocolError> {
+    mut rng: impl CryptoRng,
+) -> Result<DkgOutput<C>, ProtocolError> {
     let threshold = threshold.into();
     let intersection = old_participants.intersection(&participants);
     // either extract the share and linearize it or set it to zero
@@ -682,271 +703,5 @@ pub fn assert_reshare_keys_invariants<C: Ciphersuite>(
 }
 
 #[cfg(test)]
-pub mod test {
-
-    use super::hash;
-    use crate::DKG_MAX_INCOMING_BUFFER_ENTRIES;
-    use crate::crypto::ciphersuite::Ciphersuite;
-    use crate::crypto::hash::DomainSeparator;
-    use crate::errors::InitializationError;
-    use crate::participants::{Participant, ParticipantList};
-    use crate::test_utils::MockCryptoRng;
-    use crate::test_utils::{self, GenOutput};
-    use crate::{KeygenOutput, ReconstructionThreshold};
-    use frost_core::{Field, Group};
-    use rand_core::{CryptoRngCore, SeedableRng};
-    use rstest::rstest;
-    use zeroize::Zeroizing;
-
-    #[test]
-    fn test_domain_separate_hash() {
-        let mut cnt = DomainSeparator::new();
-        let participants_1 = test_utils::generate_participants(3);
-        let participants_2 = test_utils::generate_participants(3);
-        let hash_1 = hash::domain_separate_hash(&mut cnt.clone(), &participants_1);
-        let hash_2 = hash::domain_separate_hash(&mut cnt, &participants_2);
-        assert_eq!(hash_1, hash_2);
-        // incremented
-        let hash_2 = hash::domain_separate_hash(&mut cnt, &participants_2);
-        assert_ne!(hash_1, hash_2);
-    }
-
-    fn compute_private_key<C: Ciphersuite>(
-        keygen_result: &GenOutput<C>,
-    ) -> <<C::Group as Group>::Field as Field>::Scalar {
-        let participants = keygen_result.iter().map(|p| p.0).collect::<Vec<_>>();
-        let shares = keygen_result
-            .iter()
-            .map(|r| r.1.private_share.to_scalar())
-            .collect::<Vec<_>>();
-
-        let p_list = ParticipantList::new(&participants).unwrap();
-        let mut x = <<C::Group as Group>::Field>::zero();
-        for i in 0..participants.len() {
-            x = x + p_list.lagrange::<C>(participants[i]).unwrap() * shares[i];
-        }
-        x
-    }
-
-    pub fn test_keygen<C: Ciphersuite, R: CryptoRngCore + SeedableRng + Send + 'static>(
-        participants: &[Participant],
-        threshold: impl Into<ReconstructionThreshold> + Copy + Send + 'static,
-        rng: &mut R,
-    ) -> Vec<(Participant, KeygenOutput<C>)>
-    where
-        <C::Group as Group>::Element: std::fmt::Debug,
-    {
-        let result = test_utils::run_keygen::<C, R>(participants, threshold, rng);
-        assert_eq!(result.len(), participants.len());
-        test_utils::assert_public_key_invariant(&result);
-
-        let pub_key = result[0].1.public_key.to_element();
-        let x = compute_private_key(&result);
-        assert_eq!(<C::Group as Group>::generator() * x, pub_key);
-        result
-    }
-
-    #[allow(non_snake_case)]
-    pub fn keygen__should_fail_if_threshold_is_below_limit<
-        C: Ciphersuite,
-        R: CryptoRngCore + SeedableRng + Send + 'static,
-    >(
-        rng: &mut R,
-    ) where
-        <C::Group as Group>::Element: std::fmt::Debug,
-    {
-        let threshold = 1;
-        let participants = test_utils::generate_participants(2);
-
-        let rng_keygen = R::seed_from_u64(rng.next_u64());
-        let result =
-            crate::keygen::<C, _, _>(&participants, participants[0], threshold, rng_keygen);
-
-        assert_eq!(
-            result.err().unwrap(),
-            InitializationError::ThresholdTooSmall { threshold, min: 2 }
-        );
-
-        // this threshold should work correctly
-        test_keygen::<C, _>(&participants, 2, rng);
-    }
-
-    pub fn test_refresh<C: Ciphersuite, R: CryptoRngCore + SeedableRng + Send + 'static>(
-        participants: &[Participant],
-        threshold: impl Into<ReconstructionThreshold> + Copy + Send + 'static,
-        rng: &mut R,
-    ) -> Vec<(Participant, KeygenOutput<C>)>
-    where
-        <C::Group as Group>::Element: std::fmt::Debug,
-    {
-        let result0 = test_utils::run_keygen::<C, R>(participants, threshold, rng);
-        test_utils::assert_public_key_invariant(&result0);
-        let pub_key0 = result0[0].1.public_key.to_element();
-
-        let result1 = test_utils::run_refresh(participants, &result0, threshold, rng);
-        test_utils::assert_public_key_invariant(&result1);
-        let x1 = compute_private_key(&result1);
-
-        assert_eq!(<C::Group as Group>::generator() * x1, pub_key0);
-        result1
-    }
-
-    pub fn test_reshare<C: Ciphersuite, R: CryptoRngCore + SeedableRng + Send + 'static>(
-        participants: &[Participant],
-        threshold0: impl Into<ReconstructionThreshold> + Copy + Send + 'static,
-        threshold1: impl Into<ReconstructionThreshold> + Copy + Send + 'static,
-        rng: &mut R,
-    ) -> Vec<(Participant, KeygenOutput<C>)>
-    where
-        <C::Group as Group>::Element: std::fmt::Debug,
-    {
-        let result0 = test_utils::run_keygen::<C, R>(participants, threshold0, rng);
-        test_utils::assert_public_key_invariant(&result0);
-
-        let pub_key0 = result0[0].1.public_key;
-
-        let mut new_participant = participants.to_vec();
-        new_participant.push(Participant::from(31u32));
-        let result1 = test_utils::run_reshare(
-            participants,
-            &pub_key0,
-            &result0,
-            threshold0,
-            threshold1,
-            &new_participant,
-            rng,
-        );
-        test_utils::assert_public_key_invariant(&result1);
-
-        let x1 = compute_private_key(&result1);
-
-        assert_eq!(<C::Group as Group>::generator() * x1, pub_key0.to_element());
-        result1
-    }
-
-    #[allow(non_snake_case)]
-    pub fn reshare__should_fail_if_threshold_is_below_limit<
-        C: Ciphersuite,
-        R: CryptoRngCore + SeedableRng + Send + 'static,
-    >(
-        rng: &mut R,
-    ) where
-        <C::Group as Group>::Element: std::fmt::Debug,
-    {
-        let participants = test_utils::generate_participants(2);
-        let threshold0 = 2;
-        let threshold1 = 1;
-
-        let mut rng_keygen = R::seed_from_u64(rng.next_u64());
-        let result0 = test_utils::run_keygen(&participants, threshold0, &mut rng_keygen);
-
-        let pub_key = result0[0].1.public_key;
-
-        let rng_reshare = R::seed_from_u64(rng.next_u64());
-        let result = crate::reshare::<C, _, _, _>(
-            &participants,
-            threshold0,
-            None,
-            pub_key,
-            &participants,
-            threshold1,
-            participants[0],
-            rng_reshare,
-        );
-
-        assert_eq!(
-            result.err().unwrap(),
-            InitializationError::ThresholdTooSmall {
-                threshold: threshold1,
-                min: 2
-            }
-        );
-
-        // These threshold parameters should work correctly
-        test_reshare::<C, _>(&participants, 2, 2, rng);
-    }
-
-    #[rstest]
-    #[case(3, 2)]
-    #[case(5, 3)]
-    #[case(10, 4)]
-    fn test_keygen_buffer_entries(#[case] num_participants: usize, #[case] threshold: usize) {
-        // Given
-        let participants = test_utils::generate_participants(num_participants);
-        let mut rng = MockCryptoRng::seed_from_u64(42);
-
-        // When + Then
-        test_utils::assert_buffer_capacity(
-            &participants,
-            &mut rng,
-            |comms, _p_list, p, rng_p| {
-                let participant_list =
-                    super::assert_key_invariants(&participants, p, threshold).unwrap();
-                super::do_keygen::<frost_ed25519::Ed25519Sha512>(
-                    comms.shared_channel(),
-                    participant_list,
-                    p,
-                    threshold,
-                    rng_p,
-                )
-            },
-            |_| DKG_MAX_INCOMING_BUFFER_ENTRIES,
-        );
-    }
-
-    #[rstest]
-    #[case(5, 2, 3)]
-    #[case(10, 4, 5)]
-    fn test_reshare_buffer_entries(
-        #[case] num_participants: usize,
-        #[case] old_threshold: usize,
-        #[case] new_threshold: usize,
-    ) {
-        type C = frost_ed25519::Ed25519Sha512;
-
-        // Given
-        let participants = test_utils::generate_participants(num_participants);
-        let mut rng = MockCryptoRng::seed_from_u64(42);
-        let keygen_result =
-            test_utils::run_keygen::<C, MockCryptoRng>(&participants, old_threshold, &mut rng);
-        let old_public_key = keygen_result[0].1.public_key;
-
-        let mut new_participants = participants.clone();
-        new_participants.push(Participant::from(31u32));
-
-        let (protocols, comms_refs) = test_utils::build_buffer_test(
-            &new_participants,
-            &mut rng,
-            |comms, _p_list, p, rng_p| {
-                let old_signing_key = keygen_result
-                    .iter()
-                    .find(|(kp, _)| *kp == p)
-                    .map(|(_, ko)| ko.private_share);
-                let (participant_list, old_participant_list) =
-                    super::assert_reshare_keys_invariants::<C>(
-                        &new_participants,
-                        p,
-                        new_threshold,
-                        old_signing_key.as_ref(),
-                        old_threshold,
-                        &participants,
-                    )
-                    .unwrap();
-                super::do_reshare::<C>(
-                    comms.shared_channel(),
-                    participant_list,
-                    p,
-                    new_threshold,
-                    old_signing_key.map(Zeroizing::new),
-                    old_public_key,
-                    old_participant_list,
-                    rng_p,
-                )
-            },
-        );
-        // When + Then
-        test_utils::run_and_assert_buffer_entries(protocols, &comms_refs, |_| {
-            DKG_MAX_INCOMING_BUFFER_ENTRIES
-        });
-    }
-}
+#[allow(non_snake_case)]
+pub mod test;
