@@ -109,14 +109,14 @@ mod test {
     use crate::{
         crypto::{hash, session_id::SessionId},
         ecdsa::ot::test,
-        test_utils::MockCryptoRng,
+        test_utils::{MockCryptoRng, ot},
     };
 
     const SENDER: u32 = 0;
     const RECEIVER: u32 = 1;
 
     fn session_id(label: &str) -> SessionId {
-        hash::hash(&label).unwrap().into()
+        ot::pvw08_session_id(label).unwrap()
     }
 
     static CRS: LazyLock<Crs> = LazyLock::new(|| {
@@ -127,7 +127,7 @@ mod test {
     fn wire_messages() -> (Batch<ReceiverPublicKey>, Vec<SenderCiphertext>) {
         let mut rng = MockCryptoRng::seed_from_u64(42);
         let secrets = ReceiverSecrets::new(&BitVector::random(&mut rng), &mut rng);
-        let messages = test::random_pvw08_messages(&mut rng);
+        let messages = ot::random_pvw08_messages(&mut rng);
         let public_keys = Batch::try_from(secrets.public_keys(&CRS)).unwrap();
         let masks = sender::Masks::sample(&CRS, &public_keys.0, &mut rng);
         let ciphertexts = sender::mask_messages(&masks, &messages);

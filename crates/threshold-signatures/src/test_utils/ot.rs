@@ -1,4 +1,4 @@
-//! Runners and inputs of the base OT protocols, for the benchmarks.
+//! Runners and inputs of the PVW08 base OT.
 
 use std::array;
 
@@ -13,7 +13,7 @@ use crate::ecdsa::{Field, ProjectivePoint, Secp256K1ScalarField};
 use crate::errors::ProtocolError;
 use crate::participants::Participant;
 use crate::protocol::internal::{self, Comms};
-use crate::test_utils::{MockCryptoRng, run_two_party_protocol};
+use crate::test_utils::{self, MockCryptoRng};
 
 pub type Pvw08Messages = [[ProjectivePoint; 2]; SECURITY_PARAMETER];
 
@@ -48,7 +48,7 @@ pub fn run_pvw08_batch_ot(
     let receiver =
         async move { pvw08::batch_ot_receiver(chan_r, &receiver_crs, &choices, &mut rng_r).await };
 
-    let ((), output) = run_two_party_protocol(
+    let ((), output) = test_utils::run_two_party_protocol(
         s,
         r,
         &mut internal::make_protocol(comms_s, sender),
