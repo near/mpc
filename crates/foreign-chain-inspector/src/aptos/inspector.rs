@@ -62,9 +62,8 @@ where
     ) -> Result<Verdict<AptosExtractedValue>, ForeignChainInspectionError> {
         let tx_hash_hex = format!("0x{}", hex::encode(*tx_id));
 
-        // A 404 on the Aptos transaction lookup call means the transaction does not exist
         let tx = match self.client.get_transaction_by_hash(&tx_hash_hex).await {
-            Err(AptosRpcError::ApiError { status: 404, .. }) => {
+            Err(error) if error.is_transaction_not_found() => {
                 return Ok(Verdict::TransactionNotFound);
             }
             other => other.classified()?,
@@ -290,6 +289,16 @@ mod tests {
             Self {
                 response: Err(Self::error(status)),
                 ledger_info: Err(Self::error(status)),
+            }
+        }
+
+        fn transaction_not_found() -> Self {
+            Self {
+                response: Err(AptosRpcError::ApiError {
+                    status: 404,
+                    body: r#"{"error_code":"transaction_not_found"}"#.to_string(),
+                }),
+                ..Self::api_error(404)
             }
         }
 
@@ -680,9 +689,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn extract__should_return_transaction_not_found_on_404() {
+    async fn extract__should_return_transaction_not_found_on_404_with_transaction_not_found_code() {
         // Given
-        let inspector = AptosInspector::new(MockAptosClient::api_error(404));
+        let inspector = AptosInspector::new(MockAptosClient::transaction_not_found());
         let tx_id = tx_id_from_hex(HASH);
 
         // When
@@ -722,6 +731,7 @@ mod tests {
     #[case::bad_request(400)]
     #[case::unauthorized(401)]
     #[case::forbidden(403)]
+    #[case::not_found(404)]
     #[case::gone(410)]
     #[tokio::test]
     async fn extract__should_reject_deterministic_client_errors(#[case] status: u16) {
@@ -827,8 +837,8 @@ mod tests {
 
     #[test]
     fn classified__should_read_a_404_as_a_refusal() {
-        // Given: the transaction lookup intercepts its own 404 before classifying, so here a
-        // 404 can only mean a path the provider does not route.
+        // Given: the transaction lookup intercepts a `transaction_not_found` 404 before
+        // classifying, so any 404 that reaches the classifier is a refusal.
         let answered: Result<LedgerInfoResponse, _> = Err(MockAptosClient::error(404));
 
         // When
