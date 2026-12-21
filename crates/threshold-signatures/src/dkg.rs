@@ -63,15 +63,14 @@ fn assert_keyshare_inputs<C: Ciphersuite>(
 fn generate_coefficient_commitment<C: Ciphersuite>(
     secret_coefficients: &Polynomial<C>,
 ) -> Result<PolynomialCommitment<C>, ProtocolError> {
-    let mut secret_coefficients = secret_coefficients.get_coefficients();
+    let coefficients = secret_coefficients.get_coefficients();
     // we skip the zero share as neither zero scalar
     // nor identity group element are serializable.
     // As in `assert_keyshare_inputs`, the secret compare only reveals whether this
     // is a new joiner in resharing, which is public.
-    if secret_coefficients.first() == Some(&<C::Group as Group>::Field::zero()) {
-        secret_coefficients.remove(0);
-    }
-    Polynomial::new(&secret_coefficients)?.commit_polynomial()
+    let zero = <C::Group as Group>::Field::zero();
+    let coefficients = coefficients.strip_prefix(&[zero]).unwrap_or(coefficients);
+    Polynomial::new(coefficients.to_vec())?.commit_polynomial()
 }
 
 /// Generates the challenge for the proof of knowledge
@@ -344,6 +343,18 @@ async fn broadcast_success(
     Ok(())
 }
 
+/// Binds the output to the session and to every broadcast commitment and proof.
+fn transcript_hash<C: Ciphersuite>(
+    domain_separator: &mut DomainSeparator,
+    session_id: &SessionId,
+    commitments_and_proofs_map: &ParticipantMap<
+        '_,
+        (VerifiableSecretSharingCommitment<C>, Option<Signature<C>>),
+    >,
+) -> Result<HashOutput, ProtocolError> {
+    hash::domain_separate_hash(domain_separator, &(session_id, commitments_and_proofs_map))
+}
+
 /// Performs the heart of DKG, Reshare and Refresh protocols
 #[allow(clippy::too_many_lines)]
 async fn do_keyshare<C: Ciphersuite>(
@@ -540,10 +551,10 @@ async fn do_keyshare<C: Ciphersuite>(
         chan.yield_point().await;
     }
 
-    // Binds the output to the session and to every broadcast commitment and proof.
-    let transcript_hash = hash::domain_separate_hash(
+    let transcript_hash = transcript_hash(
         &mut domain_separator,
-        &(&session_id, &commitments_and_proofs_map),
+        &session_id,
+        &commitments_and_proofs_map,
     )?;
 
     // Step 5.4 and Step 5.5
