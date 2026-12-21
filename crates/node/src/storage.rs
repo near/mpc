@@ -19,7 +19,7 @@ impl SignRequestStorage {
     /// Errors if the request is already in the database or the write fails.
     /// Otherwise, inserts the request and returns Ok(()).
     pub fn add(&self, request: &SignatureRequest) -> anyhow::Result<(), anyhow::Error> {
-        let key = borsh::to_vec(&request.id)?;
+        let key = borsh::to_vec(&request.id.yield_receipt_id())?;
         if self.db.get(DBCol::SignRequest, &key)?.is_some() {
             return Err(anyhow::anyhow!("signature request already exists"));
         }
@@ -81,7 +81,7 @@ impl CKDRequestStorage {
     /// Errors if the request is already in the database or the write fails.
     /// Otherwise, inserts the request and returns Ok(()).
     pub fn add(&self, request: &CKDRequest) -> anyhow::Result<(), anyhow::Error> {
-        let key = borsh::to_vec(&request.id)?;
+        let key = borsh::to_vec(&request.id.yield_receipt_id())?;
         if self.db.get(DBCol::CKDRequest, &key)?.is_some() {
             return Err(anyhow::anyhow!("CKD request already exists"));
         }
@@ -143,7 +143,7 @@ impl VerifyForeignTransactionRequestStorage {
     /// Errors if the request is already in the database or the write fails.
     /// Otherwise, inserts the request and returns Ok(()).
     pub fn add(&self, request: &VerifyForeignTxRequest) -> anyhow::Result<(), anyhow::Error> {
-        let key = borsh::to_vec(&request.id)?;
+        let key = borsh::to_vec(&request.id.yield_receipt_id())?;
         if self.db.get(DBCol::VerifyForeignTxRequest, &key)?.is_some() {
             return Err(anyhow::anyhow!("verification request already exists"));
         }
