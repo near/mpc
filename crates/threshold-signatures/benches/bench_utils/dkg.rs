@@ -1,16 +1,16 @@
 use std::collections::HashMap;
 
-use rand_core::{CryptoRngCore, SeedableRng};
+use rand_core::{CryptoRng, SeedableRng};
 
 use threshold_signatures::{
-    Ciphersuite, KeygenOutput, ReconstructionThreshold,
+    Ciphersuite, DkgOutput, ReconstructionThreshold,
     participants::Participant,
     protocol::Protocol,
     test_utils::{self, MockCryptoRng},
 };
 
 /// Used to prepare DKG keygen protocols for benchmarking
-pub fn prepare_dkg<C: Ciphersuite, R: CryptoRngCore + SeedableRng + Send + 'static>(
+pub fn prepare_dkg<C: Ciphersuite, R: CryptoRng + SeedableRng + Send + 'static>(
     num_participants: usize,
     threshold: ReconstructionThreshold,
     rng: &mut R,
@@ -27,7 +27,7 @@ where
         let seed = rng.next_u64();
         let rng_p = MockCryptoRng::seed_from_u64(seed);
         let protocol = threshold_signatures::keygen::<C, _, _>(&participants, *p, threshold, rng_p)
-            .map(|p| Box::new(p) as Box<dyn Protocol<Output = KeygenOutput<C>>>)
+            .map(|p| Box::new(p) as Box<dyn Protocol<Output = DkgOutput<C>>>)
             .expect("Keygen should succeed");
         protocols.push((*p, protocol));
         seeds.insert(*p, seed);
@@ -36,7 +36,7 @@ where
     PreparedDkgPackage { protocols, seeds }
 }
 
-pub type DkgProtocols<C> = Vec<(Participant, Box<dyn Protocol<Output = KeygenOutput<C>>>)>;
+pub type DkgProtocols<C> = Vec<(Participant, Box<dyn Protocol<Output = DkgOutput<C>>>)>;
 
 pub struct PreparedDkgPackage<C: Ciphersuite> {
     pub protocols: DkgProtocols<C>,

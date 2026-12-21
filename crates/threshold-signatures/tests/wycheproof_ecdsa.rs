@@ -17,9 +17,9 @@
 
 use elliptic_curve::ops::Reduce;
 use elliptic_curve::scalar::IsHigh;
-use elliptic_curve::sec1::FromEncodedPoint;
+use elliptic_curve::sec1::FromSec1Point;
 use k256::ecdsa::Signature as K256EcdsaSignature;
-use k256::{AffinePoint, EncodedPoint, PublicKey, Secp256k1};
+use k256::{AffinePoint, FieldBytes, PublicKey, Sec1Point};
 use sha2::{Digest, Sha256};
 use threshold_signatures::ecdsa::{Scalar, Signature};
 use wycheproof::TestResult;
@@ -64,7 +64,7 @@ fn signature_verify__should_accept_wycheproof_valid_low_s_vectors() {
             let (public_key, z, sig) =
                 parse(group.key.key.as_ref(), test.msg.as_ref(), test.sig.as_ref())
                     .expect("valid vector should parse");
-            if sig.normalize_s().is_some() {
+            if bool::from(sig.s().is_high()) {
                 continue; // high-S: covered by the normalization test
             }
             let Some(big_r) = lift_r(&sig) else {
@@ -103,7 +103,7 @@ fn signature_verify__should_reject_high_s_but_accept_after_normalization() {
             let (public_key, z, sig) =
                 parse(group.key.key.as_ref(), test.msg.as_ref(), test.sig.as_ref())
                     .expect("valid vector should parse");
-            if sig.normalize_s().is_none() {
+            if !bool::from(sig.s().is_high()) {
                 continue; // already low-S: covered by the acceptance test
             }
             let Some(big_r) = lift_r(&sig) else {
@@ -150,7 +150,7 @@ fn parse(
 ) -> Option<(AffinePoint, Scalar, K256EcdsaSignature)> {
     let public_key = *PublicKey::from_sec1_bytes(key).ok()?.as_affine();
     let hash = Sha256::digest(msg);
-    let z = <Scalar as Reduce<<Secp256k1 as elliptic_curve::Curve>::Uint>>::reduce_bytes(&hash);
+    let z = <Scalar as Reduce<FieldBytes>>::reduce(&hash);
     let sig = K256EcdsaSignature::from_der(der_sig).ok()?;
     Some((public_key, z, sig))
 }
@@ -163,6 +163,6 @@ fn lift_r(sig: &K256EcdsaSignature) -> Option<AffinePoint> {
     let mut compressed = [0u8; 33];
     compressed[0] = 0x02;
     compressed[1..].copy_from_slice(sig.r().to_bytes().as_slice());
-    let encoded = EncodedPoint::from_bytes(compressed).ok()?;
-    Option::from(AffinePoint::from_encoded_point(&encoded))
+    let encoded = Sec1Point::from_bytes(compressed).ok()?;
+    Option::from(AffinePoint::from_sec1_point(&encoded))
 }

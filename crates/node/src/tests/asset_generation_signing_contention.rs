@@ -166,7 +166,7 @@ async fn measure_signing_latency(
     buffers_empty: bool,
     case: u16,
     separate_asset_runtime: bool,
-    rng: &mut (impl rand::CryptoRng + rand::RngCore),
+    rng: &mut impl rand::CryptoRng,
 ) -> LatencyReport {
     let label = if buffers_empty {
         "post-resharing"

@@ -29,22 +29,22 @@ use crate::deposits::{
 use crate::method_names::{
     ADD_DOMAINS_VOTES, ALLOWED_DOCKER_IMAGE_HASHES, ALLOWED_FOREIGN_CHAIN_PROVIDERS,
     ALLOWED_LAUNCHER_COMPOSE_HASHES, ALLOWED_LAUNCHER_IMAGE_HASHES, ALLOWED_OS_MEASUREMENTS,
-    AVAILABLE_ATTESTATION_GRANTS, CANCEL_NODE_MIGRATION, CLEAN_INVALID_ATTESTATIONS,
-    CLEAN_TEE_STATUS, CONFIG, CONTRACT_UPDATE_VOTES, CURRENT_KEYSET, DERIVED_PUBLIC_KEY,
-    GENESIS_HASH, GET_ATTESTATION, GET_AVAILABLE_FOREIGN_CHAINS, GET_FOREIGN_CHAINS_CONFIGS,
-    GET_PENDING_CKD_REQUEST, GET_PENDING_REQUEST, GET_PENDING_VERIFY_FOREIGN_TX_REQUEST,
-    GET_TEE_ACCOUNTS, INIT, INIT_RUNNING, LAUNCHER_HASH_VOTES, MIGRATE, MIGRATION_INFO,
-    MPC_NODE_MANIFEST_DIGEST_VOTES, OS_MEASUREMENT_VOTES, PARAMETERS_VOTES,
-    PREPAY_ATTESTATION_STORAGE, PUBLIC_KEY, REGISTER_BACKUP_SERVICE,
-    REGISTER_FOREIGN_CHAINS_CONFIG, REMOVE_CONTRACT_UPDATE_VOTE,
-    REMOVE_NON_PARTICIPANT_CONTRACT_UPDATE_VOTES, REQUEST_APP_PRIVATE_KEY, RESPOND, RESPOND_CKD,
-    RESPOND_VERIFY_FOREIGN_TX, SIGN, START_KEYGEN_INSTANCE, START_NODE_MIGRATION,
-    START_RESHARE_INSTANCE, STATE, SUBMIT_CONTRACT_UPDATE, SUBMIT_PARTICIPANT_INFO,
-    TEE_VERIFIER_ACCOUNT_ID, TEE_VERIFIER_VOTES, UPDATE_PARTICIPANT_URL,
-    VERIFY_FOREIGN_TRANSACTION, VERIFY_TEE, VERSION, VOTE_ADD_DOMAINS, VOTE_ADD_LAUNCHER_HASH,
-    VOTE_ADD_OS_MEASUREMENT, VOTE_CANCEL_KEYGEN, VOTE_CANCEL_RESHARING, VOTE_CONTRACT_UPDATE,
-    VOTE_MPC_NODE_MANIFEST_DIGEST, VOTE_NEW_PARAMETERS, VOTE_PK, VOTE_RESHARED,
-    VOTE_TEE_VERIFIER_CHANGE, VOTE_UPDATE_FOREIGN_CHAIN_PROVIDERS,
+    AVAILABLE_ATTESTATION_GRANTS, CANCEL_NODE_MIGRATION, CLEAN_FOREIGN_CHAIN_DATA,
+    CLEAN_INVALID_ATTESTATIONS, CLEAN_TEE_STATUS, CLEANUP_ORPHANED_NODE_MIGRATIONS, CONFIG,
+    CONTRACT_UPDATE_VOTES, CURRENT_KEYSET, DERIVED_PUBLIC_KEY, GENESIS_HASH, GET_ATTESTATION,
+    GET_AVAILABLE_FOREIGN_CHAINS, GET_FOREIGN_CHAINS_CONFIGS, GET_PENDING_CKD_REQUEST,
+    GET_PENDING_REQUEST, GET_PENDING_VERIFY_FOREIGN_TX_REQUEST, GET_TEE_ACCOUNTS, INIT,
+    INIT_RUNNING, LAUNCHER_HASH_VOTES, MIGRATE, MIGRATION_INFO, MPC_NODE_MANIFEST_DIGEST_VOTES,
+    OS_MEASUREMENT_VOTES, PARAMETERS_VOTES, PREPAY_ATTESTATION_STORAGE, PUBLIC_KEY,
+    REGISTER_BACKUP_SERVICE, REGISTER_FOREIGN_CHAINS_CONFIG, REMOVE_CONTRACT_UPDATE_VOTE,
+    REMOVE_NON_PARTICIPANT_CONTRACT_UPDATE_VOTES, REMOVE_NON_PARTICIPANT_TEE_VERIFIER_VOTES,
+    REQUEST_APP_PRIVATE_KEY, RESPOND, RESPOND_CKD, RESPOND_VERIFY_FOREIGN_TX, SIGN,
+    START_KEYGEN_INSTANCE, START_NODE_MIGRATION, START_RESHARE_INSTANCE, STATE,
+    SUBMIT_CONTRACT_UPDATE, SUBMIT_PARTICIPANT_INFO, TEE_VERIFIER_ACCOUNT_ID, TEE_VERIFIER_VOTES,
+    UPDATE_PARTICIPANT_URL, VERIFY_FOREIGN_TRANSACTION, VERIFY_TEE, VERSION, VOTE_ADD_DOMAINS,
+    VOTE_ADD_LAUNCHER_HASH, VOTE_ADD_OS_MEASUREMENT, VOTE_CANCEL_KEYGEN, VOTE_CANCEL_RESHARING,
+    VOTE_CONTRACT_UPDATE, VOTE_MPC_NODE_MANIFEST_DIGEST, VOTE_NEW_PARAMETERS, VOTE_PK,
+    VOTE_RESHARED, VOTE_TEE_VERIFIER_CHANGE, VOTE_UPDATE_FOREIGN_CHAIN_PROVIDERS,
 };
 use crate::types::{
     AccountId, AddDomainsVotes, AllowedMpcDockerImageHash, Attestation, AuthenticatedParticipantId,
@@ -59,6 +59,7 @@ use crate::types::{
     TeeVerifierCodeHash, Update, UpdateHash, VerifyForeignTransactionRequest,
     VerifyForeignTransactionRequestArgs, VerifyForeignTransactionResponse, YieldIndex,
 };
+use mpc_primitives::hash::DkgTranscriptHash;
 use near_mpc_bounded_collections::NonEmptyBTreeMap;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -332,8 +333,9 @@ impl<C: CallContract> MpcContractHandle<C> {
         &self,
         key_event_id: KeyEventId,
         public_key: PublicKey,
+        transcript_hash: Option<DkgTranscriptHash>,
     ) -> Result<C::Output, MpcContractHandleError<C::Error>> {
-        let args = serde_json::to_vec(&VotePkArgs::new(key_event_id, public_key))?;
+        let args = serde_json::to_vec(&VotePkArgs::new(key_event_id, public_key, transcript_hash))?;
         self.call(FunctionCallArgs::no_deposit(VOTE_PK, args, MAX_GAS))
             .await
     }
@@ -368,8 +370,9 @@ impl<C: CallContract> MpcContractHandle<C> {
     pub async fn vote_reshared(
         &self,
         key_event_id: KeyEventId,
+        transcript_hash: Option<DkgTranscriptHash>,
     ) -> Result<C::Output, MpcContractHandleError<C::Error>> {
-        let args = serde_json::to_vec(&VoteResharedArgs::new(key_event_id))?;
+        let args = serde_json::to_vec(&VoteResharedArgs::new(key_event_id, transcript_hash))?;
         self.call(FunctionCallArgs::no_deposit(VOTE_RESHARED, args, MAX_GAS))
             .await
     }
@@ -600,6 +603,39 @@ impl<C: CallContract> MpcContractHandle<C> {
         .await
     }
 
+    pub async fn clean_foreign_chain_data(
+        &self,
+    ) -> Result<C::Output, MpcContractHandleError<C::Error>> {
+        self.call(FunctionCallArgs::no_deposit(
+            CLEAN_FOREIGN_CHAIN_DATA,
+            b"{}".to_vec(),
+            MAX_GAS,
+        ))
+        .await
+    }
+
+    pub async fn cleanup_orphaned_node_migrations(
+        &self,
+    ) -> Result<C::Output, MpcContractHandleError<C::Error>> {
+        self.call(FunctionCallArgs::no_deposit(
+            CLEANUP_ORPHANED_NODE_MIGRATIONS,
+            b"{}".to_vec(),
+            MAX_GAS,
+        ))
+        .await
+    }
+
+    pub async fn remove_non_participant_tee_verifier_votes(
+        &self,
+    ) -> Result<C::Output, MpcContractHandleError<C::Error>> {
+        self.call(FunctionCallArgs::no_deposit(
+            REMOVE_NON_PARTICIPANT_TEE_VERIFIER_VOTES,
+            b"{}".to_vec(),
+            MAX_GAS,
+        ))
+        .await
+    }
+
     pub async fn clean_invalid_attestations(
         &self,
         max_scan: u32,
@@ -806,6 +842,7 @@ mod tests {
         VerifyForeignTransactionRequest, VerifyForeignTransactionRequestArgs,
         VerifyForeignTransactionResponse,
     };
+    use mpc_primitives::hash::DkgTranscriptHash;
     use near_contract_transport::{
         CallContract, FunctionCallArgs, NearToken, ObservedState, mock::MockViewContract,
     };
@@ -1042,6 +1079,7 @@ mod tests {
             .vote_pk(
                 key_event_id,
                 PublicKey::Ed25519(Ed25519PublicKey::from([7u8; 32])),
+                Some(DkgTranscriptHash::new([7u8; 32])),
             )
             .await
             .unwrap();
@@ -1056,7 +1094,10 @@ mod tests {
             .await
             .unwrap();
         handle.start_reshare_instance(key_event_id).await.unwrap();
-        handle.vote_reshared(key_event_id).await.unwrap();
+        handle
+            .vote_reshared(key_event_id, Some(DkgTranscriptHash::new([7u8; 32])))
+            .await
+            .unwrap();
         handle.vote_cancel_keygen(DomainId(7)).await.unwrap();
         handle.vote_cancel_resharing().await.unwrap();
         handle
@@ -1136,6 +1177,12 @@ mod tests {
         handle.verify_tee().await.unwrap();
         handle.clean_tee_status().await.unwrap();
         handle.clean_invalid_attestations(7).await.unwrap();
+        handle.clean_foreign_chain_data().await.unwrap();
+        handle.cleanup_orphaned_node_migrations().await.unwrap();
+        handle
+            .remove_non_participant_tee_verifier_votes()
+            .await
+            .unwrap();
 
         // Then
         let calls = caller.calls.lock().unwrap();

@@ -3,9 +3,8 @@ use std::sync::LazyLock;
 use tokio_metrics::{TaskIntervals, TaskMonitor};
 
 use crate::metrics::{
-    ECDSA_PROTOCOL_SCHEME_LABEL, EDDSA_PROTOCOL_SCHEME_LABEL,
-    MAKE_ONLINE_PRESIGN_SIGNATURE_TASK_LABEL, MAKE_SIGNATURE_TASK_LABEL, MONITOR_SAMPLE_DURATION,
-    ROBUST_ECDSA_PROTOCOL_SCHEME_LABEL, TRIPLE_GENERATION_TASK_LABEL,
+    ECDSA_PROTOCOL_SCHEME_LABEL, EDDSA_PROTOCOL_SCHEME_LABEL, MAKE_SIGNATURE_TASK_LABEL,
+    MONITOR_SAMPLE_DURATION, ROBUST_ECDSA_PROTOCOL_SCHEME_LABEL, TRIPLE_GENERATION_TASK_LABEL,
 };
 
 const TOKIO_TASK_LABELS: &[&str] = &["protocol_scheme", "task", "role"];
@@ -180,7 +179,7 @@ impl TaskIntervalProvider for EcdsaTaskMonitors {
                 self.make_signature_follower.intervals(),
                 TaskLabels::new(
                     ECDSA_PROTOCOL_SCHEME_LABEL,
-                    MAKE_ONLINE_PRESIGN_SIGNATURE_TASK_LABEL,
+                    MAKE_SIGNATURE_TASK_LABEL,
                     FOLLOWER_ROLE_LABEL,
                 ),
             ),

@@ -2,7 +2,8 @@ use crate::network::NetworkTaskChannel;
 use crate::network::computation::MpcLeaderCentricComputation;
 use crate::protocol::NamedProtocol;
 use crate::providers::ckd::CKDProvider;
-use rand::rngs::OsRng;
+use rand::rand_core::UnwrapErr;
+use rand::rngs::SysRng;
 use threshold_signatures::ReconstructionThreshold;
 use threshold_signatures::confidential_key_derivation::BLS12381SHA256;
 use threshold_signatures::confidential_key_derivation::KeygenOutput;
@@ -48,9 +49,9 @@ impl MpcLeaderCentricComputation<KeygenOutput> for KeyGenerationComputation {
             &cs_participants,
             me.into(),
             self.reconstruction_threshold,
-            OsRng,
+            UnwrapErr(SysRng),
         )?;
-        Self::run(channel, protocol).await
+        Ok(Self::run(channel, protocol).await?.keygen_output)
     }
 
     fn leader_waits_for_success(&self) -> bool {

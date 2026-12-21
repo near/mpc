@@ -3,6 +3,7 @@ use http::{HeaderMap, HeaderName, HeaderValue};
 use jsonrpsee::http_client::{HttpClient, HttpClientBuilder};
 use mpc_node_config::foreign_chains;
 use mpc_node_config::{AuthConfig, ForeignChainProviderConfig};
+use std::time::Duration;
 
 pub mod inspectors;
 
@@ -84,7 +85,11 @@ pub fn resolve_provider_auth(
 
 /// Builds an HTTP client for a configured provider, resolving its URL and authentication.
 /// This client can be used to construct a [`foreign_chain_inspector::ForeignChainInspector`].
-pub fn build_http_client(provider: &ForeignChainProviderConfig) -> anyhow::Result<HttpClient> {
+/// Each request fails with a timeout error if the provider does not answer within `timeout`.
+pub fn build_http_client(
+    provider: &ForeignChainProviderConfig,
+    timeout: Duration,
+) -> anyhow::Result<HttpClient> {
     let (url, auth) = resolve_provider_auth(provider)?;
     let mut headers = HeaderMap::new();
 
@@ -94,6 +99,7 @@ pub fn build_http_client(provider: &ForeignChainProviderConfig) -> anyhow::Resul
 
     let client = HttpClientBuilder::default()
         .set_headers(headers)
+        .request_timeout(timeout)
         .build(&url)?;
 
     Ok(client)
