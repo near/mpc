@@ -2,7 +2,6 @@ use chain_gateway::{ChainGateway, NodeConfig};
 use ed25519_dalek::VerifyingKey;
 use near_account_id::AccountId;
 use near_contract_transport::{NearKitCaller, PollInterval};
-use near_kit::Near;
 use near_mpc_contract_interface::client::MpcContractHandle;
 use near_mpc_contract_interface::types as contract_types;
 use rand::rngs::SysRng;
@@ -103,7 +102,7 @@ pub async fn run_command(args: cli::Args) {
                 PollInterval::new(Duration::from_secs(subcommand_args.poll_interval_seconds))
                     .expect("clap's range(1..) rejects a zero poll_interval_seconds");
             let rpc = NearKitCaller::new(
-                Near::custom(rpc_url.as_str(), subcommand_args.near_chain_id.as_str()).build(),
+                adapters::rpc_client::near_rpc_client(&rpc_url, &subcommand_args.near_chain_id),
                 poll_interval,
                 request_timeout,
             );
