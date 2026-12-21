@@ -1,9 +1,9 @@
 pub const fn current_mainnet() -> &'static [u8] {
-    version_3_19_0()
+    version_3_20_1()
 }
 
 pub const fn current_testnet() -> &'static [u8] {
-    version_3_19_0()
+    version_3_20_1()
 }
 
 pub const fn version_2_2_0() -> &'static [u8; 566653] {
@@ -100,6 +100,10 @@ pub const fn version_3_18_0() -> &'static [u8; 1127811] {
 
 pub const fn version_3_19_0() -> &'static [u8; 1095729] {
     include_bytes!("../archive/signer-3_19_0.wasm")
+}
+
+pub const fn version_3_20_1() -> &'static [u8; 1085743] {
+    include_bytes!("../archive/signer-3_20_1.wasm")
 }
 
 #[cfg(test)]

@@ -1,13 +1,13 @@
 {
   "mrtd": "2a674327c50218dba880066b349b8d559d749ed68dce33fd651c184a877d084b07a9e583767a7ad5da13ed91deec2b70",
   "rtmr0": "e673be2f70beefb70b48a6109eed4715d7270d4683b3bf356fa25fafbf1aa76e39e9127e6e688ccda98bdab1d4d47f46",
-  "rtmr1": "2f72a4db2f7de90adeabe55607b0c1cf209fc243bc773f5862d1b00d3bb198e835e99d502e90a24005f0d1368dd24f29",
-  "rtmr2": "3d9910a33a26a769c5146dea31bea0d2924a7746ad09e121dabe709eddd5c647716f4d89279e0e24d8dbb93f9cdb605b",
-  "rtmr3": "cf69f48b11123559a95c95995fb69df9a6517da84624939f2cf5083d04edf8e5a7939f230bd63b4f8ac221dc0bddd0cf",
-  "os_image_hash": "4771a29e03e93f0e2d5e37174cd8bb1112942c9689deb36b16c5df9e183d8623",
-  "compose_hash": "4d4e66730a5ec377c6a62f6f625357eef218eb13c6d454eb1dbb6126d3f0d11c",
-  "device_id": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-  "app_compose": "{\n    \"manifest_version\": 2,\n    \"name\": \"fixture-065\",\n    \"runner\": \"docker-compose\",\n    \"docker_compose_file\": \"version: '3.8'\\n\\nservices:\\n  launcher:\\n    image: nearone/mpc-launcher@sha256:a583a84b1cc9a7d46a636d13ae42a5e4a3517dbba1e80fabd7915bc14d147709\\n\\n    container_name: launcher\\n\\n    environment:\\n      - PLATFORM=TEE\\n      - DOCKER_CONTENT_TRUST=1\\n      - DEFAULT_IMAGE_DIGEST=sha256:1f07fc025c07279401643b364a48e11e76d51ab349c266a497c04843893f127b\\n      - MPC_CONTRACT_ID=mpc-contract.test.near\\n\\n    volumes:\\n      - /var/run/docker.sock:/var/run/docker.sock\\n      - /var/run/dstack.sock:/var/run/dstack.sock\\n      - /tapp:/tapp:ro\\n      - shared-volume:/mnt/shared:rw\\n      - /usr/bin/dstack-util:/usr/local/bin/dstack-util:ro\\n      - /run/log/dstack:/run/log/dstack:rw\\n      - /sys/devices/virtual/misc/tdx_guest:/sys/devices/virtual/misc/tdx_guest:rw\\n\\n    devices:\\n      - /dev/tdx_guest:/dev/tdx_guest\\n\\n    security_opt:\\n      - no-new-privileges:true\\n\\n    read_only: true\\n\\n    tmpfs:\\n      - /tmp\\n\\n  # Prints the node's in-enclave signer key so fixture collection can commit it. Reuses the launcher\\n  # image to avoid pulling anything unpinned.\\n  signer-key-export:\\n    image: nearone/mpc-launcher@sha256:a583a84b1cc9a7d46a636d13ae42a5e4a3517dbba1e80fabd7915bc14d147709\\n\\n    container_name: signer-key-export\\n\\n    entrypoint:\\n      - /bin/sh\\n      - -c\\n      - 'while :; do for f in /volumes/*/_data/secrets.json; do [ -f \\\"$$f\\\" ] && cat \\\"$$f\\\" && exit 0; done; sleep 2; done'\\n\\n    volumes:\\n      - /var/lib/docker/volumes:/volumes:ro\\n\\nvolumes:\\n  shared-volume:\\n    name: shared-volume\\n\",\n    \"kms_enabled\": false,\n    \"gateway_enabled\": false,\n    \"local_key_provider_enabled\": true,\n    \"key_provider_id\": \"\",\n    \"public_logs\": true,\n    \"public_sysinfo\": true,\n    \"allowed_envs\": [],\n    \"no_instance_id\": true,\n    \"secure_time\": false\n}",
+  "rtmr1": "4c3239e73b9c939ac889c0edf769accc69e3e2ddbc20851c9bb59760f2b0607a8bf4ba33d5a9f01486fa1380130f0891",
+  "rtmr2": "b21c4d93c00acdda53178417a45f3196fbd2a879802f477ad3e968b451c9201ebc5359a1825af19b43d3bec5dc5824c9",
+  "rtmr3": "9676a296a719f6497d1d5410194b81576a4d7bee054ee18e56d385b132bc648e3c45abf16faa142b8f893a5b1550ded8",
+  "os_image_hash": "c85866a6d545383b7dfd3d8b87196b441a6db420074e7d63ba67bf1b8025785b",
+  "compose_hash": "2dc867a585e12441554ff8209a2a9e33cfcd3c53d3d31830eef2e6898d1ea9a5",
+  "device_id": "bf171b6c8e57d88dc88295b4018655fcf518ba2d64f83f34f1a70ae0a000542c",
+  "app_compose": "{\n    \"manifest_version\": 2,\n    \"name\": \"mpc-localnet-one-node-1796985525\",\n    \"runner\": \"docker-compose\",\n    \"docker_compose_file\": \"version: '3.8'\\n\\nservices:\\n  launcher:\\n    image: nearone/mpc-launcher@sha256:8951a7952ec7de5a071f2da2905b98427f95b1f9e6fb2f5a219e6b83490e9cc4\\n\\n    container_name: launcher\\n\\n    environment:\\n      - PLATFORM=TEE\\n      - DOCKER_CONTENT_TRUST=1\\n      - DEFAULT_IMAGE_DIGEST=sha256:d00f3a7a2815d52717c0457c2d64187ab5a13a929e4bb5969dc588ef301ed389\\n      - MPC_CONTRACT_ID=mpc-contract.test.near\\n      - NEAR_GENESIS_HASH=BvYx1vZUrFc7tw6fQ88SDeVMfZ5kZCAJjZZAEZGhRpZg\\n\\n    volumes:\\n      - /var/run/docker.sock:/var/run/docker.sock\\n      - /var/run/dstack.sock:/var/run/dstack.sock\\n      - /tapp:/tapp:ro\\n      - shared-volume:/mnt/shared:rw\\n      - /usr/bin/dstack-util:/usr/local/bin/dstack-util:ro\\n      - /run/log/dstack:/run/log/dstack:rw\\n      - /sys/devices/virtual/misc/tdx_guest:/sys/devices/virtual/misc/tdx_guest:rw\\n\\n    devices:\\n      - /dev/tdx_guest:/dev/tdx_guest\\n\\n    security_opt:\\n      - no-new-privileges:true\\n\\n    read_only: true\\n\\n    tmpfs:\\n      - /tmp\\n\\n  # Prints the node's in-enclave signer key so fixture collection can commit it. Reuses the launcher\\n  # image to avoid pulling anything unpinned.\\n  signer-key-export:\\n    image: nearone/mpc-launcher@sha256:8951a7952ec7de5a071f2da2905b98427f95b1f9e6fb2f5a219e6b83490e9cc4\\n\\n    container_name: signer-key-export\\n\\n    entrypoint:\\n      - /bin/sh\\n      - -c\\n      - 'while :; do for f in /volumes/*/_data/secrets.json; do [ -f \\\"$$f\\\" ] && cat \\\"$$f\\\" && exit 0; done; sleep 2; done'\\n\\n    volumes:\\n      - /var/lib/docker/volumes:/volumes:ro\\n\\nvolumes:\\n  shared-volume:\\n    name: shared-volume\\n\",\n    \"kms_enabled\": false,\n    \"gateway_enabled\": false,\n    \"local_key_provider_enabled\": true,\n    \"key_provider_id\": \"\",\n    \"public_logs\": true,\n    \"public_sysinfo\": true,\n    \"allowed_envs\": [],\n    \"no_instance_id\": true,\n    \"secure_time\": false\n}",
   "event_log": [
     {
       "imr": 0,
@@ -89,9 +89,9 @@
     {
       "imr": 1,
       "event_type": 2147483651,
-      "digest": "dc0f0ef89122d9aeb09b4289e57a91d98e3043477bb7ac01ded9c02e0fe40d97a3ad36ee741b9639b8d64c85930cbdd5",
+      "digest": "497d34bfaa33dd51a018d68f5da6b090591c96b81e53927f5cbb4daceab35ade5fe72e397641c365978dcd7aa7ea7a44",
       "event": "",
-      "event_payload": "18f07d7a0000000000b2cf000000000000000000000000002a000000000000000403140072f728144ab61e44b8c39ebdd7f893c7040412006b00650072006e0065006c0000007fff0400"
+      "event_payload": "18d07c7a000000000042d0000000000000000000000000002a000000000000000403140072f728144ab61e44b8c39ebdd7f893c7040412006b00650072006e0065006c0000007fff0400"
     },
     {
       "imr": 0,
@@ -124,14 +124,14 @@
     {
       "imr": 2,
       "event_type": 6,
-      "digest": "be86468ed61536f500f5a4c7212b379c92b523960ba0770fe82d92e7a6ee85bb4083118991f3fe45379840dc0f04ec66",
+      "digest": "ab218b8f864adf1dab44e28ae7bb26244e7469f9fc62f2ae9c2c52f53beadd56da20553d8cf021975ed3e8acc8dd4f87",
       "event": "",
       "event_payload": "ed223b8f1a0000004c4f414445445f494d4147453a3a4c6f61644f7074696f6e7300"
     },
     {
       "imr": 2,
       "event_type": 6,
-      "digest": "c50a56afeddda17f5b0582e280bb2c7ebd836e795a1df2946806a3c2fc37fcb554874ea1a86a73e7566ffb6ed4a4aebe",
+      "digest": "2f5014f40d38c026bea95aa1c58ad7337f9495d449ccaf6cde21d69fb3bb892234da7c8ac5f95bcc2b36886754ffbcad",
       "event": "",
       "event_payload": "ec223b8f0d0000004c696e757820696e6974726400"
     },
@@ -159,16 +159,16 @@
     {
       "imr": 3,
       "event_type": 134217729,
-      "digest": "95bfa156c15b7e51739f5009b24b802710383594157cd9329da0dfa623c19ac816183247039e43addc4ad1d99a8943c8",
+      "digest": "de50416172b2d0fbc9076c067fe947476bf083acef294b02850c781bc0f449ccddd3cbd01f349e6f12d96ae7a26d9e4c",
       "event": "app-id",
-      "event_payload": "4d4e66730a5ec377c6a62f6f625357eef218eb13"
+      "event_payload": "2dc867a585e12441554ff8209a2a9e33cfcd3c53"
     },
     {
       "imr": 3,
       "event_type": 134217729,
-      "digest": "25c20e6241d829dc340c0b217616136cc4da0d884a47a4d368c487e9a822747438c8491770d3a32cb2db7e858eaef0c0",
+      "digest": "2d281044448a78dd4f143396e13fed88394bfc9c10e878968b33a90a1c839b758c5b74498f3fffd74542a1ca115d51fc",
       "event": "compose-hash",
-      "event_payload": "4d4e66730a5ec377c6a62f6f625357eef218eb13c6d454eb1dbb6126d3f0d11c"
+      "event_payload": "2dc867a585e12441554ff8209a2a9e33cfcd3c53d3d31830eef2e6898d1ea9a5"
     },
     {
       "imr": 3,
@@ -222,9 +222,9 @@
     {
       "imr": 3,
       "event_type": 134217729,
-      "digest": "d123fa81eceb8941bd7eaff3e9113f76d4e324ed6c71c6082fff4b0da8402570adf644ea9aa170130fcd06ac89211b48",
+      "digest": "213256acf618b9a0f2efc4857310cdcfaccfcd2fddd2f8956b9e6ce394b46ce075a981ae9175186d576acf6c3463254a",
       "event": "mpc-image-digest",
-      "event_payload": "1f07fc025c07279401643b364a48e11e76d51ab349c266a497c04843893f127b"
+      "event_payload": "d00f3a7a2815d52717c0457c2d64187ab5a13a929e4bb5969dc588ef301ed389"
     }
   ]
 }

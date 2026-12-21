@@ -4,14 +4,13 @@ mod sign;
 
 pub(crate) use inspect_request::FOREIGN_CHAIN_INSPECTION_TIMEOUT;
 
-use crate::foreign_chain_policy::{ForeignChainLeadersRefiner, SupportersByForeignChain};
+use crate::foreign_chain_policy::SupportersByForeignChain;
 use crate::indexer::foreign_chain::ForeignChainWhitelist;
 use crate::network::NetworkTaskChannel;
 use crate::network::wire_format::{MpcTaskId, VerifyForeignTxTaskId};
 use crate::providers::EcdsaSignatureProvider;
 use crate::storage::VerifyForeignTransactionRequestStorage;
 use foreign_chain_inspector::FanOut;
-use foreign_chain_inspector::abstract_chain::inspector::AbstractInspector;
 use foreign_chain_inspector::adi::inspector::AdiInspector;
 use foreign_chain_inspector::aptos::inspector::AptosInspector;
 use foreign_chain_inspector::arbitrum::inspector::ArbitrumInspector;
@@ -45,7 +44,6 @@ use tokio::sync::watch;
 pub(crate) struct ForeignChainInspectors<Client> {
     pub bitcoin: Option<MeasuredFanOut<BitcoinInspector<Client>>>,
     pub ethereum: Option<MeasuredFanOut<EthereumInspector<Client>>>,
-    pub abstract_chain: Option<MeasuredFanOut<AbstractInspector<Client>>>,
     pub bnb: Option<MeasuredFanOut<BnbInspector<Client>>>,
     pub starknet: Option<MeasuredFanOut<StarknetInspector<Client>>>,
     pub base: Option<MeasuredFanOut<BaseInspector<Client>>>,
@@ -127,11 +125,6 @@ impl ForeignChainInspectors<HttpClient> {
                 config.ethereum.as_ref(),
                 with_http_client(EthereumInspector::new),
             )?,
-            abstract_chain: build_fanout(
-                ForeignChain::Abstract,
-                config.abstract_chain.as_ref(),
-                with_http_client(AbstractInspector::new),
-            )?,
             base: build_fanout(
                 ForeignChain::Base,
                 config.base.as_ref(),
@@ -197,9 +190,6 @@ pub struct VerifyForeignTxProvider {
     inspectors: ForeignChainInspectors<HttpClient>,
     supporters_by_foreign_chain: watch::Receiver<SupportersByForeignChain>,
     foreign_chain_whitelist: watch::Receiver<ForeignChainWhitelist>,
-    /// [`foreign_tx_required_active_signers`](crate::foreign_chain_policy::foreign_tx_required_active_signers)
-    /// of the running domains; `None` when there is no ForeignTx domain.
-    foreign_tx_required_active_signers: Option<u64>,
     verify_foreign_tx_request_store: Arc<VerifyForeignTransactionRequestStorage>,
     ecdsa_signature_provider: Arc<EcdsaSignatureProvider>,
 }
@@ -209,7 +199,6 @@ impl VerifyForeignTxProvider {
         config: Arc<ConfigFile>,
         supporters_by_foreign_chain: watch::Receiver<SupportersByForeignChain>,
         foreign_chain_whitelist: watch::Receiver<ForeignChainWhitelist>,
-        foreign_tx_required_active_signers: Option<u64>,
         verify_foreign_tx_request_store: Arc<VerifyForeignTransactionRequestStorage>,
         ecdsa_signature_provider: Arc<EcdsaSignatureProvider>,
     ) -> anyhow::Result<Self> {
@@ -219,17 +208,9 @@ impl VerifyForeignTxProvider {
             inspectors,
             supporters_by_foreign_chain,
             foreign_chain_whitelist,
-            foreign_tx_required_active_signers,
             verify_foreign_tx_request_store,
             ecdsa_signature_provider,
         })
-    }
-
-    pub(crate) fn new_eligible_leaders_refiner(&self) -> ForeignChainLeadersRefiner {
-        ForeignChainLeadersRefiner::new(
-            self.supporters_by_foreign_chain.clone(),
-            self.foreign_tx_required_active_signers,
-        )
     }
 
     pub async fn process_channel(&self, channel: NetworkTaskChannel) -> anyhow::Result<()> {
@@ -300,7 +281,6 @@ mod tests {
         ForeignChainsConfig {
             bitcoin: chain_config(Bitcoin),
             ethereum: chain_config(Ethereum),
-            abstract_chain: chain_config(Abstract),
             starknet: chain_config(Starknet),
             bnb: chain_config(Bnb),
             base: chain_config(Base),

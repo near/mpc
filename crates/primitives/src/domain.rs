@@ -1,4 +1,4 @@
-use crate::threshold::ReconstructionThreshold;
+use crate::threshold::{ReconstructionThreshold, SigningThreshold};
 use borsh::{BorshDeserialize, BorshSerialize};
 use serde::{Deserialize, Serialize};
 
@@ -111,13 +111,17 @@ impl Protocol {
     /// whose honest-majority setting needs `2t - 1` signers. Saturates at
     /// [`u64::MAX`] when `2t - 1` overflows, so the result still exceeds every
     /// possible participant count.
-    pub fn required_active_signers(self, reconstruction_threshold: ReconstructionThreshold) -> u64 {
+    pub fn signing_threshold(
+        self,
+        reconstruction_threshold: ReconstructionThreshold,
+    ) -> SigningThreshold {
         let t = reconstruction_threshold.value();
-        match self {
+        let signing_threshold = match self {
             // 2t - 1, evaluated as 2(t - 1) + 1 so saturation lands exactly on u64::MAX.
             Protocol::RobustEcdsa => t.saturating_sub(1).saturating_mul(2).saturating_add(1),
             Protocol::CaitSith | Protocol::Frost | Protocol::ConfidentialKeyDerivation => t,
-        }
+        };
+        SigningThreshold::new(signing_threshold)
     }
 }
 
@@ -150,7 +154,7 @@ mod tests {
     }
 
     #[test]
-    fn required_active_signers__should_equal_reconstruction_threshold_for_non_robust_schemes() {
+    fn signing_threshold__should_equal_reconstruction_threshold_for_non_robust_schemes() {
         // Given
         let t = ReconstructionThreshold::new(3);
 
@@ -160,31 +164,35 @@ mod tests {
             Protocol::Frost,
             Protocol::ConfidentialKeyDerivation,
         ] {
-            assert_eq!(protocol.required_active_signers(t), 3, "{protocol:?}");
+            assert_eq!(
+                protocol.signing_threshold(t),
+                SigningThreshold::new(3),
+                "{protocol:?}"
+            );
         }
     }
 
     #[test]
-    fn required_active_signers__should_be_2t_minus_1_for_robust_ecdsa() {
+    fn signing_threshold__should_be_2t_minus_1_for_robust_ecdsa() {
         // Given
         let t = ReconstructionThreshold::new(3);
 
         // When
-        let required = Protocol::RobustEcdsa.required_active_signers(t);
+        let signing_threshold = Protocol::RobustEcdsa.signing_threshold(t);
 
         // Then
-        assert_eq!(required, 5);
+        assert_eq!(signing_threshold, SigningThreshold::new(5));
     }
 
     #[test]
-    fn required_active_signers__should_saturate_for_robust_ecdsa_on_overflow() {
+    fn signing_threshold__should_saturate_for_robust_ecdsa_on_overflow() {
         // Given
         let t = ReconstructionThreshold::new(u64::MAX);
 
         // When
-        let required = Protocol::RobustEcdsa.required_active_signers(t);
+        let signing_threshold = Protocol::RobustEcdsa.signing_threshold(t);
 
         // Then
-        assert_eq!(required, u64::MAX);
+        assert_eq!(signing_threshold, SigningThreshold::new(u64::MAX));
     }
 }

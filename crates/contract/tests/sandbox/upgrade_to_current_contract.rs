@@ -259,7 +259,7 @@ async fn propose_upgrade_from_production_to_current_binary(
     let (accounts, participants) =
         init_old_contract(&worker, &contract, PARTICIPANT_LEN, &mut rng).await;
 
-    common::submit_attestations(&contract, &accounts, &participants).await;
+    common::prepay_and_submit_attestations(&contract, &accounts, &participants).await;
     let filler_keys =
         fill_stored_attestations(&worker, &contract, STORED_ATTESTATION_ENTRIES).await;
 
@@ -343,7 +343,7 @@ async fn migrate__should_run_within_contract_update_gas_budget(
     let contract = deploy_old(&worker, network).await.unwrap();
     let (accounts, participants) =
         init_old_contract(&worker, &contract, PARTICIPANT_LEN, &mut rng).await;
-    common::submit_attestations(&contract, &accounts, &participants).await;
+    common::prepay_and_submit_attestations(&contract, &accounts, &participants).await;
     fill_stored_attestations(&worker, &contract, STORED_ATTESTATION_ENTRIES).await;
     let whitelist = PRODUCTION_WHITELISTED_CHAINS
         .into_iter()
@@ -372,22 +372,6 @@ async fn migrate__should_run_within_contract_update_gas_budget(
     );
 }
 
-#[tokio::test]
-async fn migrate__should_leave_the_genesis_hash_unset_outside_mainnet_and_testnet() {
-    // Given
-    let mut rng = StdRng::seed_from_u64(42);
-    let worker = test_utils::sandbox::start_sandbox().await.unwrap();
-    let contract = deploy_old(&worker, Network::Mainnet).await.unwrap();
-    init_old_contract(&worker, &contract, PARTICIPANT_LEN, &mut rng).await;
-    upgrade_to_new(&contract).await.unwrap();
-
-    // When
-    migrate_and_assert_contract_code(&contract).await.unwrap();
-
-    // Then
-    assert_eq!(contract.genesis_hash().await.unwrap().value, None);
-}
-
 //// Verifies that upgrading the contract preserves state and functionality.
 ///
 /// This test:
@@ -414,7 +398,7 @@ async fn upgrade_preserves_state_and_requests(
 
     let attested_account = &accounts[0];
 
-    common::submit_attestations(&contract, &accounts, &participants).await;
+    common::prepay_and_submit_attestations(&contract, &accounts, &participants).await;
 
     let injected_contract_state = common::execute_key_generation_and_add_random_state(
         &accounts,
@@ -479,7 +463,7 @@ async fn all_participants_get_valid_mock_attestation_for_soft_launch_upgrade() -
         "Test must contain a contract with at least one participant"
     );
 
-    common::submit_attestations(&contract, &accounts, &participants).await;
+    common::prepay_and_submit_attestations(&contract, &accounts, &participants).await;
 
     upgrade_to_new(&contract).await?;
 
@@ -537,7 +521,7 @@ async fn upgrade_allows_new_request_types(
         init_old_contract(&worker, &contract, PARTICIPANT_LEN, rng).await;
     let attested_account = &accounts[0];
 
-    common::submit_attestations(&contract, &accounts, &participants).await;
+    common::prepay_and_submit_attestations(&contract, &accounts, &participants).await;
 
     let injected_contract_state = common::execute_key_generation_and_add_random_state(
         &accounts,

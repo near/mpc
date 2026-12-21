@@ -8,7 +8,7 @@ use near_sdk::test_utils::VMContextBuilder;
 use near_sdk::testing_env;
 use std::collections::BTreeSet;
 
-/// Votes `chain` into the on-chain RPC whitelist with the signing threshold of participants.
+/// Votes `chain` into the on-chain RPC whitelist with the governance threshold of participants.
 pub(super) fn whitelist_chain(contract: &mut MpcContract, chain: dtos::ForeignChain) {
     let batch = NonEmptyBTreeMap::new(chain, ::test_utils::contract_types::dummy_chain_entry());
     let threshold = contract.threshold().unwrap().value() as usize;

@@ -8,12 +8,9 @@ use tokio::sync::watch;
 use crate::config::ParticipantsConfig;
 use crate::indexer::foreign_chain::ForeignChainSupporters;
 use crate::primitives::ParticipantId;
-use crate::requests::queue::RefineEligibleLeaders;
 use crate::tracking::{self, AutoAbortTask};
-use crate::types::VerifyForeignTxRequest;
 
-/// Participants supporting each available foreign chain; chains without a
-/// signing quorum are omitted.
+/// Participants supporting each available foreign chain.
 pub(crate) type SupportersByForeignChain = BTreeMap<dtos::ForeignChain, HashSet<ParticipantId>>;
 
 /// Resolves the indexer's TLS-key supporters channel against the current
@@ -22,23 +19,15 @@ pub(crate) type SupportersByForeignChain = BTreeMap<dtos::ForeignChain, HashSet<
 pub(crate) fn spawn_supporters_by_foreign_chain(
     mut upstream: watch::Receiver<ForeignChainSupporters>,
     participants_config: ParticipantsConfig,
-    foreign_tx_required_active_signers: u64,
 ) -> (watch::Receiver<SupportersByForeignChain>, AutoAbortTask<()>) {
-    let init_value = resolve_supporters_by_foreign_chain(
-        &upstream.borrow_and_update(),
-        &participants_config,
-        foreign_tx_required_active_signers,
-    );
+    let init_value =
+        resolve_supporters_by_foreign_chain(&upstream.borrow_and_update(), &participants_config);
     let (sender, receiver) = watch::channel(init_value);
 
     let task = tracking::spawn("foreign-chain supporters resolver", async move {
         loop {
             let new_value = tokio::select! {
-                res = await_updated_supporters(
-                    &mut upstream,
-                    &participants_config,
-                    foreign_tx_required_active_signers,
-                ) => match res {
+                res = await_updated_supporters(&mut upstream, &participants_config) => match res {
                     Ok(value) => value,
                     Err(e) => {
                         tracing::info!("stopping foreign-chain supporters monitor: {e:#}");
@@ -66,7 +55,6 @@ pub(crate) fn spawn_supporters_by_foreign_chain(
 async fn await_updated_supporters(
     upstream: &mut watch::Receiver<ForeignChainSupporters>,
     participants_config: &ParticipantsConfig,
-    foreign_tx_required_active_signers: u64,
 ) -> anyhow::Result<SupportersByForeignChain> {
     upstream
         .changed()
@@ -76,45 +64,18 @@ async fn await_updated_supporters(
     Ok(resolve_supporters_by_foreign_chain(
         &supporters,
         participants_config,
-        foreign_tx_required_active_signers,
     ))
 }
 
-/// Mirrors the contract's availability rule: the largest
-/// [`Protocol::required_active_signers`](dtos::Protocol::required_active_signers)
-/// across ForeignTx domains.
-/// TODO(#3973): revisit threshold calculation for several ForeignTx
-/// domains with different thresholds.
-pub(crate) fn foreign_tx_required_active_signers(domains: &[dtos::DomainConfig]) -> Option<u64> {
-    domains
-        .iter()
-        .filter(|domain| domain.purpose == dtos::DomainPurpose::ForeignTx)
-        .map(|domain| {
-            domain
-                .protocol
-                .required_active_signers(domain.reconstruction_threshold)
-        })
-        .max()
-}
-
-/// Recomputed node-side even though the contract already threshold-gates
-/// availability: the upstream snapshot keys supporters by TLS key over all
-/// registrations (prospective or stale ones included) and may come from a
-/// different block than `participants_config`. Only supporters resolving to
-/// `participants_config` — the participants this node can sign with — count
-/// towards the quorum. An empty map means no chain reaches the quorum.
 fn resolve_supporters_by_foreign_chain(
     supporters_by_tls_key: &ForeignChainSupporters,
     participants_config: &ParticipantsConfig,
-    foreign_tx_required_active_signers: u64,
 ) -> SupportersByForeignChain {
     supporters_by_tls_key
         .iter()
-        .filter_map(|(chain, tls_keys)| {
-            let ids = resolve_participant_ids(tls_keys, participants_config);
-            u64::try_from(ids.len())
-                .is_ok_and(|supporters| supporters >= foreign_tx_required_active_signers)
-                .then_some((*chain, ids))
+        .map(|(chain, tls_keys)| {
+            let supporters = resolve_participant_ids(tls_keys, participants_config);
+            (*chain, supporters)
         })
         .collect()
 }
@@ -131,63 +92,6 @@ fn resolve_participant_ids(
         .filter(|info| tls_keys.contains(&Ed25519PublicKey::from(&info.p2p_public_key)))
         .map(|info| info.id)
         .collect()
-}
-
-/// Narrows verify-foreign-tx leader selection to the participants supporting the
-/// request's chain, always reading the freshest supporters snapshot. A leader is
-/// only elected when a quorum of supporters is eligible, so an under-quorum
-/// request parks instead of burning attempts that cannot find a compatible
-/// triple pair.
-pub(crate) struct ForeignChainLeadersRefiner {
-    supporters_receiver: watch::Receiver<SupportersByForeignChain>,
-    /// [`foreign_tx_required_active_signers`] of the running domains, `None`
-    /// when there is no ForeignTx domain (the snapshot is then always empty).
-    quorum: Option<u64>,
-}
-
-impl ForeignChainLeadersRefiner {
-    pub(crate) fn new(
-        supporters_receiver: watch::Receiver<SupportersByForeignChain>,
-        quorum: Option<u64>,
-    ) -> Self {
-        ForeignChainLeadersRefiner {
-            supporters_receiver,
-            quorum,
-        }
-    }
-}
-
-impl RefineEligibleLeaders<VerifyForeignTxRequest> for ForeignChainLeadersRefiner {
-    fn refine(
-        &self,
-        request: &VerifyForeignTxRequest,
-        eligible: &HashSet<ParticipantId>,
-    ) -> HashSet<ParticipantId> {
-        let refined = match self
-            .supporters_receiver
-            .borrow()
-            .get(&request.request.chain())
-        {
-            Some(supporters) => supporters & eligible,
-            None => return HashSet::new(),
-        };
-        match self.quorum {
-            None => {
-                tracing::error!(
-                    chain = ?request.request.chain(),
-                    "chain has supporters but there is no ForeignTx domain, this should never happen"
-                );
-                refined
-            }
-            Some(quorum) => {
-                if u64::try_from(refined.len()).is_ok_and(|count| count >= quorum) {
-                    refined
-                } else {
-                    HashSet::new()
-                }
-            }
-        }
-    }
 }
 
 #[cfg(test)]
@@ -257,7 +161,7 @@ mod tests {
 
         // When
         let supporters =
-            resolve_supporters_by_foreign_chain(&supporters_by_tls_key, &participants_config, 2);
+            resolve_supporters_by_foreign_chain(&supporters_by_tls_key, &participants_config);
 
         // Then
         assert_eq!(
@@ -274,85 +178,43 @@ mod tests {
     }
 
     #[test]
-    fn resolve_supporters_by_foreign_chain__should_omit_chain_without_quorum() {
-        // Given: threshold 2 but only one participant supports Bitcoin.
-        let key1 = make_signing_key(1);
-        let key2 = make_signing_key(2);
-        let participants_config = participants(
-            2,
-            vec![
-                make_participant_info(1, &key1),
-                make_participant_info(2, &key2),
-            ],
-        );
-        let supporters_by_tls_key = BTreeMap::from([(
-            dtos::ForeignChain::Bitcoin,
-            BTreeSet::from([tls_key_for(&key1)]),
-        )]);
-
-        // When
-        let supporters =
-            resolve_supporters_by_foreign_chain(&supporters_by_tls_key, &participants_config, 2);
-
-        // Then
-        assert_eq!(supporters, SupportersByForeignChain::new());
-    }
-
-    #[test]
-    fn resolve_supporters_by_foreign_chain__should_ignore_participants_threshold() {
-        // Given: a participants threshold far above the single supporter.
-        let key1 = make_signing_key(1);
-        let participants_config = participants(100, vec![make_participant_info(1, &key1)]);
-        let supporters_by_tls_key = BTreeMap::from([(
-            dtos::ForeignChain::Bitcoin,
-            BTreeSet::from([tls_key_for(&key1)]),
-        )]);
-
-        // When
-        let supporters =
-            resolve_supporters_by_foreign_chain(&supporters_by_tls_key, &participants_config, 1);
-
-        // Then: only the ForeignTx domain threshold applies.
-        assert!(supporters.contains_key(&dtos::ForeignChain::Bitcoin));
-    }
-
-    #[test]
-    fn foreign_tx_required_active_signers__should_return_max_across_foreign_tx_domains() {
-        // Given: two ForeignTx domains and one Sign domain with a higher threshold.
-        let domain = |id: u64, purpose, threshold: u64| dtos::DomainConfig {
-            id: dtos::DomainId(id),
-            protocol: dtos::Protocol::CaitSith,
-            reconstruction_threshold: dtos::ReconstructionThreshold::new(threshold),
-            purpose,
-        };
-        let domains = vec![
-            domain(0, dtos::DomainPurpose::Sign, 7),
-            domain(1, dtos::DomainPurpose::ForeignTx, 3),
-            domain(2, dtos::DomainPurpose::ForeignTx, 5),
-        ];
-
-        // When
-        let required = foreign_tx_required_active_signers(&domains);
-
-        // Then
-        assert_eq!(required, Some(5));
-    }
-
-    #[test]
-    fn foreign_tx_required_active_signers__should_return_none_without_foreign_tx_domain() {
+    fn resolve_supporters_by_foreign_chain__should_keep_chain_regardless_of_supporter_count() {
         // Given
-        let domains = vec![dtos::DomainConfig {
-            id: dtos::DomainId(0),
-            protocol: dtos::Protocol::CaitSith,
-            reconstruction_threshold: dtos::ReconstructionThreshold::new(2),
-            purpose: dtos::DomainPurpose::Sign,
-        }];
+        let keys: Vec<SigningKey> = (1..=3u8).map(make_signing_key).collect();
+        let stranger_key = make_signing_key(9);
+        let participants_config = participants(
+            3,
+            keys.iter()
+                .zip(1..)
+                .map(|(key, id)| make_participant_info(id, key))
+                .collect(),
+        );
+        let supporters_by_tls_key = BTreeMap::from([
+            (
+                dtos::ForeignChain::Bitcoin,
+                BTreeSet::from([tls_key_for(&keys[0])]),
+            ),
+            (
+                dtos::ForeignChain::Ethereum,
+                BTreeSet::from([tls_key_for(&stranger_key)]),
+            ),
+        ]);
 
         // When
-        let required = foreign_tx_required_active_signers(&domains);
+        let supporters =
+            resolve_supporters_by_foreign_chain(&supporters_by_tls_key, &participants_config);
 
         // Then
-        assert_eq!(required, None);
+        assert_eq!(
+            supporters,
+            BTreeMap::from([
+                (
+                    dtos::ForeignChain::Bitcoin,
+                    HashSet::from([ParticipantId::from_raw(1)]),
+                ),
+                (dtos::ForeignChain::Ethereum, HashSet::new()),
+            ])
+        );
     }
 
     #[tokio::test]
@@ -366,7 +228,7 @@ mod tests {
                 BTreeSet::from([tls_key_for(&key1)]),
             )]));
             let (mut supporters, _resolver_task) =
-                spawn_supporters_by_foreign_chain(upstream_receiver, participants_config, 1);
+                spawn_supporters_by_foreign_chain(upstream_receiver, participants_config);
             assert!(
                 supporters
                     .borrow()
@@ -384,156 +246,5 @@ mod tests {
             assert_eq!(*supporters.borrow(), SupportersByForeignChain::new());
         });
         root.await;
-    }
-
-    #[tokio::test]
-    async fn spawn_supporters_by_foreign_chain__should_omit_chain_without_quorum_of_participants() {
-        let (root, _root_handle) = tracking::start_root_task("test-root", async move {
-            // Given: threshold 2, Bitcoin registered by one participant and a stranger.
-            let key1 = make_signing_key(1);
-            let key2 = make_signing_key(2);
-            let stranger_key = make_signing_key(9);
-            let participants_config = participants(
-                2,
-                vec![
-                    make_participant_info(1, &key1),
-                    make_participant_info(2, &key2),
-                ],
-            );
-            let upstream = BTreeMap::from([(
-                dtos::ForeignChain::Bitcoin,
-                BTreeSet::from([tls_key_for(&key1), tls_key_for(&stranger_key)]),
-            )]);
-
-            // When
-            let (_upstream_sender, upstream_receiver) = watch::channel(upstream);
-            let (supporters, _resolver_task) =
-                spawn_supporters_by_foreign_chain(upstream_receiver, participants_config, 2);
-
-            // Then: the stranger's key does not count towards the quorum.
-            assert_eq!(*supporters.borrow(), SupportersByForeignChain::new());
-        });
-        root.await;
-    }
-
-    fn bitcoin_verify_foreign_tx_request() -> VerifyForeignTxRequest {
-        VerifyForeignTxRequest {
-            id: near_indexer_primitives::CryptoHash([1; 32]).into(),
-            receipt_id: near_indexer_primitives::CryptoHash([2; 32]),
-            request: dtos::ForeignChainRpcRequest::Bitcoin(dtos::BitcoinRpcRequest {
-                tx_id: dtos::BitcoinTxId([3; 32]),
-                confirmations: 2.into(),
-                extractors: [dtos::BitcoinExtractor::BlockHash].into(),
-            }),
-            payload_version: dtos::ForeignTxPayloadVersion::V1,
-            expected_payload_hash: None,
-            timestamp_nanosec: 0,
-            domain_id: mpc_primitives::domain::DomainId(0),
-        }
-    }
-
-    fn participant_set(ids: &[u32]) -> HashSet<ParticipantId> {
-        ids.iter().copied().map(ParticipantId::from_raw).collect()
-    }
-
-    #[test]
-    fn foreign_chain_leaders_refiner__should_allow_nobody_when_chain_has_no_supporters() {
-        // Given
-        let (_sender, receiver) = watch::channel(SupportersByForeignChain::new());
-        let refiner = ForeignChainLeadersRefiner::new(receiver, Some(1));
-
-        // When
-        let refined = refiner.refine(
-            &bitcoin_verify_foreign_tx_request(),
-            &participant_set(&[0, 1]),
-        );
-
-        // Then
-        assert!(refined.is_empty());
-    }
-
-    #[test]
-    fn foreign_chain_leaders_refiner__should_intersect_supporters_with_eligible() {
-        // Given
-        let supporters = SupportersByForeignChain::from([(
-            dtos::ForeignChain::Bitcoin,
-            participant_set(&[1, 2]),
-        )]);
-        let (_sender, receiver) = watch::channel(supporters);
-        let refiner = ForeignChainLeadersRefiner::new(receiver, Some(1));
-
-        // When
-        let refined = refiner.refine(
-            &bitcoin_verify_foreign_tx_request(),
-            &participant_set(&[0, 1]),
-        );
-
-        // Then
-        assert_eq!(refined, participant_set(&[1]));
-    }
-
-    #[test]
-    fn foreign_chain_leaders_refiner__should_allow_nobody_when_eligible_supporters_below_quorum() {
-        // Given: three supporters, quorum 2, but only one supporter is eligible.
-        let supporters = SupportersByForeignChain::from([(
-            dtos::ForeignChain::Bitcoin,
-            participant_set(&[1, 2, 3]),
-        )]);
-        let (_sender, receiver) = watch::channel(supporters);
-        let refiner = ForeignChainLeadersRefiner::new(receiver, Some(2));
-
-        // When
-        let refined = refiner.refine(
-            &bitcoin_verify_foreign_tx_request(),
-            &participant_set(&[0, 1]),
-        );
-
-        // Then
-        assert!(refined.is_empty());
-    }
-
-    #[test]
-    fn foreign_chain_leaders_refiner__should_allow_supporters_when_eligible_quorum_is_met() {
-        // Given: three supporters, quorum 2, two of them eligible.
-        let supporters = SupportersByForeignChain::from([(
-            dtos::ForeignChain::Bitcoin,
-            participant_set(&[1, 2, 3]),
-        )]);
-        let (_sender, receiver) = watch::channel(supporters);
-        let refiner = ForeignChainLeadersRefiner::new(receiver, Some(2));
-
-        // When
-        let refined = refiner.refine(
-            &bitcoin_verify_foreign_tx_request(),
-            &participant_set(&[0, 1, 2]),
-        );
-
-        // Then
-        assert_eq!(refined, participant_set(&[1, 2]));
-    }
-
-    #[test]
-    fn foreign_chain_leaders_refiner__should_pick_up_republished_supporters() {
-        // Given
-        let (sender, receiver) = watch::channel(SupportersByForeignChain::new());
-        let refiner = ForeignChainLeadersRefiner::new(receiver, Some(1));
-        let eligible = participant_set(&[0, 1]);
-        assert!(
-            refiner
-                .refine(&bitcoin_verify_foreign_tx_request(), &eligible)
-                .is_empty()
-        );
-
-        // When
-        sender
-            .send(SupportersByForeignChain::from([(
-                dtos::ForeignChain::Bitcoin,
-                participant_set(&[0]),
-            )]))
-            .unwrap();
-        let refined = refiner.refine(&bitcoin_verify_foreign_tx_request(), &eligible);
-
-        // Then
-        assert_eq!(refined, participant_set(&[0]));
     }
 }
