@@ -791,6 +791,18 @@ mod tests {
 
     type BlockSpec = (&'static str, Option<&'static str>, u64);
 
+    const B1: &str = "b1";
+    const B2: &str = "b2";
+    const B2_FORK: &str = "b2_fork";
+    const B3: &str = "b3";
+    const B3_FORK: &str = "b3_fork";
+    const B4: &str = "b4";
+    const B4_FORK: &str = "b4_fork";
+    const B4_WITHOUT_PARENT: &str = "b4_without_parent";
+    const B5: &str = "b5";
+    const B5_FORK: &str = "b5_fork";
+    const B6: &str = "b6";
+
     /// Wraps [`Tester`] so that test cases can refer to blocks by name.
     struct NamedBlocks {
         tester: Tester,
@@ -1135,18 +1147,18 @@ mod tests {
     fn add_block__should_report_the_blocks_that_became_final() {
         // Given
         let mut blocks = NamedBlocks::new(4);
-        blocks.add(("b1", None, 1));
-        blocks.add(("b2", Some("b1"), 2));
+        blocks.add((B1, None, 1));
+        blocks.add((B2, Some(B1), 2));
 
         // When
-        let result = blocks.add(("b3", Some("b2"), 3));
+        let result = blocks.add((B3, Some(B2), 3));
 
         // Then
         assert_eq!(
             result,
             AddBlockResult {
                 block_status: LastKnownBlockStatus::Canonical,
-                changed_block_statuses: blocks.statuses(&[("b1", LastKnownBlockStatus::Final)]),
+                changed_block_statuses: blocks.statuses(&[(B1, LastKnownBlockStatus::Final)]),
             }
         );
     }
@@ -1156,11 +1168,11 @@ mod tests {
     fn add_block__should_report_the_blocks_that_left_the_canonical_chain() {
         // Given
         let mut blocks = NamedBlocks::new(4);
-        blocks.add(("b1", None, 1));
-        blocks.add(("b2", Some("b1"), 2));
+        blocks.add((B1, None, 1));
+        blocks.add((B2, Some(B1), 2));
 
         // When
-        let result = blocks.add(("b3_fork", Some("b1"), 3));
+        let result = blocks.add((B3_FORK, Some(B1), 3));
 
         // Then
         assert_eq!(
@@ -1168,7 +1180,7 @@ mod tests {
             AddBlockResult {
                 block_status: LastKnownBlockStatus::Canonical,
                 changed_block_statuses: blocks
-                    .statuses(&[("b2", LastKnownBlockStatus::NotCanonical)]),
+                    .statuses(&[(B2, LastKnownBlockStatus::NotCanonical)]),
             }
         );
     }
@@ -1178,12 +1190,12 @@ mod tests {
     fn add_block__should_report_the_blocks_that_returned_to_the_canonical_chain() {
         // Given
         let mut blocks = NamedBlocks::new(4);
-        blocks.add(("b1", None, 1));
-        blocks.add(("b2", Some("b1"), 2));
-        blocks.add(("b3_fork", Some("b1"), 3));
+        blocks.add((B1, None, 1));
+        blocks.add((B2, Some(B1), 2));
+        blocks.add((B3_FORK, Some(B1), 3));
 
         // When
-        let result = blocks.add(("b4", Some("b2"), 4));
+        let result = blocks.add((B4, Some(B2), 4));
 
         // Then
         assert_eq!(
@@ -1191,8 +1203,8 @@ mod tests {
             AddBlockResult {
                 block_status: LastKnownBlockStatus::Canonical,
                 changed_block_statuses: blocks.statuses(&[
-                    ("b2", LastKnownBlockStatus::Canonical),
-                    ("b3_fork", LastKnownBlockStatus::NotCanonical)
+                    (B2, LastKnownBlockStatus::Canonical),
+                    (B3_FORK, LastKnownBlockStatus::NotCanonical)
                 ]),
             }
         );
@@ -1203,14 +1215,14 @@ mod tests {
     fn add_block__should_report_the_new_canonical_chain_when_the_canonical_head_is_pruned() {
         // Given
         let mut blocks = NamedBlocks::new(5);
-        blocks.add(("b1", None, 1));
-        blocks.add(("b2", Some("b1"), 2));
-        blocks.add(("b3", Some("b2"), 3));
-        blocks.add(("b5_fork", Some("b2"), 5));
-        blocks.add(("b4", Some("b3"), 4));
+        blocks.add((B1, None, 1));
+        blocks.add((B2, Some(B1), 2));
+        blocks.add((B3, Some(B2), 3));
+        blocks.add((B5_FORK, Some(B2), 5));
+        blocks.add((B4, Some(B3), 4));
 
         // When
-        let result = blocks.add(("b5", Some("b4"), 5));
+        let result = blocks.add((B5, Some(B4), 5));
 
         // Then
         assert_eq!(
@@ -1218,9 +1230,9 @@ mod tests {
             AddBlockResult {
                 block_status: LastKnownBlockStatus::Canonical,
                 changed_block_statuses: blocks.statuses(&[
-                    ("b3", LastKnownBlockStatus::Final),
-                    ("b5_fork", LastKnownBlockStatus::Pruned),
-                    ("b4", LastKnownBlockStatus::Canonical)
+                    (B3, LastKnownBlockStatus::Final),
+                    (B5_FORK, LastKnownBlockStatus::Pruned),
+                    (B4, LastKnownBlockStatus::Canonical)
                 ]),
             }
         );
@@ -1231,12 +1243,12 @@ mod tests {
     fn add_block__should_not_report_that_a_final_block_left_the_canonical_chain() {
         // Given
         let mut blocks = NamedBlocks::new(4);
-        blocks.add(("b1", None, 1));
-        blocks.add(("b2", Some("b1"), 2));
-        blocks.add(("b3", Some("b2"), 3));
+        blocks.add((B1, None, 1));
+        blocks.add((B2, Some(B1), 2));
+        blocks.add((B3, Some(B2), 3));
 
         // When
-        let result = blocks.add(("b4_without_parent", None, 4));
+        let result = blocks.add((B4_WITHOUT_PARENT, None, 4));
 
         // Then
         assert_eq!(
@@ -1244,8 +1256,8 @@ mod tests {
             AddBlockResult {
                 block_status: LastKnownBlockStatus::Canonical,
                 changed_block_statuses: blocks.statuses(&[
-                    ("b3", LastKnownBlockStatus::NotCanonical),
-                    ("b2", LastKnownBlockStatus::NotCanonical)
+                    (B3, LastKnownBlockStatus::NotCanonical),
+                    (B2, LastKnownBlockStatus::NotCanonical)
                 ]),
             }
         );
@@ -1256,11 +1268,11 @@ mod tests {
     fn add_block__should_report_a_block_off_the_canonical_chain_as_not_canonical() {
         // Given
         let mut blocks = NamedBlocks::new(4);
-        blocks.add(("b1", None, 1));
-        blocks.add(("b2", Some("b1"), 2));
+        blocks.add((B1, None, 1));
+        blocks.add((B2, Some(B1), 2));
 
         // When
-        let result = blocks.add(("b2_fork", Some("b1"), 2));
+        let result = blocks.add((B2_FORK, Some(B1), 2));
 
         // Then
         assert_eq!(
@@ -1277,15 +1289,15 @@ mod tests {
     fn add_block__should_report_the_blocks_pruned_on_a_dead_fork_and_below_the_window() {
         // Given
         let mut blocks = NamedBlocks::new(4);
-        blocks.add(("b1", None, 1));
-        blocks.add(("b2", Some("b1"), 2));
-        blocks.add(("b3", Some("b2"), 3));
-        blocks.add(("b3_fork", Some("b2"), 3));
-        blocks.add(("b4", Some("b3"), 4));
-        blocks.add(("b4_fork", Some("b3_fork"), 4));
+        blocks.add((B1, None, 1));
+        blocks.add((B2, Some(B1), 2));
+        blocks.add((B3, Some(B2), 3));
+        blocks.add((B3_FORK, Some(B2), 3));
+        blocks.add((B4, Some(B3), 4));
+        blocks.add((B4_FORK, Some(B3_FORK), 4));
 
         // When
-        let result = blocks.add(("b5", Some("b4"), 5));
+        let result = blocks.add((B5, Some(B4), 5));
 
         // Then
         assert_eq!(
@@ -1293,10 +1305,10 @@ mod tests {
             AddBlockResult {
                 block_status: LastKnownBlockStatus::Canonical,
                 changed_block_statuses: blocks.statuses(&[
-                    ("b3", LastKnownBlockStatus::Final),
-                    ("b3_fork", LastKnownBlockStatus::Pruned),
-                    ("b4_fork", LastKnownBlockStatus::Pruned),
-                    ("b1", LastKnownBlockStatus::Pruned)
+                    (B3, LastKnownBlockStatus::Final),
+                    (B3_FORK, LastKnownBlockStatus::Pruned),
+                    (B4_FORK, LastKnownBlockStatus::Pruned),
+                    (B1, LastKnownBlockStatus::Pruned)
                 ]),
             }
         );
@@ -1307,13 +1319,13 @@ mod tests {
     fn add_block__should_report_only_the_last_status_change_of_a_block() {
         // Given
         let mut blocks = NamedBlocks::new(2);
-        blocks.add(("b1", None, 1));
-        blocks.add(("b2", Some("b1"), 2));
-        blocks.add(("b4", Some("b2"), 4));
-        blocks.add(("b5", Some("b4"), 5));
+        blocks.add((B1, None, 1));
+        blocks.add((B2, Some(B1), 2));
+        blocks.add((B4, Some(B2), 4));
+        blocks.add((B5, Some(B4), 5));
 
         // When
-        let result = blocks.add(("b6", Some("b5"), 6));
+        let result = blocks.add((B6, Some(B5), 6));
 
         // Then
         assert_eq!(
@@ -1321,9 +1333,9 @@ mod tests {
             AddBlockResult {
                 block_status: LastKnownBlockStatus::Canonical,
                 changed_block_statuses: blocks.statuses(&[
-                    ("b1", LastKnownBlockStatus::Pruned),
-                    ("b2", LastKnownBlockStatus::Pruned),
-                    ("b4", LastKnownBlockStatus::Final)
+                    (B1, LastKnownBlockStatus::Pruned),
+                    (B2, LastKnownBlockStatus::Pruned),
+                    (B4, LastKnownBlockStatus::Final)
                 ]),
             }
         );
@@ -1334,14 +1346,14 @@ mod tests {
     fn add_block__should_report_the_added_block_as_pruned_when_it_is_below_the_window() {
         // Given
         let mut blocks = NamedBlocks::new(2);
-        blocks.add(("b1", None, 1));
-        blocks.add(("b2", Some("b1"), 2));
-        blocks.add(("b4", Some("b2"), 4));
-        blocks.add(("b5", Some("b4"), 5));
-        blocks.add(("b6", Some("b5"), 6));
+        blocks.add((B1, None, 1));
+        blocks.add((B2, Some(B1), 2));
+        blocks.add((B4, Some(B2), 4));
+        blocks.add((B5, Some(B4), 5));
+        blocks.add((B6, Some(B5), 6));
 
         // When
-        let result = blocks.add(("b3_fork", Some("b2"), 3));
+        let result = blocks.add((B3_FORK, Some(B2), 3));
 
         // Then
         assert_eq!(
