@@ -42,7 +42,7 @@ pub fn decrypt_and_deserialize_keyshares(
 
 #[cfg(test)]
 mod tests {
-    use rand::{RngCore, SeedableRng as _};
+    use rand::{Rng, SeedableRng as _};
 
     use crate::keyshare::test_utils::KeysetBuilder;
 

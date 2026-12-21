@@ -38,8 +38,8 @@ export LAUNCHER_MANIFEST_DIGEST=sha256:e28cb0425db06255fe5fc7aadb79534ac63c94c7a
 # dstack VMM port (default: http://127.0.0.1:10000)
 export VMM_RPC=http://127.0.0.1:<port>
 
-# Guest OS image (default: dstack-0.6.5)
-export OS_IMAGE=dstack-0.6.5
+# Guest OS image (default: dstack-0.6.8)
+export OS_IMAGE=dstack-0.6.8
 
 # Custom NEAR accounts
 export NODE_ACCOUNT=frodo.test.near

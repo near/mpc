@@ -223,11 +223,12 @@ pub async fn run_mpc_node(mut config: StartConfig) -> anyhow::Result<()> {
     // Create Indexer and wait for indexer to be synced.
     let (indexer_exit_sender, indexer_exit_receiver) = oneshot::channel();
     // Dedicated cancellation token for the indexer thread. Cancelled after
-    // `shutdown_all_actors()` below so the indexer's terminal `listen_blocks`
+    // the actor system is stopped below so the indexer's terminal `listen_blocks`
     // race exits, its tokio runtime drops, and the Arc<RocksDB> references
     // held by its spawned monitor tasks are released — enabling
     // `RocksDB::block_until_all_instances_are_dropped()` to return.
     let indexer_shutdown_token = CancellationToken::new();
+    let actor_system = near_async::ActorSystem::new();
     let indexer_api = real::spawn_real_indexer(
         config.home_dir.clone(),
         node_config.indexer.clone(),
@@ -240,6 +241,7 @@ pub async fn run_mpc_node(mut config: StartConfig) -> anyhow::Result<()> {
         *tls_public_key,
         RecentTransactionsLogger::new(recent_tx_sender),
         indexer_shutdown_token.clone(),
+        actor_system.clone(),
     );
 
     let cancellation_token = CancellationToken::new();
@@ -311,7 +313,7 @@ pub async fn run_mpc_node(mut config: StartConfig) -> anyhow::Result<()> {
     // Stop nearcore's actor system so its tasks have a chance to commit any
     // in-flight RocksDB batches before the process exits.
     info!("Stopping nearcore actor system.");
-    near_async::shutdown_all_actors();
+    actor_system.stop();
 
     // Cancel the indexer's terminal `listen_blocks` race; that lets the
     // indexer thread's `block_on` return, its tokio runtime drop, and every

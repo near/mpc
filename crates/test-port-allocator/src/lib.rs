@@ -11,7 +11,7 @@ use std::fs::File;
 use std::net::TcpListener;
 use std::sync::Mutex;
 
-use rand::Rng;
+use rand::RngExt;
 
 /// Block-allocation arithmetic for one port space: each `test_id` owns a
 /// disjoint block of `cluster_ports` shared ports followed by `max_nodes`
@@ -220,10 +220,10 @@ const MAX_ATTEMPTS: u32 = 1000;
 /// Reserves a random TCP port behind a process-lifetime OS file lock, so no
 /// other process can grab it (unlike TOCTOU-prone bind-to-`:0`-then-drop).
 pub fn reserve_port() -> u16 {
-    let mut rng = rand::thread_rng();
+    let mut rng = rand::rng();
 
     for _ in 0..MAX_ATTEMPTS {
-        let port = rng.gen_range(RESERVE_RANGE_START..=RESERVE_RANGE_END);
+        let port = rng.random_range(RESERVE_RANGE_START..=RESERVE_RANGE_END);
         let lock_path = std::env::temp_dir().join(format!("mpc_test_reserved_port_{port}.lock"));
 
         let lock_file = match File::create(&lock_path) {

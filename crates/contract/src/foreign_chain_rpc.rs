@@ -1,6 +1,6 @@
 //! On-chain whitelist of RPC providers for foreign-chain transaction validation.
 //! Each entry in a vote batch is a per-chain snapshot (provider list + RPC response
-//! quorum); the chain's state is replaced once the protocol's signing threshold of
+//! quorum); the chain's state is replaced once the governance threshold of
 //! participants holds the same proposal.
 //!
 //! Pending votes are stored hash-only via [`Votes<V>`][crate::primitives::votes::Votes],
@@ -139,7 +139,7 @@ impl ProviderVotes {
     }
 
     /// Records `participant`'s vote for `(chain, hash)`. Returns `true` when `chain`
-    /// crosses the signing threshold (stale rows from dropped participants don't count);
+    /// crosses the governance threshold (stale rows from dropped participants don't count);
     /// on `true`, pending rows for `chain` are cleared and the caller must apply the
     /// new state.
     pub fn vote(
@@ -177,9 +177,9 @@ pub struct ForeignChainRpcWhitelist {
 impl ForeignChainRpcWhitelist {
     /// Record `participant`'s votes; replace each chain's state once
     /// `protocol_threshold` participants hold the same canonical `(providers, quorum)`
-    /// pair. `protocol_threshold` is the protocol's signing threshold (the same one
-    /// that gates threshold signatures), not to be confused with `ChainEntry.quorum`,
-    /// which is the RPC response quorum nodes use when querying the listed providers.
+    /// pair. `protocol_threshold` is the governance threshold, not to be confused with
+    /// `ChainEntry.quorum`, which is the RPC response quorum nodes use when querying the
+    /// listed providers.
     ///
     /// The input batch is a `NonEmptyBTreeMap<ForeignChain, ChainEntry>`, so two
     /// invariants are enforced at deserialize time and don't need to be re-checked

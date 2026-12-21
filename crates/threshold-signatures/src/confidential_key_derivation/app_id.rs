@@ -141,7 +141,7 @@ mod tests {
 
     use super::*;
     use rand::SeedableRng;
-    use rand_core::RngCore;
+    use rand_core::Rng;
     use std::borrow::Borrow;
     use std::collections::HashMap;
 

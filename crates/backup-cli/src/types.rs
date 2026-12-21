@@ -1,6 +1,6 @@
 use ed25519_dalek::SigningKey;
 use mpc_node::config::AesKey128;
-use rand_core::CryptoRngCore;
+use rand_core::CryptoRng;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -14,7 +14,7 @@ pub struct PersistentSecrets {
 }
 
 impl PersistentSecrets {
-    pub fn generate(rng: &mut impl CryptoRngCore) -> Self {
+    pub fn generate(rng: &mut impl CryptoRng) -> Self {
         let p2p_private_key = SigningKey::generate(rng);
         let near_signer_key = SigningKey::generate(rng);
         let local_storage_aes_key = AesKey128::generate(rng);
