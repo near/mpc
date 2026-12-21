@@ -1,0 +1,16 @@
+---
+source: crates/blaire/src/file_storage.rs
+expression: file
+---
+[
+  {
+    "account_id": "alice.near",
+    "added_by": 1,
+    "added_at": 1700000000
+  },
+  {
+    "account_id": "bob.near",
+    "added_by": 2,
+    "added_at": 1700000500
+  }
+]

@@ -1436,9 +1436,14 @@ name = "blaire"
 version = "3.20.0"
 dependencies = [
  "blaire-interface",
+ "insta",
  "near-account-id",
  "near-block-primitives",
  "near-mpc-crypto-types",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
