@@ -5,6 +5,7 @@ use crate::sandbox::{
         sandbox_mpc_contract::{SandboxMpcContract, SandboxMpcContractExt as _},
         shared_key_utils::SharedSecretKey,
         sign_utils::{self, CKDRequestTest, DomainResponseTest},
+        transactions::CallMpcContract as _,
     },
 };
 use anyhow::Context;
@@ -195,31 +196,23 @@ async fn test_contract_request_deposits_all_schemes() -> anyhow::Result<()> {
     for key in &keys {
         // Try to sign with no deposit, should fail.
         let req = DomainResponseTest::new(&mut rng, key, predecessor_id);
-        // TODO(#4741): typed calls with the deposit overridden to zero.
+        let handle = contract.as_account().call_mpc_async(contract.id());
+        let no_deposit = NearToken::from_yoctonear(0);
         let status = match &req {
             DomainResponseTest::Sign(req) => {
-                let status = contract
-                    .as_account()
-                    .call(contract.id(), method_names::SIGN)
-                    .args_json(req.request_json_args())
-                    .max_gas()
-                    .transact_async()
-                    .await?;
-                dbg!(&status);
-                status
+                handle
+                    .sign(req.args.clone())
+                    .override_deposit(no_deposit)
+                    .await?
             }
             DomainResponseTest::CKD(req) => {
-                let status = contract
-                    .as_account()
-                    .call(contract.id(), method_names::REQUEST_APP_PRIVATE_KEY)
-                    .args_json(req.request_json_args())
-                    .max_gas()
-                    .transact_async()
-                    .await?;
-                dbg!(&status);
-                status
+                handle
+                    .request_app_private_key(req.args.clone())
+                    .override_deposit(no_deposit)
+                    .await?
             }
         };
+        dbg!(&status);
 
         // Responding to the request should fail with missing request because the deposit is too low,
         // so the request should have never made it into the request queue and subsequently the MPC network.

@@ -81,7 +81,7 @@ impl CallContract for DevnetCaller {
     type Output = RpcTransactionResponse;
     type Error = anyhow::Error;
 
-    async fn call_contract(
+    async fn submit_call(
         &self,
         contract_id: &AccountId,
         call_args: FunctionCallArgs,

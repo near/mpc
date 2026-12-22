@@ -26,8 +26,11 @@ Two feature flags provide typed helpers for constructing contract calls:
 - `client` (implies `call-args`) — `MpcContractHandle`, a typed client
   generic over the transport traits of `near-contract-transport`. It is the
   single source of each method's wire format: method name, argument struct,
-  gas, and deposit. Backends implementing `ViewContract` also get typed view
-  methods.
+  gas, and deposit. Its call methods return a `ContractCall`: await it to send
+  the call, or change its gas or deposit first with `override_gas` and
+  `override_deposit`, e.g. to test that the contract rejects a call without
+  the required deposit. Backends implementing `ViewContract` also get typed
+  view methods.
 
 ```rust
 # #[cfg(feature = "client")] mod example {
