@@ -133,6 +133,10 @@ ignore = [
   # TODO(#5542): remove once nearcore pins a wasmtime release with the fix. Winch emits code through
   # Cranelift's code buffer, and upstream says code size limits don't reliably prevent the bug
   "RUSTSEC-2026-0637", # wasmtime Cranelift jump offsets overflow at the ends of their ranges
+
+  # Fixed in git2 >= 0.22.0, which no `built` release allows yet. Only our build scripts use it,
+  # through `built`, which reads the commit and the working tree status and never creates a diff.
+  "RUSTSEC-2026-0706", # git2 undefined behavior in `DiffBinaryFile::data()`
 ]
 
 [bans]

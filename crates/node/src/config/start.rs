@@ -1,7 +1,7 @@
 use crate::home_paths;
 use anyhow::Context;
 use launcher_interface::types::{PccsEndpointConfig, TeeAuthorityConfig, TeeConfig};
-use mpc_node_config::{ConfigFile, DownloadConfigType, NearInitConfig, StartConfig};
+use mpc_node_config::{DownloadConfigType, NearInitConfig, StartConfig};
 use near_mpc_bounded_collections::NonEmptyVec;
 use std::path::Path;
 use tee_authority::tee_authority::{
@@ -42,7 +42,8 @@ impl NearInitConfigExt for NearInitConfig {
 }
 
 pub trait StartConfigExt {
-    /// Ensures the NEAR node data directory is initialized.
+    /// Ensures the NEAR node data directory is initialized and its `config.json`
+    /// carries the current settings.
     fn ensure_near_initialized(&self) -> anyhow::Result<()>;
 }
 
@@ -51,22 +52,30 @@ impl StartConfigExt for StartConfig {
         let Some(near_init) = &self.near_init else {
             return Ok(());
         };
+        init_or_update_near_node(
+            &self.home_dir,
+            near_init,
+            self.node.indexer.mpc_contract_id.as_str(),
+        )
+    }
+}
 
-        let near_config_path = home_paths::near_config_file(&self.home_dir);
-        if near_config_path.exists() {
-            tracing::info!("NEAR node already initialized, skipping init");
-            return Ok(());
-        }
-
+fn init_or_update_near_node(
+    home_dir: &Path,
+    near_init: &NearInitConfig,
+    mpc_contract_id: &str,
+) -> anyhow::Result<()> {
+    let near_config_path = home_paths::near_config_file(home_dir);
+    if near_config_path.exists() {
+        tracing::info!("NEAR node already initialized, skipping init");
+    } else {
         require_tier3_public_addr(near_init)?;
 
         tracing::info!(chain_id = %near_init.chain_id, "initializing NEAR node");
-        run_near_init(near_init, &self.home_dir)?;
-
-        patch_near_config(&near_config_path, near_init, &self.node)?;
-
-        Ok(())
+        run_near_init(near_init, home_dir)?;
     }
+
+    patch_near_config(&near_config_path, near_init, mpc_contract_id)
 }
 
 /// Runs [`near_indexer::init_configs`] to create the NEAR data directory.
@@ -142,25 +151,30 @@ fn require_tier3_public_addr(near_init: &NearInitConfig) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Applies post-init patches to the NEAR node `config.json`. Overlaps with, but
-/// no longer matches, `update_near_node_config()` in `start.sh`: that script runs
+/// Applies the current settings to the NEAR node `config.json`, on first init and
+/// on every later start: TEE operators cannot edit the file inside the CVM.
+/// Leaves the file untouched when it already carries them. Overlaps with, but
+/// does not match, `update_near_node_config()` in `start.sh`: that script runs
 /// [`CliCommand::Start`](crate::cli::CliCommand::Start), which sets `near_init: None`, so this never runs there.
 fn patch_near_config(
     config_path: &Path,
     near_init: &NearInitConfig,
-    node_config: &ConfigFile,
+    mpc_contract_id: &str,
 ) -> anyhow::Result<()> {
     let raw = std::fs::read_to_string(config_path)
         .with_context(|| format!("failed to read {}", config_path.display()))?;
 
     // TODO(#2453): Deserialize into the `near_core::Config` type (currently not exported)
-    let mut config: serde_json::Value =
+    let current: serde_json::Value =
         serde_json::from_str(&raw).context("failed to parse NEAR config.json")?;
 
-    let contract_id = node_config.indexer.mpc_contract_id.to_string();
-    apply_near_config_patches(&mut config, near_init, &contract_id)?;
+    let mut patched = current.clone();
+    apply_near_config_patches(&mut patched, near_init, mpc_contract_id)?;
+    if patched == current {
+        return Ok(());
+    }
 
-    write_near_config_atomic(config_path, &config)?;
+    write_near_config_atomic(config_path, &patched)?;
 
     tracing::info!("NEAR node config.json patched successfully");
     Ok(())
@@ -272,7 +286,7 @@ pub(crate) fn read_near_config_json(home_dir: &Path) -> serde_json::Value {
 }
 
 /// Pure JSON-manipulation half of [`patch_near_config`], extracted so it can
-/// be unit-tested without filesystem I/O or constructing a full [`ConfigFile`].
+/// be unit-tested without filesystem I/O.
 fn apply_near_config_patches(
     config: &mut serde_json::Value,
     near_init: &NearInitConfig,
@@ -299,6 +313,13 @@ fn apply_near_config_patches(
         "tracked_shards_config".to_owned(),
         serde_json::json!({ "Accounts": [mpc_contract_id] }),
     );
+
+    if let Some(boot_nodes) = &near_init.boot_nodes {
+        object_at(config, &["network"])?.insert(
+            "boot_nodes".to_owned(),
+            serde_json::Value::String(boot_nodes.clone()),
+        );
+    }
 
     // Override listen addresses when running multiple nodes on one machine.
     if let Some(rpc_addr) = &near_init.rpc_addr {
@@ -773,5 +794,69 @@ mod tests {
             config,
             serde_json::json!({ "genesis_file": "genesis.json" })
         );
+    }
+
+    fn up_to_date_config_json() -> serde_json::Value {
+        serde_json::json!({
+            "genesis_file": "genesis.json",
+            "store": { "load_mem_tries_for_tracked_shards": true },
+            "network": {
+                "addr": "0.0.0.0:24568",
+                "boot_nodes": "ed25519:NEW@203.0.113.1:24567",
+                "experimental": { "tier3_public_addr": "203.0.113.10:24567" }
+            },
+            "rpc": { "addr": "0.0.0.0:3031" },
+            "state_sync": { "sync": "Peers" },
+            "tracked_shards_config": { "Accounts": ["v1.signer"] }
+        })
+    }
+
+    #[test]
+    fn init_or_update_near_node__should_apply_settings_to_existing_config() {
+        // Given
+        let home_dir = tempfile::tempdir().unwrap();
+        let outdated = serde_json::json!({
+            "genesis_file": "genesis.json",
+            "network": {
+                "addr": "0.0.0.0:24567",
+                "boot_nodes": "ed25519:OLD@198.51.100.1:24567",
+                "experimental": { "tier3_public_addr": "198.51.100.10:24567" }
+            },
+            "rpc": { "addr": "0.0.0.0:3030" },
+            "tracked_shards_config": "AllShards"
+        });
+        let config_path = home_paths::near_config_file(home_dir.path());
+        std::fs::write(&config_path, outdated.to_string()).unwrap();
+        let mut init = near_init(ChainId::Mainnet);
+        init.boot_nodes = Some("ed25519:NEW@203.0.113.1:24567".to_owned());
+        init.network_addr = Some("0.0.0.0:24568".parse().unwrap());
+        init.rpc_addr = Some("0.0.0.0:3031".parse().unwrap());
+        init.tier3_public_addr = Some("203.0.113.10:24567".parse().unwrap());
+
+        // When
+        init_or_update_near_node(home_dir.path(), &init, "v1.signer").unwrap();
+
+        // Then
+        assert_eq!(
+            read_near_config_json(home_dir.path()),
+            up_to_date_config_json()
+        );
+    }
+
+    /// The compact JSON would come back pretty-printed if the file were rewritten.
+    #[test]
+    fn init_or_update_near_node__should_not_rewrite_config_when_settings_are_unset() {
+        // Given
+        let home_dir = tempfile::tempdir().unwrap();
+        let config_path = home_paths::near_config_file(home_dir.path());
+        let compact = up_to_date_config_json().to_string();
+        std::fs::write(&config_path, &compact).unwrap();
+
+        // When
+        init_or_update_near_node(home_dir.path(), &near_init(ChainId::Mainnet), "v1.signer")
+            .unwrap();
+
+        // Then
+        assert_eq!(std::fs::read_to_string(&config_path).unwrap(), compact);
     }
 }

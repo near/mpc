@@ -18,8 +18,8 @@ pub struct StartConfig {
     pub secrets: SecretsStartConfig,
     /// TEE authority and image hash monitoring settings.
     pub tee: launcher_interface::types::TeeConfig,
-    /// NEAR node initialization settings. Required for `start-with-config-file`
-    /// so the node can self-initialize when `config.json` is absent.
+    /// NEAR node settings. Required for `start-with-config-file` so the node can
+    /// self-initialize when `config.json` is absent and update it on later starts.
     /// When using the legacy `start` command (behind `start.sh`), this is
     /// `None` because `start.sh` already ran `mpc-node init`.
     pub near_init: Option<NearInitConfig>,
@@ -100,8 +100,12 @@ pub enum LogFormat {
     Json,
 }
 
-/// NEAR node initialization configuration. Controls how the NEAR node's
+/// NEAR node configuration. [`Self::chain_id`], [`Self::genesis_path`],
+/// [`Self::download_config`] and [`Self::download_genesis`] control how the
 /// genesis and config files are bootstrapped when they don't yet exist.
+/// [`Self::boot_nodes`] and the address fields are applied to the NEAR node's
+/// `config.json` on every start; leaving one unset keeps the value already in
+/// the file.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NearInitConfig {
     pub chain_id: ChainId,
