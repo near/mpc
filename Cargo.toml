@@ -193,7 +193,7 @@ near-jsonrpc-client = "0.23.0"
 near-jsonrpc-primitives = "0.38.1"
 near-kit = { version = "0.34.1", default-features = false, features = ["rpc"] }
 near-primitives = "0.38.1"
-near-sandbox = "0.4.0"
+near-sandbox = "0.5.0"
 near-sdk = { version = "5.30.1", features = ["unstable"] }
 near-token = "0.3.4"
 near-workspaces = { version = "0.24.0", default-features = false, features = ["rustls"] }
