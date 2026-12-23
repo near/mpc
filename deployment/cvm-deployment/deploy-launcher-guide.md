@@ -38,7 +38,6 @@ Ensure the following files are present in the working directory before running t
 
 You can also use the example `.env` files under `configs/`:
 
-- `configs/kms.env`
 - `configs/sgx.env`
 
 ---
@@ -90,8 +89,6 @@ You can also use the example `.env` files under `configs/`:
 ## 💡 Examples
 
 ```bash
-# Use KMS config from configs directory
-./deploy-launcher.sh --env-file configs/kms.env
 
 # Use SGX config
 ./deploy-launcher.sh --env-file configs/sgx.env
