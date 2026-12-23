@@ -167,7 +167,7 @@ hyper = { version = "1.10.1", features = ["client", "server", "http1"] }
 hyper-util = { version = "0.1.20", features = ["tokio"] }
 inferno = { version = "0.12", default-features = false }
 insta = { version = "1.46.3", features = ["json", "redactions"] }
-itertools = "0.15.0"
+itertools = "0.16.0"
 # Must stay on the `tikv-jemalloc-sys` version that nearcore's rocksdb pulls in
 # (`links = "jemalloc"` permits one per graph); bump alongside the nearcore pin.
 jemalloc_pprof = "0.8.2"
@@ -233,8 +233,8 @@ signature = "3.0.0"
 socket2 = "0.6.3"
 statrs = { version = "0.19.1", default-features = false }
 subtle = "2.6.1"
-sui-rpc = "0.4.0"
-sui-sdk-types = "0.4.0"
+sui-rpc = "0.5.0"
+sui-sdk-types = "0.5.0"
 syn = "3.0"
 tempfile = "3.27.0"
 test-log = "0.2.20"
@@ -270,16 +270,16 @@ zeroize = { version = "1.8.2", features = ["zeroize_derive"] }
 zstd = "0.14.0"
 
 # NEAR CORE DEPENDENCIES:
-near-async = { git = "https://github.com/near/nearcore", tag = "2.15.0" }
-near-client = { git = "https://github.com/near/nearcore", tag = "2.15.0" }
-near-config-utils = { git = "https://github.com/near/nearcore", tag = "2.15.0" }
-near-crypto = { git = "https://github.com/near/nearcore", tag = "2.15.0" }
-near-indexer = { git = "https://github.com/near/nearcore", tag = "2.15.0" }
-near-indexer-primitives = { git = "https://github.com/near/nearcore", tag = "2.15.0" }
-near-o11y = { git = "https://github.com/near/nearcore", tag = "2.15.0" }
-near-store = { git = "https://github.com/near/nearcore", tag = "2.15.0" }
-near-time = { git = "https://github.com/near/nearcore", tag = "2.15.0" }
-nearcore = { git = "https://github.com/near/nearcore", tag = "2.15.0", default-features = false }
+near-async = { git = "https://github.com/near/nearcore", tag = "2.15.3" }
+near-client = { git = "https://github.com/near/nearcore", tag = "2.15.3" }
+near-config-utils = { git = "https://github.com/near/nearcore", tag = "2.15.3" }
+near-crypto = { git = "https://github.com/near/nearcore", tag = "2.15.3" }
+near-indexer = { git = "https://github.com/near/nearcore", tag = "2.15.3" }
+near-indexer-primitives = { git = "https://github.com/near/nearcore", tag = "2.15.3" }
+near-o11y = { git = "https://github.com/near/nearcore", tag = "2.15.3" }
+near-store = { git = "https://github.com/near/nearcore", tag = "2.15.3" }
+near-time = { git = "https://github.com/near/nearcore", tag = "2.15.3" }
+nearcore = { git = "https://github.com/near/nearcore", tag = "2.15.3", default-features = false }
 
 ## Outdated dependencies we cannot upgrade ##
 # This version needs to be exactly the same as in `near_sdk::schemars`
