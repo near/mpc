@@ -120,10 +120,14 @@ peer's attestation in the contract would need no protocol change. But that attes
 keys the node keeps on disk, and the node attests them again with every image it runs, so a TLS
 key leaked by a flawed image keeps passing after that image is removed. Binding the boot key in that
 attestation instead would make every restart wait for a transaction before peers accept the node.
-In return, nodes check quotes with their own copy of the quote verifier (`dcap-qvl`), which can
-disagree with the TEE verifier contract's copy. A quote that only the nodes reject shows up as
-rejected peers; a fix to the verifier reaches the nodes with a new image, not with the vote that
-updates the contract's copy.
+In return, the nodes and the contract judge a node by different attestations, and the nodes' copy
+of the quote verifier (`dcap-qvl`) can disagree with the TEE verifier contract's. Under
+enforcement, a node that only its peers reject is cut off. One that only the contract rejects
+still takes part in computations, since its evidence shows approved code in a CVM; the contract
+refuses the responses it submits as leader, so those requests wait for a
+[backup leader](https://github.com/near/mpc/blob/5e8872a2555555619a941217c8a951b5095facc2/crates/node/src/requests/queue.rs#L45-L47).
+A fix to the verifier reaches the nodes with a new image, not with the vote that updates the
+contract's copy.
 
 **Sign each connection with a key that never leaves memory.** In TLS 1.3, the only version the mesh
 allows, no two connections share an exporter value, even if the attacker is one end of each
@@ -167,10 +171,11 @@ more days, and a certificate that Intel's root CRL revokes for up to a year.
 
 **Under enforcement, the contract checks the caller instead of pausing.** The pause is also what
 keeps a participant with an invalid attestation from responding to requests: the
-[caller check](https://github.com/near/mpc/blob/5e8872a2555555619a941217c8a951b5095facc2/crates/contract/src/api/authorization.rs#L36-L40)
+[caller check](https://github.com/near/mpc/blob/5e8872a2555555619a941217c8a951b5095facc2/crates/contract/src/api/authorization.rs#L36-L63)
 doesn't look at whether the caller's attestation still passes. With enforcement on, that check
-does. A pause then adds nothing, since such a participant can neither connect nor respond, and it
-lets a single participant halt signing
+does. A pause would then add nothing: a node takes part in computations only while its evidence
+passes, and responds only while its attestation in the contract does. It would still let a single
+participant halt signing
 ([#4955](https://github.com/near/mpc/pull/4955#issuecomment-6857354855)). Pausing only while too
 few participants hold a valid attestation, as proposed on
 [#1087](https://github.com/near/mpc/issues/1087#issuecomment-6631971044), would refuse requests at
@@ -201,8 +206,9 @@ nodes are offline; a pause that participants control is tracked in
   the allowlist. Restarting the node doesn't change that, since a quote carries no time.
 - Key generation and resharing wait until every participant they involve is connected
   ([`leader_wait_for_all_connected`](https://github.com/near/mpc/blob/5e8872a2555555619a941217c8a951b5095facc2/crates/node/src/network.rs#L280-L287)).
-  A participant that fails the check blocks them until it attests again or a vote removes it; the
-  resharing that removes it doesn't involve it.
+  Each of them also confirms the result to the contract. A participant rejected by its peers or by
+  the contract blocks them until it attests again or a vote removes it; the resharing that removes
+  it doesn't involve it.
 - Nodes can disagree about a peer: briefly, while one has not yet read an allowlist change, or for a
   whole rollout, if two releases verify quotes differently. A leader may then pick a peer that
   another node rejects; that computation fails and is retried.
