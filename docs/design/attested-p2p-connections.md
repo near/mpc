@@ -140,8 +140,9 @@ version.
 
 **A node in a CVM accepts only TDX evidence.** Nodes outside a CVM send mock evidence and accept it
 from each other. A node in a CVM rejects it, although the contract still accepts mock attestations
-([#823](https://github.com/near/mpc/issues/823)). In return, a network that mixes nodes inside and
-outside CVMs can't turn enforcement on.
+([#823](https://github.com/near/mpc/issues/823)). Whether a node is in a CVM comes from its launcher
+configuration, which the allowlists cover, not from a setting its operator can change. In return,
+a network that mixes nodes inside and outside CVMs can't turn enforcement on.
 
 **Reuse the collateral, keep it on disk, and refresh it on open connections.** A node sends the
 newest collateral that passed its own check, and keeps it on disk, so it can connect without asking
@@ -185,13 +186,14 @@ One PR per step; each step waits for the one before.
    and boot public keys; the signed message: a fixed label, the signer's role and the exporter
    value; and the evidence with its verification.
 2. Node, report-only: the boot key and its quote at start, the collateral kept on disk and sent
-   again when newer, and the exchange behind a new network protocol version. When both peers speak
-   it, they exchange and verify evidence, check again on allowlist changes, new collateral and
-   expiry, and only log and count failures, on both sides; an alert on that count goes live with
-   the release, and the [node operator metrics guide](../guide/node-operator-metrics.md) lists it.
-   A node without evidence still connects, and peers on older versions connect as before. Tests
-   run both ends over an in-memory TLS connection, and an e2e test checks that a node sending
-   invalid mock evidence is reported.
+   again when newer, mock evidence sent again before it expires, and the exchange behind a new
+   network protocol version. When both peers speak it, they exchange and verify evidence, check
+   again on allowlist changes, new collateral and expiry, and only log and count failures, on both
+   sides; an alert on that count goes live with the release, and the
+   [node operator metrics guide](../guide/node-operator-metrics.md) lists it. A node without
+   evidence still connects, and peers on older versions connect as before. Tests run both ends over
+   an in-memory TLS connection, and an e2e test checks that a node sending invalid mock evidence is
+   reported.
 3. Enforcement, behind a contract config value that participants vote on. While it is set, a failed
    check closes the connection, peers on older protocol versions are refused, and `verify_tee` no
    longer stops requests. e2e tests check that a node with invalid evidence is cut off and that the
