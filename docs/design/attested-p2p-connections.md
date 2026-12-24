@@ -202,9 +202,8 @@ One PR per step; each step waits for the one before.
    only while too few participants have valid attestations to sign; `verify_tee` and attestation
    submissions both pause and resume by that rule. Turning it on closes open connections that
    haven't passed the check and applies that rule at once; turning it off brings back the pause on
-   any invalid attestation. e2e tests check that a node with invalid
-   evidence is cut off and that the others keep signing. The docs that describe the pause are
-   updated: the threat model (T11),
+   any invalid attestation. e2e tests check that a node with invalid evidence is cut off and that
+   the others keep signing. The docs that describe the pause are updated: the threat model (T11),
    [Securing MPC with TEE](./securing-mpc-with-tee/securing-mpc-with-tee.md),
    [TEE lifecycle](./tee-lifecycle.md), the [TDX TCB status guide](../guide/tdx-tcb-status.md), the
    [TDX operator guide](../guide/running-an-mpc-node-in-tdx-external-guide/running-an-mpc-node-in-tdx-external-guide.md),
