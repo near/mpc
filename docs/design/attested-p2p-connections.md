@@ -104,9 +104,10 @@ when an allowlist changes or the evidence expires, and closes the connection if 
 
 A leader already picks a computation's participants only among peers it considers alive, which
 requires a connection in both directions, so excluding a peer needs no change to the MPC protocols.
-Participants vote to turn enforcement on, and with it the contract no longer halts all requests
-when one participant's attestation is invalid, as
-[suggested on #4955](https://github.com/near/mpc/pull/4955#issuecomment-6857354855).
+Participants vote to turn enforcement on; from then on the contract pauses requests only while too
+few participants have valid attestations to sign, instead of whenever one is invalid, as suggested
+on [#4955](https://github.com/near/mpc/pull/4955#issuecomment-6857354855) and
+[#1087](https://github.com/near/mpc/issues/1087#issuecomment-6631971044).
 
 ## Decisions
 
@@ -191,31 +192,32 @@ One PR per step; each step waits for the one before.
    verify evidence; each node sends newer collateral, or new mock evidence before the old expires,
    over the connections it dialed; and peers check again on allowlist changes, new collateral and
    expiry. Failed checks and connections without evidence are only logged and counted, on both
-   sides, with an alert on that count from this release on; peers on older versions are counted
-   apart. The [node operator metrics guide](../guide/node-operator-metrics.md) lists both counts.
-   Tests run both ends over an in-memory TLS connection, and an e2e test checks that a node sending
-   invalid mock evidence is reported.
+   sides, with an alert on that count from this release on. Peers on older versions, and mock
+   evidence that a node in a CVM receives, are counted apart, outside the alert. The
+   [node operator metrics guide](../guide/node-operator-metrics.md) lists the counts. Tests run both
+   ends over an in-memory TLS connection, and an e2e test checks that a node sending invalid mock
+   evidence is reported.
 3. Enforcement, behind a contract config value that participants vote on. While it is set, a failed
-   check closes the connection, peers on older protocol versions are refused, and whether the
-   contract accepts requests no longer depends on attestations. Turning it on closes open
-   connections that haven't passed the check and lifts a pause already in effect; turning it off
-   lets `verify_tee` pause requests again. e2e tests check that a node with invalid evidence is cut
-   off and that the others keep signing. The docs that describe the pause are updated: the
-   threat model (T11), [Securing MPC with TEE](./securing-mpc-with-tee/securing-mpc-with-tee.md),
+   check closes the connection, peers on older protocol versions are refused, and `verify_tee`
+   pauses requests only while too few participants have valid attestations to sign. Turning it on
+   closes open connections that haven't passed the check and applies that rule at once; turning it
+   off brings back the pause on any invalid attestation. e2e tests check that a node with invalid
+   evidence is cut off and that the others keep signing. The docs that describe the pause are
+   updated: the threat model (T11),
+   [Securing MPC with TEE](./securing-mpc-with-tee/securing-mpc-with-tee.md),
    [TEE lifecycle](./tee-lifecycle.md), the [TDX TCB status guide](../guide/tdx-tcb-status.md), the
-   [node operator metrics guide](../guide/node-operator-metrics.md) and the
+   [TDX operator guide](../guide/running-an-mpc-node-in-tdx-external-guide/running-an-mpc-node-in-tdx-external-guide.md),
+   the [node operator metrics guide](../guide/node-operator-metrics.md) and the
    [attestation verifier contract](./attestation-verifier-contract.md) design. A network votes the
-   value on once only node images with this step remain allowed and both counts from step 2 stay at
-   zero, since a node on an older image ignores the value. It can vote the value off again without
-   a release.
+   value on once only node images with this step remain allowed and every count from step 2 stays
+   at zero, since a node on an older image ignores the value. It can vote the value off again
+   without a release.
 
-## Open questions
+## Open question
 
-1. Should enforcement wait for [#398](https://github.com/near/mpc/issues/398), so that leaders pick
-   only participants that see each other as connected? Without it, computations that need two
-   peers that disagree keep failing.
-2. Should `accept_requests` stay, as a pause that participants vote on
-   ([#4832](https://github.com/near/mpc/issues/4832)), once `verify_tee` no longer sets it?
+Should enforcement wait for [#398](https://github.com/near/mpc/issues/398), so that leaders pick
+only participants that see each other as connected? Without it, computations that need two peers
+that disagree keep failing.
 
 ## Possible follow-ups
 
