@@ -190,22 +190,22 @@ One PR per step; each step waits for the one before.
    exchange behind a new network protocol version. When both peers speak it, they exchange and
    verify evidence; each node sends newer collateral, or new mock evidence before the old expires,
    over the connections it dialed; and peers check again on allowlist changes, new collateral and
-   expiry. Failures, connections without evidence and peers on older versions are only logged and
-   counted, on both sides; an alert on that count goes live with the release, and the
-   [node operator metrics guide](../guide/node-operator-metrics.md) lists it. Tests run both ends
-   over an in-memory TLS connection, and an e2e test checks that a node sending invalid mock
-   evidence is reported.
+   expiry. Failed checks and connections without evidence are only logged and counted, on both
+   sides, with an alert on that count from this release on; peers on older versions are counted
+   apart. The [node operator metrics guide](../guide/node-operator-metrics.md) lists both counts.
+   Tests run both ends over an in-memory TLS connection, and an e2e test checks that a node sending
+   invalid mock evidence is reported.
 3. Enforcement, behind a contract config value that participants vote on. While it is set, a failed
-   check closes the connection, peers on older protocol versions are refused, and `verify_tee` no
-   longer stops requests; turning it on also closes open connections that haven't passed the
-   check. e2e tests check that a node with invalid evidence is cut off and that the others keep
-   signing. The docs that describe the pause are updated: the threat model (T11),
-   [Securing MPC with TEE](./securing-mpc-with-tee/securing-mpc-with-tee.md),
+   check closes the connection, peers on older protocol versions are refused, and whether the
+   contract accepts requests no longer depends on attestations. Turning it on closes open
+   connections that haven't passed the check and lifts a pause already in effect; turning it off
+   lets `verify_tee` pause requests again. e2e tests check that a node with invalid evidence is cut
+   off and that the others keep signing. The docs that describe the pause are updated: the
+   threat model (T11), [Securing MPC with TEE](./securing-mpc-with-tee/securing-mpc-with-tee.md),
    [TEE lifecycle](./tee-lifecycle.md), the [TDX TCB status guide](../guide/tdx-tcb-status.md), the
    [node operator metrics guide](../guide/node-operator-metrics.md) and the
    [attestation verifier contract](./attestation-verifier-contract.md) design. A network votes the
-   value on once every node runs this release and no connection reports a failure, and can vote it
-   off again without a release.
+   value on once both counts from step 2 stay at zero, and can vote it off again without a release.
 
 ## Open questions
 
