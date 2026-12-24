@@ -16,19 +16,19 @@ impl SignRequestStorage {
         Ok(Self { db, add_sender: tx })
     }
 
-    /// Errors if the request is already in the database or the write fails.
-    /// Otherwise, inserts the request and returns Ok(()).
-    pub fn add(&self, request: &SignatureRequest) -> anyhow::Result<(), anyhow::Error> {
+    /// If given request is already in the database, returns false.
+    /// Otherwise, inserts the request and returns true.
+    pub fn add(&self, request: &SignatureRequest) -> anyhow::Result<bool, anyhow::Error> {
         let key = borsh::to_vec(&request.id.yield_receipt_id())?;
         if self.db.get(DBCol::SignRequest, &key)?.is_some() {
-            return Err(anyhow::anyhow!("signature request already exists"));
+            return Ok(false);
         }
         let value_ser = serde_json::to_vec(&request)?;
         let mut update = self.db.update();
         update.put(DBCol::SignRequest, &key, &value_ser);
         update.commit()?;
         let _ = self.add_sender.send(request.id);
-        Ok(())
+        Ok(true)
     }
 
     /// Returns when a signature request with given id is present, then returns it.
@@ -78,19 +78,19 @@ impl CKDRequestStorage {
         Ok(Self { db, add_sender: tx })
     }
 
-    /// Errors if the request is already in the database or the write fails.
-    /// Otherwise, inserts the request and returns Ok(()).
-    pub fn add(&self, request: &CKDRequest) -> anyhow::Result<(), anyhow::Error> {
+    /// If given request is already in the database, returns false.
+    /// Otherwise, inserts the request and returns true.
+    pub fn add(&self, request: &CKDRequest) -> anyhow::Result<bool, anyhow::Error> {
         let key = borsh::to_vec(&request.id.yield_receipt_id())?;
         if self.db.get(DBCol::CKDRequest, &key)?.is_some() {
-            return Err(anyhow::anyhow!("CKD request already exists"));
+            return Ok(false);
         }
         let value_ser = serde_json::to_vec(&request)?;
         let mut update = self.db.update();
         update.put(DBCol::CKDRequest, &key, &value_ser);
         update.commit()?;
         let _ = self.add_sender.send(request.id);
-        Ok(())
+        Ok(true)
     }
 
     /// Returns when a ckd request with given id is present, then returns it.
@@ -140,19 +140,19 @@ impl VerifyForeignTransactionRequestStorage {
         Ok(Self { db, add_sender: tx })
     }
 
-    /// Errors if the request is already in the database or the write fails.
-    /// Otherwise, inserts the request and returns Ok(()).
-    pub fn add(&self, request: &VerifyForeignTxRequest) -> anyhow::Result<(), anyhow::Error> {
+    /// If given request is already in the database, returns false.
+    /// Otherwise, inserts the request and returns true.
+    pub fn add(&self, request: &VerifyForeignTxRequest) -> anyhow::Result<bool, anyhow::Error> {
         let key = borsh::to_vec(&request.id.yield_receipt_id())?;
         if self.db.get(DBCol::VerifyForeignTxRequest, &key)?.is_some() {
-            return Err(anyhow::anyhow!("verification request already exists"));
+            return Ok(false);
         }
         let value_ser = serde_json::to_vec(&request)?;
         let mut update = self.db.update();
         update.put(DBCol::VerifyForeignTxRequest, &key, &value_ser);
         update.commit()?;
         let _ = self.add_sender.send(request.id);
-        Ok(())
+        Ok(true)
     }
 
     /// Returns when a verify foreign tx request with given id is present, then returns it.
@@ -228,9 +228,8 @@ mod tests {
             tweak: Tweak::new([0; 32]),
             domain: DomainId::legacy_ecdsa_id(),
         };
-        storage.add(&req1).unwrap();
-        let err = storage.add(&req1).unwrap_err();
-        assert_eq!(err.to_string(), "signature request already exists");
+        assert!(storage.add(&req1).unwrap());
+        assert!(!storage.add(&req1).unwrap());
         let _ = storage
             .get(req1.id)
             .await
@@ -275,9 +274,8 @@ mod tests {
             timestamp_nanosec: 0,
             domain_id: DomainId::legacy_ecdsa_id(),
         };
-        storage.add(&req1).unwrap();
-        let err = storage.add(&req1).unwrap_err();
-        assert_eq!(err.to_string(), "CKD request already exists");
+        assert!(storage.add(&req1).unwrap());
+        assert!(!storage.add(&req1).unwrap());
         let _ = storage
             .get(req1.id)
             .await

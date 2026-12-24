@@ -131,7 +131,10 @@ impl EcdsaSignatureProvider {
                 ) {
                     Ok(participants) => participants,
                     Err(e) => {
-                        tracing::warn!("Can't choose active participants for a triple: {}", e);
+                        tracing::warn!(
+                            "Can't choose active participants for a triple: {}. Sleeping",
+                            e
+                        );
                         // that should not happen often, so sleeping here is okay
                         tokio::time::sleep(Duration::from_millis(100)).await;
                         continue;
@@ -183,15 +186,15 @@ impl EcdsaSignatureProvider {
                                 Duration::from_secs(config_clone.timeout_sec),
                             )
                             .await?;
-
+                            let mut result = Ok(());
                             for (i, paired_triple) in triples.into_iter().enumerate() {
                                 let id = id_start.add_to_counter(i.try_into()?)?;
                                 if let Err(err) = triple_store.add_owned(id, paired_triple) {
                                     tracing::error!(?err, ?id, "failed to store owned triple");
+                                    result = Err(err);
                                 }
                             }
-
-                            anyhow::Ok(())
+                            result
                         }),
                 );
                 // Before issuing another one, wait a bit. This can dramatically

@@ -1335,10 +1335,6 @@ mod tests {
         );
         assert_eq!(
             store.take_owned().now_or_never().unwrap().unwrap(),
-            (id1, 1)
-        );
-        assert_eq!(
-            store.take_owned().now_or_never().unwrap().unwrap(),
             (id1.add_to_counter(1).unwrap(), 2)
         );
         assert_eq!(

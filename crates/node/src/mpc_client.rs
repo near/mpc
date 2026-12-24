@@ -294,17 +294,17 @@ impl MpcClient {
                         match request {
                             Request::Signature(request) => {
                                 if let Err(err) = self.sign_request_store.add(request) {
-                                        tracing::warn!(?err, "sign request not stored");
+                                        tracing::error!(?err, "sign request not stored");
                                 }
                             }
                             Request::CKD(request) => {
                                 if let Err(err) = self.ckd_request_store.add(request) {
-                                    tracing::warn!(?err, "ckd request not stored");
+                                    tracing::error!(?err, "ckd request not stored");
                                 }
                             }
                             Request::VerifyForeignTx(request) => {
                                 if let Err(err) = self.verify_foreign_tx_request_store.add(request) {
-                                    tracing::warn!(?err, "verify foreign tx request not stored");
+                                    tracing::error!(?err, "verify foreign tx request not stored");
                                 }
                             }
                         }
