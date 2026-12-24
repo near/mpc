@@ -162,7 +162,9 @@ impl MpcClient {
             async move {
                 let _clear_on_drop = ClearOwnedAssetGaugesOnDrop;
                 loop {
-                    ecdsa.report_asset_metrics();
+                    if let Err(err) = ecdsa.report_asset_metrics() {
+                        tracing::warn!("failed to report owned-asset metrics: {err:#}");
+                    }
                     tokio::time::sleep(ASSET_METRICS_REPORTING_INTERVAL).await;
                 }
             }
@@ -174,7 +176,6 @@ impl MpcClient {
                 MpcClient::monitor_passive_channels_inner(channel_receiver, self.clone()),
             )
         };
-
         let monitor_chain = {
             let chain_txn_sender = chain_txn_sender.clone();
             tracking::spawn(
@@ -292,13 +293,19 @@ impl MpcClient {
                     for request in &requests_update.requests {
                         match request {
                             Request::Signature(request) => {
-                                self.sign_request_store.add(request);
+                                if let Err(err) = self.sign_request_store.add(request) {
+                                        tracing::error!(?err, "sign request not stored");
+                                }
                             }
                             Request::CKD(request) => {
-                                self.ckd_request_store.add(request);
+                                if let Err(err) = self.ckd_request_store.add(request) {
+                                    tracing::error!(?err, "ckd request not stored");
+                                }
                             }
                             Request::VerifyForeignTx(request) => {
-                                self.verify_foreign_tx_request_store.add(request);
+                                if let Err(err) = self.verify_foreign_tx_request_store.add(request) {
+                                    tracing::error!(?err, "verify foreign tx request not stored");
+                                }
                             }
                         }
                     }

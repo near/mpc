@@ -228,8 +228,11 @@ mod tests {
             reconstruction_threshold,
             &all_participants,
         );
-        let id = triple_store.generate_and_reserve_id();
-        triple_store.add_owned(id, test_utils::make_triple(&all_participants, &mut rng));
+
+        let id = triple_store.generate_and_reserve_id().unwrap();
+        triple_store
+            .add_owned(id, test_utils::make_triple(&all_participants, &mut rng))
+            .unwrap();
         let v2_key = test_utils::triple_v2_key(reconstruction_threshold, id);
         // Sanity: the row really is in the TripleV2 column.
         assert!(db.get(DBCol::TripleV2, &v2_key).unwrap().is_some());
@@ -290,8 +293,10 @@ mod tests {
             reconstruction_threshold,
             &all_participants,
         );
-        let id = triple_store.generate_and_reserve_id();
-        triple_store.add_owned(id, test_utils::make_triple(&active_subset, &mut rng));
+        let id = triple_store.generate_and_reserve_id().unwrap();
+        triple_store
+            .add_owned(id, test_utils::make_triple(&active_subset, &mut rng))
+            .unwrap();
         let v2_key = test_utils::triple_v2_key(reconstruction_threshold, id);
 
         // Seed epoch_data, then run cleanup with one participant's TLS rotated
@@ -345,10 +350,12 @@ mod tests {
         // Even an outright-stale peer-owned triple stays put — the peer cleans
         // its own.
         let peer_id = UniqueId::new(peer, 100, 0);
-        triple_store.add_unowned(
-            peer_id,
-            test_utils::make_triple(&all_participants, &mut rng),
-        );
+        triple_store
+            .add_unowned(
+                peer_id,
+                test_utils::make_triple(&all_participants, &mut rng),
+            )
+            .unwrap();
         let v2_key = test_utils::triple_v2_key(reconstruction_threshold, peer_id);
 
         cleanup::delete_stale_triples(
