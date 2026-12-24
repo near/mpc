@@ -9,7 +9,7 @@ the choices behind it. Tracking issue: [#5160](https://github.com/near/mpc/issue
 
 MPC nodes run in Intel TDX confidential VMs (CVMs) managed by dstack. A node proves what it runs
 with an
-[attestation](https://github.com/near/mpc/blob/5e8872a2555555619a941217c8a951b5095facc2/crates/mpc-attestation/src/attestation.rs#L33-L36),
+[attestation](https://github.com/near/mpc/blob/5e8872a2555555619a941217c8a951b5095facc2/crates/attestation/src/attestation.rs#L38-L42),
 made of:
 
 - a TDX quote, in which a key that Intel certifies signs the CVM's measurements and report data
@@ -97,7 +97,8 @@ The receiver checks the attestation with
 [`Attestation::verify_locally`](https://github.com/near/mpc/blob/5e8872a2555555619a941217c8a951b5095facc2/crates/mpc-attestation/src/attestation.rs#L396),
 expecting report data built from the peer's TLS key and boot public key, then checks the signature.
 Only then may the connection replace an earlier one from the same peer, so a stolen TLS key can't
-push the real node off. While the connection is up, the receiver re-checks the peer with
+take over the real node's connection. While the connection is up, the receiver re-checks the peer
+with
 [`VerifiedAttestation::re_verify`](https://github.com/near/mpc/blob/5e8872a2555555619a941217c8a951b5095facc2/crates/mpc-attestation/src/attestation.rs#L274)
 when an allowlist changes or the evidence expires, and closes the connection if that fails.
 
@@ -130,11 +131,12 @@ generate quotes at will. In return, a node makes one more quote when it starts.
 
 **Send the evidence after the TLS handshake, not in the certificate.** Classic RA-TLS, as in dstack,
 puts the quote into the TLS certificate. A quote there can't cover the exporter value, which exists
-only after the handshake, and an
-[IETF draft](https://www.ietf.org/archive/id/draft-intra-handshake-fail-24.html) finds evidence
-carried inside the handshake open to relay attacks and points to attesting after the handshake
-instead. Peers keep identifying each other by the Ed25519 TLS key in the contract. In return,
-connecting takes one more round trip, and the exchange needs a new network protocol version.
+only after the handshake. The IETF draft
+[Intra-handshake (aka Early) Attestation Considered Harmful](https://www.ietf.org/archive/id/draft-intra-handshake-fail-24.html)
+also finds evidence carried inside the handshake open to relay attacks, and points to attesting
+after it instead. Peers keep identifying each other by the Ed25519 TLS key in the contract. In
+return, connecting takes one more round trip, and the exchange needs a new network protocol
+version.
 
 **A node in a CVM accepts only TDX evidence.** Nodes outside a CVM send mock evidence and accept it
 from each other. A node in a CVM rejects it, although the contract still accepts mock attestations
@@ -159,7 +161,9 @@ until its older collateral expires, at most 30 days after Intel issued it.
 ## Good to know
 
 - Only participants reach the exchange, since the TLS key check comes first, and the exchange is
-  bounded in size and time.
+  bounded in size and time. A stolen TLS key still lets its holder keep the real node from
+  reconnecting, by filling that participant's connection slots with exchanges that stall until
+  they time out.
 - A node that can't get its quote at start, or has no unexpired collateral, can't set up
   connections until it does. If no node has unexpired collateral, for example because Intel
   publishes none in time, signing stops.
@@ -184,9 +188,10 @@ One PR per step; each step waits for the one before.
    again when newer, and the exchange behind a new network protocol version. When both peers speak
    it, they exchange and verify evidence, check again on allowlist changes, new collateral and
    expiry, and only log and count failures, on both sides; an alert on that count goes live with
-   the release. A node without evidence still connects, and peers on older versions connect as
-   before. Tests run both ends over an in-memory TLS connection, and an e2e test checks that a node
-   sending invalid mock evidence is reported.
+   the release, and the [node operator metrics guide](../guide/node-operator-metrics.md) lists it.
+   A node without evidence still connects, and peers on older versions connect as before. Tests
+   run both ends over an in-memory TLS connection, and an e2e test checks that a node sending
+   invalid mock evidence is reported.
 3. Enforcement, behind a contract config value that participants vote on. While it is set, a failed
    check closes the connection, peers on older protocol versions are refused, and `verify_tee` no
    longer stops requests. e2e tests check that a node with invalid evidence is cut off and that the
