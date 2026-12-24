@@ -166,9 +166,9 @@ collateral expires, at most 30 days after Intel issued it.
   bounded in size and time. A stolen TLS key still lets its holder keep the real node from
   reconnecting, by filling that participant's connection slots with exchanges that stall until
   they time out.
-- A node that can't get its quote at start, or has no unexpired collateral, can't set up
-  connections until it does. If no node has unexpired collateral, for example because Intel
-  publishes none in time, signing stops.
+- While enforcement is on, a node that can't get its quote at start, or has no unexpired
+  collateral, can't set up connections until it does. If no node has unexpired collateral, for
+  example because Intel publishes none in time, signing stops.
 - Key generation and resharing wait until every participant they involve is connected
   ([`leader_wait_for_all_connected`](https://github.com/near/mpc/blob/5e8872a2555555619a941217c8a951b5095facc2/crates/node/src/network.rs#L280-L287)).
   A participant that fails the check blocks them until it attests again or a vote removes it; the
@@ -205,7 +205,9 @@ One PR per step; each step waits for the one before.
    [TEE lifecycle](./tee-lifecycle.md), the [TDX TCB status guide](../guide/tdx-tcb-status.md), the
    [node operator metrics guide](../guide/node-operator-metrics.md) and the
    [attestation verifier contract](./attestation-verifier-contract.md) design. A network votes the
-   value on once both counts from step 2 stay at zero, and can vote it off again without a release.
+   value on once only node images with this step remain allowed and both counts from step 2 stay at
+   zero, since a node on an older image ignores the value. It can vote the value off again without
+   a release.
 
 ## Open questions
 
