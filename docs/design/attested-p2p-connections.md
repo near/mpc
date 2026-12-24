@@ -198,10 +198,11 @@ One PR per step; each step waits for the one before.
    ends over an in-memory TLS connection, and an e2e test checks that a node sending invalid mock
    evidence is reported.
 3. Enforcement, behind a contract config value that participants vote on. While it is set, a failed
-   check closes the connection, peers on older protocol versions are refused, and `verify_tee`
-   pauses requests only while too few participants have valid attestations to sign. Turning it on
-   closes open connections that haven't passed the check and applies that rule at once; turning it
-   off brings back the pause on any invalid attestation. e2e tests check that a node with invalid
+   check closes the connection, peers on older protocol versions are refused, and requests pause
+   only while too few participants have valid attestations to sign; `verify_tee` and attestation
+   submissions both pause and resume by that rule. Turning it on closes open connections that
+   haven't passed the check and applies that rule at once; turning it off brings back the pause on
+   any invalid attestation. e2e tests check that a node with invalid
    evidence is cut off and that the others keep signing. The docs that describe the pause are
    updated: the threat model (T11),
    [Securing MPC with TEE](./securing-mpc-with-tee/securing-mpc-with-tee.md),
