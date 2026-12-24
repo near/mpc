@@ -112,8 +112,8 @@ when one participant's attestation is invalid, as
 
 **Check a proof made for the connection, not the attestation in the contract.** Looking up the
 peer's attestation in the contract would need no protocol change. But that attestation binds only
-the TLS key, which the node keeps on disk and attests again with every image it runs, so a copy
-leaked by a flawed image keeps passing after that image is removed. Binding the boot key in that
+keys the node keeps on disk, and the node attests them again with every image it runs, so a TLS
+key leaked by a flawed image keeps passing after that image is removed. Binding the boot key in that
 attestation instead would make every restart wait for a transaction before peers accept the node.
 In return, nodes check quotes with their own copy of the quote verifier (`dcap-qvl`), which can
 disagree with the TEE verifier contract's copy; a disagreement shows up as rejected peers.
