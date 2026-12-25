@@ -26,11 +26,13 @@ use crate::types::SignatureId;
 use mpc_primitives::ReconstructionThreshold;
 use mpc_primitives::domain::{DomainId, Protocol};
 use std::sync::Arc;
+use threshold_signatures::DkgOutput;
 use threshold_signatures::MaxMalicious;
 use threshold_signatures::ReconstructionThreshold as TSReconstructionThreshold;
 use threshold_signatures::ecdsa::{KeygenOutput, Secp256K1Sha256, Signature};
 use threshold_signatures::frost_secp256k1::VerifyingKey;
 use threshold_signatures::frost_secp256k1::keys::SigningShare;
+use zeroize::Zeroizing;
 
 pub struct RobustEcdsaSignatureProvider {
     config: Arc<ConfigFile>,
@@ -81,9 +83,10 @@ impl RobustEcdsaSignatureProvider {
 impl SignatureProvider for RobustEcdsaSignatureProvider {
     type PublicKey = VerifyingKey;
     type SecretShare = SigningShare;
-    type KeygenOutput = KeygenOutput;
+    type DkgOutput = DkgOutput<Secp256K1Sha256>;
     type Signature = Signature;
     type TaskId = RobustEcdsaTaskId;
+    type RequestId = SignatureId;
 
     async fn make_signature(
         &self,
@@ -98,7 +101,7 @@ impl SignatureProvider for RobustEcdsaSignatureProvider {
     async fn run_key_generation_client(
         reconstruction_threshold: TSReconstructionThreshold,
         channel: NetworkTaskChannel,
-    ) -> anyhow::Result<Self::KeygenOutput> {
+    ) -> anyhow::Result<Self::DkgOutput> {
         EcdsaSignatureProvider::run_key_generation_client_internal(
             reconstruction_threshold,
             channel,
@@ -109,11 +112,11 @@ impl SignatureProvider for RobustEcdsaSignatureProvider {
     async fn run_key_resharing_client(
         new_reconstruction_threshold: TSReconstructionThreshold,
         old_reconstruction_threshold: TSReconstructionThreshold,
-        my_share: Option<SigningShare>,
+        my_share: Option<Zeroizing<SigningShare>>,
         public_key: VerifyingKey,
         old_participants: &ParticipantsConfig,
         channel: NetworkTaskChannel,
-    ) -> anyhow::Result<Self::KeygenOutput> {
+    ) -> anyhow::Result<Self::DkgOutput> {
         EcdsaSignatureProvider::run_key_resharing_client_internal(
             new_reconstruction_threshold,
             old_reconstruction_threshold,
@@ -137,7 +140,7 @@ impl SignatureProvider for RobustEcdsaSignatureProvider {
                 RobustEcdsaTaskId::Signature { id } => {
                     ROBUST_ECDSA_TASK_MONITORS
                         .make_signature_follower
-                        .instrument(self.make_signature_follower(channel, id))
+                        .instrument(self.make_signature_follower(channel, id.into()))
                         .await?;
                 }
             },
@@ -157,7 +160,7 @@ impl SignatureProvider for RobustEcdsaSignatureProvider {
 
 /// Derives `(num_signers, max_malicious)` for robust-ECDSA from the domain's
 /// reconstruction threshold `t`, with `num_signers` taken from
-/// [`Protocol::required_active_signers`] so node and contract agree on it.
+/// [`Protocol::signing_threshold`] so node and contract agree on it.
 /// Returns an error if `t < 2`, which the contract's threshold validation
 /// already rejects.
 pub(super) fn compute_thresholds(
@@ -172,7 +175,8 @@ pub(super) fn compute_thresholds(
         .checked_sub(1)
         .ok_or_else(|| anyhow::anyhow!("robust-ECDSA max_malicious underflow for t={t}"))?;
     let num_signers: usize = Protocol::RobustEcdsa
-        .required_active_signers(reconstruction_threshold)
+        .signing_threshold(reconstruction_threshold)
+        .value()
         .try_into()?;
     Ok((num_signers, MaxMalicious::from(max_malicious)))
 }
@@ -180,7 +184,6 @@ pub(super) fn compute_thresholds(
 #[cfg(test)]
 #[expect(non_snake_case)]
 mod tests {
-    use super::compute_thresholds;
     use mpc_primitives::ReconstructionThreshold;
     use threshold_signatures::MaxMalicious;
 
@@ -190,7 +193,7 @@ mod tests {
         let t = ReconstructionThreshold::new(3);
 
         // When
-        let (num_signers, max_malicious) = compute_thresholds(t).unwrap();
+        let (num_signers, max_malicious) = super::compute_thresholds(t).unwrap();
 
         // Then num_signers = 2t - 1 = 5 and max_malicious = t - 1 = 2
         assert_eq!(num_signers, 5);
@@ -203,7 +206,7 @@ mod tests {
     fn compute_thresholds__should_hold_invariant_across_valid_thresholds() {
         for t in 2..30u64 {
             let (num_signers, max_malicious) =
-                compute_thresholds(ReconstructionThreshold::new(t)).unwrap();
+                super::compute_thresholds(ReconstructionThreshold::new(t)).unwrap();
             assert_eq!(num_signers, 2 * (t as usize) - 1);
             assert_eq!(max_malicious, MaxMalicious::from((t as usize) - 1));
             assert!(2 * max_malicious.value() < num_signers);
@@ -215,7 +218,7 @@ mod tests {
         // Given: robust-ECDSA requires a reconstruction threshold of at least 2
         for t in 0..2u64 {
             // When / Then
-            compute_thresholds(ReconstructionThreshold::new(t)).unwrap_err();
+            super::compute_thresholds(ReconstructionThreshold::new(t)).unwrap_err();
         }
     }
 }

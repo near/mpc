@@ -35,14 +35,8 @@ updates:
       - dependency-name: "schemars"
       # This is deprecated, we should find an alterantive
       - dependency-name: "serde_yaml"
-      # TODO(#1907): These dependencies need to be upgraded in tandem
+      # TODO(#1907): `dcap-qvl` and `ring` still depend on getrandom 0.2
       - dependency-name: "getrandom"
-      # TODO(#1907): These dependencies need to be upgraded in tandem
-      - dependency-name: "rand"
-      # TODO(#1907): These dependencies need to be upgraded in tandem
-      - dependency-name: "rand_chacha"
-      # TODO(#1907): These dependencies need to be upgraded in tandem
-      - dependency-name: "rand_core"
       # The crates.io near-* stack must stay mutually consistent and in lockstep
       # with `near-crypto`; bumped manually, not by dependabot.
       - dependency-name: "near-crypto"

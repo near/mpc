@@ -287,12 +287,12 @@ impl MessageCounters {
 
 #[cfg(test)]
 mod tests {
-    use super::{MessageCounters, run_protocol};
-    use crate::network::testing::{new_task_channel_for_test, run_test_clients};
+    use super::MessageCounters;
+    use crate::network::testing;
     use crate::network::wire_format::{EcdsaTaskId, MpcMessageKind};
     use crate::network::{MeshNetworkClient, NetworkTaskChannel};
     use crate::primitives::{ChannelId, MpcMessage, MpcPeerMessage, UniqueId};
-    use crate::tests::into_participant_ids;
+    use crate::tests;
     use crate::tracking;
     use std::collections::VecDeque;
     use std::sync::Arc;
@@ -300,7 +300,7 @@ mod tests {
     use threshold_signatures::errors::{MessageError, ProtocolError};
     use threshold_signatures::participants::Participant;
     use threshold_signatures::protocol::{Action, MessageData, Protocol};
-    use threshold_signatures::test_utils::generate_participants;
+    use threshold_signatures::test_utils;
     use tokio::sync::mpsc;
 
     /// Protocol stub that replays a fixed sequence of actions.
@@ -328,10 +328,10 @@ mod tests {
     async fn run_protocol__should_keep_poking_after_yield() {
         tracking::testing::start_root_task_with_periodic_dump(async {
             // Given
-            let participants = into_participant_ids(&generate_participants(2));
+            let participants = tests::into_participant_ids(&test_utils::generate_participants(2));
 
             // When
-            let results = run_test_clients(participants, run_one_client)
+            let results = testing::run_test_clients(participants, run_one_client)
                 .await
                 .unwrap();
 
@@ -346,7 +346,7 @@ mod tests {
     async fn run_protocol__should_ignore_computation_from_non_participant() {
         tracking::testing::start_root_task_with_periodic_dump(async {
             // Given
-            let ids = into_participant_ids(&generate_participants(3));
+            let ids = tests::into_participant_ids(&test_utils::generate_participants(3));
             let participants = vec![ids[0], ids[1]];
             let outsider = ids[2];
             let task_id = EcdsaTaskId::ManyTriples {
@@ -354,7 +354,7 @@ mod tests {
                 count: 2,
             };
             let (mut channel, raw_sender) =
-                new_task_channel_for_test(task_id.into(), ids[0], ids[0], participants);
+                testing::new_task_channel_for_test(task_id.into(), ids[0], ids[0], participants);
             let channel_id = ChannelId(UniqueId::new(ids[0], 0, 0));
             raw_sender
                 .send(MpcPeerMessage {
@@ -381,7 +381,7 @@ mod tests {
             // When
             let result = tokio::time::timeout(
                 Duration::from_secs(5),
-                run_protocol("scripted", &mut channel, protocol),
+                super::run_protocol("scripted", &mut channel, protocol),
             )
             .await
             .expect("the out-of-set Computation must not stall the computation");
@@ -398,7 +398,7 @@ mod tests {
     async fn message_counters__should_ignore_unknown_participant() {
         tracking::testing::start_root_task_with_periodic_dump(async {
             // Given
-            let ids = into_participant_ids(&generate_participants(2));
+            let ids = tests::into_participant_ids(&test_utils::generate_participants(2));
             let counters = MessageCounters::new("test".to_string(), &[ids[0]]);
             let unknown = ids[1];
 
@@ -430,7 +430,7 @@ mod tests {
             // The deadline turns a hang into a test failure rather than a timeout.
             let result = tokio::time::timeout(
                 Duration::from_secs(5),
-                run_protocol("scripted", &mut channel, protocol),
+                super::run_protocol("scripted", &mut channel, protocol),
             )
             .await
             .expect("run_protocol must keep poking after Action::Yield, not wait for a message")?;

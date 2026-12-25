@@ -1,5 +1,5 @@
 #![allow(clippy::expect_fun_call)] // to reduce verbosity of expect calls
-use crate::account::{OperatingAccount, OperatingAccounts, resolve_funding_account};
+use crate::account::{self, OperatingAccount, OperatingAccounts};
 use crate::caller::{CallMpcContract, DevnetCaller, Verbosity, WithVerbosity};
 use crate::cli::{
     ListMpcCmd, MpcAddKeysCmd, MpcDeployContractCmd, MpcDescribeCmd, MpcInitContractCmd,
@@ -9,10 +9,10 @@ use crate::cli::{
 };
 use crate::constants::{ONE_NEAR, TESTNET_CONTRACT_ACCOUNT_ID};
 use crate::devnet::OperatingDevnetSetup;
-use crate::funding::{AccountToFund, fund_accounts};
+use crate::funding::{self, AccountToFund};
 use crate::queries;
 use crate::rpc::NearRpcClients;
-use crate::terraform::get_urls;
+use crate::terraform;
 use crate::tx::IntoReturnValueExt;
 use crate::types::{MpcNetworkSetup, MpcParticipantSetup, NearAccount, ParsedConfig};
 use ed25519_dalek::{SigningKey, VerifyingKey};
@@ -26,15 +26,17 @@ use near_jsonrpc_primitives::types::query::QueryResponseKind;
 use near_mpc_contract_interface::client::MpcContractHandle;
 use near_mpc_contract_interface::method_names;
 use near_mpc_contract_interface::types::{
-    DomainConfig, DomainPurpose, GovernanceThreshold, GovernanceThresholdParameters, ParticipantId,
-    ParticipantInfo, Participants, ProposedGovernanceThresholdParameters, Protocol,
-    ProtocolContractState, ReconstructionThreshold, Update, protocol_state_to_string,
+    self, DomainConfig, DomainPurpose, GenesisHash, GovernanceThreshold,
+    GovernanceThresholdParameters, ParticipantId, ParticipantInfo, Participants,
+    ProposedGovernanceThresholdParameters, Protocol, ProtocolContractState,
+    ReconstructionThreshold, Update,
 };
-use near_mpc_sdk::update::hash;
+use near_mpc_sdk::update;
 use near_primitives::types::{BlockReference, Finality, FunctionArgs};
 use near_primitives::views::QueryRequest;
 use node_types::http_server::StaticWebData;
-use rand::rngs::OsRng;
+use rand::rand_core::UnwrapErr;
+use rand::rngs::SysRng;
 use reqwest::Client;
 use std::sync::Arc;
 
@@ -79,11 +81,11 @@ async fn update_mpc_network(
             ));
         }
     }
-    let funded_accounts = fund_accounts(accounts, accounts_to_fund, funding_account).await;
+    let funded_accounts = funding::fund_accounts(accounts, accounts_to_fund, funding_account).await;
 
     let num_existing = mpc_setup.participants.len();
     for account_id in funded_accounts.into_iter().skip(num_existing) {
-        let p2p_private_key = SigningKey::generate(&mut OsRng);
+        let p2p_private_key = SigningKey::generate(&mut UnwrapErr(SysRng));
         let p2p_public_key = p2p_private_key.verifying_key();
         accounts
             .account_mut(&account_id)
@@ -99,7 +101,7 @@ impl NewMpcNetworkCmd {
             name, self.num_participants, self.near_per_account, self.ssd,
         );
 
-        let funding_account = resolve_funding_account(&config);
+        let funding_account = account::resolve_funding_account(&config);
         let is_localnet = config.is_localnet();
         // On localnet the chain isn't up yet at creation time, so load without contacting it;
         // funding (which needs the chain) is deferred to `update`.
@@ -152,7 +154,7 @@ impl UpdateMpcNetworkCmd {
     pub async fn run(&self, name: &str, config: ParsedConfig) {
         println!("Going to update MPC network {}", name);
 
-        let funding_account = resolve_funding_account(&config);
+        let funding_account = account::resolve_funding_account(&config);
         let mut setup = OperatingDevnetSetup::load(config.rpc).await;
         let mpc_setup = setup
             .mpc_setups
@@ -186,7 +188,7 @@ impl UpdateMpcNetworkCmd {
 
 impl MpcAddKeysCmd {
     pub async fn run(&self, name: &str, config: ParsedConfig) {
-        let urls = get_urls(name, &config);
+        let urls = terraform::get_urls(name, &config);
         println!("Adding Keys for network {}", name);
         let mut setup = OperatingDevnetSetup::load(config.rpc.clone()).await;
         let mpc_setup = setup
@@ -230,7 +232,7 @@ impl MpcAddKeysCmd {
 
 impl MpcDeployContractCmd {
     pub async fn run(&self, name: &str, config: ParsedConfig) {
-        let funding_account = resolve_funding_account(&config);
+        let funding_account = account::resolve_funding_account(&config);
         let (contract_data, contract_path) = match &self.path {
             Some(contract_path) => (std::fs::read(contract_path).unwrap(), contract_path.clone()),
             None => {
@@ -287,7 +289,7 @@ impl MpcDeployContractCmd {
                 format!("mpc-contract-{}-", name),
             )
         };
-        let contract_account = fund_accounts(
+        let contract_account = funding::fund_accounts(
             &mut setup.accounts,
             vec![contract_account_to_fund],
             funding_account,
@@ -308,6 +310,12 @@ impl MpcDeployContractCmd {
 
 impl MpcInitContractCmd {
     pub async fn run(&self, name: &str, config: ParsedConfig) {
+        let genesis_hash = config
+            .rpc
+            .submit(methods::status::RpcStatusRequest)
+            .await
+            .expect("querying the chain's status")
+            .genesis_hash;
         let mut setup = OperatingDevnetSetup::load(config.rpc).await;
         let mpc_setup = setup
             .mpc_setups
@@ -343,6 +351,7 @@ impl MpcInitContractCmd {
             .init(
                 parameters,
                 self.tee_verifier_account_id.clone(),
+                GenesisHash::from(genesis_hash.0),
                 Some(near_mpc_contract_interface::types::InitConfig::default()),
             )
             .await
@@ -471,7 +480,7 @@ impl MpcSubmitUpdateCmd {
 impl MpcVoteUpdateCmd {
     pub async fn run(&self, name: &str, config: ParsedConfig) {
         let contract_code = std::fs::read(&self.path).unwrap();
-        let update_hash = hash(&Update::Code(contract_code));
+        let update_hash = update::hash(&Update::Code(contract_code));
         println!(
             "Going to vote for contract update {:?} for MPC network {}",
             update_hash, name
@@ -821,7 +830,7 @@ impl MpcDescribeCmd {
         if let Some(contract) = &mpc_setup.contract {
             println!("MPC contract deployed at: {}", contract);
             let contract_state = read_contract_state(&config.rpc, contract).await;
-            print!("{}", protocol_state_to_string(&contract_state));
+            print!("{}", types::protocol_state_to_string(&contract_state));
         } else {
             println!("MPC contract is not deployed");
         }

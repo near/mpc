@@ -22,6 +22,12 @@ impl AsRef<[u8]> for HashOutput {
     }
 }
 
+impl From<HashOutput> for [u8; HASH_LEN] {
+    fn from(hash: HashOutput) -> Self {
+        hash.0
+    }
+}
+
 impl ConstantTimeEq for HashOutput {
     fn ct_eq(&self, other: &Self) -> Choice {
         self.0.ct_eq(&other.0)
@@ -31,9 +37,10 @@ impl ConstantTimeEq for HashOutput {
 /// Hash some value to produce a short digest as follows
 /// `SHA256(HASH_LABEL` || msgpack(value))
 pub fn hash<T: Serialize>(val: &T) -> Result<HashOutput, ProtocolError> {
+    let encoded = rmp_serde::encode::to_vec(val).map_err(|_| ProtocolError::ErrorEncoding)?;
     let mut hasher = Sha256::new();
     hasher.update(NEAR_HASH_LABEL);
-    rmp_serde::encode::write(&mut hasher, val).map_err(|_| ProtocolError::ErrorEncoding)?;
+    hasher.update(encoded);
     Ok(HashOutput(hasher.finalize().into()))
 }
 
@@ -68,21 +75,21 @@ pub fn domain_separate_hash<T: Serialize>(
 
 #[cfg(test)]
 pub mod test {
-    use elliptic_curve::{Curve, CurveArithmetic, ops::Reduce};
+    use elliptic_curve::{CurveArithmetic, ops::Reduce};
     use subtle::ConstantTimeEq;
 
     use crate::crypto::hash::DomainSeparator;
 
-    use super::{HashOutput, domain_separate_hash, hash};
+    use super::HashOutput;
     use digest::{Digest, FixedOutput};
-    use ecdsa::hazmat::DigestPrimitive;
+    use ecdsa::DigestAlgorithm;
     use k256::{FieldBytes, Scalar, Secp256k1};
 
     #[test]
     fn test_same_inputs_hash() {
         let val = ("abc", 123);
-        let hash1 = hash(&val).unwrap();
-        let hash2 = hash(&val).unwrap();
+        let hash1 = super::hash(&val).unwrap();
+        let hash2 = super::hash(&val).unwrap();
         assert_eq!(hash1.0, hash2.0);
     }
 
@@ -90,8 +97,8 @@ pub mod test {
     fn test_same_inputs_domain_separate_hash() {
         let val = ("abc", 123);
         let mut domain_separator = DomainSeparator::new();
-        let hash1 = domain_separate_hash(&mut domain_separator.clone(), &val).unwrap();
-        let hash2 = domain_separate_hash(&mut domain_separator, &val).unwrap();
+        let hash1 = super::domain_separate_hash(&mut domain_separator.clone(), &val).unwrap();
+        let hash2 = super::domain_separate_hash(&mut domain_separator, &val).unwrap();
         assert_eq!(hash1.0, hash2.0);
     }
 
@@ -99,8 +106,8 @@ pub mod test {
     fn test_different_inputs_hash() {
         let val1 = ("abc", 123);
         let val2 = ("abc", 124);
-        let hash1 = hash(&val1).unwrap();
-        let hash2 = hash(&val2).unwrap();
+        let hash1 = super::hash(&val1).unwrap();
+        let hash2 = super::hash(&val2).unwrap();
         assert_ne!(hash1.0, hash2.0);
     }
 
@@ -109,8 +116,8 @@ pub mod test {
         let val1 = ("abc", 123);
         let val2 = ("abc", 124);
         let mut domain_separator = DomainSeparator::new();
-        let hash1 = domain_separate_hash(&mut domain_separator.clone(), &val1).unwrap();
-        let hash2 = domain_separate_hash(&mut domain_separator, &val2).unwrap();
+        let hash1 = super::domain_separate_hash(&mut domain_separator.clone(), &val1).unwrap();
+        let hash2 = super::domain_separate_hash(&mut domain_separator, &val2).unwrap();
         assert_ne!(hash1.0, hash2.0);
     }
 
@@ -118,8 +125,8 @@ pub mod test {
     fn test_domain_separate_hash_increments_separator() {
         let val = ("abc", 123);
         let mut domain_separator = DomainSeparator::new();
-        let hash1 = domain_separate_hash(&mut domain_separator, &val).unwrap();
-        let hash2 = domain_separate_hash(&mut domain_separator, &val).unwrap();
+        let hash1 = super::domain_separate_hash(&mut domain_separator, &val).unwrap();
+        let hash2 = super::domain_separate_hash(&mut domain_separator, &val).unwrap();
         assert_ne!(hash1.0, hash2.0);
     }
 
@@ -142,8 +149,8 @@ pub mod test {
     /// Hashes a message string into an arbitrary scalar
     pub fn scalar_hash_secp256k1(msg: &[u8]) -> <Secp256k1 as CurveArithmetic>::Scalar {
         // follows  https://datatracker.ietf.org/doc/html/rfc9591#name-cryptographic-hash-function
-        let digest = <Secp256k1 as DigestPrimitive>::Digest::new_with_prefix(msg);
+        let digest = <Secp256k1 as DigestAlgorithm>::Digest::new_with_prefix(msg);
         let m_bytes: FieldBytes = digest.finalize_fixed();
-        <Scalar as Reduce<<Secp256k1 as Curve>::Uint>>::reduce_bytes(&m_bytes)
+        <Scalar as Reduce<FieldBytes>>::reduce(&m_bytes)
     }
 }

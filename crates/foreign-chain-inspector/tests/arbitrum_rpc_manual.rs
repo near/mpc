@@ -1,3 +1,5 @@
+pub mod common;
+
 use foreign_chain_inspector::Verdict;
 use foreign_chain_inspector::{
     EthereumFinality, ForeignChainInspector, NetworkFingerprintInspector,
@@ -6,7 +8,6 @@ use foreign_chain_inspector::{
         inspector::{ArbitrumExtractedValue, ArbitrumExtractor, ArbitrumInspector},
     },
 };
-use foreign_chain_rpc_factory::build_http_client;
 use std::assert_matches;
 
 const ARBITRUM_RPC_URL: &str = "https://arb1.arbitrum.io/rpc";
@@ -28,10 +29,13 @@ async fn inspector_extracts_block_hash_against_live_rpc_provider() {
             .parse()
             .unwrap();
 
-    let http_client = build_http_client(&mpc_node_config::ForeignChainProviderConfig {
-        rpc_url: ARBITRUM_RPC_URL.to_string(),
-        auth: mpc_node_config::AuthConfig::None,
-    })
+    let http_client = foreign_chain_rpc_factory::build_http_client(
+        &mpc_node_config::ForeignChainProviderConfig {
+            rpc_url: ARBITRUM_RPC_URL.to_string(),
+            auth: mpc_node_config::AuthConfig::None,
+        },
+        common::RPC_REQUEST_TIMEOUT,
+    )
     .unwrap();
     let inspector = ArbitrumInspector::new(http_client);
 
@@ -71,10 +75,13 @@ const EXPECTED_NETWORK_FINGERPRINT: u64 = MAINNET_CHAIN_ID;
 #[ignore = "manual test to sanity check against live Arbitrum RPC provider"]
 async fn network_fingerprint_matches_the_shipped_config_value_against_live_rpc_provider() {
     // given
-    let http_client = build_http_client(&mpc_node_config::ForeignChainProviderConfig {
-        rpc_url: ARBITRUM_RPC_URL.to_string(),
-        auth: mpc_node_config::AuthConfig::None,
-    })
+    let http_client = foreign_chain_rpc_factory::build_http_client(
+        &mpc_node_config::ForeignChainProviderConfig {
+            rpc_url: ARBITRUM_RPC_URL.to_string(),
+            auth: mpc_node_config::AuthConfig::None,
+        },
+        common::RPC_REQUEST_TIMEOUT,
+    )
     .unwrap();
     let inspector = ArbitrumInspector::new(http_client);
 

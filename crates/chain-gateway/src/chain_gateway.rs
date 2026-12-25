@@ -1,4 +1,4 @@
-use std::cmp::max;
+use std::cmp;
 use std::future::Future;
 use std::path::Path;
 use std::time::Duration;
@@ -8,22 +8,26 @@ use near_async::ActorSystem;
 use near_contract_transport::{HasPollInterval, PollInterval, ViewArgs, ViewContract};
 use near_indexer::StreamerMessage;
 use near_indexer::near_primitives::transaction::SignedTransaction;
+use near_indexer_primitives::CryptoHash;
 use near_store::db::RocksDB;
 use nearcore::{NearConfig, NearNode};
 use tokio::sync::mpsc::Receiver;
+use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 use crate::errors::{ChainGatewayError, NearClientError, NearRpcError, NearViewClientError};
 use crate::event_subscriber;
+use crate::event_subscriber::IndexerStats;
 use crate::event_subscriber::block_events::BlockUpdate;
 use crate::event_subscriber::subscriber::BlockEventSubscriptions;
+use crate::home_paths;
+use crate::near_data_wipe;
 use crate::near_internals_wrapper::{
     NearClientActorHandle, NearRpcActorHandle, NearViewClientActorHandle,
 };
+use crate::nearcore_workarounds;
 use crate::node_config::NodeConfig;
-use crate::primitives::{
-    FetchLatestFinalBlockInfo, IsSyncing, SubmitSignedTransaction, view_when_synced,
-};
+use crate::primitives::{self, FetchLatestFinalBlockInfo, IsSyncing, SubmitSignedTransaction};
 use near_contract_transport::SerializedObservation;
 
 #[derive(Clone)]
@@ -52,7 +56,8 @@ impl ViewContract for ChainGateway {
         contract_id: &AccountId,
         view_args: ViewArgs,
     ) -> Result<SerializedObservation, Self::Error> {
-        view_when_synced(self, || self.view_client.view_near(contract_id, view_args)).await
+        primitives::view_when_synced(self, || self.view_client.view_near(contract_id, view_args))
+            .await
     }
 }
 
@@ -82,7 +87,7 @@ const MIN_CHAIN_GATEWAY_POLL_INTERVAL: Duration = Duration::from_millis(50);
 const MAX_POLLS_PER_BLOCK: u32 = 2;
 
 fn poll_interval(expected_block_time: Duration) -> PollInterval {
-    PollInterval::new(max(
+    PollInterval::new(cmp::max(
         expected_block_time
             .checked_div(MAX_POLLS_PER_BLOCK)
             .unwrap_or(Duration::ZERO),
@@ -134,6 +139,14 @@ impl Drop for NodeHandle {
     }
 }
 
+pub struct BlockEventStream {
+    /// At most one update per block with at least one matched event;
+    /// dropped when this channel is full.
+    pub updates: Receiver<BlockUpdate>,
+    /// Progress tracking every block received from nearcore indexer.
+    pub progress: watch::Receiver<IndexerStats>,
+}
+
 impl ChainGateway {
     pub fn from_near_node(near_node: &NearNode, near_config: &NearConfig) -> Self {
         Self::new(near_node, expected_block_time(near_config))
@@ -149,22 +162,19 @@ impl ChainGateway {
     }
 
     /// Spawns a NEAR node with [`NodeConfig`].
+    /// Runs the [`near_data_wipe`] with the token of [`NodeConfig::with_wipe_near_data_token`] first.
     /// The [`NodeHandle`] can be used to shut down the actor system for the node and liveness checks.
     /// The node dies if [`NodeHandle`] is dropped.
-    /// Returns a stream for BlockUpdates if BlockEventSubscriptions is not None.
+    /// Returns a [`BlockEventStream`] if `subscriber` is `Some`.
     pub async fn start(
         node_config: NodeConfig,
         subscriber: Option<BlockEventSubscriptions>,
         shutdown: CancellationToken,
-    ) -> Result<
-        (
-            ChainGateway,
-            NodeHandle,
-            Option<tokio::sync::mpsc::Receiver<BlockUpdate>>,
-        ),
-        ChainGatewayError,
-    > {
-        let NodeConfig(indexer_config) = node_config;
+    ) -> Result<(ChainGateway, NodeHandle, Option<BlockEventStream>), ChainGatewayError> {
+        let NodeConfig {
+            indexer_config,
+            wipe_near_data_token,
+        } = node_config;
         let near_config: NearConfig = indexer_config.load_near_config().map_err(|err| {
             ChainGatewayError::FailureLoadingConfig {
                 msg: err.to_string(),
@@ -187,6 +197,7 @@ impl ChainGateway {
                 ready_sender,
                 near_config,
                 &home_dir,
+                wipe_near_data_token,
                 shutdown,
                 streamer_setup,
             )
@@ -199,9 +210,31 @@ impl ChainGateway {
         };
         Ok((chain_gateway, node_handle, stream))
     }
+
+    /// Can be removed once <https://github.com/near/nearcore/issues/16004> is resolved.
+    pub async fn ensure_head_follows_tip(&self) {
+        nearcore_workarounds::ensure_head_follows_tip(&self.client).await
+    }
+
+    /// Hash of the genesis block of the chain the node follows.
+    pub async fn genesis_hash(&self) -> Result<CryptoHash, NearClientError> {
+        self.client.genesis_hash().await
+    }
 }
 
-type RunNodeResult = Result<(ChainGateway, Option<Receiver<BlockUpdate>>), ChainGatewayError>;
+#[cfg(any(test, feature = "test-utils"))]
+impl ChainGateway {
+    /// Whether this node has received the `AccountData` that the validator `account_id`
+    /// broadcasts. Until it has, the node drops every transaction it would forward to that
+    /// validator, while still reporting the submission as routed.
+    pub async fn knows_producer(&self, account_id: &AccountId) -> Result<bool, NearClientError> {
+        self.client
+            .knows_producer(&crate::account_id_compat::to_near_internal(account_id))
+            .await
+    }
+}
+
+type RunNodeResult = Result<(ChainGateway, Option<BlockEventStream>), ChainGatewayError>;
 
 fn expected_block_time(near_config: &NearConfig) -> Duration {
     near_config
@@ -216,9 +249,27 @@ fn run_node(
     ready_sender: tokio::sync::oneshot::Sender<RunNodeResult>,
     near_config: nearcore::NearConfig,
     home_dir: &Path,
+    wipe_near_data_token: u64,
     shutdown: CancellationToken,
     streamer_setup: Option<StreamerSetup>,
 ) {
+    let hot_store_path = match near_config.config.store.path.as_deref() {
+        Some(path) => home_dir.join(path),
+        None => home_paths::near_data_dir(home_dir),
+    };
+    // Before nearcore opens the store, or nearcore would keep running on the deleted files.
+    if let Err(err) = near_data_wipe::wipe_near_data_if_requested(
+        home_dir,
+        &hot_store_path,
+        wipe_near_data_token,
+        near_config.client_config.archive,
+    ) {
+        let _ = ready_sender.send(Err(ChainGatewayError::NearDataWipeFailed {
+            msg: err.to_string(),
+        }));
+        return;
+    }
+
     let block_time = expected_block_time(&near_config);
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -253,9 +304,11 @@ fn run_node(
             tracing::info!(
                 "chain-gateway waiting for node to finish syncing before streaming blocks."
             );
-            let synced =
-                await_sync_or_shutdown(chain_gateway.wait_for_full_sync(), shutdown.cancelled())
-                    .await;
+            let synced = await_sync_or_shutdown(
+                chain_gateway.ensure_head_follows_tip(),
+                shutdown.cancelled(),
+            )
+            .await;
             if !synced {
                 tracing::info!("shutdown requested before sync completed; exiting startup.");
                 let _ = ready_sender.send(Err(ChainGatewayError::StartupFailed {
@@ -272,7 +325,7 @@ fn run_node(
             )
             .await
             {
-                Ok(rx) => Some(rx),
+                Ok(stream) => Some(stream),
                 Err(err) => {
                     let _ = ready_sender.send(Err(err));
                     return;
@@ -317,10 +370,8 @@ async fn await_sync_or_shutdown(
 #[cfg(test)]
 #[expect(non_snake_case)]
 mod tests {
-    use super::{
-        MAX_POLLS_PER_BLOCK, MIN_CHAIN_GATEWAY_POLL_INTERVAL, await_sync_or_shutdown, poll_interval,
-    };
-    use std::future::pending;
+    use super::{MAX_POLLS_PER_BLOCK, MIN_CHAIN_GATEWAY_POLL_INTERVAL};
+    use std::future;
     use std::time::Duration;
 
     #[test]
@@ -329,7 +380,7 @@ mod tests {
         let block_time = Duration::from_secs(1);
 
         // When
-        let interval = poll_interval(block_time);
+        let interval = super::poll_interval(block_time);
 
         // Then
         assert_eq!(Duration::from(interval) * MAX_POLLS_PER_BLOCK, block_time);
@@ -341,7 +392,7 @@ mod tests {
         let block_time = MIN_CHAIN_GATEWAY_POLL_INTERVAL;
 
         // When
-        let interval = poll_interval(block_time);
+        let interval = super::poll_interval(block_time);
 
         // Then
         assert_eq!(Duration::from(interval), MIN_CHAIN_GATEWAY_POLL_INTERVAL);
@@ -351,10 +402,10 @@ mod tests {
     async fn await_sync_or_shutdown__should_return_true_when_sync_completes_first() {
         // Given
         let sync = async {};
-        let shutdown = pending::<()>();
+        let shutdown = future::pending::<()>();
 
         // When
-        let synced = await_sync_or_shutdown(sync, shutdown).await;
+        let synced = super::await_sync_or_shutdown(sync, shutdown).await;
 
         // Then
         assert!(synced);
@@ -365,11 +416,11 @@ mod tests {
     #[tokio::test]
     async fn await_sync_or_shutdown__should_return_false_when_shutdown_first() {
         // Given
-        let sync = pending::<()>();
+        let sync = future::pending::<()>();
         let shutdown = async {};
 
         // When
-        let synced = await_sync_or_shutdown(sync, shutdown).await;
+        let synced = super::await_sync_or_shutdown(sync, shutdown).await;
 
         // Then
         assert!(!synced);

@@ -9,6 +9,8 @@ RUN \
     repro-sources-list.sh && \
     apt-get update && \
     apt-get install -y --no-install-recommends ca-certificates openssl python3 && \
+    : "Make /data writable by any user; a new volume mounted on it gets the same mode" && \
+    mkdir -m 1777 /data && \
     : "Clean up for improving reproducibility" && \
     rm -rf /var/log/* /var/cache/ldconfig/aux-cache /root/.cache
 

@@ -1,5 +1,7 @@
 use std::collections::HashMap;
 
+#[cfg(test)]
+use crate::protocol::internal;
 use crate::{participants::Participant, protocol::MessageData};
 
 /// A single received message during a protocol run
@@ -116,6 +118,28 @@ impl ProtocolSnapshot {
     pub fn number_of_participants(&self) -> usize {
         self.snapshots.len()
     }
+
+    /// One line per message that each of `participants` received on the root shared channel,
+    /// with its payload in hex, in the order received.
+    #[cfg(test)]
+    pub fn root_shared_channel_messages(&self, participants: &[Participant]) -> String {
+        participants
+            .iter()
+            .flat_map(|to| {
+                self.snapshots[to].snaps.iter().filter_map(move |snap| {
+                    let (waitpoint, payload) =
+                        internal::root_shared_channel_payload(&snap.message)?;
+                    Some(format!(
+                        "{} <- {}, waitpoint {waitpoint}: {}",
+                        u32::from(*to),
+                        u32::from(snap.from),
+                        hex::encode(payload)
+                    ))
+                })
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
 }
 
 #[cfg(test)]
@@ -126,15 +150,13 @@ mod test {
         KeygenOutput, Polynomial, Scalar, SignatureOption, Tweak,
         robust_ecdsa::{SignArguments, sign},
     };
-    use crate::test_utils::{
-        GenProtocol, MockCryptoRng, generate_participants, run_protocol_and_take_snapshots,
-    };
+    use crate::test_utils::{self, GenProtocol, MockCryptoRng};
     use frost_secp256k1::VerifyingKey;
     use k256::ProjectivePoint;
-    use rand::RngCore as _;
-    use rand_core::{CryptoRngCore, SeedableRng};
+    use rand::Rng as _;
+    use rand_core::{CryptoRng, SeedableRng};
 
-    fn generate_random_received_snap(rng: &mut impl CryptoRngCore) -> ReceivedMessageSnapshot {
+    fn generate_random_received_snap(rng: &mut impl CryptoRng) -> ReceivedMessageSnapshot {
         let from = Participant::from(rng.next_u32());
         let mut message: [u8; 32] = [0u8; 32];
         rng.fill_bytes(&mut message);
@@ -195,7 +217,7 @@ mod test {
     fn ecdsa_sign_should_return_same_snapshot_when_executed_twice() {
         let max_malicious = 2;
         let num_participants = 5;
-        let participants = generate_participants(num_participants);
+        let participants = test_utils::generate_participants(num_participants);
 
         let mut rng = MockCryptoRng::seed_from_u64(42u64);
         let f = Polynomial::generate_polynomial(None, max_malicious, &mut rng).unwrap();
@@ -233,7 +255,8 @@ mod test {
                 .unwrap();
                 protocols.push((*p, Box::new(protocol)));
             }
-            let (result, snapshot) = run_protocol_and_take_snapshots(protocols).unwrap();
+            let (result, snapshot) =
+                test_utils::run_protocol_and_take_snapshots(protocols).unwrap();
             results.push(result);
             snapshots.push(snapshot);
         }

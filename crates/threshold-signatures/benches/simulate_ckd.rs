@@ -1,6 +1,6 @@
 #![allow(clippy::indexing_slicing, clippy::missing_panics_doc)]
 
-use rand::RngCore;
+use rand::Rng;
 use rand_core::SeedableRng;
 
 use threshold_signatures::{
@@ -10,10 +10,7 @@ use threshold_signatures::{
     },
     participants::Participant,
     protocol::Protocol,
-    test_utils::{
-        BenchConfig, LatencyModel, MockCryptoRng, SimulationMetrics, bench_simulation,
-        generate_participants_with_random_ids, run_keygen, run_simulation,
-    },
+    test_utils::{self, BenchConfig, LatencyModel, MockCryptoRng, SimulationMetrics},
 };
 
 fn main() {
@@ -30,12 +27,12 @@ fn main() {
 
     let mut setup_rng = MockCryptoRng::seed_from_u64(42);
     let participants =
-        generate_participants_with_random_ids(config.num_participants, &mut setup_rng);
+        test_utils::generate_participants_with_random_ids(config.num_participants, &mut setup_rng);
     let coordinator = participants[0];
 
     eprint!("Setting up (keygen)...");
     let key_packages: Vec<(Participant, ckd::KeygenOutput)> =
-        run_keygen(&participants, config.threshold, &mut setup_rng);
+        test_utils::run_keygen(&participants, config.threshold, &mut setup_rng);
     eprintln!(" done");
 
     config.warmup(&|| {
@@ -49,7 +46,7 @@ fn main() {
         );
     });
 
-    bench_simulation(
+    test_utils::bench_simulation(
         "ckd",
         &|| {
             let mut rng = MockCryptoRng::seed_from_u64(42);
@@ -64,7 +61,7 @@ fn main() {
         config.samples,
     );
 
-    bench_simulation(
+    test_utils::bench_simulation(
         "ckd_pv",
         &|| {
             let mut rng = MockCryptoRng::seed_from_u64(42);
@@ -109,7 +106,7 @@ fn run_ckd(
         protocols.push((*p, Box::new(protocol)));
     }
 
-    let (results, metrics) = run_simulation(protocols, latency);
+    let (results, metrics) = test_utils::run_simulation(protocols, latency);
     assert_eq!(results.len(), participants.len());
     assert!(results.iter().any(|(_, out)| out.is_some()));
     metrics
@@ -147,7 +144,7 @@ fn run_ckd_pv(
         protocols.push((*p, Box::new(protocol)));
     }
 
-    let (results, metrics) = run_simulation(protocols, latency);
+    let (results, metrics) = test_utils::run_simulation(protocols, latency);
     assert_eq!(results.len(), participants.len());
     assert!(results.iter().any(|(_, out)| out.is_some()));
     metrics
@@ -157,7 +154,7 @@ fn make_app_params(rng: &mut MockCryptoRng) -> (ckd::AppId, ckd::Scalar) {
     let mut app_id_bytes: [u8; 32] = [0u8; 32];
     rng.fill_bytes(&mut app_id_bytes);
     let app_id = ckd::AppId::try_new(app_id_bytes).expect("cannot fail");
-    let scalar_rng = MockCryptoRng::seed_from_u64(rng.next_u64());
-    let app_sk = ckd::Scalar::random(scalar_rng);
+    let mut scalar_rng = MockCryptoRng::seed_from_u64(rng.next_u64());
+    let app_sk = ckd::Scalar::random(&mut scalar_rng);
     (app_id, app_sk)
 }

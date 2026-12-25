@@ -29,7 +29,6 @@ cores = 4
 [mpc_node_config.node.indexer]
 validate_genesis = false
 sync_mode = "Latest"
-concurrency = 1
 finality = "optimistic"
 # Force the P2P/TLS listener onto port 80 regardless of the port written in
 # the contract participant URL. This matches `deployment/cvm-deployment/`

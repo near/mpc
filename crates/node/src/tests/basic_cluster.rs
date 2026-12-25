@@ -1,9 +1,8 @@
 use crate::indexer::participants::ContractState;
 use crate::p2p::testing::port_seed;
 use crate::tests::{
-    DEFAULT_BLOCK_TIME, DEFAULT_MAX_PROTOCOL_WAIT_TIME, DEFAULT_MAX_SIGNATURE_WAIT_TIME,
-    IntegrationTestSetup, every_node_owns_triples, request_ckd_and_await_response,
-    request_ckd_pv_and_await_response, request_signature_and_await_response, wait_until,
+    self, DEFAULT_BLOCK_TIME, DEFAULT_MAX_PROTOCOL_WAIT_TIME, DEFAULT_MAX_SIGNATURE_WAIT_TIME,
+    IntegrationTestSetup,
 };
 use crate::tracking::AutoAbortTask;
 use mpc_node_config::TripleBatchSize;
@@ -12,6 +11,7 @@ use near_mpc_contract_interface::types::{
     DomainConfig, DomainPurpose, Protocol, ReconstructionThreshold,
 };
 use near_time::Clock;
+use rand::{SeedableRng, rngs::StdRng};
 
 const NUM_PARTICIPANTS: usize = 4;
 const GOVERNANCE_THRESHOLD: usize = 3;
@@ -21,6 +21,7 @@ const TXN_DELAY_BLOCKS: u64 = 1;
 #[test_log::test]
 #[expect(non_snake_case)]
 async fn cluster__should_serve_every_domain_after_keygen() {
+    let mut rng = StdRng::seed_from_u64(42);
     let temp_dir = tempfile::tempdir().unwrap();
     let mut setup: IntegrationTestSetup = IntegrationTestSetup::new(
         Clock::real(),
@@ -32,6 +33,7 @@ async fn cluster__should_serve_every_domain_after_keygen() {
         TXN_DELAY_BLOCKS,
         port_seed::BASIC_CLUSTER_TEST,
         DEFAULT_BLOCK_TIME,
+        &mut rng,
     );
 
     let signature_domain_ecdsa = DomainConfig {
@@ -82,50 +84,54 @@ async fn cluster__should_serve_every_domain_after_keygen() {
         .await
         .expect("timeout waiting for keygen to complete");
 
-    wait_until(
-        || every_node_owns_triples(NUM_PARTICIPANTS),
+    tests::wait_until(
+        || tests::every_node_owns_triples(NUM_PARTICIPANTS),
         "every node to own triples",
     )
     .await;
     assert!(
-        request_signature_and_await_response(
+        tests::request_signature_and_await_response(
             &mut setup.indexer,
             "user0",
             &signature_domain_ecdsa,
-            DEFAULT_MAX_SIGNATURE_WAIT_TIME
+            DEFAULT_MAX_SIGNATURE_WAIT_TIME,
+            &mut rng
         )
         .await
         .is_some()
     );
 
     assert!(
-        request_signature_and_await_response(
+        tests::request_signature_and_await_response(
             &mut setup.indexer,
             "user0",
             &signature_domain_eddsa,
-            DEFAULT_MAX_SIGNATURE_WAIT_TIME
+            DEFAULT_MAX_SIGNATURE_WAIT_TIME,
+            &mut rng
         )
         .await
         .is_some()
     );
 
     assert!(
-        request_ckd_and_await_response(
+        tests::request_ckd_and_await_response(
             &mut setup.indexer,
             "user0",
             &ckd_domain,
-            DEFAULT_MAX_SIGNATURE_WAIT_TIME
+            DEFAULT_MAX_SIGNATURE_WAIT_TIME,
+            &mut rng
         )
         .await
         .is_some()
     );
 
     assert!(
-        request_ckd_pv_and_await_response(
+        tests::request_ckd_pv_and_await_response(
             &mut setup.indexer,
             "user0",
             &ckd_domain,
-            DEFAULT_MAX_SIGNATURE_WAIT_TIME
+            DEFAULT_MAX_SIGNATURE_WAIT_TIME,
+            &mut rng
         )
         .await
         .is_some()
@@ -137,6 +143,7 @@ async fn cluster__should_serve_every_domain_after_keygen() {
 #[expect(non_snake_case)]
 async fn cluster__should_generate_triples_with_a_non_default_batch_size() {
     // Given
+    let mut rng = StdRng::seed_from_u64(42);
     let temp_dir = tempfile::tempdir().unwrap();
     let mut setup = IntegrationTestSetup::new(
         Clock::real(),
@@ -148,6 +155,7 @@ async fn cluster__should_generate_triples_with_a_non_default_batch_size() {
         TXN_DELAY_BLOCKS,
         port_seed::TRIPLE_BATCH_SIZE_TEST,
         DEFAULT_BLOCK_TIME,
+        &mut rng,
     );
     for node in &mut setup.configs {
         node.config.triple.batch_size = TripleBatchSize::new(8).unwrap();
@@ -180,8 +188,8 @@ async fn cluster__should_generate_triples_with_a_non_default_batch_size() {
 
     // Then
     // a batch only succeeds once every follower accepts its size
-    wait_until(
-        || every_node_owns_triples(NUM_PARTICIPANTS),
+    tests::wait_until(
+        || tests::every_node_owns_triples(NUM_PARTICIPANTS),
         "led triple batches to succeed",
     )
     .await;

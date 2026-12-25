@@ -41,7 +41,6 @@ timeout_sec = 60
 [node.indexer]
 validate_genesis = false
 sync_mode = "Latest"
-concurrency = 1
 mpc_contract_id = "mpc-contract.test.near"
 finality = "optimistic"
 
@@ -60,17 +59,6 @@ expected_network_fingerprint = "000000000019d6689c085ae165831e934ff763ae46a2a6c1
 rpc_url = "https://bitcoin-rpc.publicnode.com"
 
 [node.foreign_chains.bitcoin.providers.public.auth]
-kind = "none"
-
-[node.foreign_chains.abstract]
-timeout_sec = 30
-max_retries = 3
-expected_network_fingerprint = "2741"  # Abstract mainnet; testnet: "11124"
-
-[node.foreign_chains.abstract.providers.public]
-rpc_url = "https://api.mainnet.abs.xyz"
-
-[node.foreign_chains.abstract.providers.public.auth]
 kind = "none"
 
 [node.foreign_chains.starknet]

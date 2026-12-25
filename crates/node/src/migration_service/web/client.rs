@@ -6,17 +6,14 @@ use ed25519_dalek::VerifyingKey;
 use http_body_util::{BodyExt, Full};
 use hyper::{Request, client::conn::http1::SendRequest};
 use hyper_util::rt::TokioIo;
-use mpc_tls::tls::configure_tls;
+use mpc_tls::tls;
 use near_mpc_contract_interface::types::Keyset;
 use tokio::net::TcpStream;
 
 use crate::{
     config::AesKey256,
     keyshare::Keyshare,
-    migration_service::web::{
-        authentication::authenticate_peer,
-        serialization::{decrypt_and_deserialize_keyshares, serialize_and_encrypt_keyshares},
-    },
+    migration_service::web::{authentication, serialization},
 };
 
 /// Connects to the web server, performs the TLS handshake and returns the connection.
@@ -26,7 +23,7 @@ pub async fn connect_to_web_server(
     expected_server_key: &VerifyingKey,
 ) -> anyhow::Result<SendRequest<Full<Bytes>>> {
     tracing::info!(?target_address, "connecting on ");
-    let (_server_config, client_config) = configure_tls(p2p_private_key)?;
+    let (_server_config, client_config) = tls::configure_tls(p2p_private_key)?;
     let conn = TcpStream::connect(target_address)
         .await
         .context("TCP connect")?;
@@ -35,7 +32,7 @@ pub async fn connect_to_web_server(
         .await
         .context("TLS connect")?;
 
-    authenticate_peer(tls_conn.get_ref().1, expected_server_key)?;
+    authentication::authenticate_peer(tls_conn.get_ref().1, expected_server_key)?;
 
     tracing::info!(
         "TLS handshake complete, mpc node authenticated and encrypted channel established."
@@ -113,7 +110,7 @@ pub async fn make_keyshare_get_request(
         .to_bytes();
 
     let keyshares: Vec<Keyshare> =
-        decrypt_and_deserialize_keyshares(&body_bytes, backup_encryption_key)?;
+        serialization::decrypt_and_deserialize_keyshares(&body_bytes, backup_encryption_key)?;
 
     tracing::debug!("Received keyshares: {:?}", keyshares);
 
@@ -126,7 +123,7 @@ pub async fn make_set_keyshares_request(
     backup_encryption_key: &AesKey256,
 ) -> anyhow::Result<()> {
     tracing::info!("making set keyshares request");
-    let body = serialize_and_encrypt_keyshares(keyshares, backup_encryption_key)?;
+    let body = serialization::serialize_and_encrypt_keyshares(keyshares, backup_encryption_key)?;
     let req = Request::builder()
         .method("PUT")
         .uri(format!("{}/set_keyshares", BOGUS_URL))

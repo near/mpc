@@ -1,15 +1,17 @@
 use std::io::Write;
 use std::process::Command;
+use std::time::Duration;
 
 use launcher_interface::types::DockerSha256Digest;
 
-use crate::constants::{DSTACK_UNIX_SOCKET, MPC_CONFIG_SHARED_PATH, MPC_CONTAINER_NAME};
+use crate::constants::{DSTACK_UNIX_SOCKET, MPC_CONFIG_SHARED_PATH, MPC_CONTAINER_NAME, MPC_UID};
 use crate::error::LauncherError;
 use crate::types::{Platform, PortMapping};
 
 const COMPOSE_TEMPLATE: &str = include_str!("../assets/mpc-node-docker-compose.template.yml");
 const COMPOSE_TEE_TEMPLATE: &str =
     include_str!("../assets/mpc-node-docker-compose.tee.template.yml");
+const MPC_RESTART_DELAY: Duration = Duration::from_secs(10);
 
 pub fn render_compose_file(
     platform: Platform,
@@ -32,6 +34,7 @@ pub fn render_compose_file(
         .replace("{{IMAGE_NAME}}", image_name)
         .replace("{{MANIFEST_DIGEST}}", &manifest_digest.to_string())
         .replace("{{CONTAINER_NAME}}", MPC_CONTAINER_NAME)
+        .replace("{{UID}}", &MPC_UID.to_string())
         .replace("{{MPC_CONFIG_SHARED_PATH}}", MPC_CONFIG_SHARED_PATH)
         .replace("{{DSTACK_UNIX_SOCKET}}", DSTACK_UNIX_SOCKET)
         .replace("{{PORTS}}", &ports_json);
@@ -63,35 +66,68 @@ pub fn launch_mpc_container(
     // container is reused across restarts rather than recreated, preserving its
     // logs. Compose recreates it only when the rendered config (e.g. image
     // digest) changes.
-    let run_output = Command::new("docker")
-        .args(["compose", "-f", &compose_path, "up", "-d"])
-        .output()
-        .map_err(|inner| LauncherError::DockerRunFailed {
-            image_hash: manifest_digest.clone(),
-            inner,
-        })?;
-
-    if !run_output.status.success() {
-        let stderr = String::from_utf8_lossy(&run_output.stderr);
-        let stdout = String::from_utf8_lossy(&run_output.stdout);
-        tracing::error!(%stderr, %stdout, "docker compose up failed");
-        return Err(LauncherError::DockerRunFailedExitStatus {
-            image_hash: manifest_digest.clone(),
-            output: stderr.into_owned(),
-        });
-    }
+    docker(&["compose", "-f", &compose_path, "up", "-d"])?;
 
     tracing::info!("MPC launched successfully.");
     Ok(())
 }
 
+pub fn keep_mpc_container_running() -> Result<(), LauncherError> {
+    restart_on_failure(
+        |command| docker(&[command, MPC_CONTAINER_NAME]),
+        MPC_RESTART_DELAY,
+    )
+}
+
+fn restart_on_failure(
+    mut docker: impl FnMut(&str) -> Result<String, LauncherError>,
+    delay: Duration,
+) -> Result<(), LauncherError> {
+    // Waiting on a container that has already stopped returns at once, so no exit is missed and
+    // a failed start is retried after the delay
+    loop {
+        match docker("wait")?.trim() {
+            "0" => return Ok(()),
+            exit_code => tracing::warn!(exit_code, "MPC node failed, restarting it"),
+        }
+        std::thread::sleep(delay);
+        if let Err(error) = docker("start") {
+            tracing::warn!(%error, "failed to restart the MPC node");
+        }
+    }
+}
+
+pub fn stop_mpc_container() -> Result<(), LauncherError> {
+    docker(&["stop", MPC_CONTAINER_NAME])?;
+    Ok(())
+}
+
+fn docker(args: &[&str]) -> Result<String, LauncherError> {
+    let output = Command::new("docker")
+        .args(args)
+        .output()
+        .map_err(LauncherError::DockerSpawn)?;
+    if !output.status.success() {
+        return Err(LauncherError::DockerFailed {
+            args: args.join(" "),
+            output,
+        });
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
 #[cfg(test)]
+#[expect(non_snake_case)]
 mod tests {
+    use std::io::ErrorKind;
     use std::num::NonZeroU16;
 
     use launcher_interface::types::DockerSha256Digest;
+    use rstest::rstest;
 
     use super::*;
+    use crate::constants::MPC_HOME_DIR;
+    use DockerCall::{NodeExitedCleanly, NodeStarted, NodeWasKilled, StartFailed, WaitFailed};
 
     const SAMPLE_IMAGE_NAME: &str = "nearone/mpc-node";
 
@@ -129,17 +165,46 @@ mod tests {
     }
 
     #[test]
-    fn tee_mode_includes_dstack_env_and_volume() {
-        // given
+    fn render_compose_file__should_confine_the_tee_container() {
+        // Given
         let port_mappings = empty_port_mappings();
         let digest = sample_digest();
 
-        // when
+        // When
         let rendered = render(Platform::Tee, &port_mappings, &digest);
 
-        // then
-        assert!(rendered.contains(&format!("DSTACK_ENDPOINT={DSTACK_UNIX_SOCKET}")));
-        assert!(rendered.contains(&format!("{DSTACK_UNIX_SOCKET}:{DSTACK_UNIX_SOCKET}")));
+        // Then
+        let expected = format!(
+            r#"name: mpc-node
+
+services:
+  mpc-node:
+    image: "{SAMPLE_IMAGE_NAME}@{digest}"
+    container_name: "{MPC_CONTAINER_NAME}"
+    user: "{MPC_UID}:{MPC_UID}"
+    read_only: true
+    tmpfs: /tmp
+    restart: "no"
+    stop_grace_period: 60s
+    security_opt:
+      - no-new-privileges:true
+    ports: []
+    environment:
+      - "DSTACK_ENDPOINT={DSTACK_UNIX_SOCKET}"
+    volumes:
+      - shared-volume:/mnt/shared
+      - mpc-data:{MPC_HOME_DIR}
+      - "{DSTACK_UNIX_SOCKET}:{DSTACK_UNIX_SOCKET}"
+    command: ["/app/mpc-node", "start-with-config-file", "{MPC_CONFIG_SHARED_PATH}"]
+
+volumes:
+  shared-volume:
+    name: shared-volume
+  mpc-data:
+    name: mpc-data
+"#
+        );
+        assert_eq!(rendered, expected);
     }
 
     #[test]
@@ -173,30 +238,54 @@ mod tests {
         assert!(rendered.contains(&format!("container_name: \"{MPC_CONTAINER_NAME}\"")));
     }
 
-    #[test]
-    fn tee_mode_includes_restart_on_failure() {
-        // given
-        let port_mappings = empty_port_mappings();
-        let digest = sample_digest();
-
-        // when
-        let rendered = render(Platform::Tee, &port_mappings, &digest);
-
-        // then
-        assert!(rendered.contains("restart: on-failure"));
+    enum DockerCall {
+        NodeExitedCleanly,
+        NodeWasKilled,
+        WaitFailed,
+        NodeStarted,
+        StartFailed,
     }
 
-    #[test]
-    fn nontee_mode_includes_restart_on_failure() {
-        // given
-        let port_mappings = empty_port_mappings();
-        let digest = sample_digest();
+    #[rstest]
+    #[case::clean_exit(&[NodeExitedCleanly], Ok(()))]
+    #[case::failure_then_clean_exit(&[NodeWasKilled, NodeStarted, NodeExitedCleanly], Ok(()))]
+    #[case::start_fails_once(
+        &[NodeWasKilled, StartFailed, NodeWasKilled, NodeStarted, NodeExitedCleanly],
+        Ok(())
+    )]
+    #[case::wait_fails(&[WaitFailed], Err(()))]
+    fn restart_on_failure__should_restart_the_node_until_it_exits_cleanly_or_docker_wait_fails(
+        #[case] docker_calls: &[DockerCall],
+        #[case] expected_result: Result<(), ()>,
+    ) {
+        // Given
+        let mut outputs = docker_calls.iter().map(|call| match call {
+            NodeExitedCleanly => Ok("0\n".to_owned()),
+            NodeWasKilled => Ok("137\n".to_owned()),
+            NodeStarted => Ok(String::new()),
+            WaitFailed | StartFailed => Err(LauncherError::DockerSpawn(ErrorKind::Other.into())),
+        });
+        let mut commands = vec![];
 
-        // when
-        let rendered = render(Platform::NonTee, &port_mappings, &digest);
+        // When
+        let result = restart_on_failure(
+            |command| {
+                commands.push(command.to_owned());
+                outputs.next().unwrap()
+            },
+            Duration::ZERO,
+        );
 
-        // then
-        assert!(rendered.contains("restart: on-failure"));
+        // Then
+        let expected_commands: Vec<&str> = docker_calls
+            .iter()
+            .map(|call| match call {
+                NodeExitedCleanly | NodeWasKilled | WaitFailed => "wait",
+                NodeStarted | StartFailed => "start",
+            })
+            .collect();
+        assert_eq!(result.map_err(|_| ()), expected_result);
+        assert_eq!(commands, expected_commands);
     }
 
     #[test]
@@ -263,20 +352,5 @@ mod tests {
 
         // then
         assert!(!rendered.contains("environment:"));
-    }
-
-    #[test]
-    fn includes_stable_project_name() {
-        // given
-        let port_mappings = empty_port_mappings();
-        let digest = sample_digest();
-
-        // when
-        let rendered = render(Platform::Tee, &port_mappings, &digest);
-
-        // then — a stable top-level project name keeps Compose reusing the
-        // container across restarts instead of recreating it (which would wipe
-        // its logs)
-        assert!(rendered.contains("name: mpc-node"));
     }
 }

@@ -9,7 +9,7 @@ use near_mpc_contract_interface::types::{DomainId, EpochId, Keyset};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
-use crate::keyset::keyset_to_backup;
+use crate::keyset;
 use crate::ports::{
     GetCurrentTime, KeyShareRepository, P2PClient, ReportBackupStatus, WatchCurrentKeyset,
 };
@@ -170,7 +170,7 @@ where
         fetch_covered: bool,
         shutdown: &CancellationToken,
     ) -> anyhow::Result<BackupOutcome> {
-        let Ok(keyset) = keyset_to_backup(current_keyset) else {
+        let Ok(keyset) = keyset::keyset_to_backup(current_keyset) else {
             return Ok(BackupOutcome::Skipped(SkipReason::NoConcludedKeyset));
         };
 
@@ -299,19 +299,19 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
     use std::time::Duration;
 
+    use mpc_node::keyshare;
     use mpc_node::keyshare::Keyshare;
-    use mpc_node::keyshare::test_utils::generate_dummy_keyshare;
     use near_contract_transport::{ObservedState, TransportError, WatchContractState};
     use near_mpc_contract_interface::types::{DomainId, EpochId, Keyset};
     use rand::SeedableRng;
     use rand::rngs::StdRng;
     use rstest::rstest;
     use tokio::sync::{Mutex, Notify, watch};
-    use tokio::time::timeout;
+    use tokio::time;
     use tokio_util::sync::CancellationToken;
 
     use crate::ports::{self, GetCurrentTime, KeyShareRepository, P2PClient, ReportBackupStatus};
-    use crate::test_utils::{keyset_with_epoch, keyset_without_domains};
+    use crate::test_utils;
 
     const FIXTURE_DOMAIN_IDS: [u64; 2] = [0, 1];
     const EPOCH_ID: u64 = 5;
@@ -531,7 +531,9 @@ mod tests {
         let mut rng = StdRng::seed_from_u64(42);
         domain_ids
             .iter()
-            .map(|domain_id| generate_dummy_keyshare(epoch_id, *domain_id, 1, &mut rng))
+            .map(|domain_id| {
+                keyshare::test_utils::generate_dummy_keyshare(epoch_id, *domain_id, 1, &mut rng)
+            })
             .collect()
     }
 
@@ -614,7 +616,8 @@ mod tests {
         let mut service = service(FakeP2PClient::new(), FakeKeyshareStorage::empty()).await;
 
         // When
-        let outcome = back_up_if_needed(&mut service, Some(keyset_with_epoch(EPOCH_ID))).await;
+        let outcome =
+            back_up_if_needed(&mut service, Some(test_utils::keyset_with_epoch(EPOCH_ID))).await;
 
         // Then
         assert_eq!(
@@ -635,7 +638,7 @@ mod tests {
         let mut service = service(FakeP2PClient::new(), FakeKeyshareStorage::empty()).await;
 
         // When
-        back_up_if_needed(&mut service, Some(keyset_with_epoch(EPOCH_ID))).await;
+        back_up_if_needed(&mut service, Some(test_utils::keyset_with_epoch(EPOCH_ID))).await;
 
         // Then
         assert_eq!(
@@ -652,7 +655,7 @@ mod tests {
         let mut service = service(FakeP2PClient::new(), storage).await;
 
         // When
-        back_up_if_needed(&mut service, Some(keyset_with_epoch(EPOCH_ID))).await;
+        back_up_if_needed(&mut service, Some(test_utils::keyset_with_epoch(EPOCH_ID))).await;
 
         // Then nothing is reported beyond the startup coverage
         assert_eq!(
@@ -669,7 +672,11 @@ mod tests {
         let mut service = service(FakeP2PClient::new(), storage).await;
 
         // When
-        let outcome = back_up_if_needed(&mut service, Some(keyset_with_epoch(EPOCH_ID + 1))).await;
+        let outcome = back_up_if_needed(
+            &mut service,
+            Some(test_utils::keyset_with_epoch(EPOCH_ID + 1)),
+        )
+        .await;
 
         // Then
         assert_eq!(
@@ -693,7 +700,8 @@ mod tests {
         let mut service = service(FakeP2PClient::new(), storage).await;
 
         // When
-        let outcome = back_up_if_needed(&mut service, Some(keyset_with_epoch(EPOCH_ID))).await;
+        let outcome =
+            back_up_if_needed(&mut service, Some(test_utils::keyset_with_epoch(EPOCH_ID))).await;
 
         // Then
         assert_eq!(
@@ -714,7 +722,8 @@ mod tests {
         let mut service = service(FakeP2PClient::new(), storage).await;
 
         // When
-        let outcome = back_up_if_needed(&mut service, Some(keyset_with_epoch(EPOCH_ID))).await;
+        let outcome =
+            back_up_if_needed(&mut service, Some(test_utils::keyset_with_epoch(EPOCH_ID))).await;
 
         // Then
         assert_eq!(
@@ -735,7 +744,8 @@ mod tests {
         let mut service = service(FakeP2PClient::new(), storage).await;
 
         // When
-        let outcome = fetch_covered(&mut service, Some(keyset_with_epoch(EPOCH_ID))).await;
+        let outcome =
+            fetch_covered(&mut service, Some(test_utils::keyset_with_epoch(EPOCH_ID))).await;
 
         // Then
         assert_eq!(
@@ -762,13 +772,16 @@ mod tests {
         let mut rng = StdRng::seed_from_u64(7);
         let stored: Vec<Keyshare> = FIXTURE_DOMAIN_IDS
             .iter()
-            .map(|domain_id| generate_dummy_keyshare(EPOCH_ID, *domain_id, 1, &mut rng))
+            .map(|domain_id| {
+                keyshare::test_utils::generate_dummy_keyshare(EPOCH_ID, *domain_id, 1, &mut rng)
+            })
             .collect();
         let storage = FakeKeyshareStorage::with_keyshares(stored.clone());
         let mut service = service(FakeP2PClient::new(), storage).await;
 
         // When
-        let outcome = fetch_covered(&mut service, Some(keyset_with_epoch(EPOCH_ID))).await;
+        let outcome =
+            fetch_covered(&mut service, Some(test_utils::keyset_with_epoch(EPOCH_ID))).await;
 
         // Then
         assert_eq!(
@@ -793,7 +806,8 @@ mod tests {
         let mut service = service(FakeP2PClient::new(), storage).await;
 
         // When
-        let outcome = back_up_if_needed(&mut service, Some(keyset_with_epoch(EPOCH_ID))).await;
+        let outcome =
+            back_up_if_needed(&mut service, Some(test_utils::keyset_with_epoch(EPOCH_ID))).await;
 
         // Then
         assert_eq!(
@@ -811,7 +825,7 @@ mod tests {
 
     #[rstest]
     #[case::no_keyset(None)]
-    #[case::keyset_without_domains(Some(keyset_without_domains()))]
+    #[case::keyset_without_domains(Some(test_utils::keyset_without_domains()))]
     #[tokio::test]
     async fn back_up_if_needed__should_skip_when_contract_has_no_concluded_keyset(
         #[case] current_keyset: Option<Keyset>,
@@ -839,7 +853,7 @@ mod tests {
         // When
         let result = service
             .back_up_if_needed(
-                Some(keyset_with_epoch(EPOCH_ID)),
+                Some(test_utils::keyset_with_epoch(EPOCH_ID)),
                 false,
                 &CancellationToken::new(),
             )
@@ -861,7 +875,8 @@ mod tests {
         .await;
 
         // When
-        let outcome = back_up_if_needed(&mut service, Some(keyset_with_epoch(EPOCH_ID))).await;
+        let outcome =
+            back_up_if_needed(&mut service, Some(test_utils::keyset_with_epoch(EPOCH_ID))).await;
 
         // Then
         assert_eq!(
@@ -884,7 +899,7 @@ mod tests {
         .await;
 
         // When
-        back_up_if_needed(&mut service, Some(keyset_with_epoch(EPOCH_ID))).await;
+        back_up_if_needed(&mut service, Some(test_utils::keyset_with_epoch(EPOCH_ID))).await;
 
         // Then
         assert!(service.status.reported.lock().unwrap().is_empty());
@@ -898,7 +913,8 @@ mod tests {
         let mut service = service(FakeP2PClient::new(), storage).await;
 
         // When
-        let outcome = back_up_if_needed(&mut service, Some(keyset_with_epoch(EPOCH_ID))).await;
+        let outcome =
+            back_up_if_needed(&mut service, Some(test_utils::keyset_with_epoch(EPOCH_ID))).await;
 
         // Then
         assert_eq!(
@@ -920,7 +936,11 @@ mod tests {
 
         // When
         let outcome = service
-            .back_up_if_needed(Some(keyset_with_epoch(EPOCH_ID)), false, &shutdown)
+            .back_up_if_needed(
+                Some(test_utils::keyset_with_epoch(EPOCH_ID)),
+                false,
+                &shutdown,
+            )
             .await
             .expect("a cancelled fetch is not a failure");
 
@@ -935,7 +955,7 @@ mod tests {
         // Given a watcher that never reports a change, so only acting before the wait can
         // produce a backup. `_sender` is held precisely so `changed()` stays pending.
         let (_sender, current_keyset) =
-            FakeWatchCurrentKeyset::observing(Some(keyset_with_epoch(EPOCH_ID)));
+            FakeWatchCurrentKeyset::observing(Some(test_utils::keyset_with_epoch(EPOCH_ID)));
         let storage = FakeKeyshareStorage::empty();
         let stored = storage.stored.clone();
         let stored_notify = storage.stored_notify.clone();
@@ -947,7 +967,7 @@ mod tests {
             stored_notify.notified().await;
             shutdown.cancel();
         };
-        let (result, ()) = timeout(Duration::from_secs(5), async {
+        let (result, ()) = time::timeout(Duration::from_secs(5), async {
             tokio::join!(service.run(shutdown.clone()), stop_after_the_first_backup)
         })
         .await
@@ -962,7 +982,7 @@ mod tests {
     async fn service_run__should_retry_a_failed_backup_after_the_retry_delay() {
         // Given
         let (_sender, current_keyset) =
-            FakeWatchCurrentKeyset::observing(Some(keyset_with_epoch(EPOCH_ID)));
+            FakeWatchCurrentKeyset::observing(Some(test_utils::keyset_with_epoch(EPOCH_ID)));
         let mpc_p2p_client = FakeP2PClient::failing();
         let fetched = mpc_p2p_client.fetched.clone();
         let service =
@@ -977,7 +997,7 @@ mod tests {
         };
         // The guard has to outlast the retry delay: with the clock paused, tokio advances to
         // whichever deadline comes first.
-        let (result, ()) = timeout(TEST_RETRY_DELAY * 10, async {
+        let (result, ()) = time::timeout(TEST_RETRY_DELAY * 10, async {
             tokio::join!(service.run(shutdown.clone()), await_a_retry)
         })
         .await
@@ -992,7 +1012,7 @@ mod tests {
     {
         // Given
         let (_sender, current_keyset) =
-            FakeWatchCurrentKeyset::observing(Some(keyset_with_epoch(EPOCH_ID)));
+            FakeWatchCurrentKeyset::observing(Some(test_utils::keyset_with_epoch(EPOCH_ID)));
         let storage =
             FakeKeyshareStorage::with_keyshares(keyshares_for(EPOCH_ID, &FIXTURE_DOMAIN_IDS));
         let mpc_p2p_client = FakeP2PClient::new();
@@ -1007,7 +1027,7 @@ mod tests {
             fetched.notified().await;
             shutdown.cancel();
         };
-        let (result, ()) = timeout(VERIFICATION_INTERVAL * 2, async {
+        let (result, ()) = time::timeout(VERIFICATION_INTERVAL * 2, async {
             tokio::join!(service.run(shutdown.clone()), await_two_fetches)
         })
         .await
@@ -1022,7 +1042,7 @@ mod tests {
      {
         // Given
         let (sender, current_keyset) =
-            FakeWatchCurrentKeyset::observing(Some(keyset_with_epoch(EPOCH_ID)));
+            FakeWatchCurrentKeyset::observing(Some(test_utils::keyset_with_epoch(EPOCH_ID)));
         let storage =
             FakeKeyshareStorage::with_keyshares(keyshares_for(EPOCH_ID, &FIXTURE_DOMAIN_IDS));
         let mpc_p2p_client = FakeP2PClient::new();
@@ -1038,7 +1058,7 @@ mod tests {
                 .is_some()
             {
                 sender
-                    .send(Ok(Some(keyset_with_epoch(EPOCH_ID))))
+                    .send(Ok(Some(test_utils::keyset_with_epoch(EPOCH_ID))))
                     .expect("the service should still be listening");
             }
         };
@@ -1049,7 +1069,7 @@ mod tests {
             shutdown.cancel();
             first_fetch.elapsed()
         };
-        let (result, gap, ()) = timeout(VERIFICATION_INTERVAL * 2, async {
+        let (result, gap, ()) = time::timeout(VERIFICATION_INTERVAL * 2, async {
             tokio::join!(
                 service.run(shutdown.clone()),
                 await_two_fetches,
@@ -1069,7 +1089,7 @@ mod tests {
         // Given
         let stored = keyshares_for(EPOCH_ID, &FIXTURE_DOMAIN_IDS);
         let (sender, current_keyset) =
-            FakeWatchCurrentKeyset::observing(Some(keyset_with_epoch(EPOCH_ID)));
+            FakeWatchCurrentKeyset::observing(Some(test_utils::keyset_with_epoch(EPOCH_ID)));
         let storage = FakeKeyshareStorage::with_keyshares(stored.clone());
         let stored_notify = storage.stored_notify.clone();
         let service = service_watching(FakeP2PClient::new(), storage, current_keyset).await;
@@ -1078,12 +1098,12 @@ mod tests {
         // When
         let observe_a_resharing = async {
             sender
-                .send(Ok(Some(keyset_with_epoch(EPOCH_ID + 1))))
+                .send(Ok(Some(test_utils::keyset_with_epoch(EPOCH_ID + 1))))
                 .expect("the service should still be listening");
             stored_notify.notified().await;
             shutdown.cancel();
         };
-        let (result, ()) = timeout(Duration::from_secs(5), async {
+        let (result, ()) = time::timeout(Duration::from_secs(5), async {
             tokio::join!(service.run(shutdown.clone()), observe_a_resharing)
         })
         .await
@@ -1097,7 +1117,7 @@ mod tests {
     async fn service_run__should_keep_watching_while_the_contract_state_cannot_be_read() {
         // Given
         let (sender, current_keyset) =
-            FakeWatchCurrentKeyset::observing(Some(keyset_with_epoch(EPOCH_ID)));
+            FakeWatchCurrentKeyset::observing(Some(test_utils::keyset_with_epoch(EPOCH_ID)));
         let storage =
             FakeKeyshareStorage::with_keyshares(keyshares_for(EPOCH_ID, &FIXTURE_DOMAIN_IDS));
         let stored_notify = storage.stored_notify.clone();
@@ -1112,12 +1132,12 @@ mod tests {
                 .expect("the service should still be listening");
             failed_read.notified().await;
             sender
-                .send(Ok(Some(keyset_with_epoch(EPOCH_ID + 1))))
+                .send(Ok(Some(test_utils::keyset_with_epoch(EPOCH_ID + 1))))
                 .expect("the service should still be listening");
             stored_notify.notified().await;
             shutdown.cancel();
         };
-        let (result, ()) = timeout(Duration::from_secs(5), async {
+        let (result, ()) = time::timeout(Duration::from_secs(5), async {
             tokio::join!(service.run(shutdown.clone()), fail_then_recover)
         })
         .await
@@ -1131,7 +1151,7 @@ mod tests {
     async fn service_run__should_fail_when_the_contract_state_is_no_longer_observed() {
         // Given
         let (sender, current_keyset) =
-            FakeWatchCurrentKeyset::observing(Some(keyset_with_epoch(EPOCH_ID)));
+            FakeWatchCurrentKeyset::observing(Some(test_utils::keyset_with_epoch(EPOCH_ID)));
         let service = service_watching(
             FakeP2PClient::new(),
             FakeKeyshareStorage::empty(),
@@ -1143,7 +1163,7 @@ mod tests {
         drop(sender);
 
         // Then
-        let result = timeout(
+        let result = time::timeout(
             Duration::from_secs(5),
             service.run(CancellationToken::new()),
         )

@@ -1,7 +1,7 @@
 use crate::errors::{InitializationError, ProtocolError};
 use crate::participants::Participant;
 use crate::protocol::Protocol;
-use crate::test_utils::{GenProtocol, run_protocol};
+use crate::test_utils::{self, GenProtocol};
 use crate::{Ciphersuite, Element, Scalar};
 use std::error::Error;
 
@@ -43,7 +43,7 @@ where
         protocols.push((p, protocol));
     }
 
-    Ok(run_protocol(protocols)?)
+    Ok(test_utils::run_protocol(protocols)?)
 }
 
 /// Checks that the list contains all None but one element

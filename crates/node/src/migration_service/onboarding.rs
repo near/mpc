@@ -331,36 +331,32 @@ async fn wait_for_and_import_keyshares(
 
 #[cfg(test)]
 mod tests {
+    use rand::rngs::StdRng;
     use std::{sync::Arc, time::Duration};
 
     use rand::SeedableRng as _;
     use tokio::{
         sync::{RwLock, watch},
-        time::timeout,
+        time,
     };
     use tokio_util::sync::CancellationToken;
 
     use crate::{
-        config::tests::gen_participant,
+        config,
         indexer::participants::ContractState,
-        keyshare::{generate_key_storage_config, test_utils::KeysetBuilder},
+        keyshare::{self, test_utils::KeysetBuilder},
         migration_service::{
             onboarding::{
-                IMPORT_CANCELLED_MSG, IMPORT_FAILURE_MSG, IMPORT_SUCCESS_MSG,
-                KEYSHARE_SENDER_CLOSED_MSG, START_IMPORT_LOOP_MSG, wait_for_and_import_keyshares,
+                self, IMPORT_CANCELLED_MSG, IMPORT_FAILURE_MSG, IMPORT_SUCCESS_MSG,
+                KEYSHARE_SENDER_CLOSED_MSG, START_IMPORT_LOOP_MSG,
             },
             types::{
                 MigrationInfo, OnboardingJob, OnboardingTask,
-                tests::{
-                    ContractCase, TestNodeId, make_initializing_contract_case,
-                    make_resharing_contract_case, make_running_contract_case,
-                },
+                tests::{self, ContractCase, TestNodeId},
             },
         },
     };
     use tracing_test::{self, traced_test};
-
-    use super::start_onboarding_monitoring_task;
 
     const EPOCH_ID: u64 = 3;
     const NUM_KEYS: u64 = 5;
@@ -369,7 +365,7 @@ mod tests {
     async fn test_wait_for_and_import_keyshares_success() {
         let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
         let wait_for_log = |msg: String| async move {
-            timeout(Duration::from_secs(10), async {
+            time::timeout(Duration::from_secs(10), async {
                 loop {
                     if logs_contain(&msg) {
                         return;
@@ -380,7 +376,7 @@ mod tests {
             .await
             .expect("Timed out waiting for log message");
         };
-        let (config, _temp_dir) = generate_key_storage_config();
+        let (storage, _temp_dir) = keyshare::generate_key_storage().await;
         let builder = KeysetBuilder::new_populated(EPOCH_ID, NUM_KEYS, &mut rng);
         let cancel_import = CancellationToken::new();
         let (keyshare_sender, keyshare_receiver) = watch::channel(vec![]);
@@ -392,7 +388,7 @@ mod tests {
         // sanity check
         assert_ne!(wrong_builder.keyset(), contract_keyset);
 
-        let keyshare_storage = Arc::new(RwLock::new(config.create().await.unwrap()));
+        let keyshare_storage = Arc::new(RwLock::new(storage));
 
         let res = tokio::spawn(async move {
             wait_for_log(START_IMPORT_LOOP_MSG.into()).await;
@@ -401,7 +397,7 @@ mod tests {
             keyshare_sender.send(correct_keyshares).unwrap();
             wait_for_log(IMPORT_SUCCESS_MSG.into()).await;
         });
-        wait_for_and_import_keyshares(
+        onboarding::wait_for_and_import_keyshares(
             &contract_keyset,
             keyshare_storage.clone(),
             keyshare_receiver,
@@ -424,16 +420,15 @@ mod tests {
     #[traced_test]
     async fn test_wait_for_and_import_keyshares_cancel() {
         let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
-        let (config, _temp_dir) = generate_key_storage_config();
+        let (storage, _temp_dir) = keyshare::generate_key_storage().await;
         let builder = KeysetBuilder::new_populated(EPOCH_ID, NUM_KEYS, &mut rng);
         let cancel_import = CancellationToken::new();
         let (_keyshare_sender, keyshare_receiver) = watch::channel(vec![]);
         let contract_keyset = builder.keyset();
         cancel_import.cancel();
-        let keyshare_storage = Arc::new(RwLock::new(config.create().await.unwrap()));
-        wait_for_and_import_keyshares(
+        onboarding::wait_for_and_import_keyshares(
             &contract_keyset,
-            keyshare_storage,
+            Arc::new(RwLock::new(storage)),
             keyshare_receiver,
             cancel_import,
         )
@@ -447,7 +442,7 @@ mod tests {
     #[tokio::test]
     async fn test_wait_for_and_import_keyshares_drop_sender() {
         let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
-        let (config, _temp_dir) = generate_key_storage_config();
+        let (storage, _temp_dir) = keyshare::generate_key_storage().await;
         let builder = KeysetBuilder::new_populated(EPOCH_ID, NUM_KEYS, &mut rng);
         let cancel_import = CancellationToken::new();
         let keyshare_receiver = {
@@ -455,10 +450,9 @@ mod tests {
             keyshare_receiver
         };
         let contract_keyset = builder.keyset();
-        let keyshare_storage = Arc::new(RwLock::new(config.create().await.unwrap()));
-        let res = wait_for_and_import_keyshares(
+        let res = onboarding::wait_for_and_import_keyshares(
             &contract_keyset,
-            keyshare_storage,
+            Arc::new(RwLock::new(storage)),
             keyshare_receiver,
             cancel_import,
         )
@@ -523,12 +517,13 @@ mod tests {
             watch::channel(ContractState::Invalid);
         let (my_migration_info_sender, my_migration_info_receiver) =
             watch::channel(INACTIVE_MIGRATION);
-        let (monitoring_cancellation_token, task_receiver) = start_onboarding_monitoring_task(
-            contract_state_receiver,
-            my_migration_info_receiver,
-            onboarding_node.account_id,
-            onboarding_node.p2p_public_key,
-        );
+        let (monitoring_cancellation_token, task_receiver) =
+            super::start_onboarding_monitoring_task(
+                contract_state_receiver,
+                my_migration_info_receiver,
+                onboarding_node.account_id,
+                onboarding_node.p2p_public_key,
+            );
         OnboardingMonitoringTaskSetup {
             task_receiver,
             contract_state_sender,
@@ -555,10 +550,11 @@ mod tests {
     }
     #[tokio::test]
     async fn test_start_onboarding_monitoring_task_running() {
-        let non_participant = gen_participant();
+        let mut rng = StdRng::seed_from_u64(42);
+        let non_participant = config::tests::gen_participant(&mut rng);
         let onboarding_node_p2p_public_key = non_participant.p2p_public_key;
         let (running_state_case, keyset) =
-            make_running_contract_case(onboarding_node_p2p_public_key);
+            tests::make_running_contract_case(onboarding_node_p2p_public_key, &mut rng);
         let OnboardingMonitoringTaskSetup {
             mut task_receiver,
             contract_state_sender,
@@ -591,9 +587,11 @@ mod tests {
     }
     #[tokio::test]
     async fn test_start_onboarding_monitoring_task_resharing() {
-        let non_participant = gen_participant();
+        let mut rng = StdRng::seed_from_u64(42);
+        let non_participant = config::tests::gen_participant(&mut rng);
         let onboarding_node_p2p_public_key = non_participant.p2p_public_key;
-        let resharing_state_case = make_resharing_contract_case(onboarding_node_p2p_public_key);
+        let resharing_state_case =
+            tests::make_resharing_contract_case(onboarding_node_p2p_public_key, &mut rng);
         let OnboardingMonitoringTaskSetup {
             mut task_receiver,
             contract_state_sender,
@@ -610,10 +608,11 @@ mod tests {
     }
     #[tokio::test]
     async fn test_start_onboarding_monitoring_task_initializing() {
-        let non_participant = gen_participant();
+        let mut rng = StdRng::seed_from_u64(42);
+        let non_participant = config::tests::gen_participant(&mut rng);
         let onboarding_node_p2p_public_key = non_participant.p2p_public_key;
         let initializing_contract_case =
-            make_initializing_contract_case(onboarding_node_p2p_public_key);
+            tests::make_initializing_contract_case(onboarding_node_p2p_public_key, &mut rng);
         let OnboardingMonitoringTaskSetup {
             mut task_receiver,
             contract_state_sender,

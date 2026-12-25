@@ -1,17 +1,14 @@
 use elliptic_curve::{
-    bigint::U256,
-    ops::{Invert, Reduce},
-    point::AffineCoordinates,
-    scalar::IsHigh,
+    group::CurveAffine as _, ops::Reduce, point::AffineCoordinates, scalar::IsHigh,
 };
 
-use k256::{AffinePoint, ProjectivePoint, ecdsa::RecoveryId};
+use k256::{AffinePoint, FieldBytes, ProjectivePoint, ecdsa::RecoveryId};
 
 use super::Scalar;
 
 /// Get the x coordinate of a point, as a scalar
 pub fn x_coordinate(point: &AffinePoint) -> Scalar {
-    <Scalar as Reduce<U256>>::reduce_bytes(&point.x())
+    <Scalar as Reduce<FieldBytes>>::reduce(&point.x())
 }
 
 /// Represents a signature that supports different variants of ECDSA.
@@ -33,9 +30,13 @@ pub struct Signature {
 
 impl Signature {
     /// Verifies the signature, including whether `s` has been normalized.
+    /// Returns `false` if `public_key` is the identity point.
     ///
-    /// Runs in variable time (early returns, [`Invert::invert_vartime`]).
+    /// Runs in variable time (early returns, [`k256::Scalar::invert_vartime`]).
     pub fn verify(&self, public_key: &AffinePoint, msg_hash: &Scalar) -> bool {
+        if public_key.is_identity().into() {
+            return false;
+        }
         let r: Scalar = x_coordinate(&self.big_r);
         if r.is_zero().into() || self.s.is_zero().into() {
             return false;
@@ -73,12 +74,12 @@ mod test {
     use crate::test_utils::MockCryptoRng;
 
     use elliptic_curve::ops::{Invert, LinearCombination, Reduce};
-    use elliptic_curve::{PrimeField, point::DecompressPoint};
+    use elliptic_curve::{Generate as _, PrimeField, point::DecompressPoint};
     use k256::{
-        AffinePoint, ProjectivePoint, Secp256k1,
+        AffinePoint, FieldBytes, ProjectivePoint,
         ecdsa::{SigningKey, signature::Verifier},
     };
-    use rand::{RngCore, SeedableRng};
+    use rand::{Rng, SeedableRng};
     use sha2::{Digest, Sha256, digest::FixedOutput};
 
     #[test]
@@ -88,21 +89,20 @@ mod test {
         let mut hasher = Sha256::new();
         hasher.update(msg);
 
-        let sk = SigningKey::random(&mut rng);
+        let sk = SigningKey::generate_from_rng(&mut rng);
         let pk = ecdsa::VerifyingKey::from(&sk);
-        let (sig, _) = sk.sign_digest_recoverable(hasher.clone()).unwrap();
+        let (sig, _) = sk.sign_digest_recoverable(hasher.clone());
         assert!(pk.verify(msg, &sig).is_ok());
 
         let z_bytes = hasher.clone().finalize_fixed();
-        let z =
-            <Scalar as Reduce<<Secp256k1 as elliptic_curve::Curve>::Uint>>::reduce_bytes(&z_bytes);
+        let z = <Scalar as Reduce<FieldBytes>>::reduce(&z_bytes);
         let (r, s) = sig.split_scalars();
         let s_inv = *s.invert_vartime();
         let u1 = z * s_inv;
         let u2 = *r * s_inv;
         let pk = ProjectivePoint::from(pk.as_affine());
         let big_r =
-            ProjectivePoint::lincomb(&ProjectivePoint::GENERATOR, &u1, &pk, &u2).to_affine();
+            ProjectivePoint::lincomb(&[(ProjectivePoint::GENERATOR, u1), (pk, u2)]).to_affine();
 
         let full_sig = Signature {
             big_r,
@@ -115,18 +115,33 @@ mod test {
     }
 
     #[test]
+    fn verify__should_reject_identity_public_key() {
+        // Given
+        let forged_sig = Signature {
+            big_r: AffinePoint::GENERATOR,
+            s: Scalar::ONE,
+        };
+        let msg_hash = Scalar::ONE;
+
+        // When
+        let is_verified = forged_sig.verify(&AffinePoint::IDENTITY, &msg_hash);
+
+        // Then
+        assert!(!is_verified);
+    }
+
+    #[test]
     fn recovery_id__should_match_recovery_id_from_k256_signing() {
         for seed in 0..256 {
             // Given
             // generate a pair of ecdsa keys
             let mut rng = MockCryptoRng::seed_from_u64(seed);
-            let signing_key = SigningKey::random(&mut rng);
+            let signing_key = SigningKey::generate_from_rng(&mut rng);
 
             // compute a signature with recovery id
             let mut prehash = [0u8; 32];
             rng.fill_bytes(&mut prehash);
-            let (signature, expected_recovery_id) =
-                signing_key.sign_prehash_recoverable(&prehash).unwrap();
+            let (signature, expected_recovery_id) = signing_key.sign_prehash_recoverable(&prehash);
             let (r, s) = signature.split_scalars();
 
             // Create a full signature
@@ -152,10 +167,12 @@ mod test {
     fn recovery_id__should_fail_for_public_key_of_another_signer() {
         // Given
         let mut rng = MockCryptoRng::seed_from_u64(42);
-        let signing_key = SigningKey::random(&mut rng);
-        let other_public_key = *SigningKey::random(&mut rng).verifying_key().as_affine();
+        let signing_key = SigningKey::generate_from_rng(&mut rng);
+        let other_public_key = *SigningKey::generate_from_rng(&mut rng)
+            .verifying_key()
+            .as_affine();
         let prehash = [7u8; 32];
-        let (signature, _) = signing_key.sign_prehash_recoverable(&prehash).unwrap();
+        let (signature, _) = signing_key.sign_prehash_recoverable(&prehash);
         let (r, s) = signature.split_scalars();
         let full_sig = Signature {
             big_r: AffinePoint::decompress(&r.to_repr(), 0.into()).unwrap(),

@@ -1,16 +1,16 @@
+mod inspect_request;
 mod provider_call_metrics;
 mod sign;
 
-pub(crate) use sign::FOREIGN_CHAIN_INSPECTION_TIMEOUT;
+pub(crate) use inspect_request::FOREIGN_CHAIN_INSPECTION_TIMEOUT;
 
-use crate::foreign_chain_policy::{ForeignChainLeadersRefiner, SupportersByForeignChain};
+use crate::foreign_chain_policy::SupportersByForeignChain;
 use crate::indexer::foreign_chain::ForeignChainWhitelist;
 use crate::network::NetworkTaskChannel;
 use crate::network::wire_format::{MpcTaskId, VerifyForeignTxTaskId};
 use crate::providers::EcdsaSignatureProvider;
 use crate::storage::VerifyForeignTransactionRequestStorage;
 use foreign_chain_inspector::FanOut;
-use foreign_chain_inspector::abstract_chain::inspector::AbstractInspector;
 use foreign_chain_inspector::adi::inspector::AdiInspector;
 use foreign_chain_inspector::aptos::inspector::AptosInspector;
 use foreign_chain_inspector::arbitrum::inspector::ArbitrumInspector;
@@ -25,7 +25,6 @@ use foreign_chain_inspector::polygon::inspector::PolygonInspector;
 use foreign_chain_inspector::starknet::inspector::StarknetInspector;
 use foreign_chain_inspector::sui::inspector::SuiInspector;
 use foreign_chain_inspector::svm::inspector::{FogoInspector, SolanaInspector};
-use foreign_chain_rpc_factory::{build_http_client, resolve_provider_auth};
 use foreign_chain_rpc_interfaces::aptos::ReqwestAptosClient;
 use foreign_chain_rpc_interfaces::sui::GrpcSuiClient;
 use mpc_node_config::{
@@ -45,7 +44,6 @@ use tokio::sync::watch;
 pub(crate) struct ForeignChainInspectors<Client> {
     pub bitcoin: Option<MeasuredFanOut<BitcoinInspector<Client>>>,
     pub ethereum: Option<MeasuredFanOut<EthereumInspector<Client>>>,
-    pub abstract_chain: Option<MeasuredFanOut<AbstractInspector<Client>>>,
     pub bnb: Option<MeasuredFanOut<BnbInspector<Client>>>,
     pub starknet: Option<MeasuredFanOut<StarknetInspector<Client>>>,
     pub base: Option<MeasuredFanOut<BaseInspector<Client>>>,
@@ -73,7 +71,7 @@ impl ForeignChainInspectors<HttpClient> {
             let Some(c) = chain_config else {
                 return Ok(None);
             };
-            let timeout = Duration::from_secs(c.timeout_sec.get());
+            let timeout = c.timeout_duration();
             let inspectors = c.providers.try_map_to_vec(|name, p| {
                 let inspector = new_inspector(p, timeout)?;
                 anyhow::Ok((ProviderId(name.as_str().to_owned()), inspector))
@@ -84,13 +82,12 @@ impl ForeignChainInspectors<HttpClient> {
         }
 
         /// Adapts an inspector constructor over a jsonrpsee [`HttpClient`] to `build_fanout`'s
-        /// closure shape. The timeout is unused: the jsonrpsee chains rely on the inspection
-        /// deadline in the signing flow, as they did before this adapter existed.
+        /// closure shape.
         fn with_http_client<I>(
             new_inspector: impl Fn(HttpClient) -> I,
         ) -> impl Fn(&ForeignChainProviderConfig, Duration) -> anyhow::Result<I> {
-            move |provider, _timeout| {
-                let client = build_http_client(provider)?;
+            move |provider, timeout| {
+                let client = foreign_chain_rpc_factory::build_http_client(provider, timeout)?;
                 Ok(new_inspector(client))
             }
         }
@@ -99,7 +96,7 @@ impl ForeignChainInspectors<HttpClient> {
             provider: &ForeignChainProviderConfig,
             timeout: Duration,
         ) -> anyhow::Result<SuiInspector<GrpcSuiClient>> {
-            let (url, auth_header) = resolve_provider_auth(provider)?;
+            let (url, auth_header) = foreign_chain_rpc_factory::resolve_provider_auth(provider)?;
             let client = GrpcSuiClient::new(url, auth_header, timeout)
                 .map_err(|e| anyhow::anyhow!("failed to build the Sui gRPC client: {e}"))?;
             Ok(SuiInspector::new(client))
@@ -109,7 +106,7 @@ impl ForeignChainInspectors<HttpClient> {
             provider: &ForeignChainProviderConfig,
             timeout: Duration,
         ) -> anyhow::Result<AptosInspector<ReqwestAptosClient>> {
-            let (url, auth_header) = resolve_provider_auth(provider)?;
+            let (url, auth_header) = foreign_chain_rpc_factory::resolve_provider_auth(provider)?;
             Ok(AptosInspector::new(ReqwestAptosClient::new(
                 url,
                 auth_header,
@@ -127,11 +124,6 @@ impl ForeignChainInspectors<HttpClient> {
                 ForeignChain::Ethereum,
                 config.ethereum.as_ref(),
                 with_http_client(EthereumInspector::new),
-            )?,
-            abstract_chain: build_fanout(
-                ForeignChain::Abstract,
-                config.abstract_chain.as_ref(),
-                with_http_client(AbstractInspector::new),
             )?,
             base: build_fanout(
                 ForeignChain::Base,
@@ -198,9 +190,6 @@ pub struct VerifyForeignTxProvider {
     inspectors: ForeignChainInspectors<HttpClient>,
     supporters_by_foreign_chain: watch::Receiver<SupportersByForeignChain>,
     foreign_chain_whitelist: watch::Receiver<ForeignChainWhitelist>,
-    /// [`foreign_tx_required_active_signers`](crate::foreign_chain_policy::foreign_tx_required_active_signers)
-    /// of the running domains; `None` when there is no ForeignTx domain.
-    foreign_tx_required_active_signers: Option<u64>,
     verify_foreign_tx_request_store: Arc<VerifyForeignTransactionRequestStorage>,
     ecdsa_signature_provider: Arc<EcdsaSignatureProvider>,
 }
@@ -210,7 +199,6 @@ impl VerifyForeignTxProvider {
         config: Arc<ConfigFile>,
         supporters_by_foreign_chain: watch::Receiver<SupportersByForeignChain>,
         foreign_chain_whitelist: watch::Receiver<ForeignChainWhitelist>,
-        foreign_tx_required_active_signers: Option<u64>,
         verify_foreign_tx_request_store: Arc<VerifyForeignTransactionRequestStorage>,
         ecdsa_signature_provider: Arc<EcdsaSignatureProvider>,
     ) -> anyhow::Result<Self> {
@@ -220,32 +208,19 @@ impl VerifyForeignTxProvider {
             inspectors,
             supporters_by_foreign_chain,
             foreign_chain_whitelist,
-            foreign_tx_required_active_signers,
             verify_foreign_tx_request_store,
             ecdsa_signature_provider,
         })
     }
 
-    pub(crate) fn new_eligible_leaders_refiner(&self) -> ForeignChainLeadersRefiner {
-        ForeignChainLeadersRefiner::new(
-            self.supporters_by_foreign_chain.clone(),
-            self.foreign_tx_required_active_signers,
-        )
-    }
-
     pub async fn process_channel(&self, channel: NetworkTaskChannel) -> anyhow::Result<()> {
         match channel.task_id() {
-            MpcTaskId::VerifyForeignTxTaskId(
-                VerifyForeignTxTaskId::VerifyForeignTxOnlinePresign {
-                    id,
-                    paired_triple_id,
-                },
-            ) => {
-                self.make_verify_foreign_tx_online_presign_follower(channel, id, paired_triple_id)
+            MpcTaskId::VerifyForeignTxTaskId(VerifyForeignTxTaskId::VerifyForeignTx {
+                id,
+                paired_triple_id,
+            }) => {
+                self.make_verify_foreign_tx_follower(channel, id.into(), paired_triple_id)
                     .await?;
-            }
-            MpcTaskId::VerifyForeignTxTaskId(VerifyForeignTxTaskId::VerifyForeignTx { .. }) => {
-                anyhow::bail!("Retired stored-presignature task rejected");
             }
             _ => anyhow::bail!(
                 "verify_foreign_tx task handler: received unexpected task id: {:?}",
@@ -262,12 +237,16 @@ impl VerifyForeignTxProvider {
 mod tests {
     use super::*;
     use ForeignChain::*;
+    use foreign_chain_inspector::polygon::PolygonTransactionHash;
+    use foreign_chain_inspector::polygon::inspector::PolygonExtractor;
+    use foreign_chain_inspector::{EthereumFinality, ForeignChainInspectionError, RpcQuorum};
     use mpc_node_config::AuthConfig;
     use mpc_node_config::foreign_chains::RpcProviderName;
     use near_mpc_bounded_collections::NonEmptyBTreeMap;
     use prometheus::core::Collector as _;
+    use std::assert_matches;
     use std::collections::BTreeSet;
-    use std::num::NonZeroU64;
+    use std::num::{NonZeroU64, NonZeroUsize};
 
     fn provider_names(chain: ForeignChain) -> [String; 2] {
         let label = chain.label();
@@ -298,6 +277,27 @@ mod tests {
         })
     }
 
+    pub(crate) fn every_chain_config() -> ForeignChainsConfig {
+        ForeignChainsConfig {
+            bitcoin: chain_config(Bitcoin),
+            ethereum: chain_config(Ethereum),
+            starknet: chain_config(Starknet),
+            bnb: chain_config(Bnb),
+            base: chain_config(Base),
+            arbitrum: chain_config(Arbitrum),
+            hyper_evm: chain_config(HyperEvm),
+            polygon: chain_config(Polygon),
+            aptos: chain_config(Aptos),
+            sui: chain_config(Sui),
+            avalanche: chain_config(Avalanche),
+            adi: chain_config(Adi),
+            solana: chain_config(Solana),
+            fogo: chain_config(Fogo),
+            rpc_preset: None,
+            credentials: Default::default(),
+        }
+    }
+
     fn published_inspection_series() -> BTreeSet<(String, String)> {
         crate::metrics::MPC_FOREIGN_CHAIN_PROVIDER_INSPECTION_SECONDS
             .collect()
@@ -321,32 +321,14 @@ mod tests {
     async fn foreign_chain_inspectors_build__should_wire_provider_metrics_for_every_configured_chain()
      {
         // Given
-        let config = ForeignChainsConfig {
-            bitcoin: chain_config(Bitcoin),
-            ethereum: chain_config(Ethereum),
-            abstract_chain: chain_config(Abstract),
-            starknet: chain_config(Starknet),
-            bnb: chain_config(Bnb),
-            base: chain_config(Base),
-            arbitrum: chain_config(Arbitrum),
-            hyper_evm: chain_config(HyperEvm),
-            polygon: chain_config(Polygon),
-            aptos: chain_config(Aptos),
-            sui: chain_config(Sui),
-            avalanche: chain_config(Avalanche),
-            adi: chain_config(Adi),
-            solana: chain_config(Solana),
-            fogo: chain_config(Fogo),
-            rpc_preset: None,
-            credentials: Default::default(),
-        };
+        let config = every_chain_config();
 
         // When
         ForeignChainInspectors::build(&config).unwrap();
 
         // Then
         let published = published_inspection_series();
-        for (chain, _) in config.iter_chains() {
+        for (chain, _) in config.into_iter() {
             for index in 0..2 {
                 let series = (chain.label().to_string(), format!("p{index}"));
                 assert!(published.contains(&series), "{series:?} was not published");
@@ -386,5 +368,66 @@ mod tests {
         // Then
         assert!(inspectors.fogo.is_some());
         assert!(inspectors.solana.is_none());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn build__should_time_out_a_jsonrpc_provider_slower_than_the_chain_timeout() {
+        // Given
+        // The server waits in real time, so the chain timeout elapses first on the paused
+        // test clock.
+        let provider_delay = Duration::from_mins(1);
+        let server = httpmock::MockServer::start_async().await;
+        server
+            .mock_async(|_, then| {
+                then.status(200).delay(provider_delay);
+            })
+            .await;
+        let provider_name = RpcProviderName::from("slow".to_string());
+        let polygon_config = ForeignChainConfig {
+            providers: NonEmptyBTreeMap::new(
+                provider_name.clone(),
+                ForeignChainProviderConfig {
+                    rpc_url: server.base_url(),
+                    auth: AuthConfig::None,
+                },
+            ),
+            ..chain_config(Polygon).unwrap()
+        };
+        let chain_timeout = polygon_config.timeout_duration();
+        let config = ForeignChainsConfig {
+            polygon: Some(polygon_config),
+            ..Default::default()
+        };
+        let polygon = ForeignChainInspectors::build(&config)
+            .unwrap()
+            .polygon
+            .unwrap();
+        let quorum = RpcQuorum {
+            required: NonZeroUsize::MIN,
+            whitelisted: BTreeSet::from([ProviderId(provider_name.as_str().to_owned())]),
+        };
+        let timed_out_errors = || {
+            crate::metrics::MPC_FOREIGN_CHAIN_PROVIDER_ERRORS_TOTAL
+                .with_label_values(&[Polygon.label(), "p0", "timed_out"])
+                .get()
+        };
+        let timed_out_errors_before = timed_out_errors();
+        let started = tokio::time::Instant::now();
+
+        // When
+        let verdict = polygon
+            .extract_with_quorum(
+                &quorum,
+                FOREIGN_CHAIN_INSPECTION_TIMEOUT,
+                PolygonTransactionHash::from([1; 32]),
+                EthereumFinality::Finalized,
+                vec![PolygonExtractor::BlockHash],
+            )
+            .await;
+
+        // Then
+        assert_matches!(verdict, Err(ForeignChainInspectionError::Timeout));
+        assert_eq!(started.elapsed(), chain_timeout);
+        assert_eq!(timed_out_errors(), timed_out_errors_before + 1);
     }
 }

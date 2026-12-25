@@ -246,25 +246,26 @@ mod test {
     use std::ops::Neg;
 
     use super::*;
+    use crate::confidential_key_derivation::BLS12381SHA256;
     use crate::errors::ProtocolError;
     use crate::participants::Participant;
-    use crate::test_utils::{
-        MockCryptoRng, generate_participants, generate_participants_with_random_ids,
-    };
+    use crate::test_utils::{self, MockCryptoRng};
     use frost_core::Field;
     use frost_core::keys::CoefficientCommitment;
+    use frost_ed25519::Ed25519Sha512;
     use frost_secp256k1::{Secp256K1Group, Secp256K1ScalarField, Secp256K1Sha256};
     use k256::Scalar;
-    use rand_core::{RngCore, SeedableRng};
+    use rand_core::{Rng, SeedableRng};
+    use zeroize::ZeroizeOnDrop;
     type C = Secp256K1Sha256;
 
     #[test]
     fn abort_no_polynomial() {
-        let poly = Polynomial::<C>::new(&[]);
+        let poly = Polynomial::<C>::new(vec![]);
         assert!(poly.is_err(), "Polynomial should be raising error");
 
         let vec = vec![Secp256K1ScalarField::zero(); 10];
-        let poly = Polynomial::<C>::new(&vec);
+        let poly = Polynomial::<C>::new(vec);
         assert!(poly.is_err(), "Polynomial should be raising error");
     }
 
@@ -288,7 +289,7 @@ mod test {
                 .push(<<C as frost_core::Ciphersuite>::Group as Group>::Field::random(&mut rng));
         }
 
-        let poly = Polynomial::<C>::new(&coefficients).unwrap();
+        let poly = Polynomial::<C>::new(coefficients.clone()).unwrap();
         for (a, b) in poly.get_coefficients().iter().zip(coefficients) {
             assert_eq!(*a, b);
         }
@@ -329,7 +330,7 @@ mod test {
             }
         }
 
-        let poly = Polynomial::<C>::new(&coefficients).unwrap();
+        let poly = Polynomial::<C>::new(coefficients).unwrap();
         // test eval_at_zero
         let point = <<C as frost_core::Ciphersuite>::Group as Group>::Field::zero();
         assert_eq!(zero_coeff, poly.eval_at_zero().unwrap().0);
@@ -377,7 +378,7 @@ mod test {
             ));
         }
 
-        let poly = Polynomial::<C>::new(&coefficients).unwrap();
+        let poly = Polynomial::<C>::new(coefficients).unwrap();
         let polycom = PolynomialCommitment::<C>::new(&coefficients_com).unwrap();
 
         for _ in 1..50 {
@@ -421,7 +422,7 @@ mod test {
             }
         }
 
-        let poly = Polynomial::<C>::new(&coefficients).unwrap();
+        let poly = Polynomial::<C>::new(coefficients).unwrap();
         let polycom = PolynomialCommitment::<C>::new(&coefficients_com).unwrap();
 
         for _ in 1..50 {
@@ -456,7 +457,7 @@ mod test {
             let commitment = <<C as frost_core::Ciphersuite>::Group as Group>::generator() * scalar;
             coefficients_com.push(CoefficientCommitment::<C>::new(commitment));
         }
-        let poly = Polynomial::<C>::new(&coefficients).unwrap();
+        let poly = Polynomial::<C>::new(coefficients).unwrap();
         let polycom = poly.commit_polynomial().unwrap();
         for (a, b) in polycom.get_coefficients().iter().zip(coefficients_com) {
             assert_eq!(*a, b);
@@ -491,7 +492,7 @@ mod test {
             coefficients.push(rand_scalar);
         }
 
-        let mut poly = Polynomial::<C>::new(&coefficients).unwrap();
+        let mut poly = Polynomial::<C>::new(coefficients).unwrap();
         let point = <<C as frost_core::Ciphersuite>::Group as Group>::Field::zero();
         assert_ne!(zero_coeff, poly.eval_at_zero().unwrap().0);
         assert_ne!(zero_coeff, poly.eval_at_point(point).unwrap().0);
@@ -538,7 +539,7 @@ mod test {
             .expect("Generation must not fail with overwhealming probability");
 
         // evaluate polynomial on 6 different points
-        let participants = generate_participants(degree + 1);
+        let participants = test_utils::generate_participants(degree + 1);
 
         let shares = participants
             .iter()
@@ -621,7 +622,7 @@ mod test {
 
         let compoly = poly.commit_polynomial().unwrap();
         // evaluate polynomial on 6 different points
-        let participants = generate_participants(degree + 1);
+        let participants = test_utils::generate_participants(degree + 1);
 
         let shares = participants
             .iter()
@@ -744,12 +745,12 @@ mod test {
     #[test]
     fn test_compute_lagrange_coefficient_cubic_polynomial() {
         let mut rng = MockCryptoRng::seed_from_u64(42);
-        let points = generate_participants_with_random_ids(5, &mut rng)
+        let points = test_utils::generate_participants_with_random_ids(5, &mut rng)
             .iter()
             .map(Participant::scalar::<C>)
             .collect::<Vec<_>>();
         let mut result = Secp256K1ScalarField::zero();
-        let target_point = Scalar::generate_biased(&mut rng);
+        let target_point = Scalar::generate_biased_from_rng(&mut rng);
         for point in &points {
             let coefficient =
                 compute_lagrange_coefficient::<C>(&points, point, Some(&target_point))
@@ -765,7 +766,7 @@ mod test {
         let mut rng = MockCryptoRng::seed_from_u64(42);
         let one = Scalar::ONE;
         let zero = Scalar::ZERO;
-        let target_point = Scalar::generate_biased(&mut rng);
+        let target_point = Scalar::generate_biased_from_rng(&mut rng);
 
         // coefficients computed manually
         assert_eq!(
@@ -782,8 +783,8 @@ mod test {
         );
 
         // target point is None should be treated as 0
-        let random_point1 = Scalar::generate_biased(&mut rng);
-        let random_point2 = Scalar::generate_biased(&mut rng);
+        let random_point1 = Scalar::generate_biased_from_rng(&mut rng);
+        let random_point2 = Scalar::generate_biased_from_rng(&mut rng);
         assert_eq!(
             compute_lagrange_coefficient::<C>(
                 &[random_point1, random_point2],
@@ -815,7 +816,7 @@ mod test {
     fn test_lagrange_computation_equivalence() {
         let mut rng = MockCryptoRng::seed_from_u64(42);
         let degree = 10;
-        let participants = generate_participants(degree + 1);
+        let participants = test_utils::generate_participants(degree + 1);
 
         let ids = participants
             .iter()
@@ -874,7 +875,7 @@ mod test {
         let mut rng = MockCryptoRng::seed_from_u64(42);
         for participants in 2..20 {
             for degree in 1..participants {
-                let participants = generate_participants(participants);
+                let participants = test_utils::generate_participants(participants);
 
                 let ids = participants
                     .iter()
@@ -922,7 +923,7 @@ mod test {
         let mut rng = MockCryptoRng::seed_from_u64(42);
         for participants in 2..20 {
             for degree in 1..participants {
-                let participants = generate_participants(participants);
+                let participants = test_utils::generate_participants(participants);
 
                 let ids = participants
                     .iter()
@@ -1000,5 +1001,46 @@ mod test {
 
         // Then
         assert_eq!(final_poly, initial_poly);
+    }
+
+    #[test]
+    #[expect(non_snake_case)]
+    fn polynomial__should_be_zeroize_on_drop_for_every_ciphersuite() {
+        // Given
+        fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
+
+        // Then
+        assert_zeroize_on_drop::<Polynomial<Secp256K1Sha256>>();
+        assert_zeroize_on_drop::<Polynomial<Ed25519Sha512>>();
+        assert_zeroize_on_drop::<Polynomial<BLS12381SHA256>>();
+    }
+
+    #[test]
+    #[expect(non_snake_case)]
+    fn polynomial_new__should_drop_trailing_zero_coefficients() {
+        // Given
+        let coefficients = [Scalar::from(1u64), Scalar::from(2u64)];
+        let padded = [coefficients[0], coefficients[1], Scalar::ZERO, Scalar::ZERO];
+
+        // When
+        let poly = Polynomial::<C>::new(padded.to_vec()).unwrap();
+
+        // Then
+        assert_eq!(poly.get_coefficients(), coefficients);
+    }
+
+    #[test]
+    #[expect(non_snake_case)]
+    fn extend_with_zero__should_prepend_a_zero_constant_term() {
+        // Given
+        let coefficients = [Scalar::from(1u64), Scalar::from(2u64)];
+        let poly = Polynomial::<C>::new(coefficients.to_vec()).unwrap();
+
+        // When
+        let extended = poly.extend_with_zero().unwrap();
+
+        // Then
+        let expected = [Scalar::ZERO, coefficients[0], coefficients[1]];
+        assert_eq!(extended.get_coefficients(), expected);
     }
 }

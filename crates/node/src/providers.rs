@@ -16,12 +16,12 @@ use crate::config::ParticipantsConfig;
 use crate::network::NetworkTaskChannel;
 use crate::network::wire_format::MpcTaskId;
 use crate::primitives::ParticipantId;
-use crate::types::SignatureId;
 pub use ckd::CKDProvider;
 pub use ecdsa::EcdsaSignatureProvider;
 pub use robust_ecdsa::RobustEcdsaSignatureProvider;
 use std::sync::Arc;
 use threshold_signatures::{Ciphersuite, KeygenOutput, ReconstructionThreshold};
+use zeroize::{Zeroize, Zeroizing};
 
 /// A domain's keygen output paired with its reconstruction threshold `t`, the per-domain material
 /// the coordinator hands to each signature provider.
@@ -46,8 +46,9 @@ impl<C: Ciphersuite> DomainKeyshare<C> {
 /// The interface that defines the requirements for a signing schema to be correctly used in the code.
 pub trait SignatureProvider {
     type PublicKey;
-    type SecretShare;
-    type KeygenOutput;
+    type SecretShare: Zeroize;
+    /// The key together with the hash of the DKG transcript that produced it.
+    type DkgOutput;
 
     type Signature;
 
@@ -55,12 +56,14 @@ pub trait SignatureProvider {
     /// when introducing new [`TaskId`](SignatureProvider::TaskId). Implementation of the trait should be trivial.
     type TaskId: Into<MpcTaskId>;
 
+    type RequestId;
+
     /// Generates a signature.
     /// The implementation should handle the key derivation function (KDF) if needed.
     /// Only the leader should call this function.
     async fn make_signature(
         &self,
-        id: SignatureId,
+        id: Self::RequestId,
     ) -> anyhow::Result<(Self::Signature, Self::PublicKey)>;
 
     /// Executes the key generation protocol.
@@ -73,7 +76,7 @@ pub trait SignatureProvider {
     async fn run_key_generation_client(
         reconstruction_threshold: ReconstructionThreshold,
         channel: NetworkTaskChannel,
-    ) -> anyhow::Result<Self::KeygenOutput>;
+    ) -> anyhow::Result<Self::DkgOutput>;
 
     /// Executes the key resharing protocol. This can only succeed if all new participants are online.
     /// Both leaders and followers call this function.
@@ -81,11 +84,11 @@ pub trait SignatureProvider {
     async fn run_key_resharing_client(
         new_reconstruction_threshold: ReconstructionThreshold,
         old_reconstruction_threshold: ReconstructionThreshold,
-        key_share: Option<Self::SecretShare>,
+        key_share: Option<Zeroizing<Self::SecretShare>>,
         public_key: Self::PublicKey,
         old_participants: &ParticipantsConfig,
         channel: NetworkTaskChannel,
-    ) -> anyhow::Result<Self::KeygenOutput>;
+    ) -> anyhow::Result<Self::DkgOutput>;
 
     /// Expected to be called in a common loop that handles received channels and redirects them
     /// to the respective [`SignatureProvider`].

@@ -66,7 +66,7 @@ pub(crate) trait SubmitSignedTransaction: Send + Sync + 'static {
 #[cfg(test)]
 #[expect(non_snake_case)]
 mod tests {
-    use super::{IsSyncing, view_when_synced};
+    use super::IsSyncing;
     use std::convert::Infallible;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
@@ -92,7 +92,7 @@ mod tests {
         let view_started = Arc::new(AtomicBool::new(false));
         let started = view_started.clone();
         let handle = tokio::spawn(async move {
-            view_when_synced(&sync, move || {
+            super::view_when_synced(&sync, move || {
                 started.store(true, Ordering::SeqCst);
                 async { 42 }
             })

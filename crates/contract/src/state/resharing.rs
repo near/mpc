@@ -8,6 +8,7 @@ use crate::primitives::key_state::{
 };
 use crate::primitives::threshold_votes::GovernanceThresholdParametersVotes;
 use crate::primitives::thresholds::ProposedGovernanceThresholdParameters;
+use mpc_primitives::hash::DkgTranscriptHash;
 use near_account_id::AccountId;
 use near_mpc_contract_interface::types::{
     BlockCount, DomainId, ParticipantCount, ReconstructionThreshold,
@@ -52,10 +53,9 @@ impl ResharingContractState {
         self.resharing_key.epoch_id()
     }
 
-    /// Casts a vote for a re-proposal. Requires the signer to be a participant of the prospective epoch.
-    /// Returns a new [`ResharingContractState`] if all participants of the re-proposal voted for the re-proposal.
-    /// Note that transitioning to a new state implicitly requires `threshold` number of votes from participants of the
-    /// previous running state.
+    /// Casts a vote for a re-proposal. Requires the signer to be a participant of the previous running state.
+    /// Returns a new [`ResharingContractState`] once the previous running state's governance threshold of its
+    /// participants voted for the re-proposal.
     pub fn vote_new_parameters(
         &self,
         prospective_epoch_id: EpochId,
@@ -79,7 +79,6 @@ impl ResharingContractState {
                     self.previous_running_state.domains.clone(),
                     self.previous_running_state.keyset.clone(),
                     self.previous_running_state.parameters.clone(),
-                    self.previous_running_state.add_domains_votes.clone(),
                 ),
                 reshared_keys: Vec::new(),
                 resharing_key: KeyEvent::new(
@@ -125,12 +124,14 @@ impl ResharingContractState {
     pub fn vote_reshared(
         &mut self,
         key_event_id: KeyEventId,
+        transcript_hash: Option<DkgTranscriptHash>,
     ) -> Result<Option<RunningContractState>, Error> {
         let previous_key = self.previous_keyset().domains[self.reshared_keys.len()].clone();
-        if self
-            .resharing_key
-            .vote_success(&key_event_id, previous_key.key.clone())?
-        {
+        if self.resharing_key.vote_success(
+            &key_event_id,
+            previous_key.key.clone(),
+            transcript_hash,
+        )? {
             let new_key = KeyForDomain {
                 domain_id: key_event_id.domain_id,
                 attempt: key_event_id.attempt_id,
@@ -160,7 +161,6 @@ impl ResharingContractState {
                     new_domains,
                     Keyset::new(self.prospective_epoch_id(), self.reshared_keys.clone()),
                     self.resharing_key.proposed_parameters().clone(),
-                    self.previous_running_state.add_domains_votes.clone(),
                 )));
             }
         }
@@ -209,35 +209,36 @@ impl ResharingContractState {
     }
 }
 #[cfg(test)]
+#[expect(non_snake_case)]
 pub mod tests {
     use crate::primitives::test_utils::NUM_PROTOCOLS;
     use crate::state::{
-        key_event::tests::{Environment, find_leader},
+        key_event::tests::{self, Environment},
         running::RunningContractState,
     };
     use crate::{
+        errors::{Error, VoteError},
         primitives::{
-            domain::AddDomainsVotes,
+            self,
             key_state::{AttemptId, KeyEventId},
-            test_utils::gen_account_id,
             threshold_votes::GovernanceThresholdParametersVotes,
             thresholds::{
                 GovernanceThreshold, GovernanceThresholdParameters,
                 ProposedGovernanceThresholdParameters,
             },
         },
-        state::test_utils::{
-            RunningStateParams, gen_resharing_state, gen_running_state_with_params,
-        },
+        state::test_utils::{self, RunningStateParams},
     };
+    use mpc_primitives::hash::DkgTranscriptHash;
     use near_account_id::AccountId;
     use near_mpc_contract_interface::types::{BlockCount, DomainId, ReconstructionThreshold};
+    use rand::{SeedableRng, rngs::StdRng};
     use rstest::rstest;
     use std::collections::{BTreeMap, BTreeSet};
 
-    fn test_resharing_contract_state_for(num_domains: usize) {
+    fn test_resharing_contract_state_for(num_domains: usize, rng: &mut impl rand::RngExt) {
         println!("Testing with {} domains", num_domains);
-        let (mut env, mut state) = gen_resharing_state(num_domains);
+        let (mut env, mut state) = test_utils::gen_resharing_state(num_domains, rng);
         let candidates: BTreeSet<AccountId> = state
             .resharing_key
             .proposed_parameters()
@@ -261,11 +262,11 @@ pub mod tests {
                     .id,
                 epoch_id: state.prospective_epoch_id(),
             };
-            let leader = find_leader(&state.resharing_key);
+            let leader = tests::find_leader(&state.resharing_key);
             for c in &candidates {
                 env.set_signer(c);
                 // verify that no votes can be cast before the resharing started.
-                let _ = state.vote_reshared(first_key_event_id).unwrap_err();
+                let _ = state.vote_reshared(first_key_event_id, None).unwrap_err();
                 let _ = state.vote_abort(first_key_event_id).unwrap_err();
                 if *c != leader.0 {
                     let _ = state
@@ -288,8 +289,8 @@ pub mod tests {
 
             // check that randos can't vote.
             for _ in 0..20 {
-                env.set_signer(&gen_account_id());
-                let _ = state.vote_reshared(key_event).unwrap_err();
+                env.set_signer(&primitives::test_utils::gen_account_id(rng));
+                let _ = state.vote_reshared(key_event, None).unwrap_err();
                 let _ = state.vote_abort(key_event).unwrap_err();
             }
 
@@ -298,7 +299,7 @@ pub mod tests {
             assert!(!state.resharing_key.is_active());
             for c in &candidates {
                 env.set_signer(c);
-                let _ = state.vote_reshared(key_event).unwrap_err();
+                let _ = state.vote_reshared(key_event, None).unwrap_err();
                 let _ = state.vote_abort(key_event).unwrap_err();
                 assert!(!state.resharing_key.is_active());
             }
@@ -329,7 +330,7 @@ pub mod tests {
             for bad_key_event in bad_key_events {
                 for c in &candidates {
                     env.set_signer(c);
-                    let _ = state.vote_reshared(bad_key_event).unwrap_err();
+                    let _ = state.vote_reshared(bad_key_event, None).unwrap_err();
                     let _ = state.vote_abort(bad_key_event).unwrap_err();
                 }
             }
@@ -356,7 +357,7 @@ pub mod tests {
                 env.set_signer(&c);
                 assert!(resulting_running_state.is_none());
                 assert_eq!(state.resharing_key.num_completed(), i);
-                resulting_running_state = state.vote_reshared(key_event).unwrap();
+                resulting_running_state = state.vote_reshared(key_event, None).unwrap();
                 let _ = state.vote_abort(key_event).unwrap_err();
             }
         }
@@ -371,7 +372,6 @@ pub mod tests {
         assert_eq!(running_state.keyset.domains, state.reshared_keys);
         assert_eq!(running_state.keyset.domains.len(), num_domains);
         assert_eq!(running_state.domains, state.previous_running_state.domains);
-        assert_eq!(running_state.add_domains_votes, AddDomainsVotes::default());
     }
 
     #[rstest]
@@ -381,16 +381,54 @@ pub mod tests {
     #[case(NUM_PROTOCOLS)]
     #[case(2*NUM_PROTOCOLS)]
     fn test_resharing_contract_state(#[case] num_domains: usize) {
-        test_resharing_contract_state_for(num_domains);
+        let mut rng = StdRng::seed_from_u64(42);
+        test_resharing_contract_state_for(num_domains, &mut rng);
+    }
+
+    #[rstest]
+    #[case::from_another_participant(1, Ok(None), false)]
+    #[case::from_the_same_participant(0, Err(VoteError::VoteAlreadySubmitted.into()), true)]
+    fn vote_reshared__should_abort_only_when_another_participant_votes_a_different_transcript_hash(
+        #[case] second_voter: usize,
+        #[case] expected_result: Result<Option<RunningContractState>, Error>,
+        #[case] expected_active: bool,
+    ) {
+        // Given
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut env, mut state) = test_utils::gen_resharing_state(NUM_PROTOCOLS, &mut rng);
+        let leader = tests::find_leader(&state.resharing_key);
+        env.set_signer(&leader.0);
+        let key_event_id = KeyEventId {
+            attempt_id: AttemptId::new(),
+            domain_id: state.resharing_key.domain_id(),
+            epoch_id: state.prospective_epoch_id(),
+        };
+        state.start(key_event_id, BlockCount::from(0)).unwrap();
+        let accounts =
+            test_utils::account_ids(state.resharing_key.proposed_parameters().participants());
+        env.set_signer(&accounts[0]);
+        state
+            .vote_reshared(key_event_id, Some(DkgTranscriptHash::new([1; 32])))
+            .unwrap();
+
+        // When
+        env.set_signer(&accounts[second_voter]);
+        let result = state.vote_reshared(key_event_id, Some(DkgTranscriptHash::new([2; 32])));
+
+        // Then
+        assert_eq!(result, expected_result);
+        assert_eq!(state.resharing_key.is_active(), expected_active);
+        assert!(state.reshared_keys.is_empty());
     }
 
     #[test]
     fn test_resharing_reproposal() {
+        let mut rng = StdRng::seed_from_u64(42);
         let mut votes = GovernanceThresholdParametersVotes::default();
-        let (mut env, mut state) = gen_resharing_state(NUM_PROTOCOLS);
+        let (mut env, mut state) = test_utils::gen_resharing_state(NUM_PROTOCOLS, &mut rng);
 
         // Vote for first domain's key.
-        let leader = find_leader(&state.resharing_key);
+        let leader = tests::find_leader(&state.resharing_key);
         env.set_signer(&leader.0);
         let first_key_event_id = KeyEventId {
             attempt_id: AttemptId::new(),
@@ -420,7 +458,7 @@ pub mod tests {
                 .clone();
             for (account, _, _) in new_participants {
                 env.set_signer(&account);
-                state.vote_reshared(first_key_event_id).unwrap();
+                state.vote_reshared(first_key_event_id, None).unwrap();
             }
         }
         assert!(state.reshared_keys.len() == 1);
@@ -436,7 +474,8 @@ pub mod tests {
         // GovernanceThreshold valid for the grown set (1.5x): old_len sits within
         // [ceil(0.6 * 1.5n), 1.5n].
         let new_threshold = GovernanceThreshold::new(old_participants.count().value());
-        new_participants_1.add_random_participants_till_n((old_participants.len() * 3).div_ceil(2));
+        new_participants_1
+            .add_random_participants_till_n((old_participants.len() * 3).div_ceil(2), &mut rng);
         let new_participants_2 = new_participants_1
             .subset(new_participants_1.len() - old_participants.len()..new_participants_1.len());
         let new_params_1 =
@@ -479,8 +518,8 @@ pub mod tests {
 
         // Repropose with new_params_1.
         let mut new_state = None;
-        for (account, _, _) in new_params_1.participants().participants() {
-            env.set_signer(account);
+        for account in test_utils::threshold_voters(&state.previous_running_state.parameters) {
+            env.set_signer(&account);
             assert!(new_state.is_none());
             new_state = state
                 .vote_new_parameters(state.prospective_epoch_id().next(), &proposed_1, &mut votes)
@@ -526,18 +565,21 @@ pub mod tests {
     /// Pins a participant set with GovernanceThreshold >= 3 (unchanged across the
     /// resharing) and moves the domain to that threshold — the max reconstruction the
     /// cross-domain invariant allows, deterministically distinct from the default 2.
-    #[expect(non_snake_case)]
     #[test]
     fn vote_reshared__final_transition__should_apply_threshold_updates_to_registry() {
+        let mut rng = StdRng::seed_from_u64(42);
         let mut votes = GovernanceThresholdParametersVotes::default();
         // Given a CaitSith domain at the default threshold 2 and a key-refresh proposal
         // moving it to the GovernanceThreshold.
-        let mut env = Environment::new(Some(100), None, None);
-        let mut running = gen_running_state_with_params(RunningStateParams {
-            num_domains: 1,
-            num_participants: 5,
-            governance_threshold: GovernanceThreshold::new(4),
-        });
+        let mut env = Environment::new(Some(100), None, None, &mut rng);
+        let mut running = test_utils::gen_running_state_with_params(
+            RunningStateParams {
+                num_domains: 1,
+                num_participants: 5,
+                governance_threshold: GovernanceThreshold::new(4),
+            },
+            &mut rng,
+        );
         let current_params = running.parameters.clone();
         let domain_id = running.domains.domains()[0].id;
         let original_threshold = running.domains.domains()[0].reconstruction_threshold;
@@ -553,8 +595,8 @@ pub mod tests {
         // threshold-update validation in `process_new_parameters_proposal`).
         let prospective_epoch_id = running.prospective_epoch_id();
         let mut state = None;
-        for (account, _, _) in proposal.participants().participants() {
-            env.set_signer(account);
+        for account in test_utils::threshold_voters(&current_params) {
+            env.set_signer(&account);
             state = running
                 .vote_new_parameters(prospective_epoch_id, &proposal, &mut votes)
                 .unwrap();
@@ -562,7 +604,7 @@ pub mod tests {
         let mut state = state.expect("Should've transitioned into resharing");
 
         // When all candidates vote-reshared for the (single) domain
-        let leader = find_leader(&state.resharing_key);
+        let leader = tests::find_leader(&state.resharing_key);
         env.set_signer(&leader.0);
         let key_event_id = KeyEventId {
             attempt_id: AttemptId::new(),
@@ -581,7 +623,7 @@ pub mod tests {
             .collect();
         for account in &candidates {
             env.set_signer(account);
-            new_running = state.vote_reshared(key_event_id).unwrap();
+            new_running = state.vote_reshared(key_event_id, None).unwrap();
         }
 
         // Then the new running state's registry carries the updated
@@ -597,18 +639,21 @@ pub mod tests {
     /// Companion to the test above: two domains end the resharing with different
     /// thresholds. Only Frost is moved (to the GovernanceThreshold); CaitSith keeps 2.
     /// The pinned set keeps GovernanceThreshold >= 3 so the two values differ.
-    #[expect(non_snake_case)]
     #[test]
     fn vote_reshared__final_transition__should_apply_distinct_thresholds_per_domain() {
+        let mut rng = StdRng::seed_from_u64(42);
         let mut votes = GovernanceThresholdParametersVotes::default();
         // Given CaitSith (index 0) and Frost (index 1) at default threshold 2, and a
         // proposal moving only Frost to the GovernanceThreshold.
-        let mut env = Environment::new(Some(100), None, None);
-        let mut running = gen_running_state_with_params(RunningStateParams {
-            num_domains: 2,
-            num_participants: 5,
-            governance_threshold: GovernanceThreshold::new(4),
-        });
+        let mut env = Environment::new(Some(100), None, None, &mut rng);
+        let mut running = test_utils::gen_running_state_with_params(
+            RunningStateParams {
+                num_domains: 2,
+                num_participants: 5,
+                governance_threshold: GovernanceThreshold::new(4),
+            },
+            &mut rng,
+        );
         let current_params = running.parameters.clone();
         let caitsith_id = running.domains.domains()[0].id;
         let frost_id = running.domains.domains()[1].id;
@@ -623,8 +668,8 @@ pub mod tests {
         // Drive the proposal to acceptance via the real vote path.
         let prospective_epoch_id = running.prospective_epoch_id();
         let mut state = None;
-        for (account, _, _) in proposal.participants().participants() {
-            env.set_signer(account);
+        for account in test_utils::threshold_voters(&current_params) {
+            env.set_signer(&account);
             state = running
                 .vote_new_parameters(prospective_epoch_id, &proposal, &mut votes)
                 .unwrap();
@@ -649,7 +694,7 @@ pub mod tests {
                 .get_domain_by_index(i)
                 .unwrap()
                 .id;
-            let leader = find_leader(&state.resharing_key);
+            let leader = tests::find_leader(&state.resharing_key);
             env.set_signer(&leader.0);
             let key_event_id = KeyEventId {
                 attempt_id: AttemptId::new(),
@@ -659,7 +704,7 @@ pub mod tests {
             state.start(key_event_id, BlockCount::from(0)).unwrap();
             for account in &candidates {
                 env.set_signer(account);
-                new_running = state.vote_reshared(key_event_id).unwrap();
+                new_running = state.vote_reshared(key_event_id, None).unwrap();
             }
         }
 

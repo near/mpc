@@ -83,7 +83,8 @@ impl AcceptedAttestation {
     /// so a [`MockAttestation::Valid`] mock does not pass re-verification forever and can be
     /// cleaned up.
     fn mock(mock_attestation: &MockAttestation, current_timestamp_seconds: u64) -> Self {
-        let expiry_timestamp_seconds = current_timestamp_seconds + MOCK_EXPIRATION_DURATION_SECONDS;
+        let expiry_timestamp_seconds =
+            current_timestamp_seconds.saturating_add(MOCK_EXPIRATION_DURATION_SECONDS);
         Self {
             attestation: VerifiedAttestation::Mock(
                 mock_attestation
@@ -313,16 +314,20 @@ impl VerifiedAttestation {
     }
 }
 
-/// Returns the compiled-in TCB measurements of the production OS image.
+/// Returns the compiled-in TCB measurements of the latest production OS image.
 pub fn default_measurements() -> ExpectedMeasurements {
     include_measurements!("assets/tcb_info.json")
 }
 
-/// Returns the TCB measurements of the dev OS image that the `test-utils` fixture quote was taken
-/// on.
-#[cfg(any(test, feature = "test-utils"))]
-pub fn dev_measurements() -> ExpectedMeasurements {
-    include_measurements!("assets/tcb_info_dev.json")
+/// Returns the compiled-in TCB measurements of every production OS image that nodes may run.
+pub fn production_measurements() -> [ExpectedMeasurements; 3] {
+    [
+        default_measurements(),
+        // TODO(#5610): drop dstack 0.6.5 once every node runs dstack 0.6.8.
+        include_measurements!("assets/tcb_info_dstack_0.6.5.json"),
+        // TODO(#5237): drop dstack 0.5.8 once every node runs dstack 0.6.
+        include_measurements!("assets/tcb_info_dstack_0.5.8.json"),
+    ]
 }
 
 /// Post-DCAP verification of a dstack [`TcbInfo`] at the `mpc-attestation` layer.

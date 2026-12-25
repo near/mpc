@@ -182,7 +182,7 @@ async fn watch_hashes<V: ViewContract + HasPollInterval + Clone + Send + Sync + 
 
 #[cfg(test)]
 mod tests {
-    use super::{AllowedTeeHashes, TeeContext, TeeContextError, watch_hashes};
+    use super::{AllowedTeeHashes, TeeContext, TeeContextError};
     use chain_gateway::{
         errors::ChainGatewayError,
         mock::{MockChainState, MockChainStateBuilder, MockError},
@@ -436,7 +436,7 @@ mod tests {
             .build();
         let (tx, mut rx) = watch::channel(AllowedTeeHashes::default());
 
-        watch_hashes(mock, governance_account(), tx, CancellationToken::new()).await;
+        super::watch_hashes(mock, governance_account(), tx, CancellationToken::new()).await;
 
         assert!(rx.changed().await.is_err(), "sender should be dropped");
     }
@@ -451,7 +451,7 @@ mod tests {
 
         let cancel_clone = cancel.clone();
         tokio::select! {
-            _ = watch_hashes(mock, governance_account(), tx, cancel) => {}
+            _ = super::watch_hashes(mock, governance_account(), tx, cancel) => {}
             _ = async {
                 rx.changed().await.unwrap();
                 cancel_clone.cancel();
@@ -481,7 +481,7 @@ mod tests {
         let mock_clone = mock.clone();
         let expected_image = updated_image.clone();
         tokio::select! {
-            _ = watch_hashes(mock.clone(), governance_account(), tx, cancel) => {}
+            _ = super::watch_hashes(mock.clone(), governance_account(), tx, cancel) => {}
             _ = async {
                 rx.changed().await.unwrap();
                 // Confirm initial value differs from the update we're about to make.

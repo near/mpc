@@ -16,12 +16,12 @@
 //!     --run-ignored all --no-capture
 //! ```
 
-use crate::network::testing::run_test_clients;
+use crate::network::testing;
 use crate::network::wire_format::EcdsaTaskId;
 use crate::network::{MeshNetworkClient, NetworkTaskChannel};
 use crate::primitives::UniqueId;
-use crate::protocol::run_protocol;
-use crate::tests::into_participant_ids;
+use crate::protocol;
+use crate::tests;
 use crate::tracking;
 use anyhow::Context;
 use mpc_node_config::TripleBatchSize;
@@ -29,9 +29,9 @@ use rand::SeedableRng as _;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use threshold_signatures::ReconstructionThreshold;
-use threshold_signatures::ecdsa::ot_based_ecdsa::triples::generate_triple_many;
+use threshold_signatures::ecdsa::ot_based_ecdsa::triples;
 use threshold_signatures::participants::Participant;
-use threshold_signatures::test_utils::{MockCryptoRng, generate_participants};
+use threshold_signatures::test_utils::{self, MockCryptoRng};
 use tokio::sync::{mpsc, watch};
 
 const NUM_PARTICIPANTS: usize = 3;
@@ -86,8 +86,8 @@ async fn triple_generation__should_not_starve_concurrent_tasks() {
         let canary = tracking::spawn("canary", canary_loop(stop_receiver));
 
         // When - a triple generation batch runs on the same thread
-        run_test_clients(
-            into_participant_ids(&generate_participants(NUM_PARTICIPANTS)),
+        testing::run_test_clients(
+            tests::into_participant_ids(&test_utils::generate_participants(NUM_PARTICIPANTS)),
             run_triple_gen_client,
         )
         .await
@@ -136,14 +136,14 @@ async fn run_triple_gen_client(
     let my_index = ids.iter().position(|&p| p == my_id).unwrap();
     let rng = MockCryptoRng::seed_from_u64(42 + my_index as u64);
     let cs_participants: Vec<Participant> = ids.into_iter().map(Into::into).collect();
-    let protocol = generate_triple_many(
+    let protocol = triples::generate_triple_many(
         &cs_participants,
         my_id.into(),
         ReconstructionThreshold::from(THRESHOLD),
         *TRIPLES_PER_BATCH,
         rng,
     )?;
-    let triples = run_protocol("canary triple gen", &mut channel, protocol).await?;
+    let triples = protocol::run_protocol("canary triple gen", &mut channel, protocol).await?;
     assert_eq!(triples.len(), *TRIPLES_PER_BATCH);
     Ok(())
 }

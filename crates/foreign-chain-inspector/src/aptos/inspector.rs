@@ -1,11 +1,10 @@
 use crate::aptos::{AptosExtractedValue, AptosTransactionHash};
 use crate::{
     ClassifyRpcOutcome, ForeignChainInspectionError, ForeignChainInspector, HexBytes,
-    NetworkFingerprint, NetworkFingerprintInspector, Verdict, is_retryable_status,
+    NetworkFingerprint, NetworkFingerprintInspector, Verdict,
 };
 use foreign_chain_rpc_interfaces::aptos::{
-    AptosRpcClient, AptosRpcError, TransactionResponse, canonical_chain_id_text,
-    normalize_event_data,
+    self, AptosRpcClient, AptosRpcError, TransactionResponse,
 };
 use near_mpc_contract_interface::types::{AptosAddress, AptosEvent};
 use std::borrow::Cow;
@@ -42,7 +41,7 @@ where
     }
 
     fn canonical_fingerprint(&self, fingerprint: &str) -> NetworkFingerprint {
-        NetworkFingerprint::new(canonical_chain_id_text(fingerprint))
+        NetworkFingerprint::new(aptos::canonical_chain_id_text(fingerprint))
     }
 }
 
@@ -118,7 +117,7 @@ impl<T> ClassifyRpcOutcome for Result<T, AptosRpcError> {
             AptosRpcError::ApiError { status: 404, .. } => {
                 ForeignChainInspectionError::RpcRequestRejected(message)
             }
-            AptosRpcError::ApiError { status, .. } if is_retryable_status(status) => {
+            AptosRpcError::ApiError { status, .. } if crate::is_retryable_status(status) => {
                 ForeignChainInspectionError::RpcRequestFailed(message)
             }
             // Retrying cannot change a deterministic 4xx.
@@ -189,7 +188,7 @@ impl AptosExtractor {
                 // Providers may differ on the address form inside the struct tag (`0x1` vs
                 // zero-padded long form); normalize so the quorum agrees byte-for-byte.
                 let type_tag = normalize_type_tag(&event.event_type);
-                let data = normalize_event_data(&event.data);
+                let data = aptos::normalize_event_data(&event.data);
 
                 Ok(Some(AptosExtractedValue::Event(AptosEvent {
                     account_address,

@@ -8,7 +8,6 @@ use serde::{Deserialize, Serialize};
 
 pub use auth::{AuthConfig, PathAuthError, TokenConfig, substitute_path_token};
 pub use embedded::RpcPreset;
-use embedded::embedded_foreign_chains;
 pub use resolve::{
     PairSource, ResolutionDiagnostic, ResolveError, ResolvedForeignChains, SkipReason,
     resolve_with_embedded,
@@ -38,9 +37,6 @@ pub struct ForeignChainsConfig {
     pub bitcoin: Option<ForeignChainConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ethereum: Option<ForeignChainConfig>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[serde(rename = "abstract")]
-    pub abstract_chain: Option<ForeignChainConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub starknet: Option<ForeignChainConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -145,7 +141,6 @@ impl ForeignChainsConfig {
             (dtos::ForeignChain::Solana, self.solana.as_ref()),
             (dtos::ForeignChain::Bitcoin, self.bitcoin.as_ref()),
             (dtos::ForeignChain::Ethereum, self.ethereum.as_ref()),
-            (dtos::ForeignChain::Abstract, self.abstract_chain.as_ref()),
             (dtos::ForeignChain::Starknet, self.starknet.as_ref()),
             (dtos::ForeignChain::Bnb, self.bnb.as_ref()),
             (dtos::ForeignChain::Base, self.base.as_ref()),
@@ -170,7 +165,6 @@ impl ForeignChainsConfig {
             dtos::ForeignChain::Solana => Some(&mut self.solana),
             dtos::ForeignChain::Bitcoin => Some(&mut self.bitcoin),
             dtos::ForeignChain::Ethereum => Some(&mut self.ethereum),
-            dtos::ForeignChain::Abstract => Some(&mut self.abstract_chain),
             dtos::ForeignChain::Starknet => Some(&mut self.starknet),
             dtos::ForeignChain::Bnb => Some(&mut self.bnb),
             dtos::ForeignChain::Base => Some(&mut self.base),
@@ -184,13 +178,6 @@ impl ForeignChainsConfig {
             dtos::ForeignChain::Fogo => Some(&mut self.fogo),
             _ => None,
         }
-    }
-
-    /// Iterate over every chain that has a local config, paired with its DTO identifier.
-    pub fn iter_chains(
-        &self,
-    ) -> impl Iterator<Item = (dtos::ForeignChain, &ForeignChainConfig)> + '_ {
-        self.into_iter()
     }
 
     pub fn validate(&self) -> anyhow::Result<()> {
@@ -277,7 +264,6 @@ indexer:
   validate_genesis: false
   sync_mode: Latest
   finality: optimistic
-  concurrency: 1
   mpc_contract_id: mpc-contract.test.near
 triple:
   concurrency: 1
@@ -848,7 +834,7 @@ quicknode = { env = "QUICKNODE_API_KEY", slug = "my-endpoint" }
             });
 
             // Then
-            let configured: Vec<_> = config.iter_chains().map(|(c, _)| c).collect();
+            let configured: Vec<_> = config.into_iter().map(|(c, _)| c).collect();
             assert_eq!(configured, vec![chain]);
         }
     }
@@ -873,7 +859,6 @@ quicknode = { env = "QUICKNODE_API_KEY", slug = "my-endpoint" }
             solana: Some(section()),
             bitcoin: Some(section()),
             ethereum: Some(section()),
-            abstract_chain: Some(section()),
             starknet: Some(section()),
             bnb: Some(section()),
             base: Some(section()),
@@ -899,10 +884,7 @@ quicknode = { env = "QUICKNODE_API_KEY", slug = "my-endpoint" }
             .keys()
             .map(|key| key.as_str().expect("a chain key"))
             .collect();
-        let labels: BTreeSet<&str> = config
-            .iter_chains()
-            .map(|(chain, _)| chain.label())
-            .collect();
+        let labels: BTreeSet<&str> = config.into_iter().map(|(chain, _)| chain.label()).collect();
         assert_eq!(written_keys, labels);
     }
 

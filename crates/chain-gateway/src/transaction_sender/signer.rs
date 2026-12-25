@@ -6,7 +6,8 @@ use near_indexer_primitives::near_primitives::transaction::{
 };
 use std::sync::Mutex;
 
-use crate::account_id_compat::to_near_internal;
+use crate::account_id_compat;
+use crate::signature_compat;
 use crate::types::LatestFinalBlockInfo;
 use near_contract_transport::FunctionCallArgs;
 
@@ -60,10 +61,10 @@ impl TransactionSigner {
         let near_core_public_key = near_crypto::ED25519PublicKey(*verifying_key_bytes).into();
 
         let transaction = Transaction::V0(TransactionV0 {
-            signer_id: to_near_internal(&self.account_id),
+            signer_id: account_id_compat::to_near_internal(&self.account_id),
             public_key: near_core_public_key,
             nonce: self.make_nonce(info.observed_at.into()),
-            receiver_id: to_near_internal(&receiver_id),
+            receiver_id: account_id_compat::to_near_internal(&receiver_id),
             block_hash: info.value,
             actions: vec![action.into()],
         });
@@ -71,8 +72,7 @@ impl TransactionSigner {
         let tx_hash = transaction.get_hash_and_size().0;
 
         let signature: ed25519_dalek::Signature = self.signing_key.sign(&tx_hash.0);
-        let near_crypto_signature: near_crypto::Signature =
-            near_crypto::Signature::ED25519(signature);
+        let near_crypto_signature = signature_compat::to_near_crypto(signature);
 
         SignedTransaction::new(near_crypto_signature, transaction)
     }
@@ -96,7 +96,7 @@ mod tests {
     use rand::{SeedableRng, rngs::StdRng};
 
     use crate::{
-        account_id_compat::to_near_internal, transaction_sender::TransactionSigner,
+        account_id_compat, signature_compat, transaction_sender::TransactionSigner,
         types::LatestFinalBlockInfo,
     };
 
@@ -180,8 +180,14 @@ mod tests {
         };
 
         assert_eq!(tx.nonce, signer_clone.make_nonce(info.observed_at.into()));
-        assert_eq!(tx.signer_id, to_near_internal(&signer.account_id));
-        assert_eq!(tx.receiver_id, to_near_internal(&receiver_id));
+        assert_eq!(
+            tx.signer_id,
+            account_id_compat::to_near_internal(&signer.account_id)
+        );
+        assert_eq!(
+            tx.receiver_id,
+            account_id_compat::to_near_internal(&receiver_id)
+        );
         assert_eq!(tx.block_hash, info.value);
         assert_eq!(tx.actions.len(), 1);
         match &tx.actions[0] {
@@ -195,13 +201,10 @@ mod tests {
 
         // additonnally, assert the signature is valid
         let tx_hash = signed_tx.get_hash();
-        match &signed_tx.signature {
-            near_crypto::Signature::ED25519(sig) => {
-                ed25519_dalek::Verifier::verify(&signer.public_key(), &tx_hash.0, sig)
-                    .expect("signature should be valid");
-            }
-            other => panic!("expected ED25519 signature, got {other:?}"),
-        }
+        let signature = signature_compat::from_near_crypto(&signed_tx.signature)
+            .expect("signature should be ed25519");
+        ed25519_dalek::Verifier::verify(&signer.public_key(), &tx_hash.0, &signature)
+            .expect("signature should be valid");
     }
 
     #[test]

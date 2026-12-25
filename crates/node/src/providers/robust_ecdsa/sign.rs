@@ -4,13 +4,14 @@ use crate::network::computation::MpcLeaderCentricComputation;
 use crate::network::wire_format::RobustEcdsaTaskId;
 use crate::protocol::NamedProtocol;
 use crate::providers::robust_ecdsa::{
-    EcdsaMessageHash, KeygenOutput, RobustEcdsaSignatureProvider, compute_thresholds,
+    self, EcdsaMessageHash, KeygenOutput, RobustEcdsaSignatureProvider,
 };
 use crate::types::SignatureId;
 use anyhow::Context;
 use k256::{Scalar, elliptic_curve::PrimeField};
 use near_mpc_contract_interface::types::Tweak;
-use rand::rngs::OsRng;
+use rand::rand_core::UnwrapErr;
+use rand::rngs::SysRng;
 use std::time::Duration;
 use threshold_signatures::{
     MaxMalicious,
@@ -19,7 +20,7 @@ use threshold_signatures::{
     frost_secp256k1::VerifyingKey,
     participants::Participant,
 };
-use tokio::time::timeout;
+use tokio::time;
 
 impl RobustEcdsaSignatureProvider {
     pub(super) async fn make_signature_leader(
@@ -29,7 +30,7 @@ impl RobustEcdsaSignatureProvider {
         let sign_request = self.sign_request_store.get(id).await?;
         let keyshare = self.keyshare(sign_request.domain)?;
         let (num_signers, robust_ecdsa_threshold) =
-            compute_thresholds(keyshare.reconstruction_threshold)?;
+            robust_ecdsa::compute_thresholds(keyshare.reconstruction_threshold)?;
         let running_participants: Vec<_> = self
             .mpc_config
             .participants
@@ -42,9 +43,12 @@ impl RobustEcdsaSignatureProvider {
             .client
             .select_random_active_participants_including_me(num_signers, &running_participants)
             .context("Can't choose active participants for a robust-ecdsa signature")?;
-        let channel = self
-            .client
-            .new_channel_for_task(RobustEcdsaTaskId::Signature { id }, participants.clone())?;
+        let channel = self.client.new_channel_for_task(
+            RobustEcdsaTaskId::Signature {
+                id: id.yield_receipt_id(),
+            },
+            participants.clone(),
+        )?;
 
         let msg_hash = *sign_request
             .payload
@@ -82,7 +86,7 @@ impl RobustEcdsaSignatureProvider {
         id: SignatureId,
     ) -> anyhow::Result<()> {
         metrics::MPC_NUM_PASSIVE_SIGN_REQUESTS_RECEIVED.inc();
-        let sign_request = timeout(
+        let sign_request = time::timeout(
             Duration::from_secs(self.config.signature.timeout_sec),
             self.sign_request_store.get(id),
         )
@@ -91,7 +95,7 @@ impl RobustEcdsaSignatureProvider {
 
         let keyshare = self.keyshare(sign_request.domain)?;
         let (_num_signers, robust_ecdsa_threshold) =
-            compute_thresholds(keyshare.reconstruction_threshold)?;
+            robust_ecdsa::compute_thresholds(keyshare.reconstruction_threshold)?;
 
         let msg_hash = *sign_request
             .payload
@@ -169,7 +173,7 @@ impl MpcLeaderCentricComputation<(SignatureOption, VerifyingKey)> for SignComput
             },
             tweak,
             msg_hash,
-            OsRng,
+            UnwrapErr(SysRng),
         )?;
         let _timer = metrics::MPC_SIGNATURE_TIME_ELAPSED.start_timer();
         let signature = Self::run(channel, protocol).await?;

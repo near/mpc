@@ -1,24 +1,33 @@
 use rand::SeedableRng;
-use rand_core::CryptoRngCore;
+use rand_core::CryptoRng;
+use zeroize::Zeroizing;
 
 use frost_core::{Field, Group, keys::SigningShare};
 
 use crate::crypto::polynomials::Polynomial;
 use crate::participants::Participant;
 #[cfg(test)]
-use crate::test_utils::participants::generate_participants_with_random_ids;
-use crate::test_utils::{GenOutput, GenProtocol, run_protocol};
+use crate::test_utils::participants;
+use crate::test_utils::{self, GenOutput, GenProtocol};
 use crate::thresholds::ReconstructionThreshold;
-use crate::{Ciphersuite, KeygenOutput, Scalar, VerifyingKey, keygen, refresh, reshare};
+use crate::{Ciphersuite, DkgOutput, KeygenOutput, Scalar, VerifyingKey};
 
 // +++++++++++++++++ DKG Functions +++++++++++++++++ //
-type DKGGenProtocol<C> = GenProtocol<KeygenOutput<C>>;
+type DKGGenProtocol<C> = GenProtocol<DkgOutput<C>>;
+
+fn run_dkg_protocols<C: Ciphersuite>(protocols: DKGGenProtocol<C>) -> GenOutput<C> {
+    test_utils::run_protocol(protocols)
+        .unwrap()
+        .into_iter()
+        .map(|(p, output)| (p, output.keygen_output))
+        .collect()
+}
 
 /// Runs distributed keygen
 /// If the protocol succeeds, returns a sorted vector based on participants id
 /// Runs distributed keygen
 /// If the protocol succeeds, returns a sorted vector based on participants id
-pub fn run_keygen<C: Ciphersuite, R: CryptoRngCore + SeedableRng + Send + 'static>(
+pub fn run_keygen<C: Ciphersuite, R: CryptoRng + SeedableRng + Send + 'static>(
     participants: &[Participant],
     threshold: impl Into<ReconstructionThreshold> + Copy + Send + 'static,
     rng: &mut R,
@@ -27,11 +36,11 @@ pub fn run_keygen<C: Ciphersuite, R: CryptoRngCore + SeedableRng + Send + 'stati
 
     for p in participants {
         let rng_p = R::seed_from_u64(rng.next_u64());
-        let protocol = keygen::<C, _, _>(participants, *p, threshold, rng_p).unwrap();
+        let protocol = crate::keygen::<C, _, _>(participants, *p, threshold, rng_p).unwrap();
         protocols.push((*p, Box::new(protocol)));
     }
 
-    run_protocol(protocols).unwrap()
+    run_dkg_protocols(protocols)
 }
 
 /// Deals key shares for a *supplied* master secret, acting as a trusted dealer.
@@ -39,7 +48,7 @@ pub fn deal_keygen_outputs<C: Ciphersuite>(
     secret: Scalar<C>,
     participants: &[Participant],
     threshold: impl Into<ReconstructionThreshold>,
-    rng: &mut impl CryptoRngCore,
+    rng: &mut impl CryptoRng,
 ) -> GenOutput<C> {
     let degree = threshold.into().value() - 1;
     let (f, pk) = generate_test_keys_with_secret(secret, degree, rng);
@@ -51,7 +60,7 @@ pub fn deal_keygen_outputs<C: Ciphersuite>(
 
 /// Runs distributed refresh
 /// If the protocol succeeds, returns a sorted vector based on participants id
-pub fn run_refresh<C: Ciphersuite, R: CryptoRngCore + SeedableRng + Send + 'static>(
+pub fn run_refresh<C: Ciphersuite, R: CryptoRng + SeedableRng + Send + 'static>(
     participants: &[Participant],
     keys: &[(Participant, KeygenOutput<C>)],
     threshold: impl Into<ReconstructionThreshold> + Copy + Send + 'static,
@@ -61,8 +70,8 @@ pub fn run_refresh<C: Ciphersuite, R: CryptoRngCore + SeedableRng + Send + 'stat
 
     for (p, out) in keys {
         let rng_p = R::seed_from_u64(rng.next_u64());
-        let protocol = refresh::<C, _, _>(
-            Some(out.private_share),
+        let protocol = crate::refresh::<C, _, _>(
+            Some(Zeroizing::new(out.private_share)),
             out.public_key,
             participants,
             threshold,
@@ -73,12 +82,12 @@ pub fn run_refresh<C: Ciphersuite, R: CryptoRngCore + SeedableRng + Send + 'stat
         protocols.push((*p, Box::new(protocol)));
     }
 
-    run_protocol(protocols).unwrap()
+    run_dkg_protocols(protocols)
 }
 
 /// Runs distributed reshare
 /// If the protocol succeeds, returns a sorted vector based on participants id
-pub fn run_reshare<C: Ciphersuite, R: CryptoRngCore + SeedableRng + Send + 'static>(
+pub fn run_reshare<C: Ciphersuite, R: CryptoRng + SeedableRng + Send + 'static>(
     participants: &[Participant],
     pub_key: &VerifyingKey<C>,
     keys: &[(Participant, KeygenOutput<C>)],
@@ -108,10 +117,10 @@ pub fn run_reshare<C: Ciphersuite, R: CryptoRngCore + SeedableRng + Send + 'stat
 
     for (p, out) in &setup {
         let rng_p = R::seed_from_u64(rng.next_u64());
-        let protocol = reshare(
+        let protocol = crate::reshare(
             participants,
             old_threshold,
-            out.0,
+            out.0.map(Zeroizing::new),
             out.1,
             new_participants,
             new_threshold,
@@ -122,7 +131,7 @@ pub fn run_reshare<C: Ciphersuite, R: CryptoRngCore + SeedableRng + Send + 'stat
         protocols.push((*p, Box::new(protocol)));
     }
 
-    run_protocol(protocols).unwrap()
+    run_dkg_protocols(protocols)
 }
 
 /// Assert that each participant has the same view of the public key
@@ -144,7 +153,7 @@ pub fn assert_public_key_invariant<C: Ciphersuite>(
 /// derivation) and the verifying key.
 pub fn generate_test_keys<C: Ciphersuite>(
     degree: usize,
-    rng: &mut impl CryptoRngCore,
+    rng: &mut impl CryptoRng,
 ) -> (Polynomial<C>, VerifyingKey<C>) {
     let secret = <C::Group as Group>::Field::random(rng);
     generate_test_keys_with_secret(secret, degree, rng)
@@ -155,7 +164,7 @@ pub fn generate_test_keys<C: Ciphersuite>(
 pub fn generate_test_keys_with_secret<C: Ciphersuite>(
     secret: Scalar<C>,
     degree: usize,
-    rng: &mut impl CryptoRngCore,
+    rng: &mut impl CryptoRng,
 ) -> (Polynomial<C>, VerifyingKey<C>) {
     let f = Polynomial::<C>::generate_polynomial(Some(secret), degree, rng).unwrap();
     (
@@ -183,9 +192,10 @@ pub fn make_keygen_output<C: Ciphersuite>(
 pub fn build_frost_key_packages_with_dealer<C: Ciphersuite>(
     max_signers: u16,
     min_signers: u16,
-    rng: &mut impl CryptoRngCore,
+    rng: &mut impl CryptoRng,
 ) -> GenOutput<C> {
-    let participants = generate_participants_with_random_ids(max_signers as usize, rng);
+    let participants =
+        participants::generate_participants_with_random_ids(max_signers as usize, rng);
     let (f, pk) = generate_test_keys::<C>((min_signers - 1) as usize, rng);
     participants
         .iter()

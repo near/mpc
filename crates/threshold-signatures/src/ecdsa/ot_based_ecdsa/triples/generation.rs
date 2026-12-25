@@ -1,15 +1,14 @@
 use frost_core::Ciphersuite;
 use frost_core::serialization::SerializableScalar;
-use itertools::multizip;
-use rand_core::CryptoRngCore;
+use rand_core::CryptoRng;
 use serde::{Deserialize, Serialize};
 
 use crate::participants::{Participant, ParticipantList, ParticipantMap};
 use crate::thresholds::ReconstructionThreshold;
 use crate::{
     crypto::{
-        commitment::{Commitment, commit},
-        hash::{HashOutput, hash},
+        commitment::{self, Commitment},
+        hash::{self, HashOutput},
         proofs::{dlog, dlogeq, strobe_transcript::Transcript},
         random::Randomness,
     },
@@ -19,13 +18,12 @@ use crate::{
     },
     errors::{InitializationError, ProtocolError},
     protocol::{
-        Protocol,
-        helpers::recv_from_others,
-        internal::{Comms, make_protocol},
+        Protocol, helpers,
+        internal::{self, Comms},
     },
 };
 
-use super::{TriplePub, TripleShare, multiplication::multiplication_many};
+use super::{TriplePub, TripleShare, multiplication};
 
 /// Creates a transcript and internally encodes the following data:
 ///     LABEL, NAME, Participants, threshold
@@ -75,7 +73,7 @@ async fn do_generation(
     participants: ParticipantList,
     me: Participant,
     threshold: ReconstructionThreshold,
-    rng: impl CryptoRngCore,
+    rng: impl CryptoRng,
 ) -> Result<TripleGenerationOutput, ProtocolError> {
     let mut triple = do_generation_many(comms, participants, me, threshold, 1, rng).await?;
     if triple.len() != 1 {
@@ -145,7 +143,7 @@ async fn do_generation_many(
     me: Participant,
     threshold: ReconstructionThreshold,
     batch_size: usize,
-    mut rng: impl CryptoRngCore,
+    mut rng: impl CryptoRng,
 ) -> Result<TripleGenerationOutputMany, ProtocolError> {
     if batch_size == 0 {
         return Err(ProtocolError::InvalidInput(
@@ -186,8 +184,9 @@ async fn do_generation_many(
         let big_l_i = l.commit_polynomial()?;
 
         // Spec 1.5
-        let (my_commitment, my_randomizer) = commit(&mut rng, &(&big_e_i, &big_f_i, &big_l_i))
-            .map_err(|_| ProtocolError::PointSerialization)?;
+        let (my_commitment, my_randomizer) =
+            commitment::commit(&mut rng, &(&big_e_i, &big_f_i, &big_l_i))
+                .map_err(|_| ProtocolError::PointSerialization)?;
 
         my_commitments.push(my_commitment);
         my_randomizers.push(my_randomizer);
@@ -227,7 +226,7 @@ async fn do_generation_many(
     // Spec 2.2
     let mut my_confirmations = vec![];
     for c in all_commitments_vec.iter().take(batch_size) {
-        let my_confirmation = hash(c)?;
+        let my_confirmation = hash::hash(c)?;
         my_confirmations.push(my_confirmation);
     }
 
@@ -260,7 +259,7 @@ async fn do_generation_many(
             .iter()
             .map(|f| f.eval_at_zero().map(|x| x.0))
             .collect::<Result<Vec<_>, _>>()?;
-        multiplication_many(
+        multiplication::multiplication_many(
             comms.clone(),
             my_confirmations.clone(),
             participants.clone(),
@@ -279,7 +278,7 @@ async fn do_generation_many(
         let mut my_phi_proof0v = vec![];
         let mut my_phi_proof1v = vec![];
 
-        for (big_e_i, big_f_i, e, f, nonce0, nonce1) in multizip((
+        for (big_e_i, big_f_i, e, f, nonce0, nonce1) in itertools::multizip((
             big_e_i_v.iter(),
             big_f_i_v.iter(),
             e_v.iter(),
@@ -292,7 +291,7 @@ async fn do_generation_many(
                 public: &big_e_i.eval_at_zero()?.value(),
             };
             let witness0 = dlog::Witness::<C> {
-                x: e.eval_at_zero()?,
+                x: e.eval_at_zero()?.0,
             };
             let my_phi_proof0 = dlog::prove_with_nonce(
                 &mut transcript.fork(b"dlog0", &me.bytes()),
@@ -304,7 +303,7 @@ async fn do_generation_many(
                 public: &big_f_i.eval_at_zero()?.value(),
             };
             let witness1 = dlog::Witness::<C> {
-                x: f.eval_at_zero()?,
+                x: f.eval_at_zero()?.0,
             };
             let my_phi_proof1 = dlog::prove_with_nonce(
                 &mut transcript.fork(b"dlog1", &me.bytes()),
@@ -337,8 +336,8 @@ async fn do_generation_many(
             let mut a_i_j_v = vec![];
             let mut b_i_j_v = vec![];
             for (e, f) in e_v.iter().zip(f_v.iter()) {
-                let a_i_j = e.eval_at_participant(p)?.0;
-                let b_i_j = f.eval_at_participant(p)?.0;
+                let a_i_j = e.eval_at_participant(p)?;
+                let b_i_j = f.eval_at_participant(p)?;
                 a_i_j_v.push(a_i_j);
                 b_i_j_v.push(b_i_j);
             }
@@ -355,7 +354,7 @@ async fn do_generation_many(
 
         // Spec 3.1 + 3.2
         for (from, confirmation) in
-            recv_from_others::<Vec<HashOutput>>(&chan, wait1, &participants, me).await?
+            helpers::recv_from_others::<Vec<HashOutput>>(&chan, wait1, &participants, me).await?
         {
             if confirmation != my_confirmations {
                 return Err(ProtocolError::AssertionFailed(format!(
@@ -372,9 +371,13 @@ async fn do_generation_many(
             .map(|_| ParticipantMap::new(&participants))
             .collect();
 
-        for (from, their) in
-            recv_from_others::<PolynomialCommitmentsMessageMany>(&chan, wait2, &participants, me)
-                .await?
+        for (from, their) in helpers::recv_from_others::<PolynomialCommitmentsMessageMany>(
+            &chan,
+            wait2,
+            &participants,
+            me,
+        )
+        .await?
         {
             their.check_batch_len(batch_size, from)?;
             for (
@@ -389,7 +392,7 @@ async fn do_generation_many(
                 big_e,
                 big_f,
                 big_l,
-            ) in multizip((
+            ) in itertools::multizip((
                 all_commitments_vec.iter(),
                 their.big_e_v.iter(),
                 their.big_f_v.iter(),
@@ -461,7 +464,7 @@ async fn do_generation_many(
         }
 
         // Spec 3.5 + 3.6
-        for (from, (a_j_i_v, b_j_i_v)) in recv_from_others::<(
+        for (from, (a_j_i_v, b_j_i_v)) in helpers::recv_from_others::<(
             Vec<SerializableScalar<C>>,
             Vec<SerializableScalar<C>>,
         )>(&chan, wait3, &participants, me)
@@ -505,8 +508,8 @@ async fn do_generation_many(
                 generator1: &big_f.eval_at_zero()?.value(),
                 public1: &big_c_i,
             };
-            let witness = dlogeq::Witness {
-                x: e.eval_at_zero()?,
+            let witness = dlogeq::Witness::<C> {
+                x: e.eval_at_zero()?.0,
             };
             let my_phi_proof = dlogeq::prove_with_nonce(
                 &mut transcript.fork(b"dlogeq0", &me.bytes()),
@@ -528,7 +531,7 @@ async fn do_generation_many(
         // Spec 4.1 + 4.2 + 4.3
 
         let mut big_c_v: Vec<_> = big_c_i_v.clone();
-        for (from, (big_c_j_v, their_phi_proofs)) in recv_from_others::<(
+        for (from, (big_c_j_v, their_phi_proofs)) in helpers::recv_from_others::<(
             Vec<CoefficientCommitment>,
             Vec<dlogeq::Proof<C>>,
         )>(&chan, wait4, &participants, me)
@@ -604,9 +607,7 @@ async fn do_generation_many(
         let statement = dlog::Statement::<C> {
             public: &hat_big_c_i,
         };
-        let witness = dlog::Witness::<C> {
-            x: SerializableScalar::<C>(*l0),
-        };
+        let witness = dlog::Witness::<C> { x: *l0 };
         let my_l0_phi_proof = dlog::prove_with_nonce(
             &mut transcript.fork(b"dlog2", &me.bytes()),
             statement,
@@ -635,7 +636,7 @@ async fn do_generation_many(
     for p in participants.others(me) {
         let mut c_i_j_v = Vec::new();
         for l in &mut l_v {
-            let c_i_j = l.eval_at_participant(p)?.0;
+            let c_i_j = l.eval_at_participant(p)?;
             c_i_j_v.push(c_i_j);
         }
         chan.send_private(wait6, p, &c_i_j_v)?;
@@ -648,7 +649,7 @@ async fn do_generation_many(
     // Spec 5.1 + 5.2 + 5.3
     let mut hat_big_c_v: Vec<_> = hat_big_c_i_v.clone();
 
-    for (from, (their_hat_big_c_i_points, their_phi_proofs)) in recv_from_others::<(
+    for (from, (their_hat_big_c_i_points, their_phi_proofs)) in helpers::recv_from_others::<(
         Vec<CoefficientCommitment>,
         Vec<dlog::Proof<C>>,
     )>(
@@ -703,7 +704,8 @@ async fn do_generation_many(
 
     // Spec 5.5 + 5.6
     for (from, c_j_i_v) in
-        recv_from_others::<Vec<SerializableScalar<C>>>(&chan, wait6, &participants, me).await?
+        helpers::recv_from_others::<Vec<SerializableScalar<C>>>(&chan, wait6, &participants, me)
+            .await?
     {
         c_j_i_v.check_batch_len(batch_size, from)?;
         for (c_i, c_j_i) in c_i_v.iter_mut().zip(c_j_i_v.iter()) {
@@ -832,7 +834,7 @@ pub fn generate_triple<T, R>(
 ) -> Result<impl Protocol<Output = TripleGenerationOutput> + use<T, R>, InitializationError>
 where
     T: Into<ReconstructionThreshold>,
-    R: CryptoRngCore + Send + 'static,
+    R: CryptoRng + Send + 'static,
 {
     let (participants, threshold) = validate_triple_inputs(participants, threshold)?;
     let ctx = Comms::with_buffer_capacity(triple_generation_max_incoming_buffer_entries(
@@ -840,7 +842,7 @@ where
         1,
     )?);
     let fut = do_generation(ctx.clone(), participants, me, threshold, rng);
-    Ok(make_protocol(ctx, fut))
+    Ok(internal::make_protocol(ctx, fut))
 }
 
 /// As [`generate_triple`] but for `batch_size` triples at once.
@@ -857,7 +859,7 @@ pub fn generate_triple_many<T, R>(
 ) -> Result<impl Protocol<Output = TripleGenerationOutputMany> + use<T, R>, InitializationError>
 where
     T: Into<ReconstructionThreshold>,
-    R: CryptoRngCore + Send + 'static,
+    R: CryptoRng + Send + 'static,
 {
     if batch_size == 0 {
         return Err(InitializationError::BadParameters(
@@ -870,13 +872,13 @@ where
         batch_size,
     )?);
     let fut = do_generation_many(ctx.clone(), participants, me, threshold, batch_size, rng);
-    Ok(make_protocol(ctx, fut))
+    Ok(internal::make_protocol(ctx, fut))
 }
 
 #[cfg(test)]
 #[expect(non_snake_case)]
 mod test {
-    use rand::{RngCore, SeedableRng};
+    use rand::{Rng, SeedableRng};
     use rstest::rstest;
 
     use crate::{
@@ -886,20 +888,18 @@ mod test {
         },
         ecdsa::{
             CoefficientCommitment, PolynomialCommitment, ProjectivePoint, Scalar,
-            ot_based_ecdsa::triples::generate_triple,
+            ot_based_ecdsa::triples,
         },
         participants::{Participant, ParticipantList},
-        protocol::Protocol,
-        test_utils::{
-            MockCryptoRng, generate_participants, run_protocol, run_protocol_counting_yields,
-        },
+        protocol::{Protocol, internal},
+        test_utils::{self, GenProtocol, MockCryptoRng},
     };
     use frost_core::serialization::SerializableScalar;
+    use rmp_serde::config::BytesMode;
 
     use super::{
         C, CheckBatchLen, PolynomialCommitmentsMessageMany, ProtocolError, TripleGenerationOutput,
-        TripleGenerationOutputMany, do_generation_many, generate_triple_many,
-        triple_generation_max_incoming_buffer_entries,
+        TripleGenerationOutputMany,
     };
 
     /// The `[T; N]` const-generic encoding of a batched round that preceded [`Vec`].
@@ -914,23 +914,32 @@ mod test {
         randomizers: [Randomness; N],
     }
 
-    #[test]
-    fn batched_round_encoding__should_match_the_legacy_fixed_array_encoding() {
-        // Given the same batch of values held as fixed-size arrays and as vectors
+    #[rstest]
+    fn batched_round_encoding__should_match_the_legacy_fixed_array_encoding(
+        #[values(BytesMode::Normal, BytesMode::ForceAll)] bytes_mode: BytesMode,
+    ) {
+        // Given
         let mut rng = MockCryptoRng::seed_from_u64(42);
-        let scalars: [SerializableScalar<C>; 3] =
-            std::array::from_fn(|_| SerializableScalar::<C>(Scalar::generate_biased(&mut rng)));
+        let scalars: [SerializableScalar<C>; 3] = std::array::from_fn(|_| {
+            SerializableScalar::<C>(Scalar::generate_biased_from_rng(&mut rng))
+        });
         let randomizers: [Randomness; 3] = std::array::from_fn(|_| Randomness::random(&mut rng));
 
-        // When each is encoded the way the protocol encodes a round message
-        let current = rmp_serde::encode::to_vec(&(scalars.to_vec(), randomizers.to_vec())).unwrap();
-        let legacy = rmp_serde::encode::to_vec(&LegacyFixedArrays {
-            scalars,
-            randomizers,
-        })
+        // When
+        let current =
+            internal::encode_with_tag(&[], &(scalars.to_vec(), randomizers.to_vec()), bytes_mode)
+                .unwrap();
+        let legacy = internal::encode_with_tag(
+            &[],
+            &LegacyFixedArrays {
+                scalars,
+                randomizers,
+            },
+            bytes_mode,
+        )
         .unwrap();
 
-        // Then the bytes are identical
+        // Then
         assert_eq!(legacy, current);
     }
 
@@ -984,16 +993,14 @@ mod test {
         let commitment =
             PolynomialCommitment::new(&[CoefficientCommitment::new(ProjectivePoint::GENERATOR)])
                 .unwrap();
-        let x = Scalar::generate_biased(&mut *rng);
-        let k = Scalar::generate_biased(&mut *rng);
+        let x = Scalar::generate_biased_from_rng(&mut *rng);
+        let k = Scalar::generate_biased_from_rng(&mut *rng);
         let proof = dlog::prove_with_nonce(
             &mut Transcript::new(b"test"),
             dlog::Statement::<C> {
                 public: &(ProjectivePoint::GENERATOR * x),
             },
-            &dlog::Witness::<C> {
-                x: SerializableScalar(x),
-            },
+            &dlog::Witness::<C> { x },
             (k, ProjectivePoint::GENERATOR * k),
         )
         .unwrap();
@@ -1054,7 +1061,7 @@ mod test {
     fn test_triple_generation() {
         let mut rng = MockCryptoRng::seed_from_u64(42);
 
-        let participants = generate_participants(3);
+        let participants = test_utils::generate_participants(3);
         let threshold = 3;
 
         let mut protocols: Vec<(
@@ -1064,11 +1071,11 @@ mod test {
 
         for &p in &participants {
             let rng_p = MockCryptoRng::seed_from_u64(rng.next_u64());
-            let protocol = generate_triple(&participants, p, threshold, rng_p).unwrap();
+            let protocol = triples::generate_triple(&participants, p, threshold, rng_p).unwrap();
             protocols.push((p, Box::new(protocol)));
         }
 
-        let result = run_protocol(protocols).unwrap();
+        let result = test_utils::run_protocol(protocols).unwrap();
 
         assert_eq!(result.len(), participants.len());
         assert_eq!(result[0].1.1, result[1].1.1);
@@ -1111,7 +1118,7 @@ mod test {
     fn generate_triple_many__should_emit_yield_actions() {
         // Given - a real triple-generation batch across three participants
         let mut rng = MockCryptoRng::seed_from_u64(42);
-        let participants = generate_participants(3);
+        let participants = test_utils::generate_participants(3);
         let threshold = 3;
         let mut protocols: Vec<(
             Participant,
@@ -1119,12 +1126,13 @@ mod test {
         )> = Vec::with_capacity(participants.len());
         for &p in &participants {
             let rng_p = MockCryptoRng::seed_from_u64(rng.next_u64());
-            let protocol = generate_triple_many(&participants, p, threshold, 2, rng_p).unwrap();
+            let protocol =
+                super::generate_triple_many(&participants, p, threshold, 2, rng_p).unwrap();
             protocols.push((p, Box::new(protocol)));
         }
 
         // When
-        let yields = run_protocol_counting_yields(protocols).unwrap();
+        let yields = test_utils::run_protocol_counting_yields(protocols).unwrap();
 
         // Then
         assert!(
@@ -1137,7 +1145,7 @@ mod test {
     fn test_triple_generation_many() {
         let mut rng = MockCryptoRng::seed_from_u64(42);
 
-        let participants = generate_participants(3);
+        let participants = test_utils::generate_participants(3);
         let threshold = 3;
 
         let mut protocols: Vec<(
@@ -1147,11 +1155,12 @@ mod test {
 
         for &p in &participants {
             let rng_p = MockCryptoRng::seed_from_u64(rng.next_u64());
-            let protocol = generate_triple_many(&participants, p, threshold, 1, rng_p).unwrap();
+            let protocol =
+                super::generate_triple_many(&participants, p, threshold, 1, rng_p).unwrap();
             protocols.push((p, Box::new(protocol)));
         }
 
-        let result = run_protocol(protocols).unwrap();
+        let result = test_utils::run_protocol(protocols).unwrap();
 
         assert_eq!(result.len(), participants.len());
         assert_eq!(result[0].1[0].1, result[1].1[0].1);
@@ -1187,6 +1196,115 @@ mod test {
         insta::assert_json_snapshot!(result);
     }
 
+    /// One batch of triple generation in which `p` sends with `bytes_mode(p)`.
+    fn generation_protocols(
+        participants: &[Participant],
+        threshold: usize,
+        bytes_mode: impl Fn(Participant) -> BytesMode,
+    ) -> GenProtocol<TripleGenerationOutputMany> {
+        let (protocols, _) = test_utils::build_buffer_test(
+            participants,
+            &mut MockCryptoRng::seed_from_u64(42),
+            |comms, participant_list, me, rng| {
+                super::do_generation_many(
+                    comms.clone().with_bytes_mode(bytes_mode(me)),
+                    participant_list,
+                    me,
+                    threshold.into(),
+                    1,
+                    rng,
+                )
+            },
+        );
+        protocols
+    }
+
+    #[rstest]
+    #[case::one_node(&[0])]
+    #[case::two_nodes(&[0, 2])]
+    #[case::all_nodes(&[0, 1, 2])]
+    fn generate_triple_many__should_produce_the_same_triples_when_some_nodes_use_normal_rmp_serde_bytes_mode(
+        #[case] normal_bytes_mode_nodes: &[usize],
+    ) {
+        // Given
+        let participants = test_utils::generate_participants(3);
+        let normal_bytes_mode_nodes: Vec<Participant> = normal_bytes_mode_nodes
+            .iter()
+            .map(|&i| participants[i])
+            .collect();
+        let threshold: usize = 3;
+        let expected =
+            test_utils::run_protocol(generation_protocols(&participants, threshold, |_| {
+                BytesMode::ForceAll
+            }))
+            .unwrap();
+        let protocols = generation_protocols(&participants, threshold, |me| {
+            if normal_bytes_mode_nodes.contains(&me) {
+                BytesMode::Normal
+            } else {
+                BytesMode::ForceAll
+            }
+        });
+
+        // When
+        let triples = test_utils::run_protocol(protocols).unwrap();
+
+        // Then
+        assert_eq!(
+            serde_json::to_value(triples).unwrap(),
+            serde_json::to_value(expected).unwrap()
+        );
+    }
+
+    #[rstest]
+    fn generate_triple_many__should_keep_and_decode_the_messages_each_participant_receives(
+        #[values(BytesMode::Normal, BytesMode::ForceAll)] bytes_mode: BytesMode,
+    ) {
+        // Given
+        let participants = test_utils::generate_participants(2);
+        let threshold: usize = 2;
+        let expected =
+            test_utils::run_protocol(generation_protocols(&participants, threshold, |_| {
+                BytesMode::ForceAll
+            }))
+            .unwrap();
+        let protocols = generation_protocols(&participants, threshold, |_| bytes_mode);
+
+        // When
+        let (triples, messages) = test_utils::run_protocol_and_take_snapshots(protocols).unwrap();
+
+        // Then
+        assert_eq!(
+            serde_json::to_value(triples).unwrap(),
+            serde_json::to_value(expected).unwrap()
+        );
+        insta::assert_snapshot!(
+            format!("received_messages_{bytes_mode:?}"),
+            messages.root_shared_channel_messages(&participants)
+        );
+    }
+
+    #[test]
+    fn generate_triple_many__should_keep_the_bytes_each_participant_receives() {
+        // Given
+        let participants = test_utils::generate_participants(3);
+        let threshold: usize = 3;
+        let protocols = generation_protocols(&participants, threshold, |_| BytesMode::ForceAll);
+
+        // When
+        let (_, snapshot) = test_utils::run_protocol_and_take_snapshots(protocols).unwrap();
+
+        // Then
+        let received_bytes: Vec<(Participant, usize)> = participants
+            .iter()
+            .map(|p| {
+                let messages = snapshot.get_received_messages(p).unwrap();
+                (*p, messages.iter().map(|(_, message)| message.len()).sum())
+            })
+            .collect();
+        insta::assert_json_snapshot!(received_bytes);
+    }
+
     // The formula `131*N*(P-1) + 7` is exact for N=1 (the max-buffered
     // participant is receiver for all peers). For N>1 it is a conservative
     // upper bound because hash-based role assignment makes it unlikely for one
@@ -1194,13 +1312,13 @@ mod test {
     fn run_and_check_buffer(num_participants: usize, threshold: usize, batch_size: usize) {
         // Given
         let mut rng = MockCryptoRng::seed_from_u64(42);
-        let participants = generate_participants(num_participants);
+        let participants = test_utils::generate_participants(num_participants);
 
         let (protocols, comms_refs) = crate::test_utils::build_buffer_test(
             &participants,
             &mut rng,
             |comms, p_list, p, rng_p| {
-                do_generation_many(
+                super::do_generation_many(
                     comms.clone(),
                     p_list,
                     p,
@@ -1212,11 +1330,12 @@ mod test {
         );
 
         // When
-        let _ = run_protocol(protocols).unwrap();
+        let _ = test_utils::run_protocol(protocols).unwrap();
 
         // Then
         let capacity =
-            triple_generation_max_incoming_buffer_entries(num_participants, batch_size).unwrap();
+            super::triple_generation_max_incoming_buffer_entries(num_participants, batch_size)
+                .unwrap();
         let max_entries = comms_refs
             .iter()
             .map(|(_, comms)| comms.buffer_len())

@@ -4,7 +4,7 @@
 #![expect(non_snake_case)]
 
 use mpc_attestation::attestation::{
-    AcceptedAttestation, Attestation, DstackAttestation, VerifiedAttestation, dev_measurements,
+    AcceptedAttestation, Attestation, DstackAttestation, VerifiedAttestation,
 };
 use mpc_attestation::report_data::{ReportData, ReportDataV1};
 use near_sdk::{test_utils::VMContextBuilder, testing_env};
@@ -16,12 +16,11 @@ use tee_verifier_interface::{
     VerificationResult, VerificationResultWithCollateralDates, VerifiedReport, VerifierError,
 };
 use test_utils::attestation::{
-    VALID_ATTESTATION_TIMESTAMP, account_key, collateral, image_digest, launcher_compose_digest,
-    mock_tcb_info, p2p_tls_key, quote,
+    self, AttestationFixture, DSTACK_0_5_8, DSTACK_0_6_5, DSTACK_0_6_8, VALID_ATTESTATION_TIMESTAMP,
 };
 
 fn make_quote_bytes() -> QuoteBytes {
-    QuoteBytes(Vec::from(quote()))
+    QuoteBytes(Vec::from(attestation::quote()))
 }
 
 fn set_timestamp_context(now: Duration) {
@@ -46,7 +45,7 @@ fn verify_quote__should_return_verified_td10_report_for_valid_fixture() {
     set_valid_timestamp_context();
     let contract = TeeVerifier::default();
     let quote = make_quote_bytes();
-    let collateral = collateral();
+    let collateral = attestation::collateral();
 
     // When
     let result = contract.verify_quote(quote, collateral);
@@ -56,9 +55,9 @@ fn verify_quote__should_return_verified_td10_report_for_valid_fixture() {
         status: "UpToDate".to_string(),
         advisory_ids: vec![],
         report: Report::TD10(TDReport10 {
-            tee_tcb_svn: hex_arr("0b010400000000000000000000000000"),
+            tee_tcb_svn: hex_arr("0d010400000000000000000000000000"),
             mr_seam: hex_arr(
-                "7bf063280e94fb051f5dd7b1fc59ce9aac42bb961df8d44b709c9b0ff87a7b4df648657ba6d1189589feab1d5a3c9a9d",
+                "489e585f1c54bc5a02066c8c6ec21619ff0334ec6f21e07e2a35202c59183789c8057e7d97dd591bb08314b185819e72",
             ),
             mr_signer_seam: hex_arr(
                 "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
@@ -67,10 +66,10 @@ fn verify_quote__should_return_verified_td10_report_for_valid_fixture() {
             td_attributes: hex_arr("0000001000000000"),
             xfam: hex_arr("e702060000000000"),
             mr_td: hex_arr(
-                "f06dfda6dce1cf904d4e2bab1dc370634cf95cefa2ceb2de2eee127c9382698090d7a4a13e14c536ec6c9c3c8fa87077",
+                "2a674327c50218dba880066b349b8d559d749ed68dce33fd651c184a877d084b07a9e583767a7ad5da13ed91deec2b70",
             ),
             mr_config_id: hex_arr(
-                "012911e1f733466216dedb862d6d669e11256ee7a34ce4dbc66c4b807ba7a9c895000000000000000000000000000000",
+                "012dc867a585e12441554ff8209a2a9e33cfcd3c53d3d31830eef2e6898d1ea9a5000000000000000000000000000000",
             ),
             mr_owner: hex_arr(
                 "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
@@ -82,19 +81,19 @@ fn verify_quote__should_return_verified_td10_report_for_valid_fixture() {
                 "e673be2f70beefb70b48a6109eed4715d7270d4683b3bf356fa25fafbf1aa76e39e9127e6e688ccda98bdab1d4d47f46",
             ),
             rt_mr1: hex_arr(
-                "b598fde9491427341bc4683b75d10d3e36770af3a36a6954d8b6b7b22aa66358f13e1f172e51b7d6e6710d99a8d8532f",
+                "4c3239e73b9c939ac889c0edf769accc69e3e2ddbc20851c9bb59760f2b0607a8bf4ba33d5a9f01486fa1380130f0891",
             ),
             rt_mr2: hex_arr(
-                "c812d42bfff1c75382e91a37c867ab117b97eb5e8d6797488928ea38e5fd38b5ed2f87d9613d392507f1c3af94657c93",
+                "b21c4d93c00acdda53178417a45f3196fbd2a879802f477ad3e968b451c9201ebc5359a1825af19b43d3bec5dc5824c9",
             ),
             rt_mr3: hex_arr(
-                "86f1808cffc050f3c0c09d29da2bfcec7eba3e8fa52016a7341f28884230f9ca8b56400413d57bce00b578e36790b555",
+                "9676a296a719f6497d1d5410194b81576a4d7bee054ee18e56d385b132bc648e3c45abf16faa142b8f893a5b1550ded8",
             ),
             report_data: hex_arr(
-                "0001e4faaedae8199148eb0fe1cc9a52ecbb09045014a11342b85ed8bd727a03ceb03ccb16857e2ba693145050f84cb2f7580000000000000000000000000000",
+                "00013892919d584bfd88fd1783afbeca83c0d232fa8b527a13514b819eacebee688671c196da6c70d7eab7c9c4632b3556540000000000000000000000000000",
             ),
         }),
-        ppid: hex::decode("d208dfb1002346ae1bb4ef2a3c055292").unwrap(),
+        ppid: hex::decode("a42b7611aad3146d0fe359411503cb8e").unwrap(),
         qe_status: TcbStatusWithAdvisory {
             status: TcbStatus::UpToDate,
             advisory_ids: vec![],
@@ -107,13 +106,32 @@ fn verify_quote__should_return_verified_td10_report_for_valid_fixture() {
     assert_eq!(result, VerificationResult::Verified(expected_report));
 }
 
+#[rstest]
+fn verify_quote__should_verify_the_fixture_at_its_valid_timestamp(
+    #[values(&DSTACK_0_5_8, &DSTACK_0_6_5, &DSTACK_0_6_8)] fixture: &AttestationFixture,
+) {
+    // Given
+    set_timestamp_context(Duration::from_secs(fixture.valid_timestamp));
+    let contract = TeeVerifier::default();
+
+    // When
+    let result =
+        contract.verify_quote(QuoteBytes(Vec::from(fixture.quote())), fixture.collateral());
+
+    // Then
+    assert!(
+        matches!(result, VerificationResult::Verified(_)),
+        "expected Verified(_), got {result:?}"
+    );
+}
+
 #[test]
 fn verify_quote__should_reject_valid_fixture_when_block_time_is_past_collateral_validity() {
     // Given: block time far past the fixture collateral's validity window
     set_timestamp_context(ten_years_after_fixture());
     let contract = TeeVerifier::default();
     let quote = make_quote_bytes();
-    let collateral = collateral();
+    let collateral = attestation::collateral();
 
     // When
     let result = contract.verify_quote(quote, collateral);
@@ -133,7 +151,7 @@ fn verify_quote__should_reject_without_panicking_for_invalid_quote() {
     // Given: a structurally broken quote against otherwise-valid collateral.
     set_valid_timestamp_context();
     let contract = TeeVerifier::default();
-    let collateral = collateral();
+    let collateral = attestation::collateral();
 
     // When
     let result = contract.verify_quote(invalid_quote(), collateral);
@@ -174,13 +192,14 @@ fn verify_quote_with_collateral_dates__should_return_verify_quote_report_and_fix
     set_valid_timestamp_context();
     let contract = TeeVerifier::default();
     let VerificationResult::Verified(expected_report) =
-        contract.verify_quote(make_quote_bytes(), collateral())
+        contract.verify_quote(make_quote_bytes(), attestation::collateral())
     else {
         panic!("verify_quote must accept the valid fixture");
     };
 
     // When
-    let result = contract.verify_quote_with_collateral_dates(make_quote_bytes(), collateral());
+    let result =
+        contract.verify_quote_with_collateral_dates(make_quote_bytes(), attestation::collateral());
 
     // Then
     assert_eq!(
@@ -192,27 +211,32 @@ fn verify_quote_with_collateral_dates__should_return_verify_quote_report_and_fix
     );
 }
 
-#[test]
-fn verify_quote_with_collateral_dates__should_give_the_same_expiry_as_verify_locally() {
+#[rstest]
+fn verify_quote_with_collateral_dates__should_give_the_same_expiry_as_verify_locally(
+    #[values(&DSTACK_0_5_8, &DSTACK_0_6_5, &DSTACK_0_6_8)] fixture: &AttestationFixture,
+) {
     // Given
-    set_valid_timestamp_context();
+    set_timestamp_context(Duration::from_secs(fixture.valid_timestamp));
     let contract = TeeVerifier::default();
-    let (quote, collateral) = (quote(), collateral());
-    let report_data = ReportData::V1(ReportDataV1::new(p2p_tls_key(), account_key()));
+    let (quote, collateral) = (fixture.quote(), fixture.collateral());
+    let report_data = ReportData::V1(ReportDataV1::new(
+        fixture.p2p_tls_key(),
+        fixture.account_key(),
+    ));
     let AcceptedAttestation {
         attestation: VerifiedAttestation::Dstack(locally_verified),
         ..
     } = Attestation::Dstack(DstackAttestation::new(
         quote.clone(),
         collateral.clone(),
-        mock_tcb_info(),
+        fixture.tcb_info(),
     ))
     .verify_locally(
         report_data.into(),
-        VALID_ATTESTATION_TIMESTAMP,
-        &[image_digest()],
-        &[launcher_compose_digest()],
-        &[dev_measurements()],
+        fixture.valid_timestamp,
+        &[fixture.image_digest()],
+        &[fixture.launcher_compose_digest()],
+        &[fixture.measurements],
     )
     .expect("the fixture verifies locally")
     else {
@@ -239,11 +263,11 @@ fn verify_quote_with_collateral_dates__should_give_the_same_expiry_as_verify_loc
 fn fixture_collateral_dates() -> CollateralDates {
     CollateralDates {
         earliest_issue_date: 1_526_899_510,
-        latest_issue_date: 1_786_617_938,
-        earliest_expiration_date: 1_789_171_031,
+        latest_issue_date: 1_796_949_374,
+        earliest_expiration_date: 1_799_539_094,
         qe_iden_earliest_issue_date: 1_526_899_510,
-        qe_iden_latest_issue_date: 1_786_579_063,
-        qe_iden_earliest_expiration_date: 1_789_171_063,
+        qe_iden_latest_issue_date: 1_796_947_094,
+        qe_iden_earliest_expiration_date: 1_799_539_094,
     }
 }
 
@@ -260,7 +284,7 @@ fn invalid_quote() -> QuoteBytes {
 
 /// The fixture collateral with a corrupted TCB Info signature.
 fn mismatched_collateral() -> Collateral {
-    let mut collateral = collateral();
+    let mut collateral = attestation::collateral();
     collateral.tcb_info_signature[0] ^= 1;
     collateral
 }
@@ -271,14 +295,14 @@ fn collateral_with_unparsable_pck_crl_issuer_chain() -> Collateral {
         pck_crl_issuer_chain: String::from(
             "-----BEGIN CERTIFICATE-----\n!!!\n-----END CERTIFICATE-----\n",
         ),
-        ..collateral()
+        ..attestation::collateral()
     }
 }
 
 /// The fixture collateral with a certificate that is not valid DER appended to
 /// the TCB Info issuer chain.
 fn collateral_with_garbage_certificate_in_tcb_info_issuer_chain() -> Collateral {
-    let mut collateral = collateral();
+    let mut collateral = attestation::collateral();
     collateral
         .tcb_info_issuer_chain
         .push_str("-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n");
@@ -286,11 +310,15 @@ fn collateral_with_garbage_certificate_in_tcb_info_issuer_chain() -> Collateral 
 }
 
 #[rstest]
-#[case::expired_collateral(ten_years_after_fixture(), make_quote_bytes(), collateral())]
+#[case::expired_collateral(
+    ten_years_after_fixture(),
+    make_quote_bytes(),
+    attestation::collateral()
+)]
 #[case::invalid_quote(
     Duration::from_secs(VALID_ATTESTATION_TIMESTAMP),
     invalid_quote(),
-    collateral()
+    attestation::collateral()
 )]
 #[case::mismatched_collateral(
     Duration::from_secs(VALID_ATTESTATION_TIMESTAMP),
@@ -371,7 +399,7 @@ fn hex_arr<const N: usize>(s: &str) -> [u8; N] {
 #[test]
 fn verify_quote_args_fixture__should_match_committed_file() {
     let mut expected = borsh::to_vec(&make_quote_bytes()).unwrap();
-    expected.extend(borsh::to_vec(&collateral()).unwrap());
+    expected.extend(borsh::to_vec(&attestation::collateral()).unwrap());
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/tests/fixtures/verify_quote_args.borsh"

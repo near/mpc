@@ -349,9 +349,9 @@ where
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::protocol::internal::{Comms, make_protocol};
+    use crate::protocol::internal::{self, Comms};
     use crate::protocol::{Protocol, ProtocolError};
-    use crate::test_utils::{generate_participants, run_protocol};
+    use crate::test_utils;
 
     /// This function is similar to `do_broadcast` except it is tailored to
     /// consume the inputs instead of borrowing and become suitable for `make_protocol`
@@ -387,7 +387,7 @@ mod test {
         let chan = comms.shared_channel();
         let fut = do_broadcast_consume(chan, participants, me, data);
 
-        Ok(make_protocol(comms, fut))
+        Ok(internal::make_protocol(comms, fut))
     }
 
     /// All participants are assumed to be honest here
@@ -405,7 +405,7 @@ mod test {
             protocols.push((*p, Box::new(protocol)));
         }
 
-        run_protocol(protocols).unwrap()
+        test_utils::run_protocol(protocols).unwrap()
     }
 
     async fn do_broadcast_dishonest_consume_version_1(
@@ -484,7 +484,7 @@ mod test {
 
         let fut = do_broadcast_dishonest_consume(chan, participants, me);
 
-        Ok(make_protocol(comms, fut))
+        Ok(internal::make_protocol(comms, fut))
     }
 
     // This is needed because this function must fail in test `test_three_honest_one_dihonest`
@@ -523,12 +523,12 @@ mod test {
 
         protocols.push((dishonest_participant, Box::new(protocol)));
 
-        run_protocol(protocols)
+        test_utils::run_protocol(protocols)
     }
 
     #[test]
     fn test_five_honest_participants() {
-        let participants = generate_participants(5);
+        let participants = test_utils::generate_participants(5);
 
         let mut votes = vec![true, true, true, true, true];
 
@@ -546,7 +546,7 @@ mod test {
     #[test]
     fn test_three_honest_one_dihonest() {
         // threshold is assumed to be n >= 3*threshold + 1
-        let honest_participants = generate_participants(3);
+        let honest_participants = test_utils::generate_participants(3);
 
         let dishonest_participant = Participant::from(3u32);
 
@@ -600,7 +600,7 @@ mod test {
 
     #[test]
     fn test_malicious_sid_ignored() {
-        let honest_participants = generate_participants(3);
+        let honest_participants = test_utils::generate_participants(3);
         let dishonest_participant = Participant::from(3u32);
         let honest_votes = vec![true, true, true];
 

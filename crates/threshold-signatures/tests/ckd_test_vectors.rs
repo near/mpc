@@ -17,12 +17,9 @@ use rand::SeedableRng as _;
 use serde::Deserialize;
 use sha2::Sha256;
 use threshold_signatures::confidential_key_derivation::{
-    self as ckd, AppId, BLS12381SHA256, CKDOutput, PublicVerificationKey, VerifyingKey,
-    ciphersuite::verify_signature,
+    self as ckd, AppId, BLS12381SHA256, CKDOutput, PublicVerificationKey, VerifyingKey, ciphersuite,
 };
-use threshold_signatures::test_utils::{
-    MockCryptoRng, deal_keygen_outputs, generate_participants, run_ckd_pv,
-};
+use threshold_signatures::test_utils::{self, MockCryptoRng};
 
 const VECTORS_PATH: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -156,7 +153,7 @@ struct DerivedVector {
 /// protocol output. All randomness is seeded from `seed`, so the result is
 /// reproducible.
 fn derive_vector(msk: Scalar, a: Scalar, app_id: &[u8], seed: u64) -> DerivedVector {
-    let participants = generate_participants(NUM_PARTICIPANTS);
+    let participants = test_utils::generate_participants(NUM_PARTICIPANTS);
     let coordinator = *participants.first().expect("participant list is not empty");
 
     let pk = VerifyingKey::new(G2Projective::generator() * msk);
@@ -168,8 +165,8 @@ fn derive_vector(msk: Scalar, a: Scalar, app_id: &[u8], seed: u64) -> DerivedVec
 
     let mut rng = MockCryptoRng::seed_from_u64(seed);
     let key_packages =
-        deal_keygen_outputs::<BLS12381SHA256>(msk, &participants, THRESHOLD, &mut rng);
-    let output = run_ckd_pv(&key_packages, coordinator, &app_id, &app_pk, &mut rng)
+        test_utils::deal_keygen_outputs::<BLS12381SHA256>(msk, &participants, THRESHOLD, &mut rng);
+    let output = test_utils::run_ckd_pv(&key_packages, coordinator, &app_id, &app_pk, &mut rng)
         .expect("run ckd protocol");
 
     let sig = output.unmask(a);
@@ -236,7 +233,7 @@ fn ckd_test_vectors__should_recover_a_signature_that_verifies() {
         // Then
         assert_eq!(hex_g1(&sig), v.sig, "vector {i}: sig");
         assert!(
-            verify_signature(&VerifyingKey::new(pk), &app_id, &sig).is_ok(),
+            ciphersuite::verify_signature(&VerifyingKey::new(pk), &app_id, &sig).is_ok(),
             "vector {i}: signature verification"
         );
     }

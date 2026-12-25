@@ -3,12 +3,13 @@
 use crate::types::{
     AccountId, Attestation, BackupServiceInfo, CKDRequest, CKDRequestArgs, CKDResponse, ChainEntry,
     DestinationNodeInfo, DomainConfig, DomainId, Ed25519PublicKey, EpochId, ExpectedMeasurements,
-    ForeignChain, GovernanceThresholdParameters, InitConfig, KeyEventId, Keyset, LauncherImageHash,
-    NodeImageHash, ParticipantUrl, ProposedGovernanceThresholdParameters, PublicKey,
-    SignRequestArgs, SignatureRequest, SignatureResponse, TeeVerifierCodeHash, UpdateHash,
-    VerifyForeignTransactionRequest, VerifyForeignTransactionRequestArgs,
+    ForeignChain, GenesisHash, GovernanceThresholdParameters, InitConfig, KeyEventId, Keyset,
+    LauncherImageHash, NodeImageHash, ParticipantUrl, ProposedGovernanceThresholdParameters,
+    PublicKey, SignRequestArgs, SignatureRequest, SignatureResponse, TeeVerifierCodeHash,
+    UpdateHash, VerifyForeignTransactionRequest, VerifyForeignTransactionRequestArgs,
     VerifyForeignTransactionResponse,
 };
+use mpc_primitives::hash::DkgTranscriptHash;
 use near_mpc_bounded_collections::NonEmptyBTreeMap;
 use serde::{Deserialize, Serialize};
 
@@ -16,6 +17,7 @@ use serde::{Deserialize, Serialize};
 pub struct InitArgs {
     pub parameters: GovernanceThresholdParameters,
     pub tee_verifier_account_id: AccountId,
+    pub genesis_hash: GenesisHash,
     pub init_config: Option<InitConfig>,
 }
 
@@ -26,20 +28,21 @@ pub struct InitRunningArgs {
     pub keyset: Keyset,
     pub parameters: GovernanceThresholdParameters,
     pub tee_verifier_account_id: AccountId,
+    pub genesis_hash: GenesisHash,
     pub init_config: Option<InitConfig>,
 }
 
-#[derive(Serialize, Debug, derive_more::Constructor)]
+#[derive(Serialize, Deserialize, Debug, derive_more::Constructor)]
 pub struct SignArgs {
     pub request: SignRequestArgs,
 }
 
-#[derive(Serialize, Debug, derive_more::Constructor)]
+#[derive(Serialize, Deserialize, Debug, derive_more::Constructor)]
 pub struct RequestAppPrivateKeyArgs {
     pub request: CKDRequestArgs,
 }
 
-#[derive(Serialize, Debug, derive_more::Constructor)]
+#[derive(Serialize, Deserialize, Debug, derive_more::Constructor)]
 pub struct VerifyForeignTransactionArgs {
     pub request: VerifyForeignTransactionRequestArgs,
 }
@@ -138,11 +141,15 @@ pub struct GetAttestationArgs<'a> {
 pub struct VotePkArgs {
     pub key_event_id: KeyEventId,
     pub public_key: PublicKey,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transcript_hash: Option<DkgTranscriptHash>,
 }
 
 #[derive(Serialize, Debug, derive_more::Constructor)]
 pub struct VoteResharedArgs {
     pub key_event_id: KeyEventId,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transcript_hash: Option<DkgTranscriptHash>,
 }
 
 #[derive(Serialize, Debug, derive_more::Constructor)]
@@ -212,4 +219,37 @@ pub struct DerivedPublicKeyArgs {
 #[derive(Serialize, Debug, derive_more::Constructor)]
 pub struct AvailableAttestationGrantsArgs {
     pub account_id: AccountId,
+}
+
+#[cfg(test)]
+#[expect(non_snake_case)]
+mod tests {
+    use super::*;
+    use crate::types::AttemptId;
+    use rstest::rstest;
+
+    #[rstest]
+    #[case::as_hex_when_present(
+        Some(DkgTranscriptHash::new([0xab; 32])),
+        Some(serde_json::json!("ab".repeat(32)))
+    )]
+    #[case::as_an_omitted_field_when_missing(None, None)]
+    fn vote_reshared_args__should_serialize_the_transcript_hash(
+        #[case] transcript_hash: Option<DkgTranscriptHash>,
+        #[case] expected: Option<serde_json::Value>,
+    ) {
+        // Given
+        let key_event_id = KeyEventId {
+            epoch_id: EpochId(42),
+            domain_id: DomainId(0),
+            attempt_id: AttemptId(0),
+        };
+        let args = VoteResharedArgs::new(key_event_id, transcript_hash);
+
+        // When
+        let json = serde_json::to_value(&args).unwrap();
+
+        // Then
+        assert_eq!(json.get("transcript_hash"), expected.as_ref());
+    }
 }

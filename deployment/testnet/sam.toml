@@ -31,7 +31,6 @@ cores = 12
 [mpc_node_config.node.indexer]
 validate_genesis = false
 sync_mode = "Latest"
-concurrency = 1
 finality = "optimistic"
 port_override = 80
 

@@ -9,9 +9,7 @@ use crate::{
         MPC_TEE_ATTESTATION_STAGE_SUBMIT_ATTESTATION, MPC_TEE_ATTESTATION_SUBMISSIONS_TOTAL,
     },
     tick::Tick,
-    trait_extensions::convert_to_contract_dto::{
-        IntoContractInterfaceType, to_attestation_measurements,
-    },
+    trait_extensions::convert_to_contract_dto::{self, IntoContractInterfaceType},
 };
 use anyhow::Context;
 use backon::{BackoffBuilder, ExponentialBuilder, Retryable};
@@ -204,7 +202,7 @@ impl<T: TransactionSender + Clone, A: GenerateAttestation> AttestationSubmitter<
             .allowed_os_measurements
             .borrow()
             .iter()
-            .map(to_attestation_measurements)
+            .map(convert_to_contract_dto::to_attestation_measurements)
             .collect();
         if let Err(error) = validate_remote_attestation(
             &attestation,
@@ -308,7 +306,7 @@ fn record_round_timeout(stage: &'static str) {
 #[expect(non_snake_case)]
 mod tests {
     use super::*;
-    use crate::async_testing::{MaybeReady, run_future_once};
+    use crate::async_testing::{self, MaybeReady};
     use crate::indexer::tx_sender::TransactionProcessorError;
     use crate::tick::MockTicker;
     use ed25519_dalek::SigningKey;
@@ -564,15 +562,14 @@ mod tests {
         let ticker = MockTicker::new(1);
 
         // When
-        let MaybeReady::Future(parked_loop) = run_future_once(periodic_attestation_submission(
-            setup.submitter.clone(),
-            ticker.clone(),
-        )) else {
+        let MaybeReady::Future(parked_loop) = async_testing::run_future_once(
+            periodic_attestation_submission(setup.submitter.clone(), ticker.clone()),
+        ) else {
             panic!("the loop should park once its ticker runs out");
         };
         let attempts_before_the_next_tick = generator.attempts();
         ticker.schedule(1);
-        run_future_once(parked_loop);
+        async_testing::run_future_once(parked_loop);
 
         // Then
         assert_eq!(attempts_before_the_next_tick, 1);

@@ -1,16 +1,15 @@
 use crate::Protocol;
 use crate::confidential_key_derivation::ciphersuite::BLS12381SHA256;
 use crate::confidential_key_derivation::{
-    AppId, CKDOutput, CKDOutputOption, ElementG1, KeygenOutput, PublicKey, Scalar,
-    hash_app_id_with_pk,
+    self, AppId, CKDOutput, CKDOutputOption, ElementG1, KeygenOutput, PublicKey, Scalar,
 };
 use crate::errors::{InitializationError, ProtocolError};
 use crate::participants::{Participant, ParticipantList};
-use crate::protocol::helpers::recv_from_others;
-use crate::protocol::internal::{Comms, SharedChannel, make_protocol};
+use crate::protocol::helpers;
+use crate::protocol::internal::{self, Comms, SharedChannel};
 
 use elliptic_curve::{Field, Group};
-use rand_core::CryptoRngCore;
+use rand_core::CryptoRng;
 use zeroize::Zeroizing;
 
 #[allow(clippy::too_many_arguments)]
@@ -22,7 +21,7 @@ fn do_ckd_participant(
     key_pair: &KeygenOutput,
     app_id: &AppId,
     app_pk: PublicKey,
-    rng: &mut impl CryptoRngCore,
+    rng: &mut impl CryptoRng,
 ) -> Result<CKDOutputOption, ProtocolError> {
     let (norm_big_y, norm_big_c) =
         compute_signature_share(participants, me, key_pair, app_id, app_pk, rng)?;
@@ -43,7 +42,7 @@ async fn do_ckd_coordinator(
     key_pair: &KeygenOutput,
     app_id: &AppId,
     app_pk: PublicKey,
-    rng: &mut impl CryptoRngCore,
+    rng: &mut impl CryptoRng,
 ) -> Result<CKDOutputOption, ProtocolError> {
     let (mut norm_big_y, mut norm_big_c) =
         compute_signature_share(&participants, me, key_pair, app_id, app_pk, rng)?;
@@ -52,7 +51,7 @@ async fn do_ckd_coordinator(
     let waitpoint = chan.next_waitpoint();
 
     for (_, participant_output) in
-        recv_from_others::<CKDOutput>(&chan, waitpoint, &participants, me).await?
+        helpers::recv_from_others::<CKDOutput>(&chan, waitpoint, &participants, me).await?
     {
         norm_big_y += participant_output.big_y();
         norm_big_c += participant_output.big_c();
@@ -84,7 +83,7 @@ pub fn ckd<A, R>(
 ) -> Result<impl Protocol<Output = CKDOutputOption> + use<A, R>, InitializationError>
 where
     A: Into<AppId>,
-    R: CryptoRngCore + Send + 'static,
+    R: CryptoRng + Send + 'static,
 {
     // not enough participants
     if participants.len() < 2 {
@@ -127,7 +126,7 @@ where
         app_pk,
         rng,
     );
-    Ok(make_protocol(comms, fut))
+    Ok(internal::make_protocol(comms, fut))
 }
 
 /// Depending on whether the current participant is a coordinator or not,
@@ -141,7 +140,7 @@ async fn run_ckd_protocol(
     key_pair: KeygenOutput,
     app_id: AppId,
     app_pk: PublicKey,
-    mut rng: impl CryptoRngCore,
+    mut rng: impl CryptoRng,
 ) -> Result<CKDOutputOption, ProtocolError> {
     if me == coordinator {
         do_ckd_coordinator(chan, participants, me, &key_pair, &app_id, app_pk, &mut rng).await
@@ -165,27 +164,28 @@ fn compute_signature_share(
     key_pair: &KeygenOutput,
     app_id: &AppId,
     app_pk: PublicKey,
-    rng: &mut impl CryptoRngCore,
+    rng: &mut impl CryptoRng,
 ) -> Result<(ElementG1, ElementG1), ProtocolError> {
-    // Ensures the value is zeroized on drop
-    let private_share = Zeroizing::new(key_pair.private_share);
+    // `to_scalar` copies the share. The wrapper zeroizes that copy on drop.
+    let private_share = Zeroizing::new(key_pair.private_share.to_scalar());
+    let private_share: &Scalar = &private_share;
 
     // y <- ZZq* , Y <- y * G
-    let y = Scalar::random(rng);
+    let y = Zeroizing::new(Scalar::random(rng));
+    // Multiplying by `*y` would copy the nonce.
+    // That copy would not be zeroized.
+    let y: &Scalar = &y;
 
-    // Ensures the value is zeroized on drop
-    let y = Zeroizing::new(super::scalar_wrapper::ScalarWrapper(y));
-
-    let big_y = ElementG1::generator() * y.0;
+    let big_y = ElementG1::generator() * y;
 
     // H(pk || app_id) when H is a random oracle
-    let hash_point = hash_app_id_with_pk(&key_pair.public_key, app_id);
+    let hash_point = confidential_key_derivation::hash_app_id_with_pk(&key_pair.public_key, app_id);
 
     // S <- x . H(app_id)
-    let big_s = hash_point * private_share.to_scalar();
+    let big_s = hash_point * private_share;
 
     // C <- S + y . A
-    let big_c = big_s + app_pk * y.0;
+    let big_c = big_s + app_pk * y;
 
     // Compute  λi := λi(0)
     let lambda_i = participants.lagrange::<BLS12381SHA256>(me)?;
@@ -199,25 +199,21 @@ fn compute_signature_share(
 mod test {
     use super::*;
     use super::{CKD_MAX_INCOMING_COORDINATOR_ENTRIES, CKD_MAX_INCOMING_PARTICIPANT_ENTRIES};
-    use crate::confidential_key_derivation::ciphersuite::hash_to_curve;
-    use crate::confidential_key_derivation::hash_app_id_with_pk;
-    use crate::test_utils::{
-        MockCryptoRng, assert_buffer_capacity, expected_buffer_by_role, generate_participants,
-        generate_test_keys, make_keygen_output, run_ckd,
-    };
-    use rand::{SeedableRng, seq::SliceRandom as _};
+    use crate::confidential_key_derivation::ciphersuite;
+    use crate::test_utils::{self, MockCryptoRng};
+    use rand::{SeedableRng, seq::IndexedRandom as _};
     use rstest::rstest;
 
     #[test]
     fn test_hash2curve() {
         let app_id = b"Hello Near";
         let app_id_same = b"Hello Near";
-        let pt1 = hash_to_curve(&AppId::try_from(app_id).unwrap());
-        let pt2 = hash_to_curve(&AppId::try_from(app_id_same).unwrap());
+        let pt1 = ciphersuite::hash_to_curve(&AppId::try_from(app_id).unwrap());
+        let pt2 = ciphersuite::hash_to_curve(&AppId::try_from(app_id_same).unwrap());
         assert_eq!(pt1, pt2);
 
         let app_id = b"Hello Near!";
-        let pt2 = hash_to_curve(&AppId::try_from(app_id).unwrap());
+        let pt2 = ciphersuite::hash_to_curve(&AppId::try_from(app_id).unwrap());
         assert_ne!(pt1, pt2);
     }
 
@@ -229,26 +225,28 @@ mod test {
         let app_sk = Scalar::random(&mut rng);
         let app_pk = ElementG1::generator() * app_sk;
 
-        let participants = generate_participants(3);
+        let participants = test_utils::generate_participants(3);
         let coordinator = *participants
             .choose(&mut rng)
             .expect("participant list is not empty");
 
-        let (f, pk) = generate_test_keys(participants.len() - 1, &mut rng);
+        let (f, pk) = test_utils::generate_test_keys(participants.len() - 1, &mut rng);
         let msk = f.eval_at_zero().unwrap().0;
 
         let key_packages: Vec<_> = participants
             .iter()
-            .map(|p| (*p, make_keygen_output(&f, &pk, *p)))
+            .map(|p| (*p, test_utils::make_keygen_output(&f, &pk, *p)))
             .collect();
 
-        let ckd_output = run_ckd(&key_packages, coordinator, &app_id, &app_pk, &mut rng).unwrap();
+        let ckd_output =
+            test_utils::run_ckd(&key_packages, coordinator, &app_id, &app_pk, &mut rng).unwrap();
 
         // compute msk . H(pk, app_id)
         let confidential_key = ckd_output.unmask(app_sk);
 
         // H(pk || app_id) * msk
-        let expected_confidential_key = hash_app_id_with_pk(&pk, &app_id) * msk;
+        let expected_confidential_key =
+            confidential_key_derivation::hash_app_id_with_pk(&pk, &app_id) * msk;
 
         assert_eq!(
             confidential_key, expected_confidential_key,
@@ -268,17 +266,17 @@ mod test {
         let app_sk = Scalar::random(&mut rng);
         let app_pk = ElementG1::generator() * app_sk;
 
-        let participants = generate_participants(num_participants);
+        let participants = test_utils::generate_participants(num_participants);
         let coordinator = participants[0];
 
-        let (f, pk) = generate_test_keys(threshold - 1, &mut rng);
+        let (f, pk) = test_utils::generate_test_keys(threshold - 1, &mut rng);
 
         // When + Then
-        assert_buffer_capacity(
+        test_utils::assert_buffer_capacity(
             &participants,
             &mut rng,
             |comms, p_list, p, rng_p| {
-                let key_pair = make_keygen_output(&f, &pk, p);
+                let key_pair = test_utils::make_keygen_output(&f, &pk, p);
                 run_ckd_protocol(
                     comms.shared_channel(),
                     coordinator,
@@ -290,7 +288,7 @@ mod test {
                     rng_p,
                 )
             },
-            expected_buffer_by_role(
+            test_utils::expected_buffer_by_role(
                 coordinator,
                 CKD_MAX_INCOMING_COORDINATOR_ENTRIES,
                 CKD_MAX_INCOMING_PARTICIPANT_ENTRIES,

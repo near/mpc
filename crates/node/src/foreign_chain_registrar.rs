@@ -12,7 +12,7 @@ use near_mpc_contract_interface::types as dtos;
 use tokio::sync::watch;
 use tokio::time::Instant;
 
-use crate::foreign_chain_rpc_policy::{RpcQuorumStatus, eligible_chains, rpc_quorum_statuses};
+use crate::foreign_chain_rpc_policy::{self, RpcQuorumStatus};
 use crate::indexer::foreign_chain::ForeignChainWhitelist;
 use crate::indexer::tx_sender::{TransactionProcessorError, TransactionSender};
 use crate::indexer::types::ChainSendTransactionRequest;
@@ -64,11 +64,12 @@ async fn keep_foreign_chains_registration_up_to_date(
     let mut is_start = true;
     loop {
         let is_first_pass = mem::take(&mut is_start);
-        let statuses = rpc_quorum_statuses(&local, &whitelist.borrow_and_update());
+        let statuses =
+            foreign_chain_rpc_policy::rpc_quorum_statuses(&local, &whitelist.borrow_and_update());
         if last_published.as_ref() != Some(&statuses) {
             publish_rpc_quorum_metrics(&statuses);
         }
-        let eligible = eligible_chains(&statuses);
+        let eligible = foreign_chain_rpc_policy::eligible_chains(&statuses);
         last_published = Some(statuses);
         let is_registered = registered
             .borrow_and_update()
@@ -241,7 +242,6 @@ mod tests {
 
     use super::*;
     use crate::tests::common::MockTransactionSender;
-    use crate::tracking::start_root_task;
 
     const RPC_URL: &str = "https://eth.alchemy.com/";
 
@@ -363,7 +363,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn keep_foreign_chains_registration_up_to_date__should_register_the_eligible_chains_on_start()
      {
-        let (root, _root_handle) = start_root_task("test-root", async move {
+        let (root, _root_handle) = tracking::start_root_task("test-root", async move {
             // Given
             let whitelist = ethereum_whitelist(1);
 
@@ -382,7 +382,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn keep_foreign_chains_registration_up_to_date__should_register_once_on_start_when_the_contract_already_records_the_chains()
      {
-        let (root, _root_handle) = start_root_task("test-root", async move {
+        let (root, _root_handle) = tracking::start_root_task("test-root", async move {
             // Given
             let whitelist = ethereum_whitelist(1);
 
@@ -405,7 +405,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn keep_foreign_chains_registration_up_to_date__should_reregister_when_the_eligible_chains_change()
      {
-        let (root, _root_handle) = start_root_task("test-root", async move {
+        let (root, _root_handle) = tracking::start_root_task("test-root", async move {
             // Given
             let mut registrar = Registrar::start(
                 ForeignChainWhitelist::new(),
@@ -434,7 +434,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn keep_foreign_chains_registration_up_to_date__should_skip_a_whitelist_change_that_keeps_the_eligible_chains()
      {
-        let (root, _root_handle) = start_root_task("test-root", async move {
+        let (root, _root_handle) = tracking::start_root_task("test-root", async move {
             // Given
             let mut registrar =
                 Registrar::start(ethereum_whitelist(1), dtos::ForeignChainsConfigs::default());
@@ -468,7 +468,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn keep_foreign_chains_registration_up_to_date__should_resend_a_registration_that_has_not_landed()
      {
-        let (root, _root_handle) = start_root_task("test-root", async move {
+        let (root, _root_handle) = tracking::start_root_task("test-root", async move {
             // Given
             let mut registrar =
                 Registrar::start(ethereum_whitelist(1), dtos::ForeignChainsConfigs::default());
@@ -489,7 +489,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn keep_foreign_chains_registration_up_to_date__should_not_resend_before_the_resend_delay()
      {
-        let (root, _root_handle) = start_root_task("test-root", async move {
+        let (root, _root_handle) = tracking::start_root_task("test-root", async move {
             // Given
             let mut registrar =
                 Registrar::start(ethereum_whitelist(1), dtos::ForeignChainsConfigs::default());
@@ -510,7 +510,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn keep_foreign_chains_registration_up_to_date__should_stop_resending_once_the_registration_lands()
      {
-        let (root, _root_handle) = start_root_task("test-root", async move {
+        let (root, _root_handle) = tracking::start_root_task("test-root", async move {
             // Given
             let mut registrar =
                 Registrar::start(ethereum_whitelist(1), dtos::ForeignChainsConfigs::default());
@@ -536,7 +536,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn keep_foreign_chains_registration_up_to_date__should_stop_once_the_transaction_processor_closes()
      {
-        let (root, _root_handle) = start_root_task("test-root", async move {
+        let (root, _root_handle) = tracking::start_root_task("test-root", async move {
             // Given
             let mut registrar =
                 Registrar::start(ethereum_whitelist(1), dtos::ForeignChainsConfigs::default());
@@ -559,7 +559,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn keep_foreign_chains_registration_up_to_date__should_wait_longer_after_a_resend_that_has_not_landed()
      {
-        let (root, _root_handle) = start_root_task("test-root", async move {
+        let (root, _root_handle) = tracking::start_root_task("test-root", async move {
             // Given
             let mut registrar =
                 Registrar::start(ethereum_whitelist(1), dtos::ForeignChainsConfigs::default());
@@ -583,7 +583,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn keep_foreign_chains_registration_up_to_date__should_cap_the_resend_wait() {
-        let (root, _root_handle) = start_root_task("test-root", async move {
+        let (root, _root_handle) = tracking::start_root_task("test-root", async move {
             // Given
             let mut registrar =
                 Registrar::start(ethereum_whitelist(1), dtos::ForeignChainsConfigs::default());
@@ -610,7 +610,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn keep_foreign_chains_registration_up_to_date__should_reset_the_resend_wait_once_a_registration_lands()
      {
-        let (root, _root_handle) = start_root_task("test-root", async move {
+        let (root, _root_handle) = tracking::start_root_task("test-root", async move {
             // Given
             let mut registrar =
                 Registrar::start(ethereum_whitelist(1), dtos::ForeignChainsConfigs::default());
@@ -652,7 +652,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn keep_foreign_chains_registration_up_to_date__should_reset_the_resend_wait_when_the_eligible_chains_change()
      {
-        let (root, _root_handle) = start_root_task("test-root", async move {
+        let (root, _root_handle) = tracking::start_root_task("test-root", async move {
             // Given
             let mut registrar =
                 Registrar::start(ethereum_whitelist(1), dtos::ForeignChainsConfigs::default());
@@ -686,7 +686,7 @@ mod tests {
     async fn keep_foreign_chains_registration_up_to_date__should_register_the_new_eligible_chains_when_the_record_changes_with_the_whitelist()
      {
         const ROUNDS: usize = 100;
-        let (root, _root_handle) = start_root_task("test-root", async move {
+        let (root, _root_handle) = tracking::start_root_task("test-root", async move {
             // Given
             let mut registrar =
                 Registrar::start(ethereum_whitelist(1), recorded(&[ForeignChain::Ethereum]));
@@ -734,7 +734,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn keep_foreign_chains_registration_up_to_date__should_reregister_at_once_when_the_contract_loses_the_registration()
      {
-        let (root, _root_handle) = start_root_task("test-root", async move {
+        let (root, _root_handle) = tracking::start_root_task("test-root", async move {
             // Given
             let mut registrar =
                 Registrar::start(ethereum_whitelist(1), recorded(&[ForeignChain::Ethereum]));
@@ -788,7 +788,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn keep_foreign_chains_registration_up_to_date__should_publish_rpc_quorum_metrics_only_when_they_change()
      {
-        let (root, _root_handle) = start_root_task("test-root", async move {
+        let (root, _root_handle) = tracking::start_root_task("test-root", async move {
             // Given
             let mut registrar =
                 Registrar::start(ethereum_whitelist(1), recorded(&[ForeignChain::Ethereum]));
@@ -832,7 +832,9 @@ mod tests {
         let whitelist = ForeignChainWhitelist::from([(ForeignChain::Polygon, entry(1))]);
 
         // When
-        publish_rpc_quorum_metrics(&rpc_quorum_statuses(&local, &whitelist));
+        publish_rpc_quorum_metrics(&foreign_chain_rpc_policy::rpc_quorum_statuses(
+            &local, &whitelist,
+        ));
 
         // Then
         assert_eq!(gauges(ForeignChain::Polygon), Some((1, 1)));
@@ -859,10 +861,15 @@ mod tests {
             ..Default::default()
         };
         let whitelist = ForeignChainWhitelist::from([(ForeignChain::Starknet, entry(1))]);
-        publish_rpc_quorum_metrics(&rpc_quorum_statuses(&local, &whitelist));
+        publish_rpc_quorum_metrics(&foreign_chain_rpc_policy::rpc_quorum_statuses(
+            &local, &whitelist,
+        ));
 
         // When
-        publish_rpc_quorum_metrics(&rpc_quorum_statuses(&local, &ForeignChainWhitelist::new()));
+        publish_rpc_quorum_metrics(&foreign_chain_rpc_policy::rpc_quorum_statuses(
+            &local,
+            &ForeignChainWhitelist::new(),
+        ));
 
         // Then
         assert_eq!(

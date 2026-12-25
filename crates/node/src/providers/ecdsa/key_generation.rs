@@ -1,8 +1,10 @@
 use crate::network::NetworkTaskChannel;
 use crate::network::computation::MpcLeaderCentricComputation;
 use crate::protocol::NamedProtocol;
-use crate::providers::ecdsa::{EcdsaSignatureProvider, KeygenOutput};
-use rand::rngs::OsRng;
+use crate::providers::ecdsa::EcdsaSignatureProvider;
+use rand::rand_core::UnwrapErr;
+use rand::rngs::SysRng;
+use threshold_signatures::DkgOutput;
 use threshold_signatures::ReconstructionThreshold;
 use threshold_signatures::frost_secp256k1::Secp256K1Sha256;
 use threshold_signatures::participants::Participant;
@@ -11,7 +13,7 @@ impl EcdsaSignatureProvider {
     pub(crate) async fn run_key_generation_client_internal(
         reconstruction_threshold: ReconstructionThreshold,
         channel: NetworkTaskChannel,
-    ) -> anyhow::Result<KeygenOutput> {
+    ) -> anyhow::Result<DkgOutput<Secp256K1Sha256>> {
         let key = KeyGenerationComputation {
             reconstruction_threshold,
         }
@@ -23,7 +25,7 @@ impl EcdsaSignatureProvider {
     }
 }
 
-/// Runs the key generation protocol, returning the key generated.
+/// Runs the key generation protocol, returning the generated key and the DKG transcript hash.
 /// This protocol is identical for the leader and the followers.
 pub struct KeyGenerationComputation {
     reconstruction_threshold: ReconstructionThreshold,
@@ -34,8 +36,11 @@ impl NamedProtocol for KeyGenerationComputation {
 }
 
 #[async_trait::async_trait]
-impl MpcLeaderCentricComputation<KeygenOutput> for KeyGenerationComputation {
-    async fn compute(self, channel: &mut NetworkTaskChannel) -> anyhow::Result<KeygenOutput> {
+impl MpcLeaderCentricComputation<DkgOutput<Secp256K1Sha256>> for KeyGenerationComputation {
+    async fn compute(
+        self,
+        channel: &mut NetworkTaskChannel,
+    ) -> anyhow::Result<DkgOutput<Secp256K1Sha256>> {
         let cs_participants = channel
             .participants()
             .iter()
@@ -47,7 +52,7 @@ impl MpcLeaderCentricComputation<KeygenOutput> for KeyGenerationComputation {
             &cs_participants,
             me.into(),
             self.reconstruction_threshold,
-            OsRng,
+            UnwrapErr(SysRng),
         )?;
         Self::run(channel, protocol).await
     }
@@ -59,31 +64,36 @@ impl MpcLeaderCentricComputation<KeygenOutput> for KeyGenerationComputation {
 
 #[cfg(test)]
 mod tests {
+    use crate::network;
     use crate::network::computation::MpcLeaderCentricComputation;
-    use crate::network::testing::run_test_clients;
     use crate::network::wire_format::EcdsaTaskId;
     use crate::network::{MeshNetworkClient, NetworkTaskChannel};
-    use crate::providers::ecdsa::KeygenOutput;
     use crate::providers::ecdsa::key_generation::KeyGenerationComputation;
-    use crate::tests::into_participant_ids;
-    use crate::tracking::testing::start_root_task_with_periodic_dump;
+    use crate::tests;
+    use crate::tracking::testing;
     use mpc_primitives::domain::DomainId;
     use near_mpc_contract_interface::types::{AttemptId, EpochId, KeyEventId};
     use std::sync::Arc;
+    use threshold_signatures::DkgOutput;
     use threshold_signatures::ReconstructionThreshold;
-    use threshold_signatures::test_utils::generate_participants;
+    use threshold_signatures::frost_secp256k1::Secp256K1Sha256;
+    use threshold_signatures::test_utils;
     use tokio::sync::mpsc;
 
     #[tokio::test]
     async fn test_key_generation() {
-        start_root_task_with_periodic_dump(async move {
-            let results = run_test_clients(
-                into_participant_ids(&generate_participants(4)),
+        testing::start_root_task_with_periodic_dump(async move {
+            let results = network::testing::run_test_clients(
+                tests::into_participant_ids(&test_utils::generate_participants(4)),
                 run_keygen_client,
             )
             .await
             .unwrap();
-            println!("{:?}", results);
+            let hashes: Vec<_> = results
+                .iter()
+                .map(|output| output.transcript_hash)
+                .collect();
+            assert_eq!(hashes, vec![hashes[0]; hashes.len()]);
         })
         .await;
     }
@@ -91,7 +101,7 @@ mod tests {
     async fn run_keygen_client(
         client: Arc<MeshNetworkClient>,
         mut channel_receiver: mpsc::UnboundedReceiver<NetworkTaskChannel>,
-    ) -> anyhow::Result<KeygenOutput> {
+    ) -> anyhow::Result<DkgOutput<Secp256K1Sha256>> {
         let participant_id = client.my_participant_id();
         let all_participant_ids = client.all_participant_ids();
         // We'll have the first participant be the leader.

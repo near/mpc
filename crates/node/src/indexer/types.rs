@@ -2,8 +2,9 @@ use crate::trait_extensions::convert_to_contract_dto::IntoContractInterfaceType;
 use crate::types::{SignatureRequest, VerifyForeignTxRequest};
 use anyhow::Context;
 use k256::{AffinePoint, Scalar, ecdsa::RecoveryId};
-use near_indexer_primitives::types::Gas;
+use near_contract_transport::NearGas;
 use near_mpc_contract_interface::call_args as contract_args;
+use near_mpc_contract_interface::client::MAX_GAS;
 use near_mpc_contract_interface::method_names::{
     CONCLUDE_NODE_MIGRATION, REGISTER_FOREIGN_CHAINS_CONFIG, RESPOND, RESPOND_CKD,
     RESPOND_VERIFY_FOREIGN_TX, START_KEYGEN_INSTANCE, START_RESHARE_INSTANCE,
@@ -14,8 +15,6 @@ use serde::Serialize;
 use threshold_signatures::ecdsa::Signature;
 use threshold_signatures::frost_ed25519;
 use threshold_signatures::frost_secp256k1::VerifyingKey;
-
-const MAX_GAS: Gas = Gas::from_teragas(300);
 
 const RECOVERY_ID_FAILED: &str = "failed to compute the recovery id of the ECDSA signature";
 
@@ -30,11 +29,28 @@ fn k256_signature_response(
         recovery_id: recovery_id.to_byte(),
     })
 }
-pub trait ChainRespondArgs {}
+#[derive(Clone)]
+pub enum ChainRespondArgs {
+    Signature(contract_args::SignatureRespondArgs),
+    Ckd(contract_args::CKDRespondArgs),
+    VerifyForeignTx(contract_args::VerifyForeignTransactionRespondArgs),
+}
 
-impl ChainRespondArgs for contract_args::SignatureRespondArgs {}
-impl ChainRespondArgs for contract_args::CKDRespondArgs {}
-impl ChainRespondArgs for contract_args::VerifyForeignTransactionRespondArgs {}
+impl From<ChainRespondArgs> for ChainSendTransactionRequest {
+    fn from(respond_args: ChainRespondArgs) -> Self {
+        match respond_args {
+            ChainRespondArgs::Signature(respond_args) => {
+                ChainSendTransactionRequest::Respond(respond_args)
+            }
+            ChainRespondArgs::Ckd(respond_args) => {
+                ChainSendTransactionRequest::CKDRespond(respond_args)
+            }
+            ChainRespondArgs::VerifyForeignTx(respond_args) => {
+                ChainSendTransactionRequest::VerifyForeignTransactionRespond(respond_args)
+            }
+        }
+    }
+}
 
 /// Request to send a transaction to the contract on chain.
 #[derive(Serialize, Debug)]
@@ -85,7 +101,7 @@ impl ChainSendTransactionRequest {
         }
     }
 
-    pub fn gas_required(&self) -> Gas {
+    pub fn gas_required(&self) -> NearGas {
         match self {
             Self::Respond(_)
             | Self::CKDRespond(_)

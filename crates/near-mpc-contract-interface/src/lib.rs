@@ -34,7 +34,7 @@ pub mod types {
         GovernanceThreshold, GovernanceThresholdParameters, GovernanceThresholdParametersVotes,
         InitializingContractState, KeyEvent, KeyEventId, KeyEventInstance, KeyForDomain, Keyset,
         ParticipantCount, ProposedGovernanceThresholdParameters, Protocol, ProtocolContractState,
-        ReconstructionThreshold, ResharingContractState, RunningContractState,
+        ReconstructionThreshold, ResharingContractState, RunningContractState, SigningThreshold,
         protocol_state_to_string,
     };
     pub use tee::{
@@ -46,8 +46,9 @@ pub mod types {
 
     // Re-export hash types used in DTO fields
     pub use mpc_primitives::hash::{
-        KeyProviderEventDigest, LauncherDockerComposeHash, LauncherImageHash, MrtdHash,
-        NodeImageHash, ProposalHash, Rtmr0Hash, Rtmr1Hash, Rtmr2Hash, TeeVerifierCodeHash,
+        GenesisHash, KeyProviderEventDigest, LauncherDockerComposeHash, LauncherImageHash,
+        MrtdHash, NodeImageHash, ProposalHash, Rtmr0Hash, Rtmr1Hash, Rtmr2Hash,
+        TeeVerifierCodeHash,
     };
 
     // Re-export crypto types from near-mpc-crypto-types

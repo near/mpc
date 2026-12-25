@@ -67,9 +67,8 @@ impl ForeignTxSignPayload {
     }
 
     pub fn compute_msg_hash(&self) -> std::io::Result<Hash256> {
-        let mut hasher = sha2::Sha256::new();
-        borsh::BorshSerialize::serialize(self, &mut hasher)?;
-        Ok(Hash256(hasher.finalize().into()))
+        let encoded = borsh::to_vec(self)?;
+        Ok(Hash256(sha2::Sha256::digest(encoded).into()))
     }
 }
 

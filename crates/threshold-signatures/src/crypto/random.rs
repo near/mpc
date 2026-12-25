@@ -1,4 +1,4 @@
-use rand_core::CryptoRngCore;
+use rand_core::CryptoRng;
 use serde::{Deserialize, Serialize};
 use subtle::{Choice, ConstantTimeEq};
 use zeroize::ZeroizeOnDrop;
@@ -25,7 +25,7 @@ impl PartialEq for Randomness {
 impl Eq for Randomness {}
 impl Randomness {
     /// Generate a new randomizer value by sampling from an RNG.
-    pub fn random<R: CryptoRngCore>(rng: &mut R) -> Self {
+    pub fn random<R: CryptoRng>(rng: &mut R) -> Self {
         let mut out = [0u8; RANDOMIZER_LEN];
         rng.fill_bytes(&mut out);
         Self(out)

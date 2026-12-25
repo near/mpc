@@ -1,7 +1,5 @@
 use super::IndexerAPI;
-use super::foreign_chain::{
-    ForeignChainSupporters, ForeignChainWhitelist, supporters_by_available_chain,
-};
+use super::foreign_chain::{self, ForeignChainSupporters, ForeignChainWhitelist};
 use super::handler::{ChainBlockUpdate, SignatureRequestFromChain};
 use super::migrations::ContractMigrationInfo;
 use super::participants::ContractState;
@@ -18,7 +16,6 @@ use chain_gateway::event_subscriber::recent_blocks_tracker::test_utils::TestBloc
 use derive_more::From;
 use ed25519_dalek::VerifyingKey;
 use mpc_contract::node_migrations::NodeMigrations;
-use mpc_contract::primitives::domain::AddDomainsVotes;
 use mpc_contract::primitives::{
     domain::DomainRegistry,
     key_state::{EpochId, KeyEventId, Keyset},
@@ -30,6 +27,7 @@ use mpc_contract::state::{
     key_event::tests::Environment, resharing::ResharingContractState,
     running::RunningContractState,
 };
+use mpc_primitives::hash::DkgTranscriptHash;
 use near_account_id::AccountId;
 use near_mpc_contract_interface::call_args as contract_args;
 use near_mpc_contract_interface::types as dtos;
@@ -62,13 +60,13 @@ pub struct FakeMpcContractState {
 }
 
 impl FakeMpcContractState {
-    pub fn new() -> Self {
+    pub fn new(rng: &mut impl rand::RngExt) -> Self {
         let state = ProtocolContractState::NotInitialized;
         let config = dtos::InitConfig {
             key_event_timeout_blocks: Some(dtos::BlockCount::from(10)),
             ..Default::default()
         };
-        let env = Environment::new(None, None, None);
+        let env = Environment::new(None, None, None, rng);
         Self {
             state,
             config,
@@ -157,7 +155,7 @@ impl FakeMpcContractState {
     }
 
     /// Mirrors the real contract's recomputation: a whitelisted chain is available
-    /// once the max required active signers across ForeignTx domains is reached.
+    /// once the max signing threshold across ForeignTx domains is reached.
     fn recompute_available_foreign_chains(&mut self) {
         let parameters = match &self.state {
             ProtocolContractState::Running(state) => &state.parameters,
@@ -166,20 +164,18 @@ impl FakeMpcContractState {
         };
         // TODO(#3973): revisit threshold calculation for several ForeignTx
         // domains with different thresholds.
-        let Some(required_active_signers) =
-            self.state.domain_registry().ok().and_then(|registry| {
-                registry
-                    .domains()
-                    .iter()
-                    .filter(|domain| domain.purpose == dtos::DomainPurpose::ForeignTx)
-                    .map(|domain| {
-                        domain
-                            .protocol
-                            .required_active_signers(domain.reconstruction_threshold)
-                    })
-                    .max()
-            })
-        else {
+        let Some(signing_threshold) = self.state.domain_registry().ok().and_then(|registry| {
+            registry
+                .domains()
+                .iter()
+                .filter(|domain| domain.purpose == dtos::DomainPurpose::ForeignTx)
+                .map(|domain| {
+                    domain
+                        .protocol
+                        .signing_threshold(domain.reconstruction_threshold)
+                })
+                .max()
+        }) else {
             return;
         };
         let mut supporters_count: BTreeMap<dtos::ForeignChain, u64> = BTreeMap::new();
@@ -194,7 +190,7 @@ impl FakeMpcContractState {
         self.available_foreign_chains = supporters_count
             .into_iter()
             .filter(|(chain, _)| self.foreign_chain_whitelist.contains_key(chain))
-            .filter(|(_, count)| *count >= required_active_signers)
+            .filter(|(_, count)| signing_threshold.is_met_by(dtos::ParticipantCount::new(*count)))
             .map(|(chain, _)| chain)
             .collect::<BTreeSet<_>>()
             .into();
@@ -207,7 +203,6 @@ impl FakeMpcContractState {
             DomainRegistry::default(),
             Keyset::new(EpochId::new(0), Vec::new()),
             participants_config_to_threshold_parameters(&participants),
-            AddDomainsVotes::default(),
         ));
     }
 
@@ -263,7 +258,6 @@ impl FakeMpcContractState {
                 previous_running_state.domains.clone(),
                 previous_running_state.keyset.clone(),
                 previous_running_state.parameters.clone(),
-                previous_running_state.add_domains_votes.clone(),
             ),
             reshared_keys: Vec::new(),
             resharing_key: KeyEvent::new(
@@ -276,13 +270,19 @@ impl FakeMpcContractState {
         });
     }
 
-    pub fn vote_pk(&mut self, account_id: AccountId, key_id: KeyEventId, dto_pk: dtos::PublicKey) {
+    pub fn vote_pk(
+        &mut self,
+        account_id: AccountId,
+        key_id: KeyEventId,
+        dto_pk: dtos::PublicKey,
+        transcript_hash: Option<DkgTranscriptHash>,
+    ) {
         let contract_extended_pk = dto_pk.try_into().unwrap();
 
         match &mut self.state {
             ProtocolContractState::Initializing(state) => {
                 self.env.set_signer(&account_id);
-                let result = match state.vote_pk(key_id, contract_extended_pk) {
+                let result = match state.vote_pk(key_id, contract_extended_pk, transcript_hash) {
                     Ok(result) => result,
                     Err(e) => {
                         tracing::info!("vote_pk transaction failed: {}", e);
@@ -364,11 +364,16 @@ impl FakeMpcContractState {
         }
     }
 
-    pub fn vote_reshared(&mut self, account_id: AccountId, key_id: KeyEventId) {
+    pub fn vote_reshared(
+        &mut self,
+        account_id: AccountId,
+        key_id: KeyEventId,
+        transcript_hash: Option<DkgTranscriptHash>,
+    ) {
         match &mut self.state {
             ProtocolContractState::Resharing(state) => {
                 self.env.set_signer(&account_id);
-                let result = match state.vote_reshared(key_id) {
+                let result = match state.vote_reshared(key_id, transcript_hash) {
                     Ok(result) => result,
                     Err(e) => {
                         tracing::info!("vote_reshared transaction failed: {}", e);
@@ -408,7 +413,6 @@ impl FakeMpcContractState {
                     domains: state.domains.clone(),
                     keyset: state.keyset.clone(),
                     parameters: new_parameters,
-                    add_domains_votes: state.add_domains_votes.clone(),
                     previously_cancelled_resharing_epoch_id: state
                         .previously_cancelled_resharing_epoch_id,
                 };
@@ -552,7 +556,7 @@ impl FakeIndexerCore {
                         state_change_sender.send(config).ok();
                         let migration_state = state.migration_service.get_all();
                         migration_state_sender.send(migration_state).ok();
-                        let supporters = supporters_by_available_chain(
+                        let supporters = foreign_chain::supporters_by_available_chain(
                             state.available_foreign_chains(),
                             state.foreign_chains_configs(),
                         );
@@ -712,6 +716,7 @@ impl FakeIndexerCore {
                             account_id,
                             Into::into(vote_pk.key_event_id),
                             vote_pk.public_key,
+                            vote_pk.transcript_hash,
                         );
                     }
                     ChainSendTransactionRequest::Respond(respond) => {
@@ -764,7 +769,11 @@ impl FakeIndexerCore {
                     }
                     ChainSendTransactionRequest::VoteReshared(reshared) => {
                         let mut contract = contract.lock().await;
-                        contract.vote_reshared(account_id, Into::into(reshared.key_event_id));
+                        contract.vote_reshared(
+                            account_id,
+                            Into::into(reshared.key_event_id),
+                            reshared.transcript_hash,
+                        );
                     }
                     ChainSendTransactionRequest::RegisterForeignChainsConfig(args) => {
                         let mut contract = contract.lock().await;
@@ -1025,7 +1034,12 @@ impl FakeIndexerOneNode {
 
 impl FakeIndexerManager {
     /// Creates a new fake indexer whose contract state begins with WaitingForSync.
-    pub fn new(clock: Clock, txn_delay_blocks: u64, block_time: std::time::Duration) -> Self {
+    pub fn new(
+        clock: Clock,
+        txn_delay_blocks: u64,
+        block_time: std::time::Duration,
+        rng: &mut impl rand::RngExt,
+    ) -> Self {
         let (txn_sender, txn_receiver) = mpsc::unbounded_channel();
         let (state_change_sender, _) = broadcast::channel(1000);
         let (block_update_sender, _) = broadcast::channel(1000);
@@ -1038,9 +1052,9 @@ impl FakeIndexerManager {
             mpsc::unbounded_channel();
         let (verify_foreign_tx_response_sender, verify_foreign_tx_response_receiver) =
             mpsc::unbounded_channel();
-        let contract_state = FakeMpcContractState::new();
+        let contract_state = FakeMpcContractState::new(rng);
         let (foreign_chain_supporters_sender, foreign_chain_supporters_receiver) =
-            watch::channel(supporters_by_available_chain(
+            watch::channel(foreign_chain::supporters_by_available_chain(
                 contract_state.available_foreign_chains(),
                 contract_state.foreign_chains_configs(),
             ));

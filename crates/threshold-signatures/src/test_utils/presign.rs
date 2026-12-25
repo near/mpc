@@ -1,8 +1,8 @@
-use rand_core::CryptoRngCore;
+use rand_core::CryptoRng;
 use std::error::Error;
 
 use crate::frost;
-use crate::test_utils::{GenProtocol, run_protocol};
+use crate::test_utils::{self, GenProtocol};
 use crate::{Ciphersuite, Participant, ReconstructionThreshold};
 
 // +++++++++++++++++ EdDSA Presignature +++++++++++++++++ //
@@ -11,7 +11,7 @@ pub fn frost_run_presignature<C>(
     participants: &[(Participant, crate::KeygenOutput<C>)],
     threshold: impl Into<ReconstructionThreshold> + Copy,
     actual_signers: usize,
-    mut rng: impl CryptoRngCore + Send + Clone + 'static,
+    mut rng: impl CryptoRng + Send + Clone + 'static,
 ) -> Result<Vec<(Participant, frost::PresignOutput<C>)>, BoxErr>
 where
     C: Ciphersuite,
@@ -38,5 +38,5 @@ where
         protocols.push((*participant, Box::new(protocol)));
     }
 
-    Ok(run_protocol(protocols)?)
+    Ok(test_utils::run_protocol(protocols)?)
 }

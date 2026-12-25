@@ -1,6 +1,6 @@
 use std::ops::Deref;
 
-use thread_priority::{ThreadPriority, set_current_thread_priority};
+use thread_priority::ThreadPriority;
 
 /// Builds a multi-threaded runtime whose worker threads run at the lowest OS
 /// scheduling priority, so the OS preempts them whenever a normal-priority
@@ -16,7 +16,7 @@ pub fn build_lower_priority_runtime(
         .on_thread_start(|| {
             // Best-effort: on platforms/permissions where lowering priority is
             // unavailable we still want the runtime to come up.
-            let _ = set_current_thread_priority(ThreadPriority::Min);
+            let _ = thread_priority::set_current_thread_priority(ThreadPriority::Min);
         })
         .enable_all()
         .build()
@@ -67,7 +67,6 @@ impl Drop for AsyncDroppableRuntime {
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
-    use thread_priority::get_current_thread_priority;
 
     // Synchronous so the runtime is dropped outside an async context (dropping a
     // runtime inside one panics).
@@ -78,12 +77,12 @@ mod tests {
         let runtime = build_lower_priority_runtime(1, "test-lowprio").unwrap();
 
         // When we read the OS priority of one of its worker threads,
-        let worker = runtime.spawn(async { get_current_thread_priority() });
+        let worker = runtime.spawn(async { thread_priority::get_current_thread_priority() });
         let worker_priority = runtime.block_on(worker).unwrap().unwrap();
 
         // ...and compare it to a thread explicitly lowered to the minimum,
-        set_current_thread_priority(ThreadPriority::Min).unwrap();
-        let min_priority = get_current_thread_priority().unwrap();
+        thread_priority::set_current_thread_priority(ThreadPriority::Min).unwrap();
+        let min_priority = thread_priority::get_current_thread_priority().unwrap();
 
         // Then the worker thread runs at that same minimum priority.
         assert_eq!(worker_priority, min_priority);

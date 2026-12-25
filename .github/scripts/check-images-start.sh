@@ -7,7 +7,7 @@ set -euo pipefail
 # output prefixed by the image it checks.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-CHECK_STARTS="$SCRIPT_DIR/../../scripts/check-mpc-node-docker-starts.sh"
+CHECK_LIFECYCLE="$SCRIPT_DIR/../../scripts/check-mpc-node-docker-lifecycle.sh"
 
 check() {
   local image="$1"
@@ -15,9 +15,9 @@ check() {
   "$@" 2>&1 | sed -u "s/^/[$image] /"
 }
 
-check mpc-launcher "$CHECK_STARTS" --rust-launcher &
+check mpc-launcher "$CHECK_LIFECYCLE" --rust-launcher &
 launcher_check=$!
-check mpc-node env NODE_IMAGE_NAME=mpc-node "$CHECK_STARTS" &
+check mpc-node env NODE_IMAGE_NAME=mpc-node "$CHECK_LIFECYCLE" &
 node_check=$!
 
 status=0

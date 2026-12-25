@@ -12,7 +12,7 @@ pub struct CorrelatedOtParams<'sid> {
 pub async fn correlated_ot_sender(
     mut chan: PrivateChannel,
     params: CorrelatedOtParams<'_>,
-    delta: BitVector,
+    delta: &BitVector,
     k: &SquareBitMatrix,
 ) -> Result<BitMatrix, ProtocolError> {
     // Spec 2
@@ -30,7 +30,7 @@ pub async fn correlated_ot_sender(
     }
 
     // Spec 6
-    let q = u.and_vec(&delta).xor(&t);
+    let q = u.and_vec(delta).xor(&t);
 
     Ok(q)
 }
@@ -63,10 +63,10 @@ pub fn correlated_ot_receiver(
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::ecdsa::ot::test::run_batch_random_ot;
+    use crate::ecdsa::ot::test;
     use crate::participants::Participant;
-    use crate::protocol::internal::{Comms, make_protocol};
-    use crate::test_utils::{MockCryptoRng, run_two_party_protocol};
+    use crate::protocol::internal::{self, Comms};
+    use crate::test_utils::{self, MockCryptoRng};
     use rand::SeedableRng;
 
     /// Run the correlated OT protocol between two parties.
@@ -83,17 +83,17 @@ mod test {
 
         let sid_s = sid.clone();
         let sid_r = sid;
-        run_two_party_protocol(
+        test_utils::run_two_party_protocol(
             s,
             r,
-            &mut make_protocol(comms_s.clone(), async move {
+            &mut internal::make_protocol(comms_s.clone(), async move {
                 let params = CorrelatedOtParams {
                     sid: &sid_s,
                     batch_size,
                 };
-                correlated_ot_sender(comms_s.private_channel(s, r), params, delta, &k).await
+                correlated_ot_sender(comms_s.private_channel(s, r), params, &delta, &k).await
             }),
-            &mut make_protocol(comms_r.clone(), async move {
+            &mut internal::make_protocol(comms_r.clone(), async move {
                 let params = CorrelatedOtParams {
                     sid: &sid_r,
                     batch_size,
@@ -106,7 +106,7 @@ mod test {
     #[test]
     fn test_correlated_ot() {
         let mut rng = MockCryptoRng::seed_from_u64(42);
-        let ((k0, k1), (delta, k)) = run_batch_random_ot().unwrap();
+        let ((k0, k1), (delta, k)) = test::run_batch_random_ot().unwrap();
         let batch_size = 256;
         let x: BitMatrix = (0..batch_size)
             .map(|_| BitVector::random(&mut rng))
