@@ -1131,6 +1131,7 @@ pub mod testing {
                 Packet::ConnectedPeersInfo(info) => {
                     PeerMessage::ConnectedPeersInfo(PeerConnectedPeersInfo { from, info })
                 }
+                Packet::Echo(_) | Packet::EchoAck(_) => return Ok(()),
             };
             sender
                 .send(message)

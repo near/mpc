@@ -194,6 +194,8 @@ impl Packet {
                 MpcMessageKind::Abort(_) => networking_metrics::MPC_ABORT_MESSAGE,
                 MpcMessageKind::Success => networking_metrics::MPC_SUCCESS_MESSAGE,
             },
+            Packet::Echo(_) => networking_metrics::ECHO_MESSAGE,
+            Packet::EchoAck(_) => networking_metrics::ECHO_ACK_MESSAGE,
         }
     }
 }
@@ -859,6 +861,12 @@ async fn incoming_connection_handler(
             match packet {
                 Packet::Ping => {
                     // Do nothing. Pings are just for TCP keepalive.
+                },
+                Packet::Echo(_heartbeat) => {
+                    // marker: respond with echo_ack
+                }
+                Packet::EchoAck(_heartbeat) => {
+                    // marker: reconcile with sent echo
                 }
                 Packet::MpcMessage(mpc_message) => {
                     message_sender.send(PeerMessage::Mpc(MpcPeerMessage {
