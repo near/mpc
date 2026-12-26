@@ -1,6 +1,8 @@
 pub mod computation;
 pub mod conn;
 pub mod constants;
+#[cfg_attr(not(test), expect(dead_code, reason = "Integration in next pr"))]
+pub mod echo_tracker;
 pub mod handshake;
 pub mod indexer_heights;
 pub mod liveness;
