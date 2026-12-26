@@ -16,6 +16,16 @@ pub enum EchoStatus {
     Failed,
 }
 
+impl EchoStatus {
+    pub const fn label(&self) -> &'static str {
+        match self {
+            Self::Accepted { .. } => "succeeded",
+            Self::Expired { .. } => "expired",
+            Self::Failed => "failed",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum RegisterEchoError {
     #[error("max outstanding echoes reached: {0}")]
@@ -81,6 +91,7 @@ impl EchoTracker {
         }
     }
 
+    #[must_use]
     pub fn purge_expired(&mut self, now: Instant) -> Vec<EchoStatus> {
         let mut expired = Vec::new();
         self.outstanding.retain(|echo| {
@@ -172,6 +183,12 @@ mod tests {
                 elapsed: TIMEOUT + TICK
             }]
         );
+        // When
         tracker.register_echo(start + TIMEOUT, TIMEOUT).unwrap();
+        // Then
+        assert_eq!(
+            tracker.register_echo(start + TIMEOUT, TIMEOUT).err(),
+            Some(RegisterEchoError::CapacityExceeded(2))
+        );
     }
 }

@@ -95,3 +95,29 @@ pub(crate) static TLS_HANDSHAKES: LazyLock<IntCounterVec> = LazyLock::new(|| {
     )
     .unwrap()
 });
+
+pub(crate) static MPC_P2P_ECHO_RTT_SECONDS: LazyLock<HistogramVec> = LazyLock::new(|| {
+    const ECHO_RTT_SECONDS_BUCKETS: &[f64] = &[
+        0.01, 0.025, 0.05, 0.1, 0.2, 0.35, 0.5, // Healthy
+        1.0, 2.0, 5.0, // Contention / Congestion
+        10.0, 15.0, // Severe degradation
+        20.0, // Deadline
+    ];
+    register_histogram_vec!(
+        "mpc_p2p_echo_rtt_seconds",
+        "RTT of an Echo/EchoAck with a peer",
+        &[LABEL_PEER_PARTICIPANT_ID],
+        ECHO_RTT_SECONDS_BUCKETS.to_vec()
+    )
+    .unwrap()
+});
+
+pub(crate) static MPC_P2P_ECHOES: LazyLock<IntCounterVec> = LazyLock::new(|| {
+    const LABEL_OUTCOME: &str = "outcome";
+    register_int_counter_vec!(
+        "mpc_p2p_echoes_total",
+        "Echo outcomes per peer",
+        &[LABEL_PEER_PARTICIPANT_ID, LABEL_OUTCOME],
+    )
+    .unwrap()
+});
