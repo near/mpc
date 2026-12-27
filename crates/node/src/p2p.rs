@@ -40,9 +40,10 @@ use std::{
     sync::Arc,
     time::Duration,
 };
+use tokio::io::AsyncWriteExt;
 use tokio::time::{Instant, MissedTickBehavior};
 use tokio::{
-    io::{AsyncRead, AsyncWrite, AsyncWriteExt},
+    io::{AsyncRead, AsyncWrite},
     net::{TcpListener, TcpStream},
     sync::mpsc::{self, UnboundedReceiver},
     time,
@@ -87,6 +88,8 @@ const TLS_ACCEPT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1
 
 /// Max concurrent incoming connections per authenticated participant with headroom for stale ones that haven't timed out yet.
 const MAX_CONCURRENT_CONNECTIONS_PER_PARTICIPANT: usize = 4;
+
+const TLS_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Implements MeshNetworkTransportSender for sending messages over a TLS-based
 /// mesh network.
@@ -259,9 +262,16 @@ impl OutgoingConnection {
 
         let (queue, receiver) = OutgoingQueue::new();
         let closed = CancellationToken::new();
+        let liveness_failed = CancellationToken::new();
         let sender_task = tracking::spawn_checked(
             &format!("TLS connection to {}", target_participant_id),
-            Self::run_sender_loop(tls_stream, receiver, peer_id, closed.clone()),
+            Self::run_sender_loop(
+                tls_stream,
+                receiver,
+                peer_id,
+                closed.clone(),
+                liveness_failed.clone(),
+            ),
         );
         let keepalive_task = tracking::spawn(
             &format!("ping keepalive task for {}", target_participant_id),
@@ -282,6 +292,7 @@ impl OutgoingConnection {
                     deadline,
                     ack_receiver,
                     peer_id,
+                    liveness_failed,
                 ),
             );
             Some(EchoLiveness {
@@ -358,9 +369,7 @@ impl OutgoingConnection {
         .await??;
         let peer_network_protocol_version = match connection_info {
             HandshakeOutcome::Unsupported(peer_version) => {
-                if let Err(err) = tls_stream.shutdown().await {
-                    tracing::error!(err = %err, "TLS shutdown failed");
-                }
+                shutdown_tls_stream(tls_stream).await;
                 anyhow::bail!(
                     "peer runs unsupported protocol version. Their version {}, our version {:?}",
                     peer_version,
@@ -378,9 +387,7 @@ impl OutgoingConnection {
                         "peer is not accepting this connection attempt {:?}",
                         handshake_data
                     );
-                    if let Err(err) = tls_stream.shutdown().await {
-                        tracing::error!(err = %err, "TLS shutdown failed");
-                    }
+                    shutdown_tls_stream(tls_stream).await;
                     anyhow::bail!("connection not accepted: {:?}", handshake_data);
                 }
                 handshake_data.peer_network_protocol_version
@@ -394,6 +401,7 @@ impl OutgoingConnection {
         mut receiver: OutgoingQueueReceiver,
         peer_id: ParticipantId,
         closed: CancellationToken,
+        liveness_failed: CancellationToken,
     ) -> anyhow::Result<()>
     where
         T: AsyncRead + AsyncWrite + Unpin,
@@ -414,17 +422,26 @@ impl OutgoingConnection {
                         let bytes = Bytes::from(serialized);
                         let payload_size = bytes.len();
 
-                        // Add timeout to write operations to detect if writes are hanging
-                        // (e.g., due to half-open connection where peer stopped ACKing)
-                        match framed_tls_stream.send(bytes).timeout(WRITE_OPERATION_TIMEOUT).await {
-                            Ok(Ok(_)) => {},
-                            Ok(Err(e)) => return Err(e.into()),
-                            Err(_) => {
-                                // Write timed out - connection is likely stuck/half-open
+                        tokio::select! {
+                            biased;
+                            _ = liveness_failed.cancelled() => {
                                 return Err(anyhow::anyhow!(
-                                    "write operation timed out after {}s (connection may be half-open)",
-                                    WRITE_OPERATION_TIMEOUT.as_secs()
+                                    "liveness check failed during write operation"
                                 ));
+                            }
+                            // Add timeout to write operations to detect if writes are hanging
+                            // (e.g., due to half-open connection where peer stopped ACKing)
+                            write_result = framed_tls_stream.send(bytes).timeout(WRITE_OPERATION_TIMEOUT) => {
+                                match write_result {
+                                    Ok(Ok(_)) => {},
+                                    Ok(Err(e)) => return Err(e.into()),
+                                    Err(_) => {
+                                        return Err(anyhow::anyhow!(
+                                            "write operation timed out after {}s (connection may be half-open)",
+                                            WRITE_OPERATION_TIMEOUT.as_secs()
+                                        ));
+                                    }
+                                }
                             }
                         }
 
@@ -455,6 +472,9 @@ impl OutgoingConnection {
                             });
                         tracking::set_progress(&format!("sent {} bytes", sent_bytes));
                     }
+                    _ = liveness_failed.cancelled() => {
+                        return Err(anyhow::anyhow!("liveness check failed"));
+                    }
                     _ = futures::StreamExt::next(&mut framed_tls_stream) => {
                         // We do not expect any data from the other side. However,
                         // selecting on it will quickly return error if the connection
@@ -484,9 +504,7 @@ impl OutgoingConnection {
         // Send TLS close_notify before dropping the connection so
         // the peer does not see an unexpected EOF.
         let mut tls_stream = framed_tls_stream.into_inner();
-        if let Err(err) = tls_stream.shutdown().await {
-            tracing::debug!(err = %err, "TLS shutdown failed on outgoing connection");
-        }
+        shutdown_tls_stream(&mut tls_stream).await;
 
         result
     }
@@ -541,6 +559,7 @@ async fn run_echo_liveness(
     deadline: Duration,
     mut acks: mpsc::Receiver<Heartbeat>,
     peer_id: ParticipantId,
+    liveness_failed: CancellationToken,
 ) {
     let peer = peer_id.to_string();
     let rtt_metric =
@@ -561,14 +580,27 @@ async fn run_echo_liveness(
     echo_interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
 
     let mut unsent_log_throttle = LogThrottle::new(Duration::from_mins(1));
+    let mut last_acked_nonce: u64 = 0;
 
     loop {
         tokio::select! {
             _ = echo_interval.tick() => {
                 let now = Instant::now();
+                let mut connection_dead = false;
                 for status in echo_tracker.purge_expired(now) {
                     outcome_count(&status);
                     tracing::debug!(?status, "echo expired");
+                    // a lost ack is fine if a newer one was acked
+                    if let EchoStatus::Expired { nonce, .. } = status
+                        && nonce > last_acked_nonce
+                    {
+                        connection_dead = true;
+                    }
+                }
+                if connection_dead {
+                    tracing::warn!(%peer_id, last_acked_nonce, "echo expired without newer ack, closing outgoing connection");
+                    liveness_failed.cancel();
+                    break;
                 }
                 match echo_tracker.register_echo(now, deadline) {
                     Ok(heartbeat) => {
@@ -591,7 +623,8 @@ async fn run_echo_liveness(
                 let status = echo_tracker.receive_ack(ack, Instant::now());
                 outcome_count(&status);
                 match status {
-                    EchoStatus::Accepted { rtt, .. } => {
+                    EchoStatus::Accepted { nonce, rtt } => {
+                        last_acked_nonce = last_acked_nonce.max(nonce);
                         rtt_metric.observe(rtt.as_secs_f64());
                     }
                     EchoStatus::Expired { elapsed, .. } => {
@@ -901,9 +934,7 @@ async fn incoming_connection_handler(
         INCOMING_CONNECTIONS_REJECTED
             .with_label_values(&[peer_id.to_string().as_str()])
             .inc();
-        if let Err(err) = tls_stream.shutdown().await {
-            tracing::error!(err = %err, "TLS shutdown failed");
-        }
+        shutdown_tls_stream(&mut tls_stream).await;
         return Ok(());
     };
 
@@ -927,9 +958,7 @@ async fn incoming_connection_handler(
     .await??;
     let (sender_connection_id, peer_network_protocol_version) = match connection_info {
         HandshakeOutcome::Unsupported(peer_version) => {
-            if let Err(err) = tls_stream.shutdown().await {
-                tracing::error!(err = %err, "TLS shutdown failed");
-            }
+            shutdown_tls_stream(&mut tls_stream).await;
             anyhow::bail!(
                 "peer runs unsupported protocol version theirs={}, ours={}",
                 peer_version,
@@ -939,16 +968,14 @@ async fn incoming_connection_handler(
         HandshakeOutcome::Dec2025(accepted) => {
             if !accepted {
                 tracing::info!("Connection attempt {} <-- {} ignored", my_id, peer_id,);
-                tls_stream.shutdown().await?;
+                shutdown_tls_stream(&mut tls_stream).await;
                 return Ok(());
             }
             (1, NetworkProtocolVersion::Dec2025)
         }
         HandshakeOutcome::Jan2026(connection_info) => {
             if !connection_info.is_accepted() {
-                if let Err(err) = tls_stream.shutdown().await {
-                    tracing::error!(err = %err, "TLS shutdown failed");
-                }
+                shutdown_tls_stream(&mut tls_stream).await;
                 anyhow::bail!("Connection not accepted: {:?}", connection_info);
             } else {
                 (
@@ -968,7 +995,7 @@ async fn incoming_connection_handler(
         .set_incoming_connection(&incoming_conn)
     {
         tracing::info!("can't accept incoming connection: {}", err);
-        tls_stream.shutdown().await?;
+        shutdown_tls_stream(&mut tls_stream).await;
         return Ok(());
     }
 
@@ -1074,9 +1101,7 @@ async fn incoming_connection_handler(
     // Send TLS close_notify before dropping the connection so
     // the peer does not see an unexpected EOF.
     let mut tls_stream = framed_tls_stream_reader.into_inner();
-    if let Err(err) = tls_stream.shutdown().await {
-        tracing::debug!(err = %err, "TLS shutdown failed on incoming connection");
-    }
+    shutdown_tls_stream(&mut tls_stream).await;
 
     result
 }
@@ -1172,6 +1197,14 @@ where
         .length_field_length(FRAME_HEADER_SIZE_BYTES)
         .new_codec()
         .framed(tls_stream)
+}
+
+async fn shutdown_tls_stream<T: AsyncWrite + Unpin>(tls_stream: &mut T) {
+    match tls_stream.shutdown().timeout(TLS_SHUTDOWN_TIMEOUT).await {
+        Ok(Ok(())) => {}
+        Ok(Err(err)) => tracing::debug!(err = %err, "TLS shutdown failed"),
+        Err(_) => tracing::debug!("TLS shutdown timed out"),
+    }
 }
 
 fn verify_peer_identity(
@@ -1316,6 +1349,8 @@ pub mod testing {
         pub const TRIPLE_BATCH_SIZE_TEST: TestPorts = TestPorts::mpc_node_tests(33);
         pub const FOREIGN_CHAIN_REREGISTRATION_TEST: TestPorts = TestPorts::mpc_node_tests(34);
         pub const SLOW_PEER_LINK_TEST: TestPorts = TestPorts::mpc_node_tests(35);
+        pub const ONE_WAY_LINK_INCOMING_TEST: TestPorts = TestPorts::mpc_node_tests(36);
+        pub const ONE_WAY_LINK_OUTGOING_TEST: TestPorts = TestPorts::mpc_node_tests(37);
     }
 
     pub fn generate_test_p2p_configs(
@@ -1403,6 +1438,9 @@ mod tests {
     use rstest::rstest;
     use rustls::ClientConfig;
     use std::{collections::BTreeMap, sync::Arc, time::Duration};
+    use tokio::io::{copy, copy_bidirectional, duplex, sink};
+    use tokio::sync::mpsc::error::TryRecvError;
+    use tokio::task::yield_now;
     use tokio::{
         io::AsyncReadExt,
         net::{TcpListener, TcpStream},
@@ -2180,14 +2218,15 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn run_echo_liveness__should_keep_sending_to_silent_peer() {
+    async fn run_echo_liveness__should_cancel_liveness_when_echo_expires() {
         // Given
+        let liveness_failed = CancellationToken::new();
         let peer_id = ParticipantId::from_raw(u32::MAX - 1);
         let (queue, mut receiver) = OutgoingQueue::new();
         let interval = ECHO_INTERVAL;
         let deadline = WRITE_OPERATION_TIMEOUT.saturating_mul(2);
         let max_outstanding = max_outstanding_echoes(interval, deadline);
-        let (_, ack_receiver) = mpsc::channel(max_outstanding);
+        let (_ack_sender, ack_receiver) = mpsc::channel(max_outstanding);
         let task = tokio::spawn(run_echo_liveness(
             queue,
             EchoTracker::new(max_outstanding),
@@ -2195,16 +2234,25 @@ mod tests {
             deadline,
             ack_receiver,
             peer_id,
+            liveness_failed.clone(),
         ));
         let latest_gap = interval.saturating_add(Duration::from_millis(10));
 
-        // When / Then
+        // When
         let mut last = time::Instant::now();
-        for _ in 0..25 {
+        let expected_echoes = usize::try_from(deadline.as_secs() / interval.as_secs())
+            .unwrap()
+            .saturating_add(1);
+        for _ in 0..expected_echoes {
             assert!(matches!(receiver.recv().await, Some(Packet::Echo(_))));
             assert!(last.elapsed() <= latest_gap);
             last = time::Instant::now();
         }
+
+        // Then
+        assert!(receiver.recv().await.is_none());
+        assert!(liveness_failed.is_cancelled());
+        task.await.unwrap();
 
         let expired = networking_metrics::MPC_P2P_ECHOES
             .with_label_values(&[
@@ -2216,9 +2264,7 @@ mod tests {
                 .label(),
             ])
             .get();
-        assert_eq!(expired, 4, "in 25 seconds 4 echoes should expire here");
-
-        task.abort();
+        assert_eq!(expired, 1);
     }
 
     #[tokio::test]
@@ -2228,7 +2274,7 @@ mod tests {
             let my_id = ParticipantId::from_raw(0);
             let peer_id = ParticipantId::from_raw(1);
             let limits = Arc::new(IncomingConnectionLimits::new([peer_id]));
-            let (server_tcp, client_tcp) = must_accept_silent_connection().await;
+            let (stream, client_stream) = must_accept_silent_connection().await;
 
             let mut participant_identities = ParticipantIdentities::default();
             participant_identities
@@ -2266,7 +2312,7 @@ mod tests {
                 incoming_connection_handler(
                     message_sender,
                     connectivities,
-                    server_tcp,
+                    stream,
                     make_tls_acceptor(),
                     Arc::new(participant_identities),
                     my_id,
@@ -2275,7 +2321,7 @@ mod tests {
             );
 
             let mut client = tokio_rustls::TlsConnector::from(make_client_config())
-                .connect("dummy".try_into().unwrap(), client_tcp)
+                .connect("dummy".try_into().unwrap(), client_stream)
                 .await
                 .unwrap();
             handshake::p2p_handshake_dialer(
@@ -2307,32 +2353,74 @@ mod tests {
             assert_eq!(ack_receiver.recv().await, Some(Heartbeat { nonce: 2 }));
             assert!(matches!(
                 message_receiver.try_recv(),
-                Err(mpsc::error::TryRecvError::Empty)
+                Err(TryRecvError::Empty)
             ));
         })
         .await;
     }
 
     #[tokio::test(start_paused = true)]
-    async fn run_echo_liveness__should_record_metrics_on_echo_ack() {
+    async fn run_sender_loop__should_abort_stalled_write_when_liveness_fails() {
         // Given
-        let peer_id = ParticipantId::from_raw(u32::MAX - 2);
-        let peer_str = peer_id.to_string();
+        let stall_frame_size = 4;
+        let ((client_stream, _stream), (queue, receiver)) =
+            (duplex(stall_frame_size), OutgoingQueue::new());
+        let (closed, liveness_failed) = (CancellationToken::new(), CancellationToken::new());
+        let sender_task = tokio::spawn(OutgoingConnection::run_sender_loop(
+            client_stream,
+            receiver,
+            ParticipantId::from_raw(1),
+            closed.clone(),
+            liveness_failed.clone(),
+        ));
+        queue.send(Packet::Ping).unwrap();
+        yield_now().await;
+        assert!(!sender_task.is_finished());
+        assert!(!closed.is_cancelled());
+
+        // When
+        liveness_failed.cancel();
+
+        // Then
+        let result = time::timeout(Duration::from_secs(1), sender_task)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            result
+                .unwrap_err()
+                .to_string()
+                .contains("liveness check failed during write operation")
+        );
+        assert!(closed.is_cancelled());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn run_echo_liveness__should_not_fail_if_newer_echo_acked() {
+        // Given
+        let liveness_failed = CancellationToken::new();
+        let peer_id = ParticipantId::from_raw(u32::MAX - 3);
         let (queue, mut receiver) = OutgoingQueue::new();
-        let (ack_sender, ack_receiver) = mpsc::channel(4);
         let interval = ECHO_INTERVAL;
         let deadline = WRITE_OPERATION_TIMEOUT.saturating_mul(2);
+        let max_outstanding = max_outstanding_echoes(interval, deadline);
+        let (ack_sender, ack_receiver) = mpsc::channel(max_outstanding);
         let task = tokio::spawn(run_echo_liveness(
             queue,
-            EchoTracker::new(max_outstanding_echoes(interval, deadline)),
+            EchoTracker::new(max_outstanding),
             interval,
             deadline,
             ack_receiver,
             peer_id,
+            liveness_failed.clone(),
         ));
 
         // When
-        let heartbeat = receiver
+        assert!(matches!(
+            receiver.recv().await,
+            Some(Packet::Echo(Heartbeat { nonce: 1 }))
+        ));
+        let second = receiver
             .recv()
             .await
             .and_then(|packet| match packet {
@@ -2340,41 +2428,169 @@ mod tests {
                 _ => None,
             })
             .unwrap();
-        assert_eq!(heartbeat, Heartbeat { nonce: 1 });
-        let unknown_nonce = heartbeat.nonce + 1;
-        let rtt = Duration::from_millis(150);
-        time::advance(rtt).await;
-        ack_sender.send(heartbeat).await.unwrap();
-        ack_sender
-            .send(Heartbeat {
-                nonce: unknown_nonce,
-            })
-            .await
-            .unwrap();
-        tokio::task::yield_now().await;
+        assert_eq!(second, Heartbeat { nonce: 2 });
+        ack_sender.send(second).await.unwrap();
+
+        for expected_nonce in 3..=22 {
+            let hb = receiver
+                .recv()
+                .await
+                .and_then(|packet| match packet {
+                    Packet::Echo(heartbeat) => Some(heartbeat),
+                    _ => None,
+                })
+                .unwrap();
+            assert_eq!(
+                hb,
+                Heartbeat {
+                    nonce: expected_nonce
+                }
+            );
+            ack_sender.send(hb).await.unwrap();
+        }
 
         // Then
-        let succeeded = networking_metrics::MPC_P2P_ECHOES
+        assert!(!liveness_failed.is_cancelled());
+        let expired = networking_metrics::MPC_P2P_ECHOES
             .with_label_values(&[
-                peer_str.as_str(),
-                EchoStatus::Accepted {
+                peer_id.to_string().as_str(),
+                EchoStatus::Expired {
                     nonce: 0,
-                    rtt: Duration::ZERO,
+                    elapsed: Duration::ZERO,
                 }
                 .label(),
             ])
             .get();
-        let failed = networking_metrics::MPC_P2P_ECHOES
-            .with_label_values(&[peer_str.as_str(), EchoStatus::Failed.label()])
-            .get();
-        let rtt_metric =
-            networking_metrics::MPC_P2P_ECHO_RTT_SECONDS.with_label_values(&[peer_str.as_str()]);
-
-        assert_eq!(succeeded, 1);
-        assert_eq!(failed, 1);
-        assert_eq!(rtt_metric.get_sample_count(), 1);
-        assert_eq!(rtt_metric.get_sample_sum(), rtt.as_secs_f64());
+        assert_eq!(expired, 1);
 
         task.abort();
+    }
+
+    #[derive(Clone, Copy)]
+    enum SeveredDirection {
+        Incoming,
+        Outgoing,
+    }
+
+    async fn must_spawn_severable_stream(target: String, cancel_token: CancellationToken) -> u16 {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            while let Ok((mut dialer, _)) = listener.accept().await {
+                let mut stream = TcpStream::connect(&target).await.unwrap();
+                let cancelled = (!cancel_token.is_cancelled()).then(|| cancel_token.clone());
+                tokio::spawn(async move {
+                    let Some(cancelled) = cancelled else {
+                        let _ = copy_bidirectional(&mut dialer, &mut stream).await;
+                        return;
+                    };
+                    tokio::select! {
+                        _ = copy_bidirectional(&mut dialer, &mut stream) => return,
+                        _ = cancelled.cancelled() => {}
+                    }
+                    drop(stream);
+                    let _ = copy(&mut dialer, &mut sink()).await;
+                });
+            }
+        });
+        port
+    }
+
+    async fn must_eventually(condition: impl Fn() -> bool) {
+        time::timeout(Duration::from_secs(60), async {
+            while !condition() {
+                time::sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .unwrap()
+    }
+
+    #[rstest]
+    #[case::incoming(SeveredDirection::Incoming, port_seed::ONE_WAY_LINK_INCOMING_TEST)]
+    #[case::outgoing(SeveredDirection::Outgoing, port_seed::ONE_WAY_LINK_OUTGOING_TEST)]
+    #[tokio::test]
+    #[test_log::test]
+    async fn tls_mesh_network__should_restore_lost_one_way_connection_for_peer(
+        #[case] direction: SeveredDirection,
+        #[case] seed: p2p::testing::TestPorts,
+    ) {
+        // Reproduces scenario described in: https://github.com/near/mpc/issues/4514
+        // Given
+        let mut configs = p2p::testing::generate_test_p2p_configs(
+            &["test0".parse().unwrap(), "test1".parse().unwrap()],
+            2,
+            &seed,
+            &mut StdRng::seed_from_u64(0),
+        )
+        .unwrap();
+        let a = configs[0].0.my_participant_id;
+        let b = configs[1].0.my_participant_id;
+
+        testing::start_root_task_with_periodic_dump(async move {
+            let cancel_token = CancellationToken::new();
+            match direction {
+                SeveredDirection::Incoming => {
+                    let a_port = configs[1].0.participants.participants[0].port;
+                    configs[1].0.participants.participants[0].port = must_spawn_severable_stream(
+                        format!("127.0.0.1:{a_port}"),
+                        cancel_token.clone(),
+                    )
+                    .await;
+                }
+                SeveredDirection::Outgoing => {
+                    let b_port = configs[0].0.participants.participants[1].port;
+                    configs[0].0.participants.participants[1].port = must_spawn_severable_stream(
+                        format!("127.0.0.1:{b_port}"),
+                        cancel_token.clone(),
+                    )
+                    .await;
+                }
+            }
+
+            let (node_a, _receiver_a) = super::new_tls_mesh_network(&configs[0].0, &configs[0].1)
+                .await
+                .unwrap();
+            let (node_b, _receiver_b) = super::new_tls_mesh_network(&configs[1].0, &configs[1].1)
+                .await
+                .unwrap();
+            node_a.wait_for_ready(2, &[a, b]).await.unwrap();
+            node_b.wait_for_ready(2, &[a, b]).await.unwrap();
+
+            let a_b = node_a.connectivity(b);
+            let b_a = node_b.connectivity(a);
+            let version_before = a_b.connection_version();
+
+            // When
+            cancel_token.cancel();
+
+            // Then
+            match direction {
+                SeveredDirection::Incoming => {
+                    must_eventually(|| !a_b.is_bidirectionally_connected()).await;
+                    assert!(b_a.is_bidirectionally_connected());
+                }
+                SeveredDirection::Outgoing => {
+                    must_eventually(|| !b_a.is_bidirectionally_connected()).await;
+                    assert!(a_b.is_bidirectionally_connected());
+                }
+            }
+
+            must_eventually(|| {
+                let reconnected = match direction {
+                    SeveredDirection::Incoming => {
+                        a_b.connection_version().incoming > version_before.incoming
+                    }
+                    SeveredDirection::Outgoing => {
+                        a_b.connection_version().outgoing > version_before.outgoing
+                    }
+                };
+                reconnected
+                    && a_b.is_bidirectionally_connected()
+                    && b_a.is_bidirectionally_connected()
+            })
+            .await;
+        })
+        .await;
     }
 }
