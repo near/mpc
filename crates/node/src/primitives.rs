@@ -252,6 +252,11 @@ pub struct Version {
     pub rustc_version: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
+pub struct Heartbeat {
+    pub nonce: u64,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
