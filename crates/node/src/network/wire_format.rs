@@ -5,7 +5,7 @@
 //! [`NetworkProtocolVersion`] check decides.
 
 use crate::primitives::{
-    ConnectedPeersInfo, IndexerHeightMessage, MpcMessage, MpcStartMessage, UniqueId,
+    ConnectedPeersInfo, Heartbeat, IndexerHeightMessage, MpcMessage, MpcStartMessage, UniqueId,
 };
 use crate::protocol_version::NetworkProtocolVersion;
 use borsh::{BorshDeserialize, BorshSerialize};
@@ -21,6 +21,8 @@ pub enum Packet {
     MpcMessage(MpcMessage) = 1,
     IndexerHeight(IndexerHeightMessage) = 2,
     ConnectedPeersInfo(ConnectedPeersInfo) = 3,
+    Echo(Heartbeat) = 4,
+    EchoAck(Heartbeat) = 5,
 }
 
 impl Packet {
@@ -31,6 +33,7 @@ impl Packet {
                 NetworkProtocolVersion::Dec2025
             }
             Packet::ConnectedPeersInfo(_) => NetworkProtocolVersion::Oct2026,
+            Packet::Echo(_) | Packet::EchoAck(_) => NetworkProtocolVersion::Jan2027,
         }
     }
 }
@@ -189,8 +192,8 @@ mod tests {
         VerifyForeignTxTaskId,
     };
     use crate::primitives::{
-        ChannelId, ConnectedPeersInfo, IndexerHeightMessage, MpcMessage, MpcStartMessage,
-        ParticipantId, UniqueId,
+        ChannelId, ConnectedPeersInfo, Heartbeat, IndexerHeightMessage, MpcMessage,
+        MpcStartMessage, ParticipantId, UniqueId,
     };
     use borsh::BorshSerialize;
     use mpc_primitives::domain::DomainId;
@@ -247,6 +250,12 @@ mod tests {
                         (ParticipantId::from_raw(5), 10),
                         (ParticipantId::from_raw(7), 20),
                     ]),
+                }),
+                Packet::Echo(Heartbeat {
+                    nonce: Default::default(),
+                }),
+                Packet::EchoAck(Heartbeat {
+                    nonce: Default::default(),
                 }),
             ]),
             rows(&[
