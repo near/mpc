@@ -1,6 +1,8 @@
 mod outgoing_queue;
 
 use crate::log_throttle::{Decision, LogThrottle};
+use crate::network::echo_tracker::{EchoStatus, EchoTracker};
+use crate::primitives::Heartbeat;
 use crate::{
     config::MpcConfig,
     metrics::networking_metrics::{
@@ -38,6 +40,7 @@ use std::{
     sync::Arc,
     time::Duration,
 };
+use tokio::time::{Instant, MissedTickBehavior};
 use tokio::{
     io::{AsyncRead, AsyncWrite, AsyncWriteExt},
     net::{TcpListener, TcpStream},
@@ -61,6 +64,7 @@ const TCP_CONNECTION_RETRY_DELAY: std::time::Duration = std::time::Duration::fro
 const TCP_CONNECTION_RETRIES: u32 = 3;
 
 const PING_KEEPALIVE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
+const ECHO_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
 
 type FrameHeader = u32;
 const FRAME_HEADER_SIZE_BYTES: usize = size_of::<FrameHeader>();
@@ -147,6 +151,20 @@ struct PersistentConnection {
     _task: AutoAbortTask<()>,
 }
 
+struct EchoLiveness {
+    _task: AutoAbortTask<()>,
+    ack_sender: mpsc::Sender<Heartbeat>,
+}
+
+struct Liveness {
+    /// Task that periodically sends a Ping message to the other side. It does
+    /// not expect a Pong, it simply keeps the connection alive (so we can
+    /// quickly detect if the connection is broken).
+    _keepalive_task: AutoAbortTask<()>,
+    /// Handles echo and echo_acks
+    echo: Option<EchoLiveness>,
+}
+
 /// State for a single TLS/TCP connection to one participant. We only ever send
 /// messages through this connection, so there is nothing to handle receiving.
 /// Dropping this struct will automatically close the connection.
@@ -157,10 +175,7 @@ struct OutgoingConnection {
     /// sends it over the TLS connection. This task owns the connection, so
     /// dropping it closes the connection.
     _sender_task: AutoAbortTask<()>,
-    /// Task that periodically sends a Ping message to the other side. It does
-    /// not expect a Pong, it simply keeps the connection alive (so we can
-    /// quickly detect if the connection is broken).
-    _keepalive_task: AutoAbortTask<()>,
+    liveness: Liveness,
     /// This is cancelled when the connection is closed. Used to wait for the
     /// connection to close.
     closed: CancellationToken,
@@ -194,8 +209,23 @@ impl Packet {
                 MpcMessageKind::Abort(_) => networking_metrics::MPC_ABORT_MESSAGE,
                 MpcMessageKind::Success => networking_metrics::MPC_SUCCESS_MESSAGE,
             },
+            Packet::Echo(_) => networking_metrics::ECHO_MESSAGE,
+            Packet::EchoAck(_) => networking_metrics::ECHO_ACK_MESSAGE,
         }
     }
+}
+
+fn peer_supports_echo(version: NetworkProtocolVersion) -> bool {
+    let echo = Packet::Echo(Heartbeat {
+        nonce: Default::default(),
+    });
+    version.supports(echo.min_protocol_version())
+}
+
+fn max_outstanding_echoes(interval: Duration, deadline: Duration) -> usize {
+    usize::try_from(deadline.as_secs() / interval.as_secs())
+        .unwrap_or_default()
+        .saturating_add(2)
 }
 
 impl OutgoingConnection {
@@ -237,10 +267,37 @@ impl OutgoingConnection {
             &format!("ping keepalive task for {}", target_participant_id),
             run_ping_keepalive(queue.clone()),
         );
+        // An older peer cannot parse `Echo`
+        let echo = if peer_supports_echo(peer_network_protocol_version) {
+            let interval = ECHO_INTERVAL;
+            let deadline = WRITE_OPERATION_TIMEOUT.saturating_mul(2);
+            let max_outstanding = max_outstanding_echoes(interval, deadline);
+            let (ack_sender, ack_receiver) = mpsc::channel(max_outstanding);
+            let echo_task = tracking::spawn(
+                &format!("echo liveness task for {}", target_participant_id),
+                run_echo_liveness(
+                    queue.clone(),
+                    EchoTracker::new(max_outstanding),
+                    interval,
+                    deadline,
+                    ack_receiver,
+                ),
+            );
+            Some(EchoLiveness {
+                _task: echo_task,
+                ack_sender,
+            })
+        } else {
+            None
+        };
+
         Ok(OutgoingConnection {
             queue,
             _sender_task: sender_task,
-            _keepalive_task: keepalive_task,
+            liveness: Liveness {
+                _keepalive_task: keepalive_task,
+                echo,
+            },
             closed,
             peer_network_protocol_version,
         })
@@ -437,6 +494,28 @@ impl OutgoingConnection {
         self.closed.cancelled().await;
     }
 
+    fn send_echo_ack(&self, heartbeat: Heartbeat) {
+        let packet = Packet::EchoAck(heartbeat);
+        if !self
+            .peer_network_protocol_version
+            .supports(packet.min_protocol_version())
+        {
+            return;
+        }
+        if let Err(err) = self.send(packet) {
+            tracing::debug!(err = %err, "failed to send EchoAck");
+        }
+    }
+
+    fn receive_echo_ack(&self, heartbeat: Heartbeat) {
+        let Some(echo) = &self.liveness.echo else {
+            return;
+        };
+        if let Err(err) = echo.ack_sender.try_send(heartbeat) {
+            tracing::debug!(err = %err, "failed to forward EchoAck");
+        }
+    }
+
     fn send(&self, packet: Packet) -> anyhow::Result<()> {
         self.queue.send(packet)?;
         Ok(())
@@ -450,6 +529,67 @@ async fn run_ping_keepalive(queue: OutgoingQueue) {
             // The receiver side will be dropped when the sender task is
             // dropped (i.e. connection is closed).
             break;
+        }
+    }
+}
+
+async fn run_echo_liveness(
+    queue: OutgoingQueue,
+    mut echo_tracker: EchoTracker,
+    interval: Duration,
+    deadline: Duration,
+    mut acks: mpsc::Receiver<Heartbeat>,
+) {
+    let mut echo_interval = time::interval_at(
+        Instant::now()
+            .checked_add(interval)
+            .unwrap_or_else(Instant::now),
+        interval,
+    );
+    // At most one echo per interval
+    echo_interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
+
+    let mut unsent_log_throttle = LogThrottle::new(Duration::from_mins(1));
+
+    loop {
+        tokio::select! {
+            _ = echo_interval.tick() => {
+                let now = Instant::now();
+                for status in echo_tracker.purge_expired(now) {
+                    tracing::debug!(?status, "echo expired");
+                }
+                match echo_tracker.register_echo(now, deadline) {
+                    Ok(heartbeat) => {
+                        unsent_log_throttle.reset();
+                        if queue.send(Packet::Echo(heartbeat)).is_err() {
+                            break;
+                        }
+                    }
+                    Err(err) => {
+                        if let Decision::Emit { observed } = unsent_log_throttle.check(now.into_std()) {
+                            tracing::warn!(%err, observed, "echo not sent");
+                        }
+                    }
+                }
+            }
+            ack = acks.recv() => {
+                let Some(ack) = ack else {
+                    break;
+                };
+                match echo_tracker.receive_ack(ack, Instant::now()) {
+                    EchoStatus::Accepted { .. } => {
+                        // marker: metrics
+                    }
+                    status @ EchoStatus::Expired { .. } => {
+                        tracing::debug!(?status, "echo ack arrived after deadline");
+                        // marker: metrics
+                    }
+                    EchoStatus::Failed => {
+                        tracing::debug!("ignoring unknown EchoAck");
+                        // marker: metrics
+                    }
+                }
+            }
         }
     }
 }
@@ -823,7 +963,6 @@ async fn incoming_connection_handler(
 
     let mut received_bytes: u64 = 0;
     let mut framed_tls_stream_reader = configure_framed_stream(tls_stream);
-
     let peer_id_string = peer_id.to_string();
 
     let result: anyhow::Result<()> = async {
@@ -859,6 +998,16 @@ async fn incoming_connection_handler(
             match packet {
                 Packet::Ping => {
                     // Do nothing. Pings are just for TCP keepalive.
+                },
+                Packet::Echo(heartbeat) => {
+                    if let Some(outgoing) = peer.any_outgoing_connection() {
+                        outgoing.send_echo_ack(heartbeat);
+                    }
+                }
+                Packet::EchoAck(heartbeat) => {
+                    if let Some(outgoing) = peer.any_outgoing_connection() {
+                        outgoing.receive_echo_ack(heartbeat);
+                    }
                 }
                 Packet::MpcMessage(mpc_message) => {
                     message_sender.send(PeerMessage::Mpc(MpcPeerMessage {
@@ -1207,11 +1356,15 @@ pub mod testing {
 #[expect(non_snake_case)]
 mod tests {
     use super::{
-        IncomingConnectionInfo, IncomingConnectionLimits,
+        ECHO_INTERVAL, EchoLiveness, IncomingConnectionInfo, IncomingConnectionLimits, Liveness,
         MAX_CONCURRENT_CONNECTIONS_PER_PARTICIPANT, OutgoingConnection, ParticipantIdentities,
-        PersistentConnection, outgoing_queue::OutgoingQueue,
+        PersistentConnection, WRITE_OPERATION_TIMEOUT, configure_framed_stream,
+        incoming_connection_handler, max_outstanding_echoes, outgoing_queue::OutgoingQueue,
+        run_echo_liveness,
     };
+    use crate::network::echo_tracker::EchoTracker;
     use crate::p2p;
+    use crate::primitives::Heartbeat;
     use crate::{
         config::MpcConfig,
         metrics::networking_metrics::{INCOMING_CONNECTION, TLS_HANDSHAKES},
@@ -1229,8 +1382,9 @@ mod tests {
         protocol_version::{CURRENT_PROTOCOL_VERSION, NetworkProtocolVersion},
         tracking::{self, testing},
     };
+    use bytes::Bytes;
     use ed25519_dalek::SigningKey;
-    use futures::FutureExt;
+    use futures::{FutureExt, SinkExt};
     use mpc_primitives::{AttemptId, EpochId, KeyEventId, domain::DomainId};
     use mpc_tls::tls;
     use rand::{RngExt, SeedableRng, rngs::StdRng};
@@ -1546,7 +1700,10 @@ mod tests {
         let connection = Arc::new(OutgoingConnection {
             queue,
             _sender_task: tokio::spawn(std::future::pending()).into(),
-            _keepalive_task: tokio::spawn(std::future::pending()).into(),
+            liveness: Liveness {
+                _keepalive_task: tokio::spawn(std::future::pending()).into(),
+                echo: None,
+            },
             closed: CancellationToken::new(),
             peer_network_protocol_version: peer_version,
         });
@@ -2008,5 +2165,122 @@ mod tests {
                 limits,
             ),
         )
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn run_echo_liveness__should_keep_sending_to_silent_peer() {
+        // Given
+        let (queue, mut receiver) = OutgoingQueue::new();
+        let interval = ECHO_INTERVAL;
+        let deadline = WRITE_OPERATION_TIMEOUT.saturating_mul(2);
+        let max_outstanding = max_outstanding_echoes(interval, deadline);
+        let (_ack_sender, ack_receiver) = mpsc::channel(max_outstanding);
+        let task = tokio::spawn(run_echo_liveness(
+            queue,
+            EchoTracker::new(max_outstanding),
+            interval,
+            deadline,
+            ack_receiver,
+        ));
+        let latest_gap = interval.saturating_add(Duration::from_millis(10));
+
+        // When / Then
+        let mut last = time::Instant::now();
+        for _ in 0..25 {
+            assert!(matches!(receiver.recv().await, Some(Packet::Echo(_))));
+            assert!(last.elapsed() <= latest_gap);
+            last = time::Instant::now();
+        }
+
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn incoming_connection_handler__should_reply_with_echo_ack_and_forward_received_acks() {
+        testing::start_root_task_with_periodic_dump(async move {
+            // Given
+            let my_id = ParticipantId::from_raw(0);
+            let peer_id = ParticipantId::from_raw(1);
+            let limits = Arc::new(IncomingConnectionLimits::new([peer_id]));
+            let (server_tcp, client_tcp) = must_accept_silent_connection().await;
+
+            let mut participant_identities = ParticipantIdentities::default();
+            participant_identities
+                .key_to_participant_id
+                .insert(make_signing_key().verifying_key(), peer_id);
+
+            let connectivities = Arc::new(AllNodeConnectivities::<
+                OutgoingConnection,
+                IncomingConnectionInfo,
+            >::new(my_id, &[my_id, peer_id]));
+
+            let (queue, mut outgoing_packets) = OutgoingQueue::new();
+            let (ack_sender, mut ack_receiver) = mpsc::channel(4);
+            let outgoing_conn = Arc::new(OutgoingConnection {
+                queue,
+                _sender_task: tokio::spawn(std::future::pending()).into(),
+                liveness: Liveness {
+                    _keepalive_task: tokio::spawn(std::future::pending()).into(),
+                    echo: Some(EchoLiveness {
+                        _task: tokio::spawn(std::future::pending()).into(),
+                        ack_sender,
+                    }),
+                },
+                closed: CancellationToken::new(),
+                peer_network_protocol_version: CURRENT_PROTOCOL_VERSION,
+            });
+            connectivities
+                .get(peer_id)
+                .unwrap()
+                .set_outgoing_connection(&outgoing_conn);
+
+            let (message_sender, mut message_receiver) = mpsc::unbounded_channel();
+            let _handler = tracking::spawn(
+                "incoming connection handler",
+                incoming_connection_handler(
+                    message_sender,
+                    connectivities,
+                    server_tcp,
+                    make_tls_acceptor(),
+                    Arc::new(participant_identities),
+                    my_id,
+                    limits,
+                ),
+            );
+
+            let mut client = tokio_rustls::TlsConnector::from(make_client_config())
+                .connect("dummy".try_into().unwrap(), client_tcp)
+                .await
+                .unwrap();
+            handshake::p2p_handshake_dialer(
+                DialerData {
+                    sender_connection_id: MIN_EXPECTED_CONNECTION_ID,
+                },
+                &mut client,
+            )
+            .await
+            .unwrap();
+            let mut framed = configure_framed_stream(client);
+
+            // When
+            for packet in [
+                Packet::Echo(Heartbeat { nonce: 1 }),
+                Packet::EchoAck(Heartbeat { nonce: 2 }),
+            ] {
+                framed
+                    .send(Bytes::from(borsh::to_vec(&packet).unwrap()))
+                    .await
+                    .unwrap();
+            }
+
+            // Then
+            assert!(matches!(
+                outgoing_packets.recv().await,
+                Some(Packet::EchoAck(Heartbeat { nonce: 1 }))
+            ));
+            assert_eq!(ack_receiver.recv().await, Some(Heartbeat { nonce: 2 }));
+            assert!(message_receiver.try_recv().is_err());
+        })
+        .await;
     }
 }
