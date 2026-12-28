@@ -64,7 +64,7 @@ pub async fn batch_random_ot_sender(
     // Spec 1
     // let y = Secp256K1ScalarField::random(rng);
     let big_y = ProjectivePoint::GENERATOR * y;
-    let big_z = big_y * y;
+    let big_z = Zeroizing::new(big_y * y);
 
     // One way to be able to serialize and send big_y a verifying key out of it
     // as it contains a private struct SerializableElement
@@ -87,19 +87,21 @@ pub async fn batch_random_ot_sender(
     let mut big_k0 = BitMatrix::with_capacity(SECURITY_PARAMETER);
     let mut big_k1 = BitMatrix::with_capacity(SECURITY_PARAMETER);
     for (i, ser_big_x_i) in big_x.iter().enumerate() {
-        let y_big_x_i = ser_big_x_i.value() * y;
+        let y_big_x_i = Zeroizing::new(ser_big_x_i.value() * y);
         big_k0.push(hash(
             i,
             ser_big_x_i,
             &ser_big_y,
-            &CoefficientCommitment::new(y_big_x_i),
+            &CoefficientCommitment::new(*y_big_x_i),
         )?);
         big_k1.push(hash(
             i,
             ser_big_x_i,
             &ser_big_y,
-            &CoefficientCommitment::new(y_big_x_i - big_z),
+            &CoefficientCommitment::new(*y_big_x_i - *big_z),
         )?);
+
+        chan.yield_point().await;
     }
 
     let big_k0 = big_k0
@@ -163,9 +165,19 @@ pub async fn batch_random_ot_receiver(
 }
 
 #[cfg(test)]
+#[expect(non_snake_case)]
 mod test {
     use super::*;
-    use crate::ecdsa::ot::test;
+    use crate::{
+        ecdsa::ot::test,
+        participants::Participant,
+        protocol::{
+            Protocol,
+            internal::{self, Comms},
+        },
+        test_utils::{self, MockCryptoRng},
+    };
+    use rand::SeedableRng;
 
     #[test]
     fn test_batch_random_ot() {
@@ -184,5 +196,35 @@ mod test {
                 *row_delta
             );
         }
+    }
+
+    #[test]
+    fn batch_random_ot__should_yield_once_per_transfer_on_both_sides() {
+        // Given
+        let mut rng = MockCryptoRng::seed_from_u64(42);
+        let s = Participant::from(0u32);
+        let r = Participant::from(1u32);
+        let comms_s = Comms::with_buffer_capacity(usize::MAX);
+        let comms_r = Comms::with_buffer_capacity(usize::MAX);
+        let y = batch_random_ot_sender_helper(&mut rng);
+        let (delta, x) = batch_random_ot_receiver_random_helper(&mut rng);
+        let chan_s = comms_s.private_channel(s, r);
+        let chan_r = comms_r.private_channel(r, s);
+        let sender = async move { batch_random_ot_sender(chan_s, &y).await.map(|_| ()) };
+        let receiver = async move {
+            batch_random_ot_receiver(chan_r, &delta, &x)
+                .await
+                .map(|_| ())
+        };
+        let protocols: Vec<(Participant, Box<dyn Protocol<Output = ()>>)> = vec![
+            (s, Box::new(internal::make_protocol(comms_s, sender))),
+            (r, Box::new(internal::make_protocol(comms_r, receiver))),
+        ];
+
+        // When
+        let yields = test_utils::run_protocol_counting_yields(protocols).unwrap();
+
+        // Then
+        assert_eq!(yields, 2 * SECURITY_PARAMETER);
     }
 }
