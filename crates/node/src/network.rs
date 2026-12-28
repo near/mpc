@@ -1,6 +1,8 @@
 pub mod computation;
 pub mod conn;
 pub mod constants;
+#[cfg_attr(not(test), expect(dead_code, reason = "Integration in next pr"))]
+pub mod echo_tracker;
 pub mod handshake;
 pub mod indexer_heights;
 pub mod liveness;
@@ -1131,6 +1133,7 @@ pub mod testing {
                 Packet::ConnectedPeersInfo(info) => {
                     PeerMessage::ConnectedPeersInfo(PeerConnectedPeersInfo { from, info })
                 }
+                Packet::Echo(_) | Packet::EchoAck(_) => return Ok(()),
             };
             sender
                 .send(message)
