@@ -1,3 +1,5 @@
+pub mod common;
+
 use foreign_chain_inspector::Verdict;
 use foreign_chain_inspector::{
     BlockConfirmations, ForeignChainInspector, NetworkFingerprintInspector,
@@ -7,7 +9,6 @@ use foreign_chain_inspector::{
         inspector::{BitcoinExtractor, BitcoinInspector},
     },
 };
-use foreign_chain_rpc_factory::build_http_client;
 use jsonrpsee::{core::client::ClientT, http_client::HttpClient};
 use rstest::rstest;
 use serde::Deserialize;
@@ -37,10 +38,13 @@ async fn inspector_extracts_block_hash_against_live_rpc_provider(
     #[case] expected_block_hash: Option<&'static str>,
 ) {
     // given
-    let http_client = build_http_client(&mpc_node_config::ForeignChainProviderConfig {
-        rpc_url: PUBLIC_NODE_URL.to_string(),
-        auth: mpc_node_config::AuthConfig::None,
-    })
+    let http_client = foreign_chain_rpc_factory::build_http_client(
+        &mpc_node_config::ForeignChainProviderConfig {
+            rpc_url: PUBLIC_NODE_URL.to_string(),
+            auth: mpc_node_config::AuthConfig::None,
+        },
+        common::RPC_REQUEST_TIMEOUT,
+    )
     .unwrap();
     let (transaction_id, expected_block_hash) =
         resolve_input(&http_client, tx_hash, expected_block_hash).await;
@@ -132,10 +136,13 @@ const EXPECTED_NETWORK_FINGERPRINT: &str = MAINNET_GENESIS_BLOCK_HASH;
 #[ignore = "manual test to sanity check against live Bitcoin RPC provider"]
 async fn network_fingerprint_matches_the_shipped_config_value_against_live_rpc_provider() {
     // given
-    let http_client = build_http_client(&mpc_node_config::ForeignChainProviderConfig {
-        rpc_url: PUBLIC_NODE_URL.to_string(),
-        auth: mpc_node_config::AuthConfig::None,
-    })
+    let http_client = foreign_chain_rpc_factory::build_http_client(
+        &mpc_node_config::ForeignChainProviderConfig {
+            rpc_url: PUBLIC_NODE_URL.to_string(),
+            auth: mpc_node_config::AuthConfig::None,
+        },
+        common::RPC_REQUEST_TIMEOUT,
+    )
     .unwrap();
     let inspector = BitcoinInspector::new(http_client);
 

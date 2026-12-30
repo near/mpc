@@ -6,7 +6,7 @@ expression: abi
   "schema_version": "0.4.0",
   "metadata": {
     "name": "mpc-contract",
-    "version": "3.19.0",
+    "version": "3.20.0",
     "build": {
       "compiler": "[RUSTC_VERSION]",
       "builder": "[CARGO_NEAR_BUILD_VERSION]"
@@ -15,6 +15,23 @@ expression: abi
   },
   "body": {
     "functions": [
+      {
+        "name": "add_domains_votes",
+        "kind": "view",
+        "result": {
+          "serialization_type": "json",
+          "type_schema": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/AuthenticatedParticipantId"
+              },
+              "uniqueItems": true
+            }
+          }
+        }
+      },
       {
         "name": "allowed_docker_image_hashes",
         "doc": " Returns all allowed code hashes in descending order of their expiry\n date. Note that the expiration depends on the contract configuration\n (c.f. [`dtos::Config::tee_upgrade_deadline_duration_seconds`]).",
@@ -123,11 +140,8 @@ expression: abi
       },
       {
         "name": "clean_foreign_chain_data",
-        "doc": " Private endpoint to clean up foreign chain policy votes and node configurations\n for non-participants after resharing.",
+        "doc": " Drops non-participants' foreign chain configs and RPC provider votes, keeping participants' migration destination configs; callable by anyone in [`Running`](ProtocolContractState::Running).",
         "kind": "call",
-        "modifiers": [
-          "private"
-        ],
         "result": {
           "serialization_type": "json",
           "type_schema": {
@@ -163,11 +177,8 @@ expression: abi
       },
       {
         "name": "clean_tee_status",
-        "doc": " Private endpoint to drop votes cast by non-participants after resharing.\n Attestation cleanup is handled separately by [`MpcContract::clean_invalid_attestations`].",
+        "doc": " Drops votes from non-participants; callable by anyone in [`Running`](ProtocolContractState::Running).\n Attestation cleanup is handled separately by [`MpcContract::clean_invalid_attestations`].",
         "kind": "call",
-        "modifiers": [
-          "private"
-        ],
         "result": {
           "serialization_type": "json",
           "type_schema": {
@@ -177,10 +188,8 @@ expression: abi
       },
       {
         "name": "cleanup_orphaned_node_migrations",
+        "doc": " Drops backup-service and migration data of accounts that are neither participants nor prospective participants; callable by anyone outside [`NotInitialized`](ProtocolContractState::NotInitialized).",
         "kind": "call",
-        "modifiers": [
-          "private"
-        ],
         "result": {
           "serialization_type": "json",
           "type_schema": {
@@ -330,6 +339,23 @@ expression: abi
         "modifiers": [
           "private"
         ]
+      },
+      {
+        "name": "genesis_hash",
+        "kind": "view",
+        "result": {
+          "serialization_type": "json",
+          "type_schema": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/GenesisHash"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
       },
       {
         "name": "get_attestation",
@@ -505,6 +531,12 @@ expression: abi
               }
             },
             {
+              "name": "genesis_hash",
+              "type_schema": {
+                "$ref": "#/definitions/GenesisHash"
+              }
+            },
+            {
               "name": "init_config",
               "type_schema": {
                 "anyOf": [
@@ -562,6 +594,12 @@ expression: abi
               "type_schema": {
                 "description": "NEAR Account Identifier.\n\nThis is a unique, syntactically valid, human-readable account identifier on the NEAR network.\n\n[See the crate-level docs for information about validation.](index.html#account-id-rules)\n\nAlso see [Error kind precedence](AccountId#error-kind-precedence).\n\n## Examples\n\n``` use near_account_id::AccountId;\n\nlet alice: AccountId = \"alice.near\".parse().unwrap();\n\nassert!(\"ƒelicia.near\".parse::<AccountId>().is_err()); // (ƒ is not f) ```",
                 "type": "string"
+              }
+            },
+            {
+              "name": "genesis_hash",
+              "type_schema": {
+                "$ref": "#/definitions/GenesisHash"
               }
             },
             {
@@ -805,11 +843,8 @@ expression: abi
       },
       {
         "name": "remove_non_participant_tee_verifier_votes",
-        "doc": " Private endpoint to drop verifier-change votes cast by non-participants\n after resharing.",
+        "doc": " Drops verifier-change votes from non-participants; callable by anyone in [`Running`](ProtocolContractState::Running).",
         "kind": "call",
-        "modifiers": [
-          "private"
-        ],
         "result": {
           "serialization_type": "json",
           "type_schema": {
@@ -1905,6 +1940,9 @@ expression: abi
               "type_schema": {
                 "declaration": "Update",
                 "definitions": {
+                  "()": {
+                    "Primitive": 0
+                  },
                   "BlockCount": {
                     "Struct": [
                       "u64"
@@ -1987,8 +2025,34 @@ expression: abi
                       [
                         "attestation_storage_fee_millinear",
                         "u64"
+                      ],
+                      [
+                        "migration_genesis_hash",
+                        "Option<GenesisHash>"
                       ]
                     ]
+                  },
+                  "GenesisHash": {
+                    "Struct": [
+                      "[u8; 32]"
+                    ]
+                  },
+                  "Option<GenesisHash>": {
+                    "Enum": {
+                      "tag_width": 1,
+                      "variants": [
+                        [
+                          0,
+                          "None",
+                          "()"
+                        ],
+                        [
+                          1,
+                          "Some",
+                          "GenesisHash"
+                        ]
+                      ]
+                    }
                   },
                   "Update": {
                     "Enum": {
@@ -2023,6 +2087,16 @@ expression: abi
                       "length_range": {
                         "start": 0,
                         "end": 4294967295
+                      },
+                      "elements": "u8"
+                    }
+                  },
+                  "[u8; 32]": {
+                    "Sequence": {
+                      "length_width": 0,
+                      "length_range": {
+                        "start": 32,
+                        "end": 32
                       },
                       "elements": "u8"
                     }
@@ -2210,7 +2284,7 @@ expression: abi
       },
       {
         "name": "vote_add_domains",
-        "doc": " Propose adding a new set of domains for the MPC network.\n If a threshold number of votes are reached on the exact same proposal, this will transition\n the contract into the Initializing state to generate keys for the new domains.\n\n The specified list of domains must have increasing and contiguous IDs, and the first ID\n must be the same as the `next_domain_id` returned by state().",
+        "doc": " Propose adding a new set of domains for the MPC network.\n Once every participant has voted for the exact same proposal, this will transition\n the contract into the Initializing state to generate keys for the new domains.\n\n The specified list of domains must have increasing and contiguous IDs, and the first ID\n must be the same as the `next_domain_id` returned by state().",
         "kind": "call",
         "params": {
           "serialization_type": "json",
@@ -2355,7 +2429,7 @@ expression: abi
       },
       {
         "name": "vote_new_parameters",
-        "doc": " Propose new parameters for the MPC network: participants, governance\n threshold, and optional per-domain\n [`ReconstructionThreshold`](near_mpc_contract_interface::types::ReconstructionThreshold) updates\n (empty map keeps the current ones), applied on resharing completion.\n If a threshold number of votes are reached on the exact same proposal, this will transition\n the contract into the Resharing state.\n\n The epoch_id must be equal to 1 plus the current epoch ID (if Running) or prospective epoch\n ID (if Resharing). Otherwise the vote is ignored. This is to prevent late transactions from\n accidentally voting on outdated proposals.\n\n Like the other governance voting methods, this must be called directly from the\n participant's own NEAR account: [`assert_caller_is_signer()`](MpcContract::assert_caller_is_signer) requires\n `signer_account_id == predecessor_account_id`, so calls forwarded through another\n contract are rejected.",
+        "doc": " Propose new parameters for the MPC network: participants, governance\n threshold, and optional per-domain\n [`ReconstructionThreshold`](near_mpc_contract_interface::types::ReconstructionThreshold) updates\n (empty map keeps the current ones), applied on resharing completion.\n Only current participants vote, including those the proposal would remove; accounts it\n would add cannot. Once the governance threshold of current participants voted for the exact\n same proposal, this will transition the contract into the Resharing state.\n\n The epoch_id must be equal to 1 plus the current epoch ID (if Running) or prospective epoch\n ID (if Resharing). Otherwise the vote is ignored. This is to prevent late transactions from\n accidentally voting on outdated proposals.\n\n Like the other governance voting methods, this must be called directly from the\n participant's own NEAR account: [`assert_caller_is_signer()`](MpcContract::assert_caller_is_signer) requires\n `signer_account_id == predecessor_account_id`, so calls forwarded through another\n contract are rejected.",
         "kind": "call",
         "params": {
           "serialization_type": "json",
@@ -2383,7 +2457,7 @@ expression: abi
       },
       {
         "name": "vote_pk",
-        "doc": " Casts a vote for `public_key` for the attempt identified by `key_event_id`.\n\n The effect of this method is either:\n  - Returns error (which aborts with no changes), if there is no active key generation\n    attempt (including if the attempt timed out), if the signer is not a participant, or if\n    the key_event_id corresponds to a different domain, different epoch, or different attempt\n    from the current key generation attempt.\n  - Returns Ok(()), with one of the following changes:\n    - A vote has been collected but we don't have enough votes yet.\n    - This vote is for a public key that disagrees from an earlier voted public key, causing\n      the attempt to abort; another call to [`Self::start_keygen_instance`] is then\n      necessary.\n    - Everyone has now voted for the same public key; the state transitions into generating a\n      key for the next domain.\n    - Same as the last case, except that all domains have a generated key now, and the state\n      transitions into Running with the newly generated keys.",
+        "doc": " Casts a vote for `public_key` for the attempt identified by `key_event_id`.\n\n `transcript_hash` is the hash of the DKG transcript the signer observed. A vote without a\n hash is accepted next to any hash for now.\n\n The effect of this method is either:\n  - Returns error (which aborts with no changes), if there is no active key generation\n    attempt (including if the attempt timed out), if the signer is not a participant, or if\n    the key_event_id corresponds to a different domain, different epoch, or different attempt\n    from the current key generation attempt.\n  - Returns Ok(()), with one of the following changes:\n    - A vote has been collected but we don't have enough votes yet.\n    - This vote is for a public key or a transcript hash that disagrees from an earlier\n      vote, causing the attempt to abort; another call to [`Self::start_keygen_instance`]\n      is then necessary.\n    - Everyone has now voted for the same public key; the state transitions into generating a\n      key for the next domain.\n    - Same as the last case, except that all domains have a generated key now, and the state\n      transitions into Running with the newly generated keys.",
         "kind": "call",
         "params": {
           "serialization_type": "json",
@@ -2398,6 +2472,19 @@ expression: abi
               "name": "public_key",
               "type_schema": {
                 "$ref": "#/definitions/PublicKey"
+              }
+            },
+            {
+              "name": "transcript_hash",
+              "type_schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/DkgTranscriptHash"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             }
           ]
@@ -2455,7 +2542,7 @@ expression: abi
       },
       {
         "name": "vote_reshared",
-        "doc": " Casts a vote for the successful resharing of the attempt identified by `key_event_id`.\n\n The effect of this method is either:\n  - Returns error (which aborts with no changes), if there is no active key resharing attempt\n    (including if the attempt timed out), if the signer is not a participant, or if the\n    key_event_id corresponds to a different domain, different epoch, or different attempt\n    from the current key resharing attempt.\n  - Returns Ok(()), with one of the following changes:\n    - A vote has been collected but we don't have enough votes yet.\n    - Everyone has now voted; the state transitions into resharing the key for the next\n      domain.\n    - Same as the last case, except that all domains' keys have been reshared now, and the\n      state transitions into Running with the newly reshared keys.",
+        "doc": " Casts a vote for the successful resharing of the attempt identified by `key_event_id`.\n\n `transcript_hash` is the hash of the DKG transcript the signer observed. A vote without a\n hash is accepted next to any hash for now.\n\n The effect of this method is either:\n  - Returns error (which aborts with no changes), if there is no active key resharing attempt\n    (including if the attempt timed out), if the signer is not a participant, or if the\n    key_event_id corresponds to a different domain, different epoch, or different attempt\n    from the current key resharing attempt.\n  - Returns Ok(()), with one of the following changes:\n    - A vote has been collected but we don't have enough votes yet.\n    - This vote is for a transcript hash that disagrees from an earlier voted transcript\n      hash, causing the attempt to abort; another call to\n      [`Self::start_reshare_instance`] is then necessary.\n    - Everyone has now voted; the state transitions into resharing the key for the next\n      domain.\n    - Same as the last case, except that all domains' keys have been reshared now, and the\n      state transitions into Running with the newly reshared keys.",
         "kind": "call",
         "params": {
           "serialization_type": "json",
@@ -2464,6 +2551,19 @@ expression: abi
               "name": "key_event_id",
               "type_schema": {
                 "$ref": "#/definitions/KeyEventId"
+              }
+            },
+            {
+              "name": "transcript_hash",
+              "type_schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/DkgTranscriptHash"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             }
           ]
@@ -2506,7 +2606,7 @@ expression: abi
       },
       {
         "name": "vote_update_foreign_chain_providers",
-        "doc": " Vote on per-chain RPC provider whitelist state. The input is keyed by\n [`ForeignChain`](dtos::ForeignChain); each [`ChainEntry`](dtos::ChainEntry) value carries the proposed full provider list\n and the RPC response quorum for that chain. The chain's stored state is replaced\n once the protocol's signing threshold of participants has voted the same\n `(providers, quorum)` pair. [`NonEmptyBTreeMap`](near_mpc_bounded_collections::NonEmptyBTreeMap) enforces a non-empty batch and\n at-most-one entry per chain at deserialize time.",
+        "doc": " Vote on per-chain RPC provider whitelist state. The input is keyed by\n [`ForeignChain`](dtos::ForeignChain); each [`ChainEntry`](dtos::ChainEntry) value carries the proposed full provider list\n and the RPC response quorum for that chain. The chain's stored state is replaced\n once the governance threshold of participants has voted the same\n `(providers, quorum)` pair. [`NonEmptyBTreeMap`](near_mpc_bounded_collections::NonEmptyBTreeMap) enforces a non-empty batch and\n at-most-one entry per chain at deserialize time.",
         "kind": "call",
         "params": {
           "serialization_type": "json",
@@ -2546,24 +2646,6 @@ expression: abi
       "title": "String",
       "type": "string",
       "definitions": {
-        "AddDomainsVotes": {
-          "description": "Votes for adding new domains.",
-          "type": "object",
-          "required": [
-            "proposal_by_account"
-          ],
-          "properties": {
-            "proposal_by_account": {
-              "type": "object",
-              "additionalProperties": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/definitions/DomainConfig"
-                }
-              }
-            }
-          }
-        },
         "AllowedMpcDockerImageHash": {
           "type": "object",
           "required": [
@@ -3239,6 +3321,17 @@ expression: abi
               "format": "uint64",
               "minimum": 0.0
             },
+            "migration_genesis_hash": {
+              "description": "Genesis hash that the contract stores when this config is applied, if it has none.",
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/GenesisHash"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "remove_non_participant_tee_verifier_votes_tera_gas": {
               "description": "Prepaid gas for a `remove_non_participant_tee_verifier_votes` call.",
               "type": "integer",
@@ -3308,6 +3401,12 @@ expression: abi
               ]
             }
           }
+        },
+        "DkgTranscriptHash": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 64,
+          "pattern": "^[0-9a-fA-F]+$"
         },
         "DockerImageHash": {
           "type": "string",
@@ -3556,29 +3655,40 @@ expression: abi
           }
         },
         "ForeignChain": {
-          "type": "string",
-          "enum": [
-            "Solana",
-            "Bitcoin",
-            "Ethereum",
-            "Base",
-            "Bnb",
-            "Arbitrum",
-            "Abstract",
-            "Starknet",
-            "Polygon",
-            "HyperEvm",
-            "Ton",
-            "Aptos",
-            "Sui",
-            "Avalanche",
-            "Adi",
-            "Fogo"
+          "oneOf": [
+            {
+              "type": "string",
+              "enum": [
+                "Solana",
+                "Bitcoin",
+                "Ethereum",
+                "Base",
+                "Bnb",
+                "Arbitrum",
+                "Starknet",
+                "Polygon",
+                "HyperEvm",
+                "Ton",
+                "Aptos",
+                "Sui",
+                "Avalanche",
+                "Adi",
+                "Fogo"
+              ]
+            },
+            {
+              "description": "Abstract has shut down: nodes reject requests for it. Kept so that the Borsh discriminants of the later variants don't shift.",
+              "type": "string",
+              "enum": [
+                "Abstract"
+              ]
+            }
           ]
         },
         "ForeignChainRpcRequest": {
           "oneOf": [
             {
+              "description": "Abstract has shut down: nodes reject requests for it. Kept so that the Borsh discriminants of the later variants don't shift.",
               "type": "object",
               "required": [
                 "Abstract"
@@ -3786,6 +3896,10 @@ expression: abi
           "additionalProperties": {
             "$ref": "#/definitions/ForeignChainsConfig"
           }
+        },
+        "GenesisHash": {
+          "description": "Hash of the genesis block of a NEAR chain, which identifies the chain. Its text form is base58, as nearcore prints it.",
+          "type": "string"
         },
         "GovernanceThreshold": {
           "description": "Network-wide governance threshold (`k`): the minimum number of participants that must agree to approve a governance action (participant set changes, resharing, parameter updates). Distinct from a domain's [`ReconstructionThreshold`], the per-domain `t` needed to reconstruct a key.",
@@ -4081,6 +4195,7 @@ expression: abi
               "$ref": "#/definitions/EpochId"
             },
             "instance": {
+              "description": "The attempt active at the queried block height, if any.",
               "anyOf": [
                 {
                   "$ref": "#/definitions/KeyEventInstance"
@@ -4839,15 +4954,11 @@ expression: abi
           "description": "State when the contract is ready for signature operations.",
           "type": "object",
           "required": [
-            "add_domains_votes",
             "domains",
             "keyset",
             "parameters"
           ],
           "properties": {
-            "add_domains_votes": {
-              "$ref": "#/definitions/AddDomainsVotes"
-            },
             "domains": {
               "$ref": "#/definitions/DomainRegistry"
             },

@@ -16,7 +16,7 @@ pub use account_id::AccountId;
 pub use key_state::{AttemptId, EpochId, KeyEventId};
 pub use participant_count::ParticipantCount;
 pub use participant_id::ParticipantId;
-pub use threshold::{GovernanceThreshold, ReconstructionThreshold};
+pub use threshold::{GovernanceThreshold, ReconstructionThreshold, SigningThreshold};
 pub use yield_index::YieldIndex;
 
 /// Re-exports used by the [`define_hash!`] macro. Not part of the public API.

@@ -3,8 +3,6 @@
 
 use borsh::{BorshDeserialize, BorshSerialize};
 use curve25519_dalek::EdwardsPoint;
-#[cfg(any(test, feature = "test-utils"))]
-use k256::elliptic_curve::Group as _;
 use k256::elliptic_curve::{group::GroupEncoding, subtle::CtOption};
 use serde::{Deserialize, Serialize};
 
@@ -73,7 +71,7 @@ impl BorshDeserialize for SerializableEdwardsPoint {
 
 #[cfg(any(test, feature = "test-utils"))]
 impl SerializableEdwardsPoint {
-    pub fn random(rng: impl rand::RngCore) -> Self {
-        Self(EdwardsPoint::random(rng))
+    pub fn random(mut rng: impl rand::Rng) -> Self {
+        Self(EdwardsPoint::random(&mut rng))
     }
 }

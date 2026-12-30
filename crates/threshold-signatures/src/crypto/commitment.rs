@@ -1,4 +1,4 @@
-use rand_core::CryptoRngCore;
+use rand_core::CryptoRng;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use subtle::{Choice, ConstantTimeEq};
@@ -27,11 +27,12 @@ impl Commitment {
     /// Computes the commitment using a randomizer as follows
     /// `SHA256(COMMIT_LABEL` || randomness || `START_LABEL` || msgpack(value))
     fn compute<T: Serialize>(val: &T, r: &Randomness) -> Result<Self, ProtocolError> {
+        let encoded = rmp_serde::encode::to_vec(val).map_err(|_| ProtocolError::ErrorEncoding)?;
         let mut hasher = Sha256::new();
         hasher.update(NEAR_COMMIT_LABEL);
         hasher.update(r.as_ref());
         hasher.update(START_LABEL);
-        rmp_serde::encode::write(&mut hasher, val).map_err(|_| ProtocolError::ErrorEncoding)?;
+        hasher.update(encoded);
         Ok(Self(hasher.finalize().into()))
     }
 
@@ -55,7 +56,7 @@ impl ConstantTimeEq for Commitment {
 ///
 /// This value will need to be sent when opening the commitment to allow
 /// others to check that the opening is valid.
-pub fn commit<T: Serialize, R: CryptoRngCore>(
+pub fn commit<T: Serialize, R: CryptoRng>(
     rng: &mut R,
     val: &T,
 ) -> Result<(Commitment, Randomness), ProtocolError> {
@@ -71,13 +72,11 @@ mod test {
 
     use crate::test_utils::MockCryptoRng;
 
-    use super::commit;
-
     #[test]
     fn test_commitment_is_valid() {
         let mut rng = MockCryptoRng::seed_from_u64(42);
         let val = "Committed value";
-        let (c, r) = commit(&mut rng, &val).unwrap();
+        let (c, r) = super::commit(&mut rng, &val).unwrap();
         assert!(c.check(&val, &r).unwrap());
     }
 
@@ -85,10 +84,10 @@ mod test {
     fn test_commitment_is_invalid() {
         let mut rng = MockCryptoRng::seed_from_u64(42);
         let val1 = "Committed value";
-        let (c1, r1) = commit(&mut rng, &val1).unwrap();
+        let (c1, r1) = super::commit(&mut rng, &val1).unwrap();
 
         let val2 = "Another committed value";
-        let (c2, r2) = commit(&mut rng, &val2).unwrap();
+        let (c2, r2) = super::commit(&mut rng, &val2).unwrap();
 
         assert!(!c1.check(&val1, &r2).unwrap());
         assert!(!c1.check(&val2, &r1).unwrap());

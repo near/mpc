@@ -6,20 +6,22 @@ use crate::network::wire_format::{CKDTaskId, MpcTaskId};
 use std::{collections::HashMap, sync::Arc};
 
 use mpc_primitives::domain::DomainId;
+use threshold_signatures::DkgOutput;
 use threshold_signatures::confidential_key_derivation::{
-    BLS12381SHA256, ElementG1, KeygenOutput, SigningShare, VerifyingKey,
+    BLS12381SHA256, ElementG1, SigningShare, VerifyingKey,
 };
 
 use threshold_signatures::ReconstructionThreshold as TSReconstructionThreshold;
 
 use mpc_node_config::ConfigFile;
+use zeroize::Zeroizing;
 
 use crate::{
     config::{MpcConfig, ParticipantsConfig},
     network::{MeshNetworkClient, NetworkTaskChannel},
     providers::{DomainKeyshare, SignatureProvider},
     storage::CKDRequestStorage,
-    types::SignatureId,
+    types::CKDId,
 };
 
 #[derive(Clone)]
@@ -61,13 +63,14 @@ impl CKDProvider {
 impl SignatureProvider for CKDProvider {
     type PublicKey = VerifyingKey;
     type SecretShare = SigningShare;
-    type KeygenOutput = KeygenOutput;
+    type DkgOutput = DkgOutput<BLS12381SHA256>;
     type Signature = (ElementG1, ElementG1);
     type TaskId = CKDTaskId;
+    type RequestId = CKDId;
 
     async fn make_signature(
         &self,
-        id: SignatureId,
+        id: CKDId,
     ) -> anyhow::Result<(Self::Signature, Self::PublicKey)> {
         self.make_ckd_leader(id).await
     }
@@ -75,18 +78,18 @@ impl SignatureProvider for CKDProvider {
     async fn run_key_generation_client(
         reconstruction_threshold: TSReconstructionThreshold,
         channel: NetworkTaskChannel,
-    ) -> anyhow::Result<Self::KeygenOutput> {
+    ) -> anyhow::Result<Self::DkgOutput> {
         Self::run_key_generation_client_internal(reconstruction_threshold, channel).await
     }
 
     async fn run_key_resharing_client(
         new_reconstruction_threshold: TSReconstructionThreshold,
         old_reconstruction_threshold: TSReconstructionThreshold,
-        key_share: Option<SigningShare>,
+        key_share: Option<Zeroizing<SigningShare>>,
         public_key: VerifyingKey,
         old_participants: &ParticipantsConfig,
         channel: NetworkTaskChannel,
-    ) -> anyhow::Result<Self::KeygenOutput> {
+    ) -> anyhow::Result<Self::DkgOutput> {
         Self::run_key_resharing_client_internal(
             new_reconstruction_threshold,
             old_reconstruction_threshold,
@@ -108,7 +111,7 @@ impl SignatureProvider for CKDProvider {
                     anyhow::bail!("Key resharing rejected in normal node operation");
                 }
                 CKDTaskId::Ckd { id } => {
-                    self.make_ckd_follower(channel, id).await?;
+                    self.make_ckd_follower(channel, id.into()).await?;
                 }
             },
             _ => anyhow::bail!(

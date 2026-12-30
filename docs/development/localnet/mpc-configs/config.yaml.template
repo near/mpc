@@ -16,7 +16,6 @@ signature:
 indexer:
   validate_genesis: false
   sync_mode: Latest
-  concurrency: 1
   mpc_contract_id: mpc-contract.test.near
   finality: optimistic
 ckd:
@@ -33,15 +32,6 @@ foreign_chains:
     providers:
       public:
         rpc_url: "https://bitcoin-rpc.publicnode.com"
-        auth:
-          kind: none
-  abstract:
-    timeout_sec: 30
-    max_retries: 3
-    expected_network_fingerprint: "2741" # Abstract mainnet; testnet: "11124"
-    providers:
-      public:
-        rpc_url: "https://api.mainnet.abs.xyz"
         auth:
           kind: none
   starknet:

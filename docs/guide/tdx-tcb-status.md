@@ -15,11 +15,15 @@ attestation-cli README.
 
 ## When you are about to be out of date
 
-A demoted `Intel early` row under an `UpToDate` `Intel standard` row is this same
-problem before it lands: Intel has published the evaluation data set your
-platform fails and has not yet promoted it. Nothing is rejected and the command
-still exits 0, but everything below applies, and Intel announces no promotion
-dates, so treat the row as the notice.
+A demoted row below an `UpToDate` `Intel standard` row, whether `Intel early` or
+one of the `Intel set N` rows between them, is this same problem before it
+lands: Intel has published the evaluation data set your platform fails and has
+not yet promoted it. Nothing is rejected and the command still exits 0, but
+everything below applies, and Intel announces no promotion dates, so treat the
+row as the notice. The line under the rows names the lowest set your platform
+fails, and that row's shortfall lines are what to fix first: `Intel early` is
+only the newest set, and a set between can ask for less, such as a TDX module
+update with no BIOS change.
 
 ## When you are out of date
 
@@ -77,7 +81,7 @@ with no need to wait for it to sync. Then:
   against collateral it fetches from Intel as it runs, and `tee_tcb_svn` must
   differ from before, which is what confirms the platform moved and not just the
   collateral. Re-running the step 2 commands says whether the firmware itself
-  changed. Check the `Intel early` row while you are there, or re-run with
+  changed. Check the rows below it while you are there, or re-run with
   `--evaluation-data-set early` for a plain pass or fail: an update that clears
   only the current set leaves you doing this again at the next promotion.
 - Within the hour, `get_attestation` should show an `accepted_at_seconds` later
@@ -100,15 +104,15 @@ TCB info on its own schedule: when it publishes a *TCB recovery*, platforms that
 cleared the bar yesterday stop clearing it today, with nothing changed on your
 side.
 
-Nothing reaches out to warn you: the `Intel early` row is the advance notice,
-and only when someone runs the check. Once the promotion lands, the node logs
-the rejection every attempt (see [Symptoms](#symptoms)) and keeps submitting
-hourly, the contract rejects every submission, the stored attestation expires
-with the collateral of the last accepted one (Intel's earliest `nextUpdate`, at
-most 30 days after that collateral was issued), and `verify_tee` then stops the
-contract from accepting signature requests until your node attests again or a
-vote removes it from the participant set. It becomes a network problem, not
-only yours.
+Nothing reaches out to warn you: the rows below `Intel standard` are the advance
+notice, and only when someone runs the check. Once the promotion lands, the node
+logs the rejection every attempt (see [Symptoms](#symptoms)) and keeps
+submitting hourly, the contract rejects every submission, the stored attestation
+expires with the collateral of the last accepted one (Intel's earliest
+`nextUpdate`, at most 30 days after that collateral was issued), and
+`verify_tee` then stops the contract from accepting signature requests until
+your node attests again or a vote removes it from the participant set. It
+becomes a network problem, not only yours.
 
 ### Symptoms
 

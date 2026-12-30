@@ -1,0 +1,5 @@
+---
+source: crates/threshold-signatures/src/crypto/session_id.rs
+expression: "hex::encode(serialized)"
+---
+dc0020ccc7cce17d52ccdfcca0ccdf46ccb51bcc92cc8bccb9726bcca6ccf2cccecc9c78655d4cccd038cc94ccfc5fccc716ccb7ccf9

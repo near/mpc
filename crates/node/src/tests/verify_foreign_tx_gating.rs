@@ -2,9 +2,8 @@ use crate::indexer::fake::FakeIndexerManager;
 use crate::indexer::participants::ContractState;
 use crate::p2p::testing::port_seed;
 use crate::tests::{
-    DEFAULT_BLOCK_TIME, DEFAULT_MAX_PROTOCOL_WAIT_TIME, DEFAULT_MAX_SIGNATURE_WAIT_TIME,
-    IntegrationTestSetup, every_node_owns_triples, request_verify_foreign_tx_and_await_response,
-    wait_and_assert_registrations, wait_until,
+    self, DEFAULT_BLOCK_TIME, DEFAULT_MAX_PROTOCOL_WAIT_TIME, DEFAULT_MAX_SIGNATURE_WAIT_TIME,
+    IntegrationTestSetup,
 };
 use crate::tracking::AutoAbortTask;
 use httpmock::prelude::*;
@@ -19,6 +18,7 @@ use near_mpc_contract_interface::types::{
     Protocol, ProviderConfig, ProviderId, ReconstructionThreshold,
 };
 use near_time::Clock;
+use rand::{SeedableRng, rngs::StdRng};
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU64;
 use std::time::Duration;
@@ -120,7 +120,6 @@ fn ethereum_only_config(rpc_url: &str) -> ForeignChainsConfig {
         }),
         solana: None,
         bitcoin: None,
-        abstract_chain: None,
         starknet: None,
         bnb: None,
         base: None,
@@ -148,6 +147,7 @@ fn ethereum_only_config(rpc_url: &str) -> ForeignChainsConfig {
 #[test_log::test]
 #[expect(non_snake_case)]
 async fn verify_foreign_tx__should_only_be_served_while_chain_is_available() {
+    let mut rng = StdRng::seed_from_u64(42);
     const NUM_PARTICIPANTS: usize = 4;
     const THRESHOLD: usize = 3;
     const TXN_DELAY_BLOCKS: u64 = 1;
@@ -166,6 +166,7 @@ async fn verify_foreign_tx__should_only_be_served_while_chain_is_available() {
         TXN_DELAY_BLOCKS,
         port_seed::VERIFY_FOREIGN_TX_GATING_TEST,
         DEFAULT_BLOCK_TIME,
+        &mut rng,
     );
     for config in &mut setup.configs {
         config.config.foreign_chains = ethereum_only_config(&rpc_mock.base_url());
@@ -201,12 +202,13 @@ async fn verify_foreign_tx__should_only_be_served_while_chain_is_available() {
 
     // Sanity: the request is served while Ethereum is available.
     assert!(
-        request_verify_foreign_tx_and_await_response(
+        tests::request_verify_foreign_tx_and_await_response(
             &mut setup.indexer,
             "user0",
             &foreign_tx_domain,
             [42u8; 32],
             DEFAULT_MAX_SIGNATURE_WAIT_TIME,
+            &mut rng,
         )
         .await
         .is_some()
@@ -240,26 +242,27 @@ async fn verify_foreign_tx__should_only_be_served_while_chain_is_available() {
 
     // Then
     assert!(
-        request_verify_foreign_tx_and_await_response(
+        tests::request_verify_foreign_tx_and_await_response(
             &mut setup.indexer,
             "user0",
             &foreign_tx_domain,
             [43u8; 32],
             NO_RESPONSE_WAIT,
+            &mut rng,
         )
         .await
         .is_none()
     );
     // All nodes run in-process, so parked requests are visible in the
-    // process-global counter: with no supporters for Ethereum, refinement
-    // leaves no eligible leader and the request parks instead of being
-    // attempted and rejected.
+    // process-global counter: with no supporters for Ethereum, the request
+    // has no leader candidate and parks instead of being attempted and
+    // rejected.
     assert!(
         crate::requests::metrics::MPC_NUM_REQUESTS_WITHOUT_REFINED_LEADER_TOTAL
             .with_label_values(&["verify_foreign_tx", "ethereum"])
             .get()
             > parked_before,
-        "expected the request to park with no refined eligible leader"
+        "expected the request to park with no leader candidate"
     );
 }
 
@@ -280,6 +283,7 @@ const FOREIGN_TX_CLUSTER_SIZE: usize = 4;
 /// triples.
 async fn must_start_foreign_tx_cluster(
     whitelist: fn(&str) -> BTreeMap<ForeignChain, ChainEntry>,
+    rng: &mut impl rand::CryptoRng,
 ) -> ForeignTxCluster {
     const NUM_PARTICIPANTS: usize = FOREIGN_TX_CLUSTER_SIZE;
     const THRESHOLD: usize = 3;
@@ -297,6 +301,7 @@ async fn must_start_foreign_tx_cluster(
         TXN_DELAY_BLOCKS,
         port_seed::VERIFY_FOREIGN_TX_RPC_QUORUM_TEST,
         DEFAULT_BLOCK_TIME,
+        rng,
     );
     for config in &mut setup.configs {
         config.config.foreign_chains = ethereum_only_config(&rpc_mock.base_url());
@@ -326,8 +331,8 @@ async fn must_start_foreign_tx_cluster(
         )
         .await
         .expect("timeout waiting for keygen to complete");
-    wait_until(
-        || every_node_owns_triples(NUM_PARTICIPANTS),
+    tests::wait_until(
+        || tests::every_node_owns_triples(NUM_PARTICIPANTS),
         "every node to own triples",
     )
     .await;
@@ -348,9 +353,15 @@ async fn must_start_foreign_tx_cluster(
 #[expect(non_snake_case)]
 async fn verify_foreign_tx__should_not_be_served_when_local_providers_are_below_the_rpc_quorum() {
     // Given
-    let mut cluster = must_start_foreign_tx_cluster(ethereum_whitelist_out_of_reach).await;
-    wait_and_assert_registrations(&cluster.indexer, FOREIGN_TX_CLUSTER_SIZE, &BTreeSet::new())
-        .await;
+    let mut rng = StdRng::seed_from_u64(42);
+    let mut cluster =
+        must_start_foreign_tx_cluster(ethereum_whitelist_out_of_reach, &mut rng).await;
+    tests::wait_and_assert_registrations(
+        &cluster.indexer,
+        FOREIGN_TX_CLUSTER_SIZE,
+        &BTreeSet::new(),
+    )
+    .await;
     {
         let mut contract = cluster.indexer.contract_mut().await;
         for account in ["test0", "test1", "test2"] {
@@ -364,12 +375,13 @@ async fn verify_foreign_tx__should_not_be_served_when_local_providers_are_below_
         crate::metrics::MPC_NUM_VERIFY_FOREIGN_TX_NO_RPC_QUORUM_REJECTIONS.get();
 
     // When
-    let response = request_verify_foreign_tx_and_await_response(
+    let response = tests::request_verify_foreign_tx_and_await_response(
         &mut cluster.indexer,
         "user0",
         &cluster.domain,
         [42u8; 32],
         NO_RESPONSE_WAIT,
+        &mut rng,
     )
     .await;
 

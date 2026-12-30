@@ -5,6 +5,264 @@ All notable changes to this project will be documented in this file.
 
 This changelog is maintained using [git-cliff](https://git-cliff.org/) and [conventional commits](https://www.conventionalcommits.org/en/v1.0.0/).
 
+## [3.20.0] - 2026-12-04
+
+### 🚀 Features
+
+- [#4955](https://github.com/near/mpc/pull/4955)(@gilcu3): *(contract)* Remove kickout mechanism and enable initialization with attestation (#4955)
+
+- [#5219](https://github.com/near/mpc/pull/5219)(@gilcu3): Add current_keyset view for backup-cli (#5219)
+
+- [#4658](https://github.com/near/mpc/pull/4658)(@haiyuechen-nearone): *(node)* Judge foreign chain health against the whitelist (#4658)
+
+- [#5037](https://github.com/near/mpc/pull/5037)(@barakeinav1): *(launcher)* Measure the MPC image into RTMR3 with dstack-util extend on dstack 0.6 (#5037)
+
+- [#5220](https://github.com/near/mpc/pull/5220)(@gilcu3): *(node)* Add priorities for p2p control messages (#5220)
+
+- [#5104](https://github.com/near/mpc/pull/5104)(@pbeza): *(tee)* Pin the chain's genesis hash in the launcher compose (#5104)
+
+- [#5242](https://github.com/near/mpc/pull/5242)(@gilcu3): *(contract)* Require only threshold votes for proposing new participant sets (#5242)
+
+- [#4873](https://github.com/near/mpc/pull/4873)(@SimonRastikian): *(contract)* Report add-domains votes by proposal hash in state() (#4873)
+
+- [#5284](https://github.com/near/mpc/pull/5284)(@kevindeforth): *(chain-gateway)* Expose the streamer's progress as metrics (#5284)
+
+- [#5290](https://github.com/near/mpc/pull/5290)(@kevindeforth): *(chain-gateway)* Report transaction metadata (#5290)
+
+- [#5296](https://github.com/near/mpc/pull/5296)(@pbeza): *(contract)* Set a missing genesis hash from the config on migration (#5296)
+
+- [#5306](https://github.com/near/mpc/pull/5306)(@barakeinav1): *(attestation-cli)* Default to the dstack 0.6.5 measurements, keep accepting 0.5.8 (#5306)
+
+- [#5322](https://github.com/near/mpc/pull/5322)(@kevindeforth): *(chain-gateway)* Count receipt outcomes and unconvertible predecessors (#5322)
+
+- [#5336](https://github.com/near/mpc/pull/5336)(@gilcu3): Delete old keyshares from storage (#5336)
+
+- [#4685](https://github.com/near/mpc/pull/4685)(@AmHelm): Add blaire and blaire-interface crates with types and traits (#4685)
+
+- [#5487](https://github.com/near/mpc/pull/5487)(@gilcu3): Preserve also the previous epoch material when pruning (#5487)
+
+
+### 🐛 Bug Fixes
+
+- [#5099](https://github.com/near/mpc/pull/5099)(@pbeza): *(node)* Export keyshares only once the contract confirms the node's account (#5099)
+
+- [#5151](https://github.com/near/mpc/pull/5151)(@gilcu3): Ensure release prep PR points to the correct release branch, and the commit is correct (#5151)
+
+- [#4982](https://github.com/near/mpc/pull/4982)(@pbeza): *(tee)* Take the contract id from the measured launcher compose instead of the user config (#4982)
+
+- [#5100](https://github.com/near/mpc/pull/5100)(@pbeza): *(launcher)* Take the node's home directory from the measured launcher instead of the user config (#5100)
+
+- [#5231](https://github.com/near/mpc/pull/5231)(@gilcu3): Simulated benchmark should consider Wait for poke (#5231)
+
+- [#5304](https://github.com/near/mpc/pull/5304)(@kevindeforth): *(contract)* Drop a timed out key event instance from the state view (#5304)
+
+- [#5350](https://github.com/near/mpc/pull/5350)(@SimonRastikian): *(crypto)* Zeroize the old signing share in keygen and reshare (#5350)
+
+- [#5352](https://github.com/near/mpc/pull/5352)(@SimonRastikian): *(node)* Zeroize plaintext keyshare buffers (#5352)
+
+- [#5351](https://github.com/near/mpc/pull/5351)(@SimonRastikian): *(crypto)* Zeroize the OT secrets used in triple generation (#5351)
+
+- [#5369](https://github.com/near/mpc/pull/5369)(@yash251): *(threshold-signatures)* Reject the identity public key in ECDSA verify (#5369)
+
+- [#5451](https://github.com/near/mpc/pull/5451)(@pbeza): *(tee)* Run the MPC container non-root and read-only, and restrict its NEAR init settings (#5451)
+
+- [#5401](https://github.com/near/mpc/pull/5401)(@pbeza): *(launcher)* Run the MPC node only after the launcher checks and measures it (#5401)
+
+
+### 💼 Other
+
+- [#5240](https://github.com/near/mpc/pull/5240)(@netrome): Exclude unused crates from OSS scanner build (#5240)
+
+- [#5262](https://github.com/near/mpc/pull/5262)(@netrome): *(oss-scanner)* Use clang instead of gcc (#5262)
+
+- [#5272](https://github.com/near/mpc/pull/5272)(@netrome): *(oss-scanner)* Dynamically link openssl instead of vendoring (#5272)
+
+
+### 🚜 Refactor
+
+- [#5109](https://github.com/near/mpc/pull/5109)(@haiyuechen-nearone): *(interface)* Move the foreign tx sign payload into its own file (#5109)
+
+- [#5110](https://github.com/near/mpc/pull/5110)(@haiyuechen-nearone): *(interface)* Move the EVM, SVM and Bitcoin types into a chains module (#5110)
+
+- [#5111](https://github.com/near/mpc/pull/5111)(@haiyuechen-nearone): *(interface)* Move the TON types into the chains module (#5111)
+
+- [#5112](https://github.com/near/mpc/pull/5112)(@haiyuechen-nearone): *(interface)* Move the Aptos, Sui and Starknet types into the chains module (#5112)
+
+- [#5159](https://github.com/near/mpc/pull/5159)(@SimonRastikian): *(crypto)* Remove the unused batched variants of the CO15 base OT (#5159)
+
+- [#5039](https://github.com/near/mpc/pull/5039)(@SimonRastikian): *(contract)* Reach the active key event through state accessors instead of forwarders (#5039)
+
+- [#5246](https://github.com/near/mpc/pull/5246)(@SimonRastikian): *(contract)* Access the running state through methods instead of its fields (#5246)
+
+- [#5243](https://github.com/near/mpc/pull/5243)(@KhomDev): *(node)* Rename IncomingConnection to IncomingConnectionInfo (#5243)
+
+- [#5256](https://github.com/near/mpc/pull/5256)(@haiyuechen-nearone): Simplify the foreign chain health judge and drop iter_chains (#5256)
+
+- [#4874](https://github.com/near/mpc/pull/4874)(@SimonRastikian): *(contract)* Store add-domains votes hash-only on MpcContract (#4874)
+
+- [#5318](https://github.com/near/mpc/pull/5318)(@kevindeforth): *(node)* Read the genesis hash through the chain gateway (#5318)
+
+- [#5331](https://github.com/near/mpc/pull/5331)(@kevindeforth): *(node)* Submit transactions through the chain gateway (#5331)
+
+- [#5353](https://github.com/near/mpc/pull/5353)(@SimonRastikian): *(node)* Make the backup encryption key a zeroizing AesKey (#5353)
+
+- [#5354](https://github.com/near/mpc/pull/5354)(@SimonRastikian): *(node)* Make the local storage key a zeroizing AesKey (#5354)
+
+- [#5380](https://github.com/near/mpc/pull/5380)(@haiyuechen-nearone): *(foreign-chain-health-check)* Split the report types and test fixtures out of probe.rs (#5380)
+
+- [#5387](https://github.com/near/mpc/pull/5387)(@haiyuechen-nearone): *(foreign-chain-inspector)* Move judging the fan out answers in a separate function (#5387)
+
+- [#5366](https://github.com/near/mpc/pull/5366)(@pbeza): Extract shared SecretDB and keyshare storage setup for tests (#5366)
+
+- [#5391](https://github.com/near/mpc/pull/5391)(@haiyuechen-nearone): *(foreign-chain-inspector)* Pass the inspection deadline into the fan out (#5391)
+
+
+### 📚 Documentation
+
+- [#5132](https://github.com/near/mpc/pull/5132)(@SimonRastikian): *(crypto)* Fix the description of the correlated OT extension (#5132)
+
+- [#5195](https://github.com/near/mpc/pull/5195)(@pbeza): Ask agents to avoid duplicated tests in `AGENTS.md` (#5195)
+
+- [#5196](https://github.com/near/mpc/pull/5196)(@SimonRastikian): *(crypto)* Fix the MtA description in the triples doc (#5196)
+
+- [#5214](https://github.com/near/mpc/pull/5214)(@pbeza): Bring the backup service attestation design up to date with the contract (#5214)
+
+- [#4584](https://github.com/near/mpc/pull/4584)(@haiyuechen-nearone): Design for signed negative and inconclusive foreign tx outcomes (#4584)
+
+- [#5311](https://github.com/near/mpc/pull/5311)(@gilcu3): Add proactive security doc (#5311)
+
+- [#5362](https://github.com/near/mpc/pull/5362)(@SimonRastikian): Require zeroizing secrets in AGENTS.md (#5362)
+
+- [#5347](https://github.com/near/mpc/pull/5347)(@pbeza): Prefer strict equality over `.contains()` in test assertions (#5347)
+
+- [#5468](https://github.com/near/mpc/pull/5468)(@barakeinav1): Dstack 0.6.5 paths in the TDX guide (#5468)
+
+- [#5270](https://github.com/near/mpc/pull/5270)(@haiyuechen-nearone): Rewrite the foreign chain RPC providers section of the operator metrics guide (#5270)
+
+- [#5210](https://github.com/near/mpc/pull/5210)(@SimonRastikian): *(crypto)* Specify the PVW08 messy-mode batch random OT (#5210)
+
+
+### ⚡ Performance
+
+- [#5226](https://github.com/near/mpc/pull/5226)(@gilcu3): Select better batch size for triples (#5226)
+
+
+### 🧪 Testing
+
+- [#5179](https://github.com/near/mpc/pull/5179)(@pbeza): *(foreign-chain-inspector)* Consolidate the EVM and fan-out inspector tests with `rstest` (#5179)
+
+- [#5233](https://github.com/near/mpc/pull/5233)(@gilcu3): Add simulated clock benchmark for triple generation (#5233)
+
+- [#5235](https://github.com/near/mpc/pull/5235)(@pbeza): *(contract)* Reject values Docker Compose resolves at start-up in the launcher compose template (#5235)
+
+- [#5241](https://github.com/near/mpc/pull/5241)(@barakeinav1): Add a dstack 0.6.5 attestation fixture next to the 0.5.8 one (#5241)
+
+- [#5180](https://github.com/near/mpc/pull/5180)(@pbeza): *(foreign-chain-inspector)* Consolidate the SVM and Sui inspector tests with `rstest` (#5180)
+
+- [#5337](https://github.com/near/mpc/pull/5337)(@kevindeforth): *(chain-gateway)* Wait for the observer's streamer in the localnet (#5337)
+
+- [#5365](https://github.com/near/mpc/pull/5365)(@SimonRastikian): Share the SecretDB and keyshare storage setup across tests (#5365)
+
+- [#5404](https://github.com/near/mpc/pull/5404)(@haiyuechen-nearone): *(foreign-chain-health-check)* Consolidate the probe test fixtures (#5404)
+
+- [#5410](https://github.com/near/mpc/pull/5410)(@gilcu3): *(contract)* Derandomize state and environment test fixtures (#5410)
+
+- [#5405](https://github.com/near/mpc/pull/5405)(@haiyuechen-nearone): *(foreign-chain-health-check)* Fold the mock inspector probe tests into rstest cases (#5405)
+
+- [#5411](https://github.com/near/mpc/pull/5411)(@gilcu3): *(contract)* Derandomize the account and key generators (#5411)
+
+- [#5412](https://github.com/near/mpc/pull/5412)(@gilcu3): *(contract)* Derandomize sandbox tests (#5412)
+
+- [#5413](https://github.com/near/mpc/pull/5413)(@gilcu3): Derandomize remaining crates (#5413)
+
+- [#5414](https://github.com/near/mpc/pull/5414)(@gilcu3): Derandomize node and backup-cli tests (#5414)
+
+- [#5258](https://github.com/near/mpc/pull/5258)(@haiyuechen-nearone): *(foreign-chain-health-check)* Fold the httpmock probe tests into rstest cases (#5258)
+
+
+### ⚙️ Miscellaneous Tasks
+
+- [#5094](https://github.com/near/mpc/pull/5094)(@dependabot[bot]): Bump the github-actions group across 1 directory with 2 updates (#5094)
+
+- [#5128](https://github.com/near/mpc/pull/5128)(@dependabot[bot]): Bump the rust-minor-and-patch group across 1 directory with 2 updates (#5128)
+
+- [#5199](https://github.com/near/mpc/pull/5199)(@gilcu3): Bump rust toolchain to 1.100.0 (#5199)
+
+- [#5205](https://github.com/near/mpc/pull/5205)(@gilcu3): Update contract history and migration after 3.19.0 upgrade (#5205)
+
+- [#5009](https://github.com/near/mpc/pull/5009)(@r-near): Bump near-kit to 0.31.1 (#5009)
+
+- [#5211](https://github.com/near/mpc/pull/5211)(@dependabot[bot]): Bump the github-actions group across 1 directory with 4 updates (#5211)
+
+- [#5212](https://github.com/near/mpc/pull/5212)(@dependabot[bot]): Bump syn from 3.0.9 to 3.0.10 in the rust-minor-and-patch group (#5212)
+
+- [#5216](https://github.com/near/mpc/pull/5216)(@kevindeforth): E2e test uses typed account ids (#5216)
+
+- [#5223](https://github.com/near/mpc/pull/5223)(@gilcu3): Handle latest rustsec advisories (#5223)
+
+- [#5203](https://github.com/near/mpc/pull/5203)(@netrome): Add files for Anthropic's OSS scanner (#5203)
+
+- [#5229](https://github.com/near/mpc/pull/5229)(@gilcu3): *(node)* Get rid of LEGACY triple size (#5229)
+
+- [#5227](https://github.com/near/mpc/pull/5227)(@KhomDev): Move the PR comments GraphQL query into its own file (#5227)
+
+- [#5236](https://github.com/near/mpc/pull/5236)(@andrei-near): Scrub credentials from the review agent's commands and enable its sandbox (#5236)
+
+- [#5253](https://github.com/near/mpc/pull/5253)(@gilcu3): Handle more advisories, heapless and wasmtime (#5253)
+
+- [#5264](https://github.com/near/mpc/pull/5264)(@grafana-dashboard-exporter[bot]): Update exported Grafana dashboards (#5264)
+
+- [#4703](https://github.com/near/mpc/pull/4703)(@pbeza): *(node)* Drop the duplicate `inferno` version (#4703)
+
+- [#5286](https://github.com/near/mpc/pull/5286)(@kevindeforth): *(chain-gateway)* Port indexer wedge sync to chain-gateway (#5286)
+
+- [#5288](https://github.com/near/mpc/pull/5288)(@gilcu3): *(node)* Remove unused entropy from requests (#5288)
+
+- [#5299](https://github.com/near/mpc/pull/5299)(@dependabot[bot]): Bump the github-actions group across 1 directory with 2 updates (#5299)
+
+- [#5300](https://github.com/near/mpc/pull/5300)(@dependabot[bot]): Bump the rust-minor-and-patch group with 3 updates (#5300)
+
+- [#5323](https://github.com/near/mpc/pull/5323)(@gilcu3): Bump nearcore to 2.15.0-rc1 (#5323)
+
+- [#5326](https://github.com/near/mpc/pull/5326)(@kevindeforth): *(node)* Remove the /debug/blocks endpoint in favor of metrics (#5326)
+
+- [#5320](https://github.com/near/mpc/pull/5320)(@gilcu3): *(node)* Remove legacy keyshare support (#5320)
+
+- [#5334](https://github.com/near/mpc/pull/5334)(@grafana-dashboard-exporter[bot]): Update exported Grafana dashboards (#5334)
+
+- [#4702](https://github.com/near/mpc/pull/4702)(@pbeza): Replace `average` with `statrs` (#4702)
+
+- [#5285](https://github.com/near/mpc/pull/5285)(@barakeinav1): Move deploy configs and operator docs to dstack 0.6.5 (#5285)
+
+- [#5328](https://github.com/near/mpc/pull/5328)(@gilcu3): *(node)* Remove remnants of presignatures (#5328)
+
+- [#5014](https://github.com/near/mpc/pull/5014)(@barakeinav1): *(release)* Publish the TEE verifier wasm and its hash (#5014)
+
+- [#5408](https://github.com/near/mpc/pull/5408)(@netrome): Require qualified function imports (#5408)
+
+- [#5395](https://github.com/near/mpc/pull/5395)(@dependabot[bot]): Bump the rust-minor-and-patch group with 8 updates (#5395)
+
+- [#5396](https://github.com/near/mpc/pull/5396)(@dependabot[bot]): Bump near-kit from 0.31.1 to 0.33.1 (#5396)
+
+- [#5397](https://github.com/near/mpc/pull/5397)(@dependabot[bot]): Bump rstest from 0.28.0 to 0.29.0 (#5397)
+
+- [#5394](https://github.com/near/mpc/pull/5394)(@dependabot[bot]): Bump the github-actions group across 1 directory with 3 updates (#5394)
+
+- [#5398](https://github.com/near/mpc/pull/5398)(@dependabot[bot]): Bump dstack-sdk from 0.1.3 to 0.6.0 (#5398)
+
+- [#5433](https://github.com/near/mpc/pull/5433)(@kevindeforth): *(node)* Remove the indexer `concurrency` setting (#5433)
+
+- [#5440](https://github.com/near/mpc/pull/5440)(@kevindeforth): *(node)* Move node internal types out of handler.rs (#5440)
+
+- [#5471](https://github.com/near/mpc/pull/5471)(@gilcu3): Remove unused nearcore features (#5471)
+
+- [#5437](https://github.com/near/mpc/pull/5437)(@dependabot[bot]): Bump cookie from 0.18.2 to 0.18.3 in the cargo group across 1 directory (#5437)
+
+- [#5474](https://github.com/near/mpc/pull/5474)(@gilcu3): Avoid extra download in near-workspaces (#5474)
+
+- [#5476](https://github.com/near/mpc/pull/5476)(@gilcu3): *(launcher)* Ensure mpc node docker image has time to shutdown properly (#5476)
+
+
 ## [3.19.0] - 2026-11-12
 
 ### 🚀 Features

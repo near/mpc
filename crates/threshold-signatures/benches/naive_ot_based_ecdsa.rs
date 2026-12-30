@@ -2,13 +2,11 @@
 
 use criterion::{Criterion, criterion_group};
 mod bench_utils;
-use crate::bench_utils::{
-    MAX_MALICIOUS, SAMPLE_SIZE, ot_ecdsa_prepare_sign, ot_ecdsa_prepare_triples,
-};
+use crate::bench_utils::{MAX_MALICIOUS, SAMPLE_SIZE};
 use rand_core::SeedableRng;
 use threshold_signatures::{
     ReconstructionThreshold,
-    test_utils::{MockCryptoRng, run_protocol},
+    test_utils::{self, MockCryptoRng},
 };
 
 fn threshold() -> ReconstructionThreshold {
@@ -32,8 +30,10 @@ fn bench_triples(c: &mut Criterion) {
         format!("ot_ecdsa_triples_naive_MAX_MALICIOUS_{max_malicious}_PARTICIPANTS_{num}"),
         |b| {
             b.iter_batched(
-                || ot_ecdsa_prepare_triples(participants_num(), threshold, &mut rng),
-                |preps| run_protocol(preps.protocols).expect("protocol should complete"),
+                || bench_utils::ot_ecdsa_prepare_triples(participants_num(), threshold, &mut rng),
+                |preps| {
+                    test_utils::run_protocol(preps.protocols).expect("protocol should complete")
+                },
                 criterion::BatchSize::SmallInput,
             );
         },
@@ -47,9 +47,9 @@ fn bench_sign(c: &mut Criterion) {
     let max_malicious = *MAX_MALICIOUS;
     let threshold = threshold();
 
-    let preps = ot_ecdsa_prepare_triples(participants_num(), threshold, &mut rng);
-    let two_triples =
-        run_protocol(preps.protocols).expect("Running triple preparations should succeed");
+    let preps = bench_utils::ot_ecdsa_prepare_triples(participants_num(), threshold, &mut rng);
+    let two_triples = test_utils::run_protocol(preps.protocols)
+        .expect("Running triple preparations should succeed");
 
     let mut group = c.benchmark_group("sign");
     group.sample_size(*SAMPLE_SIZE);
@@ -57,8 +57,10 @@ fn bench_sign(c: &mut Criterion) {
         format!("ot_ecdsa_sign_naive_MAX_MALICIOUS_{max_malicious}_PARTICIPANTS_{num}"),
         |b| {
             b.iter_batched(
-                || ot_ecdsa_prepare_sign(&two_triples, threshold, &mut rng),
-                |preps| run_protocol(preps.protocols).expect("protocol should complete"),
+                || bench_utils::ot_ecdsa_prepare_sign(&two_triples, threshold, &mut rng),
+                |preps| {
+                    test_utils::run_protocol(preps.protocols).expect("protocol should complete")
+                },
                 criterion::BatchSize::SmallInput,
             );
         },

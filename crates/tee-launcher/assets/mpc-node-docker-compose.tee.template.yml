@@ -4,14 +4,17 @@ services:
   mpc-node:
     image: "{{IMAGE_NAME}}@{{MANIFEST_DIGEST}}"
     container_name: "{{CONTAINER_NAME}}"
-    restart: on-failure
+    user: "{{UID}}:{{UID}}"
+    read_only: true
+    tmpfs: /tmp
+    restart: "no"
+    stop_grace_period: 60s
     security_opt:
       - no-new-privileges:true
     ports: {{PORTS}}
     environment:
       - "DSTACK_ENDPOINT={{DSTACK_UNIX_SOCKET}}"
     volumes:
-      - /tapp:/tapp:ro
       - shared-volume:/mnt/shared
       - mpc-data:/data
       - "{{DSTACK_UNIX_SOCKET}}:{{DSTACK_UNIX_SOCKET}}"

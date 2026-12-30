@@ -27,37 +27,39 @@ use crate::deposits::{
     SUBMIT_CONTRACT_UPDATE_DEPOSIT_YOCTONEAR,
 };
 use crate::method_names::{
-    ALLOWED_DOCKER_IMAGE_HASHES, ALLOWED_FOREIGN_CHAIN_PROVIDERS, ALLOWED_LAUNCHER_COMPOSE_HASHES,
-    ALLOWED_LAUNCHER_IMAGE_HASHES, ALLOWED_OS_MEASUREMENTS, AVAILABLE_ATTESTATION_GRANTS,
-    CANCEL_NODE_MIGRATION, CLEAN_INVALID_ATTESTATIONS, CLEAN_TEE_STATUS, CONFIG,
-    CONTRACT_UPDATE_VOTES, CURRENT_KEYSET, DERIVED_PUBLIC_KEY, GET_ATTESTATION,
+    ADD_DOMAINS_VOTES, ALLOWED_DOCKER_IMAGE_HASHES, ALLOWED_FOREIGN_CHAIN_PROVIDERS,
+    ALLOWED_LAUNCHER_COMPOSE_HASHES, ALLOWED_LAUNCHER_IMAGE_HASHES, ALLOWED_OS_MEASUREMENTS,
+    AVAILABLE_ATTESTATION_GRANTS, CANCEL_NODE_MIGRATION, CLEAN_FOREIGN_CHAIN_DATA,
+    CLEAN_INVALID_ATTESTATIONS, CLEAN_TEE_STATUS, CLEANUP_ORPHANED_NODE_MIGRATIONS, CONFIG,
+    CONTRACT_UPDATE_VOTES, CURRENT_KEYSET, DERIVED_PUBLIC_KEY, GENESIS_HASH, GET_ATTESTATION,
     GET_AVAILABLE_FOREIGN_CHAINS, GET_FOREIGN_CHAINS_CONFIGS, GET_PENDING_CKD_REQUEST,
     GET_PENDING_REQUEST, GET_PENDING_VERIFY_FOREIGN_TX_REQUEST, GET_TEE_ACCOUNTS, INIT,
     INIT_RUNNING, LAUNCHER_HASH_VOTES, MIGRATE, MIGRATION_INFO, MPC_NODE_MANIFEST_DIGEST_VOTES,
     OS_MEASUREMENT_VOTES, PARAMETERS_VOTES, PREPAY_ATTESTATION_STORAGE, PUBLIC_KEY,
     REGISTER_BACKUP_SERVICE, REGISTER_FOREIGN_CHAINS_CONFIG, REMOVE_CONTRACT_UPDATE_VOTE,
-    REMOVE_NON_PARTICIPANT_CONTRACT_UPDATE_VOTES, REQUEST_APP_PRIVATE_KEY, RESPOND, RESPOND_CKD,
-    RESPOND_VERIFY_FOREIGN_TX, SIGN, START_KEYGEN_INSTANCE, START_NODE_MIGRATION,
-    START_RESHARE_INSTANCE, STATE, SUBMIT_CONTRACT_UPDATE, SUBMIT_PARTICIPANT_INFO,
-    TEE_VERIFIER_ACCOUNT_ID, TEE_VERIFIER_VOTES, UPDATE_PARTICIPANT_URL,
-    VERIFY_FOREIGN_TRANSACTION, VERIFY_TEE, VERSION, VOTE_ADD_DOMAINS, VOTE_ADD_LAUNCHER_HASH,
-    VOTE_ADD_OS_MEASUREMENT, VOTE_CANCEL_KEYGEN, VOTE_CANCEL_RESHARING, VOTE_CONTRACT_UPDATE,
-    VOTE_MPC_NODE_MANIFEST_DIGEST, VOTE_NEW_PARAMETERS, VOTE_PK, VOTE_RESHARED,
-    VOTE_TEE_VERIFIER_CHANGE, VOTE_UPDATE_FOREIGN_CHAIN_PROVIDERS,
+    REMOVE_NON_PARTICIPANT_CONTRACT_UPDATE_VOTES, REMOVE_NON_PARTICIPANT_TEE_VERIFIER_VOTES,
+    REQUEST_APP_PRIVATE_KEY, RESPOND, RESPOND_CKD, RESPOND_VERIFY_FOREIGN_TX, SIGN,
+    START_KEYGEN_INSTANCE, START_NODE_MIGRATION, START_RESHARE_INSTANCE, STATE,
+    SUBMIT_CONTRACT_UPDATE, SUBMIT_PARTICIPANT_INFO, TEE_VERIFIER_ACCOUNT_ID, TEE_VERIFIER_VOTES,
+    UPDATE_PARTICIPANT_URL, VERIFY_FOREIGN_TRANSACTION, VERIFY_TEE, VERSION, VOTE_ADD_DOMAINS,
+    VOTE_ADD_LAUNCHER_HASH, VOTE_ADD_OS_MEASUREMENT, VOTE_CANCEL_KEYGEN, VOTE_CANCEL_RESHARING,
+    VOTE_CONTRACT_UPDATE, VOTE_MPC_NODE_MANIFEST_DIGEST, VOTE_NEW_PARAMETERS, VOTE_PK,
+    VOTE_RESHARED, VOTE_TEE_VERIFIER_CHANGE, VOTE_UPDATE_FOREIGN_CHAIN_PROVIDERS,
 };
 use crate::types::{
-    AccountId, AllowedMpcDockerImageHash, Attestation, AuthenticatedParticipantId,
+    AccountId, AddDomainsVotes, AllowedMpcDockerImageHash, Attestation, AuthenticatedParticipantId,
     AvailableForeignChains, BackupServiceInfo, CKDAppPublicKey, CKDRequest, CKDRequestArgs,
     CKDResponse, ChainEntry, CodeHashesVotes, Config, DestinationNodeInfo, DomainConfig, DomainId,
     Ed25519PublicKey, EpochId, ExpectedMeasurements, ForeignChain, ForeignChainsConfig,
-    ForeignChainsConfigs, GovernanceThresholdParameters, GovernanceThresholdParametersVotes,
-    InitConfig, KeyEventId, Keyset, LauncherDockerComposeHash, LauncherHashVotes,
-    LauncherImageHash, MeasurementVotes, MigrationInfo, NodeImageHash, NodeInfo, ParticipantUrl,
-    ProposalHash, ProposedGovernanceThresholdParameters, ProtocolContractState, PublicKey,
-    SignRequestArgs, SignatureRequest, SignatureResponse, StoredAttestation, TeeVerifierCodeHash,
-    Update, UpdateHash, VerifyForeignTransactionRequest, VerifyForeignTransactionRequestArgs,
-    VerifyForeignTransactionResponse, YieldIndex,
+    ForeignChainsConfigs, GenesisHash, GovernanceThresholdParameters,
+    GovernanceThresholdParametersVotes, InitConfig, KeyEventId, Keyset, LauncherDockerComposeHash,
+    LauncherHashVotes, LauncherImageHash, MeasurementVotes, MigrationInfo, NodeImageHash, NodeInfo,
+    ParticipantUrl, ProposalHash, ProposedGovernanceThresholdParameters, ProtocolContractState,
+    PublicKey, SignRequestArgs, SignatureRequest, SignatureResponse, StoredAttestation,
+    TeeVerifierCodeHash, Update, UpdateHash, VerifyForeignTransactionRequest,
+    VerifyForeignTransactionRequestArgs, VerifyForeignTransactionResponse, YieldIndex,
 };
+use mpc_primitives::hash::DkgTranscriptHash;
 use near_mpc_bounded_collections::NonEmptyBTreeMap;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -124,17 +126,20 @@ impl<C: CallContract> MpcContractHandle<C> {
         &self,
         parameters: GovernanceThresholdParameters,
         tee_verifier_account_id: AccountId,
+        genesis_hash: GenesisHash,
         init_config: Option<InitConfig>,
     ) -> Result<C::Output, MpcContractHandleError<C::Error>> {
         let args = serde_json::to_vec(&InitArgs::new(
             parameters,
             tee_verifier_account_id,
+            genesis_hash,
             init_config,
         ))?;
         self.call(FunctionCallArgs::no_deposit(INIT, args, MAX_GAS))
             .await
     }
 
+    #[expect(clippy::too_many_arguments)]
     pub async fn init_running(
         &self,
         domains: Vec<DomainConfig>,
@@ -142,6 +147,7 @@ impl<C: CallContract> MpcContractHandle<C> {
         keyset: Keyset,
         parameters: GovernanceThresholdParameters,
         tee_verifier_account_id: AccountId,
+        genesis_hash: GenesisHash,
         init_config: Option<InitConfig>,
     ) -> Result<C::Output, MpcContractHandleError<C::Error>> {
         let args = serde_json::to_vec(&InitRunningArgs::new(
@@ -150,6 +156,7 @@ impl<C: CallContract> MpcContractHandle<C> {
             keyset,
             parameters,
             tee_verifier_account_id,
+            genesis_hash,
             init_config,
         ))?;
         self.call(FunctionCallArgs::no_deposit(INIT_RUNNING, args, MAX_GAS))
@@ -326,8 +333,9 @@ impl<C: CallContract> MpcContractHandle<C> {
         &self,
         key_event_id: KeyEventId,
         public_key: PublicKey,
+        transcript_hash: Option<DkgTranscriptHash>,
     ) -> Result<C::Output, MpcContractHandleError<C::Error>> {
-        let args = serde_json::to_vec(&VotePkArgs::new(key_event_id, public_key))?;
+        let args = serde_json::to_vec(&VotePkArgs::new(key_event_id, public_key, transcript_hash))?;
         self.call(FunctionCallArgs::no_deposit(VOTE_PK, args, MAX_GAS))
             .await
     }
@@ -362,8 +370,9 @@ impl<C: CallContract> MpcContractHandle<C> {
     pub async fn vote_reshared(
         &self,
         key_event_id: KeyEventId,
+        transcript_hash: Option<DkgTranscriptHash>,
     ) -> Result<C::Output, MpcContractHandleError<C::Error>> {
-        let args = serde_json::to_vec(&VoteResharedArgs::new(key_event_id))?;
+        let args = serde_json::to_vec(&VoteResharedArgs::new(key_event_id, transcript_hash))?;
         self.call(FunctionCallArgs::no_deposit(VOTE_RESHARED, args, MAX_GAS))
             .await
     }
@@ -594,6 +603,39 @@ impl<C: CallContract> MpcContractHandle<C> {
         .await
     }
 
+    pub async fn clean_foreign_chain_data(
+        &self,
+    ) -> Result<C::Output, MpcContractHandleError<C::Error>> {
+        self.call(FunctionCallArgs::no_deposit(
+            CLEAN_FOREIGN_CHAIN_DATA,
+            b"{}".to_vec(),
+            MAX_GAS,
+        ))
+        .await
+    }
+
+    pub async fn cleanup_orphaned_node_migrations(
+        &self,
+    ) -> Result<C::Output, MpcContractHandleError<C::Error>> {
+        self.call(FunctionCallArgs::no_deposit(
+            CLEANUP_ORPHANED_NODE_MIGRATIONS,
+            b"{}".to_vec(),
+            MAX_GAS,
+        ))
+        .await
+    }
+
+    pub async fn remove_non_participant_tee_verifier_votes(
+        &self,
+    ) -> Result<C::Output, MpcContractHandleError<C::Error>> {
+        self.call(FunctionCallArgs::no_deposit(
+            REMOVE_NON_PARTICIPANT_TEE_VERIFIER_VOTES,
+            b"{}".to_vec(),
+            MAX_GAS,
+        ))
+        .await
+    }
+
     pub async fn clean_invalid_attestations(
         &self,
         max_scan: u32,
@@ -637,6 +679,10 @@ impl<C: ViewContract + Clone> MpcContractHandle<C> {
         self.view(ViewArgs::no_args(PARAMETERS_VOTES))
     }
 
+    pub fn add_domains_votes(&self) -> ViewCall<C, AddDomainsVotes> {
+        self.view(ViewArgs::no_args(ADD_DOMAINS_VOTES))
+    }
+
     pub fn os_measurement_votes(&self) -> ViewCall<C, MeasurementVotes> {
         self.view(ViewArgs::no_args(OS_MEASUREMENT_VOTES))
     }
@@ -660,6 +706,10 @@ impl<C: ViewContract + Clone> MpcContractHandle<C> {
 
     pub fn config(&self) -> ViewCall<C, Config> {
         self.view(ViewArgs::no_args(CONFIG))
+    }
+
+    pub fn genesis_hash(&self) -> ViewCall<C, Option<GenesisHash>> {
+        self.view(ViewArgs::no_args(GENESIS_HASH))
     }
 
     pub fn get_tee_accounts(&self) -> ViewCall<C, Vec<NodeInfo>> {
@@ -782,9 +832,9 @@ mod tests {
         BitcoinRpcRequest, BitcoinTxId, BlockConfirmations, CKDAppPublicKey, CKDAppPublicKeyPV,
         CKDRequest, CKDRequestArgs, CKDResponse, ChainEntry, ChainRouting, DestinationNodeInfo,
         DomainConfig, DomainId, DomainPurpose, Ed25519PublicKey, EpochId, ExpectedMeasurements,
-        ForeignChain, ForeignChainRpcRequest, ForeignTxPayloadVersion, GovernanceThreshold,
-        GovernanceThresholdParameters, Hash256, InitConfig, K256AffinePoint, K256Scalar,
-        K256Signature, KeyEventId, KeyProviderEventDigest, Keyset, LauncherImageHash,
+        ForeignChain, ForeignChainRpcRequest, ForeignTxPayloadVersion, GenesisHash,
+        GovernanceThreshold, GovernanceThresholdParameters, Hash256, InitConfig, K256AffinePoint,
+        K256Scalar, K256Signature, KeyEventId, KeyProviderEventDigest, Keyset, LauncherImageHash,
         MockAttestation, MrtdHash, ParticipantId, ParticipantInfo, Participants, Payload,
         ProposedGovernanceThresholdParameters, Protocol, ProviderConfig, ProviderId, PublicKey,
         ReconstructionThreshold, Rtmr0Hash, Rtmr1Hash, Rtmr2Hash, SignRequestArgs,
@@ -792,6 +842,7 @@ mod tests {
         VerifyForeignTransactionRequest, VerifyForeignTransactionRequestArgs,
         VerifyForeignTransactionResponse,
     };
+    use mpc_primitives::hash::DkgTranscriptHash;
     use near_contract_transport::{
         CallContract, FunctionCallArgs, NearToken, ObservedState, mock::MockViewContract,
     };
@@ -867,6 +918,7 @@ mod tests {
                 )],
             },
         };
+        let genesis_hash = GenesisHash::from([7u8; 32]);
         let key_event_id = KeyEventId::new(EpochId::new(7), DomainId(0), AttemptId(0));
         let signature_response = SignatureResponse::Secp256k1(K256Signature {
             big_r: K256AffinePoint {
@@ -890,6 +942,7 @@ mod tests {
             .init(
                 governance_threshold_parameters.clone(),
                 "tee-verifier.near".parse().unwrap(),
+                genesis_hash,
                 Some(InitConfig::default()),
             )
             .await
@@ -901,6 +954,7 @@ mod tests {
                 Keyset::new(EpochId::new(7), Vec::new()),
                 governance_threshold_parameters.clone(),
                 "tee-verifier.near".parse().unwrap(),
+                genesis_hash,
                 Some(InitConfig::default()),
             )
             .await
@@ -1025,6 +1079,7 @@ mod tests {
             .vote_pk(
                 key_event_id,
                 PublicKey::Ed25519(Ed25519PublicKey::from([7u8; 32])),
+                Some(DkgTranscriptHash::new([7u8; 32])),
             )
             .await
             .unwrap();
@@ -1039,7 +1094,10 @@ mod tests {
             .await
             .unwrap();
         handle.start_reshare_instance(key_event_id).await.unwrap();
-        handle.vote_reshared(key_event_id).await.unwrap();
+        handle
+            .vote_reshared(key_event_id, Some(DkgTranscriptHash::new([7u8; 32])))
+            .await
+            .unwrap();
         handle.vote_cancel_keygen(DomainId(7)).await.unwrap();
         handle.vote_cancel_resharing().await.unwrap();
         handle
@@ -1119,6 +1177,12 @@ mod tests {
         handle.verify_tee().await.unwrap();
         handle.clean_tee_status().await.unwrap();
         handle.clean_invalid_attestations(7).await.unwrap();
+        handle.clean_foreign_chain_data().await.unwrap();
+        handle.cleanup_orphaned_node_migrations().await.unwrap();
+        handle
+            .remove_non_participant_tee_verifier_votes()
+            .await
+            .unwrap();
 
         // Then
         let calls = caller.calls.lock().unwrap();
@@ -1151,11 +1215,13 @@ mod tests {
         let _ = handle.mpc_node_manifest_digest_votes().await;
         let _ = handle.launcher_hash_votes().await;
         let _ = handle.parameters_votes().await;
+        let _ = handle.add_domains_votes().await;
         let _ = handle.os_measurement_votes().await;
         let _ = handle.contract_update_votes().await;
         let _ = handle.state().await;
         let _ = handle.current_keyset().await;
         let _ = handle.config().await;
+        let _ = handle.genesis_hash().await;
         let _ = handle.get_tee_accounts().await;
         let _ = handle.migration_info().await;
         let _ = handle.get_available_foreign_chains().await;

@@ -4,19 +4,19 @@
     clippy::missing_panics_doc
 )]
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
-use rand::seq::SliceRandom as _;
-use rand_core::OsRng;
+use rand::seq::IndexedRandom as _;
+use rand_core::{Rng as _, SeedableRng as _};
+use zeroize::Zeroizing;
 
 use threshold_signatures::{
-    self, Ciphersuite, Element, KeygenOutput, ReconstructionThreshold, Scalar,
+    self, Ciphersuite, DkgOutput, Element, KeygenOutput, ReconstructionThreshold, Scalar,
     errors::ProtocolError,
     frost_core::VerifyingKey,
-    keygen,
     participants::Participant,
     protocol::{Action, Protocol},
-    reshare,
+    test_utils::MockCryptoRng,
 };
 
 pub type GenProtocol<C> = Vec<(Participant, Box<dyn Protocol<Output = C>>)>;
@@ -25,9 +25,12 @@ pub fn generate_participants(number: u32) -> Vec<Participant> {
     (0..number).map(Participant::from).collect::<Vec<_>>()
 }
 
-pub fn choose_coordinator_at_random(participants: &[Participant]) -> Participant {
+pub fn choose_coordinator_at_random(
+    participants: &[Participant],
+    rng: &mut MockCryptoRng,
+) -> Participant {
     *participants
-        .choose(&mut OsRng)
+        .choose(rng)
         .expect("participants list is not empty")
 }
 
@@ -85,21 +88,29 @@ pub fn run_protocol<T>(
 pub fn run_keygen<C: Ciphersuite>(
     participants: &[Participant],
     threshold: ReconstructionThreshold,
-) -> HashMap<Participant, KeygenOutput<C>>
+    rng: &mut MockCryptoRng,
+) -> BTreeMap<Participant, KeygenOutput<C>>
 where
     Element<C>: std::marker::Send,
     Scalar<C>: std::marker::Send,
 {
-    let protocols: GenProtocol<KeygenOutput<C>> = participants
+    let protocols: GenProtocol<DkgOutput<C>> = participants
         .iter()
         .map(|p| {
-            let protocol: Box<dyn Protocol<Output = KeygenOutput<C>>> =
-                Box::new(keygen::<C, _, _>(participants, *p, threshold, OsRng).unwrap());
+            let rng_p = MockCryptoRng::seed_from_u64(rng.next_u64());
+            let protocol: Box<dyn Protocol<Output = DkgOutput<C>>> = Box::new(
+                threshold_signatures::keygen::<C, _, _>(participants, *p, threshold, rng_p)
+                    .unwrap(),
+            );
             (*p, protocol)
         })
         .collect();
 
-    run_protocol(protocols).unwrap().into_iter().collect()
+    run_protocol(protocols)
+        .unwrap()
+        .into_iter()
+        .map(|(p, output)| (p, output.keygen_output))
+        .collect()
 }
 
 #[allow(clippy::missing_panics_doc)]
@@ -110,7 +121,8 @@ pub fn run_reshare<C: Ciphersuite>(
     old_threshold: ReconstructionThreshold,
     new_threshold: ReconstructionThreshold,
     new_participants: &[Participant],
-) -> HashMap<Participant, KeygenOutput<C>>
+    rng: &mut MockCryptoRng,
+) -> BTreeMap<Participant, KeygenOutput<C>>
 where
     Element<C>: Send,
     Scalar<C>: Send,
@@ -132,19 +144,19 @@ where
         }
     }
 
-    let protocols: GenProtocol<KeygenOutput<C>> = setup
+    let protocols: GenProtocol<DkgOutput<C>> = setup
         .iter()
         .map(|(p, out)| {
-            let protocol: Box<dyn Protocol<Output = KeygenOutput<C>>> = Box::new(
-                reshare(
+            let protocol: Box<dyn Protocol<Output = DkgOutput<C>>> = Box::new(
+                threshold_signatures::reshare(
                     participants,
                     old_threshold,
-                    out.0,
+                    out.0.map(Zeroizing::new),
                     out.1,
                     new_participants,
                     new_threshold,
                     *p,
-                    OsRng,
+                    MockCryptoRng::seed_from_u64(rng.next_u64()),
                 )
                 .unwrap(),
             );
@@ -152,5 +164,9 @@ where
         })
         .collect();
 
-    run_protocol(protocols).unwrap().into_iter().collect()
+    run_protocol(protocols)
+        .unwrap()
+        .into_iter()
+        .map(|(p, output)| (p, output.keygen_output))
+        .collect()
 }

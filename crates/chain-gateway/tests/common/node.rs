@@ -1,7 +1,7 @@
 use base64::Engine;
 use chain_gateway::{
-    ChainGateway, NodeConfig, NodeHandle,
-    event_subscriber::{block_events::BlockUpdate, subscriber::BlockEventSubscriptions},
+    BlockEventStream, ChainGateway, NodeConfig, NodeHandle,
+    event_subscriber::subscriber::BlockEventSubscriptions,
 };
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
@@ -14,7 +14,7 @@ pub struct LocalNode {
     pub ports: PortsConfig,
     pub chain_gateway: ChainGateway,
     pub node_handle: NodeHandle,
-    pub block_update_receiver: Option<tokio::sync::mpsc::Receiver<BlockUpdate>>,
+    pub block_event_stream: Option<BlockEventStream>,
 }
 
 #[derive(Clone)]
@@ -26,6 +26,7 @@ pub struct PortsConfig {
 pub(crate) struct LocalNodeBuilder {
     home_dir: TempDir,
     ports: Option<PortsConfig>,
+    wipe_near_data_token: u64,
 }
 
 impl LocalNodeBuilder {
@@ -34,22 +35,25 @@ impl LocalNodeBuilder {
         streamer_config: Option<BlockEventSubscriptions>,
         shutdown: CancellationToken,
     ) -> LocalNode {
-        let node_config =
-            NodeConfig::new(self.home_dir.path().to_path_buf()).with_validate_genesis(true);
+        let node_config = NodeConfig::new(self.home_dir.path().to_path_buf())
+            .with_validate_genesis(true)
+            .with_wipe_near_data_token(self.wipe_near_data_token);
 
-        let (chain_gateway, node_handle, block_update_receiver) =
+        let (chain_gateway, node_handle, block_event_stream) =
             ChainGateway::start(node_config, streamer_config, shutdown)
                 .await
                 .expect("chain_gateway::start should succeed");
 
-        let Self { home_dir, ports } = self;
+        let Self {
+            home_dir, ports, ..
+        } = self;
 
         LocalNode {
             home_dir,
             ports: ports.unwrap(),
             chain_gateway,
             node_handle,
-            block_update_receiver,
+            block_event_stream,
         }
     }
     pub(crate) fn new(node_name: &str, home_dir: TempDir) -> Self {
@@ -76,6 +80,7 @@ impl LocalNodeBuilder {
         let node = LocalNodeBuilder {
             home_dir,
             ports: None,
+            wipe_near_data_token: 0,
         };
         let ports_config = PortsConfig::from_os();
         node.with_ports_config(ports_config.clone())
@@ -118,6 +123,18 @@ impl LocalNodeBuilder {
         self
     }
 
+    pub(crate) fn with_wipe_near_data_token(mut self, wipe_near_data_token: u64) -> Self {
+        self.wipe_near_data_token = wipe_near_data_token;
+        self
+    }
+
+    pub(crate) fn with_store_path(self, store_path: &str) -> Self {
+        let mut config = self.config();
+        config["store"]["path"] = serde_json::json!(store_path);
+        self.write_config(&config);
+        self
+    }
+
     /// Copy genesis.json from another node's home directory.
     ///
     /// This ensures both nodes share the same genesis hash and are on the
@@ -150,8 +167,7 @@ impl LocalNodeBuilder {
     /// Set `consensus.min_num_peers` in config.json.
     ///
     /// For multi-node setups, setting this to 1 on the validator ensures it waits
-    /// for at least one peer connection (with full handshake + AccountAnnounce)
-    /// before producing blocks, guaranteeing P2P routing tables are populated.
+    /// for at least one peer connection before producing blocks.
     pub(crate) fn with_consensus_min_peers(self, min_peers: u64) -> Self {
         let mut config = self.config();
         config["consensus"]["min_num_peers"] = serde_json::json!(min_peers);

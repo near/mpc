@@ -634,7 +634,7 @@ mod borsh_impl {
     mod schema {
         use super::BoundedVec;
         use borsh::BorshSchema;
-        use borsh::schema::{Declaration, Definition, add_definition};
+        use borsh::schema::{self, Declaration, Definition};
         use std::collections::BTreeMap;
 
         impl<T: BorshSchema, const L: usize, const U: usize, W> BorshSchema for BoundedVec<T, L, U, W> {
@@ -648,7 +648,7 @@ mod borsh_impl {
                     length_range: (L as u64)..=(U as u64),
                     elements: T::declaration(),
                 };
-                add_definition(Self::declaration(), definition, definitions);
+                schema::add_definition(Self::declaration(), definition, definitions);
                 T::add_definitions_recursively(definitions);
             }
         }

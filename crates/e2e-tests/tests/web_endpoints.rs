@@ -164,27 +164,11 @@ async fn test_web_endpoints() {
         ensure_body_contains(
             &client,
             i,
-            &format!("http://{web_addr}/debug/blocks"),
-            &["Recent blocks:"],
+            &format!("http://{web_addr}/debug/requests"),
+            &["Recent requests:", " signature ", " ckd "],
         )
         .await
-        .expect("debug/blocks endpoint failed");
-        ensure_body_contains(
-            &client,
-            i,
-            &format!("http://{web_addr}/debug/signatures"),
-            &["Recent signatures:", "id:"],
-        )
-        .await
-        .expect("debug/signatures endpoint failed");
-        ensure_body_contains(
-            &client,
-            i,
-            &format!("http://{web_addr}/debug/ckds"),
-            &["Recent ckds:", "id:"],
-        )
-        .await
-        .expect("debug/ckds endpoint failed");
+        .expect("debug/requests endpoint failed");
         ensure_body_contains(
             &client,
             i,

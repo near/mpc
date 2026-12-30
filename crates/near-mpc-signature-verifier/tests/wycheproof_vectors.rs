@@ -1,6 +1,7 @@
 //! Wycheproof test-vector coverage for the consumer-facing signature verifiers.
 //!
-//! EdDSA vectors map directly onto [`verify_eddsa_signature`]. ECDSA vectors are
+//! EdDSA vectors map directly onto
+//! [`near_mpc_signature_verifier::verify_eddsa_signature`]. ECDSA vectors are
 //! DER-encoded `(r, s)` with no recovery id, and many [`Valid`] vectors carry a
 //! high-S signature; our verifier recovers the key and enforces low-S, so ECDSA
 //! results are mapped rather than compared one-to-one:
@@ -13,10 +14,10 @@
 #![allow(non_snake_case)]
 
 use k256::ecdsa::{RecoveryId, Signature as K256EcdsaSignature};
+use k256::elliptic_curve::scalar::IsHigh as _;
 use near_mpc_contract_interface::types::{
     Ed25519PublicKey, Ed25519Signature, K256Signature, Secp256k1PublicKey,
 };
-use near_mpc_signature_verifier::{verify_ecdsa_signature, verify_eddsa_signature};
 use sha2::{Digest, Sha256};
 use wycheproof::TestResult;
 
@@ -41,7 +42,11 @@ fn verify_eddsa_signature__should_match_all_wycheproof_ed25519_vectors() {
             };
             let signature = Ed25519Signature::from(sig_bytes);
 
-            let result = verify_eddsa_signature(&signature, test.msg.as_ref(), &public_key);
+            let result = near_mpc_signature_verifier::verify_eddsa_signature(
+                &signature,
+                test.msg.as_ref(),
+                &public_key,
+            );
 
             match test.result {
                 TestResult::Valid => {
@@ -104,7 +109,7 @@ fn verify_ecdsa_signature__should_accept_wycheproof_valid_low_s_vectors() {
                 parse_ecdsa(group.key.key.as_ref(), test.msg.as_ref(), test.sig.as_ref())
                     .expect("valid vector should parse");
             // High-S valid vectors are covered by the normalization test.
-            if sig.normalize_s().is_some() {
+            if bool::from(sig.s().is_high()) {
                 continue;
             }
             assert!(
@@ -136,9 +141,10 @@ fn verify_ecdsa_signature__should_reject_high_s_but_accept_after_normalization()
             let (public_key, digest, sig) =
                 parse_ecdsa(group.key.key.as_ref(), test.msg.as_ref(), test.sig.as_ref())
                     .expect("valid vector should parse");
-            let Some(normalized) = sig.normalize_s() else {
+            if !bool::from(sig.s().is_high()) {
                 continue;
-            };
+            }
+            let normalized = sig.normalize_s();
 
             assert!(
                 !recover_model_accepts(&public_key, &digest, &sig),
@@ -189,6 +195,6 @@ fn recover_model_accepts(
             return false;
         };
         let dto = K256Signature::from_ecdsa_recoverable(sig, recovery_id);
-        verify_ecdsa_signature(&dto, digest, public_key).is_ok()
+        near_mpc_signature_verifier::verify_ecdsa_signature(&dto, digest, public_key).is_ok()
     })
 }
