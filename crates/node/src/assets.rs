@@ -1,5 +1,6 @@
 pub mod cleanup;
 pub mod metrics;
+pub mod retention;
 #[cfg(test)]
 pub mod test_utils;
 
@@ -25,8 +26,8 @@ use std::sync::{Arc, Mutex};
 /// The queue may be modified in the following ways:
 ///   1. When taking assets which satisfy the condition we poll the front
 ///      of the queue, but not beyond the cold_available barrier.
-///   2. When discarding assets *not* satisfying the condition we poll the back
-///      of the queue, but not beyond the cold_ready barrier.
+///   2. Classifying an unknown asset either moves it to the ready section or moves the
+///      cold_available barrier past it. Eviction may remove from any position.
 ///   3. The condition is always evaluated before adding elements to the queue.
 ///      If the element *satisfies* the condition it is inserted at the front.
 ///      If the element *doesn't satisfy* the condition it is inserted at the back.
@@ -54,6 +55,7 @@ struct ColdQueue<T, CondVal> {
     /// The time when we should next fetch the condition value.
     next_fetch_due: near_time::Instant,
     clock: Clock,
+    retention: Option<(CondVal, usize)>,
 }
 
 impl<T, CondVal: Default + Eq> ColdQueue<T, CondVal> {
@@ -71,15 +73,20 @@ impl<T, CondVal: Default + Eq> ColdQueue<T, CondVal> {
             condition_value_fetcher,
             next_fetch_due: clock.now(),
             clock,
+            retention: None,
         }
     }
 
     /// Unconditionally update the condition value;
     /// If the condition value changed, reset the barriers.
     pub(self) fn update_condition_value(&mut self) {
+        let new_condition_value = (self.condition_value_fetcher)();
+        self.set_condition_value(new_condition_value);
+    }
+
+    fn set_condition_value(&mut self, new_condition_value: CondVal) {
         const CONDITION_REFRESH_INTERVAL: near_time::Duration = near_time::Duration::seconds(1);
         self.next_fetch_due = self.clock.now() + CONDITION_REFRESH_INTERVAL;
-        let new_condition_value = (self.condition_value_fetcher)();
         if new_condition_value != self.last_condition_value {
             self.last_condition_value = new_condition_value;
             self.cold_ready = 0;
@@ -114,44 +121,58 @@ impl<T, CondVal: Default + Eq> ColdQueue<T, CondVal> {
         ColdQueueTakeResult::NotTakenButSomeMayBeAvailable
     }
 
-    /// Try to remove and return an element that *doesn't* satisfy the current condition.
-    /// If the element does satisfy it, it will be moved to the front of the queue.
-    pub(self) fn discard(&mut self) -> ColdQueueDiscardResult<T> {
-        self.update_condition_value_if_due();
-        if self.cold_ready == self.cold_queue.len() {
-            return ColdQueueDiscardResult::NotDiscardedAndNoneAvailable;
+    pub(self) fn classify(&mut self, num_elements: usize) -> usize {
+        let mut checked = 0;
+        while checked < num_elements && self.cold_ready < self.cold_available {
+            let last = self.cold_available.saturating_sub(1);
+            if (self.condition)(&self.last_condition_value, &self.cold_queue[last].1) {
+                self.cold_queue.swap(self.cold_ready, last);
+                self.cold_ready = self.cold_ready.saturating_add(1);
+            } else {
+                self.cold_available = last;
+            }
+            checked = checked.saturating_add(1);
         }
-        let (id, value) = self.cold_queue.pop_back().unwrap(); // can't fail
-        let condition_satisfied = if self.cold_available > self.cold_queue.len() {
-            self.cold_available -= 1;
-            (self.condition)(&self.last_condition_value, &value)
-        } else {
-            false
-        };
-        if !condition_satisfied {
-            return ColdQueueDiscardResult::Discarded((id, value));
-        }
-        self.cold_queue.push_front((id, value));
-        self.cold_ready += 1;
-        self.cold_available += 1;
-        ColdQueueDiscardResult::NotDiscardedButSomeMayBeAvailable
+        checked
     }
 
-    /// Adds an element to the cold queue. If the condition is *not* satisfied,
-    /// instead of adding, it is returned. Otherwise, adds it to the front of the queue.
-    pub(self) fn add_if_condition_satisfied(
+    pub(self) fn evict_expired(
         &mut self,
-        id: UniqueId,
-        value: T,
-    ) -> ColdQueueAddIfSatisfiedResult<T> {
-        self.update_condition_value_if_due();
-        if (self.condition)(&self.last_condition_value, &value) {
-            self.cold_queue.push_front((id, value));
-            self.cold_ready += 1;
-            self.cold_available += 1;
-            return ColdQueueAddIfSatisfiedResult::Enqueued;
+        retain: CondVal,
+        target: usize,
+        num_unqueued: usize,
+    ) -> (usize, Vec<UniqueId>) {
+        let num_expired = match &self.retention {
+            Some((last, num_expired)) if *last == retain => *num_expired,
+            _ => self
+                .cold_queue
+                .iter()
+                .filter(|(_, value)| !(self.condition)(&retain, value))
+                .count(),
+        };
+        let num_stored = self.cold_queue.len().saturating_add(num_unqueued);
+        let num_to_evict = num_expired.min(num_stored.saturating_sub(target));
+        let mut evicted = Vec::new();
+        let mut index = self.cold_queue.len();
+        while evicted.len() < num_to_evict && index > 0 {
+            index = index.saturating_sub(1);
+            if !(self.condition)(&retain, &self.cold_queue[index].1)
+                && let Some((id, _)) = self.remove(index)
+            {
+                evicted.push(id);
+            }
         }
-        ColdQueueAddIfSatisfiedResult::ConditionNotSatisfied(value)
+
+        let num_expired = if evicted.len() < num_to_evict {
+            0
+        } else {
+            num_expired.saturating_sub(evicted.len())
+        };
+        let num_retained = num_stored
+            .saturating_sub(evicted.len())
+            .saturating_sub(num_expired);
+        self.retention = Some((retain, num_expired));
+        (num_retained, evicted)
     }
 
     /// Adds an element to the cold queue. If the condition is satisfied,
@@ -166,6 +187,7 @@ impl<T, CondVal: Default + Eq> ColdQueue<T, CondVal> {
         if (self.condition)(&self.last_condition_value, &value) {
             return ColdQueueAddIfNotSatisfiedResult::ConditionSatisfied(value);
         }
+        self.on_insert(&value);
         self.cold_queue.push_back((id, value));
         ColdQueueAddIfNotSatisfiedResult::Enqueued
     }
@@ -173,12 +195,21 @@ impl<T, CondVal: Default + Eq> ColdQueue<T, CondVal> {
     /// Adds an element to the cold queue unconditionally.
     pub(self) fn ingest(&mut self, id: UniqueId, value: T) {
         self.update_condition_value_if_due();
+        self.on_insert(&value);
         if (self.condition)(&self.last_condition_value, &value) {
             self.cold_queue.push_front((id, value));
             self.cold_ready += 1;
             self.cold_available += 1;
         } else {
             self.cold_queue.push_back((id, value));
+        }
+    }
+
+    fn on_insert(&mut self, value: &T) {
+        if let Some((retain, num_expired)) = &mut self.retention
+            && !(self.condition)(retain, value)
+        {
+            *num_expired = num_expired.saturating_add(1);
         }
     }
 
@@ -193,13 +224,17 @@ impl<T, CondVal: Default + Eq> ColdQueue<T, CondVal> {
             .iter()
             .take(self.cold_available)
             .position(|(_, val)| self.satisfies_condition(cond_val, val))?;
-        if pos < self.cold_ready {
-            self.cold_ready -= 1;
+        self.remove(pos)
+    }
+
+    fn remove(&mut self, index: usize) -> Option<(UniqueId, T)> {
+        if index < self.cold_ready {
+            self.cold_ready = self.cold_ready.saturating_sub(1);
         }
-        if pos < self.cold_available {
-            self.cold_available -= 1;
+        if index < self.cold_available {
+            self.cold_available = self.cold_available.saturating_sub(1);
         }
-        self.cold_queue.remove(pos)
+        self.cold_queue.remove(index)
     }
 
     pub(self) fn satisfies_condition(&self, cond_val: &CondVal, val: &T) -> bool {
@@ -211,17 +246,6 @@ enum ColdQueueTakeResult<T> {
     Taken((UniqueId, T)),
     NotTakenButSomeMayBeAvailable,
     NotTakenAndNoneAvailable,
-}
-
-enum ColdQueueDiscardResult<T> {
-    Discarded((UniqueId, T)),
-    NotDiscardedButSomeMayBeAvailable,
-    NotDiscardedAndNoneAvailable,
-}
-
-enum ColdQueueAddIfSatisfiedResult<T> {
-    ConditionNotSatisfied(T),
-    Enqueued,
 }
 
 enum ColdQueueAddIfNotSatisfiedResult<T> {
@@ -362,47 +386,43 @@ where
         }
     }
 
-    /// Process `num_elements_to_process`, removing any that doesn't satisfy condition.
-    /// Return ids, that were removed from cold storage.
-    pub async fn maybe_discard_owned(&self, mut num_elements_to_process: usize) -> Vec<UniqueId> {
-        self.cold_queue.lock().unwrap().update_condition_value();
+    pub fn classify_owned_with_condition(&self, condition_value: CondVal, num_elements: usize) {
+        let mut ingested = false;
 
-        let mut removed_from_cold_queue: Vec<UniqueId> = vec![];
-
-        // First process elements in the cold queue
-        while num_elements_to_process > 0 {
-            let discarded = self.cold_queue.lock().unwrap().discard();
-            match discarded {
-                ColdQueueDiscardResult::Discarded((id, _)) => {
-                    removed_from_cold_queue.push(id);
-                    num_elements_to_process -= 1;
-                    continue;
-                }
-                ColdQueueDiscardResult::NotDiscardedButSomeMayBeAvailable => {
-                    num_elements_to_process -= 1;
-                    continue;
-                }
-                ColdQueueDiscardResult::NotDiscardedAndNoneAvailable => {
-                    break;
-                }
+        {
+            let mut cold = self.cold_queue.lock().unwrap();
+            cold.set_condition_value(condition_value);
+            let mut remaining = num_elements.saturating_sub(cold.classify(num_elements));
+            while remaining > 0
+                && let Ok((id, value)) = self.hot_receiver.try_recv()
+            {
+                cold.ingest(id, value);
+                ingested = true;
+                remaining = remaining.saturating_sub(1);
             }
         }
-
-        // If the cold queue is exhausted, process elements buffered in the hot queue
-        while num_elements_to_process > 0
-            && let Ok((id, value)) = self.hot_receiver.try_recv()
-        {
-            num_elements_to_process -= 1;
-            let _ = self
-                .cold_queue
-                .lock()
-                .unwrap()
-                .add_if_condition_satisfied(id, value);
+        if ingested {
+            self.cold_queue_new_elements.notify_waiters();
         }
-
-        removed_from_cold_queue
     }
 
+    pub fn evict_expired(&self, retain: CondVal, target: usize) -> (usize, Vec<UniqueId>) {
+        let mut ingested = false;
+        let result = {
+            let mut cold = self.cold_queue.lock().unwrap();
+            while let Ok((id, value)) = self.hot_receiver.try_recv() {
+                cold.ingest(id, value);
+                ingested = true;
+            }
+            cold.evict_expired(retain, target, 0)
+        };
+        if ingested {
+            self.cold_queue_new_elements.notify_waiters();
+        }
+        result
+    }
+
+    #[cfg(test)]
     pub fn available(&self) -> usize {
         self.hot_receiver.len() + self.cold_queue.lock().unwrap().cold_available
     }
@@ -517,6 +537,10 @@ where
         })
     }
 
+    pub fn clock(&self) -> Clock {
+        self.owned_queue.clock.clone()
+    }
+
     fn make_prefix_range(participant_id: ParticipantId, prefix: &[u8]) -> (Vec<u8>, Vec<u8>) {
         let mut start = prefix.to_vec();
         let mut end = prefix.to_vec();
@@ -564,6 +588,7 @@ where
 
     /// Returns the current number of owned assets in the database.
     /// Excludes assets which are known to have offline participants.
+    #[cfg(test)]
     pub fn num_owned(&self) -> usize {
         self.owned_queue.available()
     }
@@ -597,23 +622,23 @@ where
         self.owned_queue.add_owned(id, value);
     }
 
-    /// Examines up to `num_assets_to_process` elements in the storage.
-    /// If any are found not to satisfy the current condition, they are discarded.
-    /// Otherwise, they are kept aside as ready for immediate use.
-    pub async fn maybe_discard_owned(&self, num_assets_to_process: usize) {
-        let removed_cold_ids = self
-            .owned_queue
-            .maybe_discard_owned(num_assets_to_process)
-            .await;
-        if !removed_cold_ids.is_empty() {
+    pub fn classify_owned_with_condition(&self, condition: Vec<ParticipantId>, num_assets: usize) {
+        self.owned_queue
+            .classify_owned_with_condition(condition, num_assets);
+    }
+
+    pub fn evict_expired_owned(&self, retained: Vec<ParticipantId>, target: usize) -> usize {
+        let (count, evicted) = self.owned_queue.evict_expired(retained, target);
+        if !evicted.is_empty() {
             let mut update = self.db.update();
-            for id in removed_cold_ids {
+            for id in evicted {
                 update.delete(self.col, &self.make_key(id));
             }
             update
                 .commit()
                 .expect("Unrecoverable error writing to database");
         }
+        count
     }
 
     /// Adds an unowned asset to the storage.
@@ -708,6 +733,50 @@ mod tests {
         }
     }
 
+    fn participants(raw: &[u32]) -> Vec<ParticipantId> {
+        raw.iter().copied().map(ParticipantId::from_raw).collect()
+    }
+
+    fn store_with_alive_set(
+        db: &Arc<SecretDB>,
+        alive: &Arc<Mutex<Vec<ParticipantId>>>,
+    ) -> DistributedAssetStorage<ParticipantsWithI32> {
+        DistributedAssetStorage::new(
+            FakeClock::default().clock(),
+            db.clone(),
+            DBCol::TripleV2,
+            Vec::new(),
+            ParticipantId::from_raw(42),
+            |cond, val: &ParticipantsWithI32| val.is_subset_of_active_participants(cond),
+            {
+                let alive = alive.clone();
+                Arc::new(move || alive.lock().unwrap().clone())
+            },
+        )
+        .unwrap()
+    }
+
+    type AliveSet = Arc<Mutex<Vec<ParticipantId>>>;
+    fn setup(
+        alive_ids: &[u32],
+    ) -> (
+        tempfile::TempDir,
+        Arc<SecretDB>,
+        AliveSet,
+        DistributedAssetStorage<ParticipantsWithI32>,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::SecretDB::new_for_test(dir.path());
+        let alive = Arc::new(Mutex::new(participants(alive_ids)));
+        let store = store_with_alive_set(&db, &alive);
+        (dir, db, alive, store)
+    }
+
+    fn num_assets_persisted(db: &Arc<SecretDB>) -> usize {
+        let everyone = Arc::new(Mutex::new(participants(&[0, 1, 2, 3])));
+        store_with_alive_set(db, &everyone).num_owned()
+    }
+
     #[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
     struct ParticipantsWithI32(pub Vec<ParticipantId>, pub i32);
 
@@ -735,6 +804,13 @@ mod tests {
         }
     }
 
+    fn evict_one(queue: &mut ColdQueue<i32, i32>) {
+        queue.classify(usize::MAX);
+        let condition_value = queue.last_condition_value;
+        let target = queue.cold_queue.len().saturating_sub(1);
+        queue.evict_expired(condition_value, target, 0);
+    }
+
     #[test]
     fn test_cold_queue() {
         let clock = FakeClock::default();
@@ -746,7 +822,7 @@ mod tests {
 
         // Operations on empty
         verify_cold_queue_internal_consistency(&queue, 0);
-        queue.discard();
+        evict_one(&mut queue);
         verify_cold_queue_internal_consistency(&queue, 0);
         queue.take();
         verify_cold_queue_internal_consistency(&queue, 0);
@@ -760,48 +836,49 @@ mod tests {
         // Insert and remove
         queue.add_if_condition_not_satisfied(id1, 1);
         verify_cold_queue_internal_consistency(&queue, 0);
-        queue.add_if_condition_satisfied(id1, 1);
+        queue.ingest(id1, 1);
         verify_cold_queue_internal_consistency(&queue, 1);
-        queue.discard();
+        evict_one(&mut queue);
         verify_cold_queue_internal_consistency(&queue, 1);
         queue.add_if_condition_not_satisfied(id2, 2);
         verify_cold_queue_internal_consistency(&queue, 2);
         queue.take();
         verify_cold_queue_internal_consistency(&queue, 1);
-        queue.discard();
+        evict_one(&mut queue);
         verify_cold_queue_internal_consistency(&queue, 0);
 
-        // Reset then discard
-        queue.add_if_condition_satisfied(id1, 1);
+        // Reset then evict
+        queue.ingest(id1, 1);
         cond_value.store(0, Ordering::Relaxed);
         queue.update_condition_value();
         queue.take();
         verify_cold_queue_internal_consistency(&queue, 1);
-        queue.discard();
+        evict_one(&mut queue);
         verify_cold_queue_internal_consistency(&queue, 0);
         // Reset then take
         queue.add_if_condition_not_satisfied(id1, 1);
         cond_value.store(1, Ordering::Relaxed);
         queue.update_condition_value();
-        queue.discard();
+        evict_one(&mut queue);
         verify_cold_queue_internal_consistency(&queue, 1);
         queue.take();
         verify_cold_queue_internal_consistency(&queue, 0);
 
         // Take from known satisfying
-        queue.add_if_condition_satisfied(id1, 1);
+        queue.ingest(id1, 1);
         verify_cold_queue_internal_consistency(&queue, 1);
         queue.take();
         verify_cold_queue_internal_consistency(&queue, 0);
-        // Discard from known non-satisfying
+        // Evict from known non-satisfying
         queue.add_if_condition_not_satisfied(id2, 2);
         verify_cold_queue_internal_consistency(&queue, 1);
-        queue.discard();
+        evict_one(&mut queue);
         verify_cold_queue_internal_consistency(&queue, 0);
     }
 
     #[test]
-    fn test_double_queue_discard() {
+    fn test_double_queue_classify() {
+        // Given
         let clock = FakeClock::default();
         let cond_value = Arc::new(AtomicI32::new(0));
         let cond_value_query_count = Arc::new(AtomicUsize::new(0));
@@ -814,10 +891,8 @@ mod tests {
             })
         });
 
-        // Discard should never block, even if the queue is completely empty
-        queue.maybe_discard_owned(3).now_or_never().unwrap();
-
-        // Add 3 elements, 2 of which don't match the condition
+        // When:
+        queue.classify_owned_with_condition(0, 3);
         let id1 = UniqueId::new(ParticipantId::from_raw(42), 123, 456);
         let id2 = id1.add_to_counter(1).unwrap();
         let id3 = id1.add_to_counter(2).unwrap();
@@ -825,23 +900,19 @@ mod tests {
         queue.add_owned(id1, 1);
         queue.add_owned(id2, 2);
         queue.add_owned(id3, 3);
+
+        // Then
         assert_eq!(queue.available(), 3);
-
-        queue.maybe_discard_owned(1).now_or_never().unwrap();
+        queue.classify_owned_with_condition(0, 1);
         assert_eq!(queue.available(), 2);
-
         assert_eq!(queue.take_owned().now_or_never().unwrap(), (id2, 2));
         assert_eq!(queue.available(), 1);
-
-        queue.maybe_discard_owned(1).now_or_never().unwrap();
+        queue.classify_owned_with_condition(0, 1);
         assert_eq!(queue.available(), 0);
-
         queue.add_owned(id4, 4);
         assert_eq!(queue.available(), 1);
-
-        queue.maybe_discard_owned(1).now_or_never().unwrap();
+        queue.classify_owned_with_condition(0, 1);
         assert_eq!(queue.available(), 1);
-
         assert_eq!(queue.take_owned().now_or_never().unwrap(), (id4, 4));
         assert_eq!(queue.available(), 0);
     }
@@ -949,7 +1020,7 @@ mod tests {
             crate::db::DBCol::TripleV2,
             Vec::new(),
             ParticipantId::from_raw(42),
-            |cond, val| val.is_subset_of_active_participants(cond),
+            |cond, val: &ParticipantsWithI32| val.is_subset_of_active_participants(cond),
             {
                 let alive_participants = alive_participants.clone();
                 Arc::new(move || alive_participants.lock().unwrap().clone())
@@ -1232,10 +1303,10 @@ mod tests {
     }
 
     #[test]
-    fn test_maybe_discard_unowned_persistence() {
+    fn evict_expired_owned__should_persist_removal_of_expired_assets() {
+        // Given
         let dir = tempfile::tempdir().unwrap();
         let db = crate::db::SecretDB::new_for_test(dir.path());
-
         let store = DistributedAssetStorage::<u32>::new(
             FakeClock::default().clock(),
             db.clone(),
@@ -1246,19 +1317,18 @@ mod tests {
             Arc::new(Vec::new),
         )
         .unwrap();
-
-        // Push asset to the cold queue
         let id1 = store.generate_and_reserve_id_range(2);
         store.add_owned(id1, 1);
         store.add_owned(id1.add_to_counter(1).unwrap(), 2);
         assert_eq!(store.take_owned().now_or_never().unwrap().1, 2);
         assert_eq!(store.owned_asset_counts().offline, 1);
+        // When
+        let retained = store.evict_expired_owned(Vec::new(), 0);
 
-        store.maybe_discard_owned(1).now_or_never().unwrap();
-
+        // Then
+        assert_eq!(retained, 0);
         drop(store);
         let store = new_test_store::<u32>(&db, None);
-
         assert_eq!(store.num_owned(), 0);
     }
 
@@ -1396,7 +1466,6 @@ mod tests {
     // is parked in the cold queue while 4 stays buffered in the hot queue
     // (counted by `available`, invisible to `offline`).
     #[test]
-    #[expect(non_snake_case)]
     fn take_owned_matching__should_only_take_asset_satisfying_both_conditions() {
         // Given
         let clock = FakeClock::default();
@@ -1425,7 +1494,6 @@ mod tests {
     // `take_owned_matching` must refresh before selecting, or it hands out an asset that
     // only satisfies the stale value and the computation fails downstream.
     #[test]
-    #[expect(non_snake_case)]
     fn take_owned_matching__should_refresh_condition_value_before_selecting() {
         // Given
         let offline_participant = "offline".to_owned();
@@ -1467,7 +1535,6 @@ mod tests {
     // A take with a supplied value nothing matches yet parks; it completes once
     // a matching asset is added, without consuming the non-matching one.
     #[test]
-    #[expect(non_snake_case)]
     fn take_owned_matching__should_wait_until_matching_asset_is_added() {
         // Given
         let clock = FakeClock::default();
@@ -1496,7 +1563,6 @@ mod tests {
     // element failing the standing condition (never returned even when it
     // satisfies the supplied value), checking barrier consistency at every step.
     #[test]
-    #[expect(non_snake_case)]
     fn take_first_matching__should_maintain_barrier_invariants() {
         // Given
         let clock = FakeClock::default();
@@ -1531,7 +1597,6 @@ mod tests {
     // clock past the refresh interval): the barrier reset must keep the
     // sections consistent, and takes must honor the new standing value.
     #[test]
-    #[expect(non_snake_case)]
     fn take_first_matching__should_stay_consistent_when_condition_value_changes() {
         // Given
         let clock = FakeClock::default();
@@ -1561,7 +1626,6 @@ mod tests {
     // Takes the asset matching the supplied participant set, then reopens the
     // store from the same DB: only the taken asset is deleted from disk.
     #[tokio::test]
-    #[expect(non_snake_case)]
     async fn distributed_store_take_owned_matching__should_delete_taken_asset_from_disk() {
         // Given
         let dir = tempfile::tempdir().unwrap();
@@ -1610,7 +1674,6 @@ mod tests {
     /// parked `take_owned` taker must be woken for it immediately — the clock
     /// never advances, so a missing wakeup leaves it pending on its 1s tick.
     #[test]
-    #[expect(non_snake_case)]
     fn take_owned__should_wake_when_matching_take_drains_incompatible_asset() {
         // Given
         let clock = FakeClock::default();
@@ -1638,7 +1701,6 @@ mod tests {
     /// arm rather than by the drain on the first scan; the parked `take_owned`
     /// taker must be woken all the same.
     #[test]
-    #[expect(non_snake_case)]
     fn take_owned__should_wake_when_parked_matching_take_receives_incompatible_asset() {
         // Given
         let clock = FakeClock::default();
@@ -1663,5 +1725,143 @@ mod tests {
 
         // Then
         assert_eq!(take_owned.now_or_never().unwrap(), (id, 2));
+    }
+
+    #[test]
+    fn evict_expired_owned__should_remove_expired_assets_above_target() {
+        // Given
+        let (_dir, db, _alive, store) = setup(&[0, 1]);
+
+        for i in 0..3 {
+            let value = ParticipantsWithI32(participants(&[0, 2]), i);
+            store.add_owned(store.generate_and_reserve_id(), value);
+        }
+
+        store.add_owned(
+            store.generate_and_reserve_id(),
+            ParticipantsWithI32(participants(&[0, 1]), 3),
+        );
+        assert!(store.take_owned().now_or_never().is_some());
+        assert_eq!(store.num_owned(), 0);
+
+        // When
+        let count = store.evict_expired_owned(participants(&[0, 1]), 0);
+
+        // Then
+        assert_eq!(count, 0);
+        assert_eq!(num_assets_persisted(&db), 0);
+    }
+
+    #[test]
+    fn evict_expired_owned__should_keep_recently_offline_assets() {
+        // Given
+        let (_dir, db, alive, store) = setup(&[0, 1]);
+        for i in 0..3 {
+            let value = ParticipantsWithI32(participants(&[0, 2]), i);
+            store.add_owned(store.generate_and_reserve_id(), value);
+        }
+        store.add_owned(
+            store.generate_and_reserve_id(),
+            ParticipantsWithI32(participants(&[0, 1]), 3),
+        );
+        store.take_owned().now_or_never().unwrap();
+        assert_eq!(store.num_owned(), 0);
+
+        // When
+        let count = store.evict_expired_owned(participants(&[0, 1, 2]), 0);
+
+        // Then
+        assert_eq!(count, 3);
+        assert_eq!(num_assets_persisted(&db), 3);
+        *alive.lock().unwrap() = participants(&[0, 2]);
+        assert!(store.take_owned().now_or_never().is_some());
+    }
+
+    #[test]
+    fn evict_expired_owned__should_preserve_assets_up_to_target() {
+        // Given
+        let (_dir, db, _alive, store) = setup(&[0, 1]);
+        for (i, peer) in (0..).zip([1, 2, 2, 2]) {
+            let value = ParticipantsWithI32(participants(&[0, peer]), i);
+            store.add_owned(store.generate_and_reserve_id(), value);
+        }
+        assert_eq!(store.evict_expired_owned(participants(&[0, 1, 2]), 2), 4);
+
+        // When
+        let at_target = store.evict_expired_owned(participants(&[0, 1]), 4);
+        let persisted_at_target = num_assets_persisted(&db);
+        let over_target = store.evict_expired_owned(participants(&[0, 1]), 2);
+
+        // Then
+        assert_eq!((at_target, persisted_at_target), (1, 4));
+        assert_eq!((over_target, num_assets_persisted(&db)), (1, 2));
+    }
+
+    #[test]
+    fn evict_expired_owned__should_account_for_new_assets_with_cached_retention() {
+        // Given
+        let (_dir, db, _alive, store) = setup(&[0, 1]);
+        let active = participants(&[0, 1]);
+        store.add_owned(
+            store.generate_and_reserve_id(),
+            ParticipantsWithI32(active.clone(), 0),
+        );
+        assert_eq!(store.evict_expired_owned(active.clone(), 1), 1);
+        // When
+        store.add_owned(
+            store.generate_and_reserve_id(),
+            ParticipantsWithI32(participants(&[0, 2]), 1),
+        );
+        store.classify_owned_with_condition(active.clone(), 1);
+
+        // Then
+        assert_eq!(store.evict_expired_owned(active, 1), 1);
+        assert_eq!(num_assets_persisted(&db), 1);
+    }
+
+    #[test]
+    fn evict_expired_owned__should_keep_assets_with_retained_participants() {
+        // Given
+        let (_dir, db, alive, store) = setup(&[0]);
+        let id = store.generate_and_reserve_id();
+        let value = ParticipantsWithI32(participants(&[0, 1]), 123);
+        store.add_owned(id, value);
+        assert_eq!(num_assets_persisted(&db), 1);
+        let active = participants(&[0, 1]);
+        *alive.lock().unwrap() = active.clone();
+
+        // When
+        store.classify_owned_with_condition(active.clone(), 32);
+        let retained_count = store.evict_expired_owned(active, 0);
+
+        // Then
+        assert_eq!(retained_count, 1);
+        assert_eq!(num_assets_persisted(&db), 1);
+
+        let expected = ParticipantsWithI32(participants(&[0, 1]), 123);
+        assert_eq!(store.take_owned().now_or_never().unwrap(), (id, expected),);
+        assert_eq!(num_assets_persisted(&db), 0);
+    }
+
+    #[test]
+    fn evict_expired_owned__should_account_for_assets_still_in_hot_queue() {
+        // Given
+        let (_dir, db, _alive, store) = setup(&[0, 1]);
+        let retained = participants(&[0, 1]);
+        assert_eq!(store.evict_expired_owned(retained.clone(), 0), 0);
+        for i in 0..40 {
+            store.add_owned(
+                store.generate_and_reserve_id(),
+                ParticipantsWithI32(participants(&[0, 2]), i),
+            );
+        }
+        store.classify_owned_with_condition(retained.clone(), 32);
+
+        // When
+        let count = store.evict_expired_owned(retained, 0);
+
+        // Then
+        assert_eq!(count, 0);
+        assert_eq!(num_assets_persisted(&db), 0);
     }
 }
