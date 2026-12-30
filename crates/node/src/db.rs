@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use std::fmt::Display;
 use std::path::Path;
 use std::sync::Arc;
+use tokio_util::sync::CancellationToken;
 
 pub const EPOCH_ID_KEY: &[u8] = b"EPOCH_ID";
 
@@ -14,6 +15,7 @@ pub const EPOCH_ID_KEY: &[u8] = b"EPOCH_ID";
 pub struct SecretDB {
     db: rocksdb::DB,
     cipher: Aes128Gcm,
+    write_failed: CancellationToken,
 }
 
 impl std::fmt::Debug for SecretDB {
@@ -64,10 +66,10 @@ impl Display for DBCol {
 }
 
 /// Encrypts a single value with AES-GCM. This encryption is randomized.
-pub fn encrypt(cipher: &Aes128Gcm, plaintext: &[u8]) -> Vec<u8> {
+pub fn encrypt(cipher: &Aes128Gcm, plaintext: &[u8]) -> anyhow::Result<Vec<u8>> {
     let nonce = Nonce::<Aes128Gcm>::generate();
-    let ciphertext = cipher.encrypt(&nonce, plaintext).unwrap();
-    [nonce.as_ref(), ciphertext.as_slice()].concat()
+    let ciphertext = cipher.encrypt(&nonce, plaintext)?;
+    Ok([nonce.as_ref(), ciphertext.as_slice()].concat())
 }
 
 /// Decrypts a single value with AES-GCM.
@@ -113,24 +115,36 @@ impl SecretDB {
         let all_cfs: Vec<&String> = known_cfs.union(&on_disk_cfs).collect();
         let db = rocksdb::DB::open_cf(&options, path, &all_cfs)?;
 
-        Ok(Self { db, cipher }.into())
+        Ok(Self {
+            db,
+            cipher,
+            write_failed: CancellationToken::new(),
+        }
+        .into())
     }
 
-    fn cf_handle(&self, cf: DBCol) -> rocksdb::ColumnFamilyRef<'_> {
-        self.db.cf_handle(cf.as_str()).unwrap()
+    /// Cancelled once any write fails.
+    pub fn write_failed(&self) -> CancellationToken {
+        self.write_failed.clone()
+    }
+
+    fn cf_handle(&self, cf: DBCol) -> anyhow::Result<rocksdb::ColumnFamilyRef<'_>> {
+        self.db
+            .cf_handle(cf.as_str())
+            .ok_or_else(|| anyhow::anyhow!("missing column family: {cf}"))
     }
 
     /// Gets the specified value from the database.
     /// The value is decrypted before being returned.
     pub fn get(&self, col: DBCol, key: &[u8]) -> anyhow::Result<Option<Vec<u8>>> {
-        let value = self.db.get_cf(&self.cf_handle(col), key)?;
+        let value = self.db.get_cf(&self.cf_handle(col)?, key)?;
         value.map(|v| decrypt(&self.cipher, &v)).transpose()
     }
 
     /// Returns the undecrypted ciphertext, for testing.
     #[cfg(test)]
     pub fn get_ciphertext(&self, col: DBCol, key: &[u8]) -> anyhow::Result<Option<Vec<u8>>> {
-        Ok(self.db.get_cf(&self.cf_handle(col), key)?)
+        Ok(self.db.get_cf(&self.cf_handle(col)?, key)?)
     }
 
     /// Returns an iterator for all values in the given range.
@@ -141,17 +155,19 @@ impl SecretDB {
         start: &[u8],
         end: &[u8],
     ) -> impl Iterator<Item = anyhow::Result<(Box<[u8]>, Vec<u8>)>> + '_ + use<'_> {
+        let cf = match self.cf_handle(col) {
+            Ok(cf) => cf,
+            Err(err) => return itertools::Either::Left(std::iter::once(Err(err))),
+        };
         let iter_mode = rocksdb::IteratorMode::From(start, rocksdb::Direction::Forward);
         let mut iter_opt = rocksdb::ReadOptions::default();
         iter_opt.set_iterate_upper_bound(end);
-        let iter = self
-            .db
-            .iterator_cf_opt(&self.cf_handle(col), iter_opt, iter_mode);
-        iter.map(move |result| {
+        let iter = self.db.iterator_cf_opt(&cf, iter_opt, iter_mode);
+        itertools::Either::Right(iter.map(move |result| {
             let (key, value) = result?;
             let value = decrypt(&self.cipher, &value)?;
             anyhow::Ok((key, value))
-        })
+        }))
     }
 
     pub fn update(self: &Arc<Self>) -> SecretDBUpdate {
@@ -169,20 +185,13 @@ impl SecretDB {
         &self,
         col: DBCol,
     ) -> anyhow::Result<Option<std::ops::RangeInclusive<Box<[u8]>>>> {
-        let range = {
-            let mut iter = self
-                .db
-                .iterator_cf(self.cf_handle(col), IteratorMode::Start);
-            let start = iter.next().transpose()?;
-            iter.set_mode(IteratorMode::End);
-            let end = iter.next().transpose()?;
-            (start, end)
-        };
-        match range {
-            (Some(start), Some(end)) => Ok(Some(start.0..=end.0)),
-            (None, None) => Ok(None),
-            _ => unreachable!(),
-        }
+        let mut iter = self
+            .db
+            .iterator_cf(&self.cf_handle(col)?, IteratorMode::Start);
+        let start = iter.next().transpose()?;
+        iter.set_mode(IteratorMode::End);
+        let end = iter.next().transpose()?;
+        Ok(start.zip(end).map(|(s, e)| s.0..=e.0))
     }
 }
 
@@ -194,28 +203,32 @@ pub struct SecretDBUpdate {
 impl SecretDBUpdate {
     /// Puts a key-value pair into the database, overwriting if the key
     /// already exists. Encrypts the value before persisting it.
-    pub fn put(&mut self, col: DBCol, key: &[u8], value: &[u8]) {
-        let value = encrypt(&self.db.cipher, value);
-        self.batch.put_cf(&self.db.cf_handle(col), key, &value);
+    pub fn put(&mut self, col: DBCol, key: &[u8], value: &[u8]) -> anyhow::Result<()> {
+        let value = encrypt(&self.db.cipher, value)?;
+        self.batch.put_cf(&self.db.cf_handle(col)?, key, &value);
+        Ok(())
     }
 
-    pub fn delete(&mut self, col: DBCol, key: &[u8]) {
-        self.batch.delete_cf(&self.db.cf_handle(col), key);
+    pub fn delete(&mut self, col: DBCol, key: &[u8]) -> anyhow::Result<()> {
+        self.batch.delete_cf(&self.db.cf_handle(col)?, key);
+        Ok(())
     }
 
     pub fn delete_all(&mut self, col: DBCol) -> anyhow::Result<()> {
         let range = self.db.get_cf_key_range(col)?;
         if let Some(range) = range {
-            self.batch
-                .delete_range_cf(self.db.cf_handle(col), range.start(), range.end());
-            // delete_range_cf deletes ["begin_key", "end_key"), so need one more delete
-            self.batch.delete_cf(self.db.cf_handle(col), range.end());
+            let cf = self.db.cf_handle(col)?;
+            self.batch.delete_range_cf(&cf, range.start(), range.end());
+            self.batch.delete_cf(&cf, range.end());
         }
         Ok(())
     }
 
     pub fn commit(self) -> anyhow::Result<()> {
-        self.db.db.write(self.batch)?;
+        self.db.db.write(self.batch).inspect_err(|err| {
+            tracing::error!(?err, "database write failed");
+            self.db.write_failed.cancel();
+        })?;
         Ok(())
     }
 }
@@ -232,7 +245,7 @@ mod tests {
         let key = [1; 16];
         let cipher = AesGcm::new(&key.into());
         let plaintext = b"hello world";
-        let ciphertext = encrypt(&cipher, plaintext);
+        let ciphertext = encrypt(&cipher, plaintext).unwrap();
         let decrypted = decrypt(&cipher, &ciphertext).unwrap();
         assert_eq!(decrypted, plaintext);
         for i in 0..ciphertext.len() {
@@ -252,14 +265,14 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let db = SecretDB::new_for_test(dir.path());
         let mut update = db.update();
-        update.put(DBCol::SignRequest, b"key", b"value");
-        update.put(DBCol::TripleV2, b"triple1", b"tripledata");
+        update.put(DBCol::SignRequest, b"key", b"value")?;
+        update.put(DBCol::TripleV2, b"triple1", b"tripledata")?;
         update.put(
             DBCol::TripleV2,
             b"triple2",
             b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        );
-        update.put(DBCol::TripleV2, b"triple3", b"");
+        )?;
+        update.put(DBCol::TripleV2, b"triple3", b"")?;
         update.commit()?;
         assert_eq!(db.get(DBCol::SignRequest, b"key")?.unwrap(), b"value");
         assert_eq!(db.get(DBCol::TripleV2, b"triple1")?.unwrap(), b"tripledata");
@@ -285,7 +298,7 @@ mod tests {
             )
         );
         let mut update = db.update();
-        update.delete(DBCol::TripleV2, b"triple1");
+        update.delete(DBCol::TripleV2, b"triple1").unwrap();
         update.commit()?;
         assert_eq!(db.get(DBCol::TripleV2, b"triple1")?, None);
 

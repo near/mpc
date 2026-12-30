@@ -35,7 +35,7 @@ impl UniqueId {
     pub fn generate(participant_id: ParticipantId) -> Self {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
+            .unwrap_or_default()
             .as_secs();
         Self::new(participant_id, now, 0)
     }
@@ -64,7 +64,7 @@ impl UniqueId {
     pub fn pick_new_after(&self) -> Self {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
+            .unwrap_or_default()
             .as_secs();
         if now > self.timestamp() {
             Self::new(self.participant_id(), now, 0)
