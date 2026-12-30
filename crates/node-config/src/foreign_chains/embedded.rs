@@ -50,11 +50,12 @@ pub(super) fn embedded_foreign_chains(
 mod tests {
     use std::collections::BTreeSet;
 
+    use near_mpc_contract_interface::types::ForeignChain;
     use rstest::rstest;
 
     use super::*;
     use crate::foreign_chains::{
-        AuthConfig, ProviderCredentials, SLUG_PLACEHOLDER, TokenConfig, resolve_with_embedded,
+        self, AuthConfig, ProviderCredentials, SLUG_PLACEHOLDER, TokenConfig,
     };
 
     #[rstest]
@@ -109,8 +110,37 @@ mod tests {
 
         // Then
         let raw_keys: BTreeSet<&str> = raw.keys().map(String::as_str).collect();
-        let chains: BTreeSet<&str> = config.iter_chains().map(|(c, _)| c.label()).collect();
+        let chains: BTreeSet<&str> = config.into_iter().map(|(c, _)| c.label()).collect();
         assert_eq!(raw_keys, chains);
+    }
+
+    #[rstest]
+    #[case::mainnet(RpcPreset::Mainnet)]
+    #[case::testnet(RpcPreset::Testnet)]
+    fn embedded_foreign_chains__should_configure_expected_chains(#[case] rpc_preset: RpcPreset) {
+        // Given
+        let config = embedded(rpc_preset);
+
+        // When
+        let chains: Vec<_> = config.into_iter().map(|(chain, _)| chain).collect();
+
+        // Then
+        assert_eq!(
+            chains,
+            vec![
+                ForeignChain::Solana,
+                ForeignChain::Starknet,
+                ForeignChain::Bnb,
+                ForeignChain::Base,
+                ForeignChain::Arbitrum,
+                ForeignChain::HyperEvm,
+                ForeignChain::Polygon,
+                ForeignChain::Aptos,
+                ForeignChain::Sui,
+                ForeignChain::Avalanche,
+                ForeignChain::Fogo,
+            ]
+        );
     }
 
     #[rstest]
@@ -122,7 +152,7 @@ mod tests {
 
         // When
         let tokens: Vec<_> = config
-            .iter_chains()
+            .into_iter()
             .flat_map(|(_, chain)| chain.providers.values())
             .filter_map(|provider| match &provider.auth {
                 AuthConfig::None => None,
@@ -150,7 +180,7 @@ mod tests {
         // Given
         let embedded = embedded(rpc_preset);
         let provider_names: BTreeSet<_> = embedded
-            .iter_chains()
+            .into_iter()
             .flat_map(|(_, chain)| chain.providers.keys().cloned())
             .collect();
         let node_config = ForeignChainsConfig {
@@ -171,16 +201,17 @@ mod tests {
         };
 
         // When
-        let resolved = resolve_with_embedded(&node_config).expect("preset should resolve");
+        let resolved =
+            foreign_chains::resolve_with_embedded(&node_config).expect("preset should resolve");
 
         // Then
         assert_eq!(
-            resolved.config.iter_chains().count(),
-            embedded.iter_chains().count()
+            resolved.config.into_iter().count(),
+            embedded.into_iter().count()
         );
-        for (chain, resolved_chain) in resolved.config.iter_chains() {
+        for (chain, resolved_chain) in resolved.config.into_iter() {
             let embedded_chain = embedded
-                .iter_chains()
+                .into_iter()
                 .find_map(|(c, config)| (c == chain).then_some(config))
                 .expect("resolved chain should be embedded");
             assert_eq!(

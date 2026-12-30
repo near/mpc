@@ -54,7 +54,7 @@ REVIEW STYLE:
 - Use bullet points, be direct and specific
 - Provide code suggestions for fixes when helpful
 - Flag code-comment quality issues per [engineering-standards.md]. The goal is to avoid comments that may become stale or add little value to the reader.
-- Do NOT comment on style, formatting, or naming unless it causes a bug.
+- Do NOT comment on style, formatting, or naming unless it causes a bug or violates a rule in [engineering-standards.md].
 - Do NOT restate what the diff already shows
 - Do NOT ask for `third-party-licenses/licenses.html` to be regenerated on a dependency or lockfile change. Those notices are refreshed during release preparation by [prepare-github-release.sh]; drift between releases is expected and no CI job gates it. Stale notices are only a finding on a release PR, where that script should already have refreshed them.
 - If no critical issues found: approve with a one-line summary

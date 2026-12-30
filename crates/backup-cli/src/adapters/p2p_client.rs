@@ -3,7 +3,7 @@ use std::time::Duration;
 use ed25519_dalek::{SigningKey, VerifyingKey};
 use mpc_node::{config::AesKey256, keyshare::Keyshare, migration_service::web::client};
 use near_mpc_contract_interface::types::Keyset;
-use tokio::time::timeout;
+use tokio::time;
 
 use std::future::Future;
 
@@ -69,7 +69,7 @@ impl MpcP2PClient {
         &self,
         request: impl Future<Output = Result<T, Error>>,
     ) -> Result<T, Error> {
-        timeout(self.request_timeout, request)
+        time::timeout(self.request_timeout, request)
             .await
             .map_err(|_elapsed| Error::Timeout(self.request_timeout))?
     }
@@ -134,7 +134,8 @@ mod tests {
     async fn test_get_keyshares() {
         let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
         // Given
-        let test_setup = test_utils::setup(port_seed::BACKUP_CLI_WEBSERVER_GET_KEYSHARES).await;
+        let test_setup =
+            test_utils::setup(port_seed::BACKUP_CLI_WEBSERVER_GET_KEYSHARES, &mut rng).await;
         let addr: NodeAddress = test_setup.target_address.to_string().parse().unwrap();
         let client = MpcP2PClient::new(
             addr,
@@ -172,7 +173,8 @@ mod tests {
     async fn test_put_keyshares() {
         let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
         // Given
-        let mut test_setup = test_utils::setup(port_seed::BACKUP_CLI_WEBSERVER_PUT_KEYSHARES).await;
+        let mut test_setup =
+            test_utils::setup(port_seed::BACKUP_CLI_WEBSERVER_PUT_KEYSHARES, &mut rng).await;
         let addr: NodeAddress = test_setup.target_address.to_string().parse().unwrap();
         let client = MpcP2PClient::new(
             addr,
@@ -212,7 +214,7 @@ mod tests {
             addr,
             SigningKey::generate(&mut rng).verifying_key(),
             SigningKey::generate(&mut rng),
-            [7u8; 32],
+            [7u8; 32].into(),
             Duration::from_millis(50),
         );
         let keyset = KeysetBuilder::new_populated(0, 8, &mut rng).keyset();
@@ -232,8 +234,11 @@ mod tests {
     async fn test_put_keyshares_with_hostname() {
         let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
         // Given
-        let mut test_setup =
-            test_utils::setup(port_seed::BACKUP_CLI_WEBSERVER_PUT_KEYSHARES_HOSTNAME).await;
+        let mut test_setup = test_utils::setup(
+            port_seed::BACKUP_CLI_WEBSERVER_PUT_KEYSHARES_HOSTNAME,
+            &mut rng,
+        )
+        .await;
         let addr: NodeAddress = format!("localhost:{}", test_setup.target_address.port())
             .parse()
             .unwrap();

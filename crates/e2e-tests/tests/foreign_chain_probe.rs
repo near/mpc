@@ -3,7 +3,7 @@ use std::num::NonZeroU64;
 
 use crate::common;
 
-use e2e_tests::foreign_chain_mock::setup_evm_chain_id_mock;
+use e2e_tests::foreign_chain_mock;
 use e2e_tests::{CLUSTER_WAIT_TIMEOUT, metrics};
 use httpmock::MockServer;
 use mpc_node_config::{
@@ -46,9 +46,9 @@ fn bnb_chain_config(providers: &[(&str, &str)]) -> ForeignChainsConfig {
 async fn foreign_chain_probe__should_publish_provider_health_on_startup() {
     // Given
     let expected_network = MockServer::start();
-    setup_evm_chain_id_mock(&expected_network, EXPECTED_NETWORK);
+    foreign_chain_mock::setup_evm_chain_id_mock(&expected_network, EXPECTED_NETWORK);
     let other_network = MockServer::start();
-    setup_evm_chain_id_mock(&other_network, ANOTHER_NETWORK);
+    foreign_chain_mock::setup_evm_chain_id_mock(&other_network, ANOTHER_NETWORK);
 
     // The config rejects duplicate provider URLs, so the two sound providers take separate paths.
     let good_path = expected_network.url("/good_provider");

@@ -2,8 +2,8 @@ use criterion::{Criterion, criterion_group, criterion_main};
 use frost_core::{Field, Group};
 use frost_secp256k1::{Secp256K1ScalarField, Secp256K1Sha256};
 use rand::SeedableRng;
-use std::hint::black_box;
-use threshold_signatures::{batch_invert, test_utils::MockCryptoRng};
+use std::hint;
+use threshold_signatures::test_utils::MockCryptoRng;
 
 fn bench_inversion(c: &mut Criterion) {
     let mut group = c.benchmark_group("Single_vs_Batch_Inversion");
@@ -18,7 +18,7 @@ fn bench_inversion(c: &mut Criterion) {
 
     group.bench_function("single_inversion", |b| {
         b.iter(|| {
-            black_box(values
+            hint::black_box(values
                 .iter()
                 .map(|v| {
                     <<Secp256K1Sha256 as frost_core::Ciphersuite>::Group as Group>::Field::invert(v)
@@ -30,8 +30,9 @@ fn bench_inversion(c: &mut Criterion) {
 
     group.bench_function("batch_inversion", |b| {
         b.iter(|| {
-            black_box(
-                batch_invert::<Secp256K1Sha256>(&values).expect("Batch inversion should not abort"),
+            hint::black_box(
+                threshold_signatures::batch_invert::<Secp256K1Sha256>(&values)
+                    .expect("Batch inversion should not abort"),
             )
         });
     });
@@ -44,7 +45,7 @@ fn bench_inversion_vs_multiplication(c: &mut Criterion) {
     group.bench_function("single_inversion", |b| {
         b.iter(|| {
             let value_to_invert = Secp256K1ScalarField::random(&mut rng);
-            black_box(value_to_invert.invert().unwrap());
+            hint::black_box(value_to_invert.invert().unwrap());
         });
     });
 
@@ -53,7 +54,7 @@ fn bench_inversion_vs_multiplication(c: &mut Criterion) {
             let a = Secp256K1ScalarField::random(&mut rng);
             let b = Secp256K1ScalarField::random(&mut rng);
             let c = Secp256K1ScalarField::random(&mut rng);
-            black_box(a * b * c);
+            hint::black_box(a * b * c);
         });
     });
 

@@ -4,7 +4,7 @@ use derive_more::{Deref, DerefMut};
 use near_indexer_primitives::types::AccountId;
 
 use crate::{
-    account_id_compat::to_near_internal,
+    account_id_compat,
     event_subscriber::{
         block_events::BlockEventId,
         subscriber::{BlockEventSubscription, BlockEventSubscriptions},
@@ -49,7 +49,9 @@ impl From<BlockEventSubscriptions> for StreamerConfig {
                     method_name,
                 } => {
                     receipt_executor_events
-                        .entry(to_near_internal(&transaction_outcome_executor_id))
+                        .entry(account_id_compat::to_near_internal(
+                            &transaction_outcome_executor_id,
+                        ))
                         .or_default()
                         .entry(method_name)
                         .or_default()
@@ -60,7 +62,7 @@ impl From<BlockEventSubscriptions> for StreamerConfig {
                     method_name,
                 } => {
                     receipt_receiver_events
-                        .entry(to_near_internal(&receipt_receiver_id))
+                        .entry(account_id_compat::to_near_internal(&receipt_receiver_id))
                         .or_default()
                         .entry(method_name)
                         .or_default()

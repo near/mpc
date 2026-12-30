@@ -9,10 +9,17 @@ This is the production launcher.
 1. Loads a TOML configuration file from `/tapp/user_config`
 2. Selects an approved manifest digest (from on-disk approved list, override, or default)
 3. Pulls the image directly by manifest digest (`docker pull <image>@sha256:<digest>`)
-4. In TEE mode: extends RTMR3 with the manifest digest by running the guest's `dstack-util extend`
+4. Writes the MPC node config to a shared volume
+5. In TEE mode: extends RTMR3 with the manifest digest by running the guest's `dstack-util extend`
    (dstack 0.6 removed `EmitEvent`)
-5. Writes the MPC node config to a shared volume
-6. Launches the MPC container via `docker compose up -d`
+6. Launches the MPC container via `docker compose up -d`; in TEE mode it runs as a non-root user
+   on a read-only root filesystem
+7. Keeps running and restarts the MPC container whenever it fails, until it exits cleanly
+8. When stopped, stops the MPC container too
+
+The MPC container has no Docker restart policy, so Docker never starts it on its own, not even at
+boot. Every MPC node that runs was started by the launcher of the current boot, after the steps
+above.
 
 ## CLI Arguments
 
@@ -24,6 +31,7 @@ All arguments are read from environment variables (set via docker-compose `envir
 | `DOCKER_CONTENT_TRUST` | Yes | Must be `1` |
 | `DEFAULT_IMAGE_DIGEST` | Yes | Fallback `sha256:...` digest when the approved-hashes file is absent |
 | `MPC_CONTRACT_ID` | Yes | Account id of the MPC contract the node serves |
+| `NEAR_GENESIS_HASH` | Yes | Genesis hash of the chain the MPC contract runs on |
 
 ## Configuration (TOML)
 
@@ -40,10 +48,11 @@ port_mappings = [
 ]
 
 # MPC node configuration. The launcher passes these fields through and adds
-# `tee`, `home_dir` and `node.indexer.mpc_contract_id`, rejecting a config that
-# sets any of them to a different value. The result is re-serialized to TOML and
-# written to /mnt/shared/mpc-config.toml, on a volume shared with the MPC
-# container, for the MPC binary to consume via `start-with-config-file`.
+# `tee`, `home_dir`, `node.indexer.mpc_contract_id` and
+# `node.indexer.genesis_hash`, rejecting a config that sets any of them to a
+# different value. The result is re-serialized to TOML and written to
+# /mnt/shared/mpc-config.toml, on a volume shared with the MPC container, for
+# the MPC binary to consume via `start-with-config-file`.
 [mpc_node_config]
 # ... any fields the MPC node expects
 ```
@@ -58,7 +67,7 @@ port_mappings = [
 
 ### `[mpc_node_config]`
 
-Arbitrary TOML table passed through to the MPC node. The launcher adds the `tee` section, `home_dir` and `node.indexer.mpc_contract_id`, then writes the result to `/mnt/shared/mpc-config.toml`, which the container reads on startup. A user config that sets any of them to a different value is rejected.
+Arbitrary TOML table passed through to the MPC node. The launcher adds the `tee` section, `home_dir`, `node.indexer.mpc_contract_id` and `node.indexer.genesis_hash`, then writes the result to `/mnt/shared/mpc-config.toml`, which the container reads on startup. A user config that sets any of them to a different value is rejected.
 
 ## Supported Registries
 

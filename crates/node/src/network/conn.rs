@@ -397,7 +397,7 @@ impl<I: Send + Sync + 'static, O: Send + Sync + 'static> AllNodeConnectivities<I
 #[cfg(test)]
 #[expect(non_snake_case)]
 mod tests {
-    use crate::async_testing::{MaybeReady, run_future_once};
+    use crate::async_testing::{self, MaybeReady};
     use crate::network::conn::{
         AllNodeConnectivities, ConnectionVersion, ConnectionWithVersion, NodeConnectivity,
         OptionSenderConnectionId,
@@ -604,7 +604,7 @@ mod tests {
         );
 
         let fut = connectivity.wait_for_ready(3, &all_participants);
-        let MaybeReady::Future(fut) = run_future_once(fut) else {
+        let MaybeReady::Future(fut) = async_testing::run_future_once(fut) else {
             panic!("wait_for_ready(3) should not be ready yet");
         };
 

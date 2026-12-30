@@ -1,13 +1,13 @@
-use crate::confidential_key_derivation::{
-    ElementG1, ElementG2, Signature, VerifyingKey, hash_app_id_with_pk,
-};
+use crate::confidential_key_derivation::scalar_wrapper::ScalarWrapper;
+use crate::confidential_key_derivation::{self, ElementG1, ElementG2, Signature, VerifyingKey};
 use crate::crypto::ciphersuite::{BytesOrder, ScalarSerializationFormat};
 use crate::crypto::constants::NEAR_CKD_DOMAIN;
 use blstrs::{G1Affine, G2Affine};
-use elliptic_curve::group::prime::PrimeCurveAffine;
-use elliptic_curve::hash2curve::{ExpandMsgXmd, hash_to_field};
+use elliptic_curve::consts::{U16, U48};
+use elliptic_curve::group::CurveAffine;
+use hash2curve::ExpandMsgXmd;
 use pairing::{MillerLoopResult as _, MultiMillerLoop as _};
-use rand_core::{CryptoRng, RngCore};
+use rand_core::CryptoRng;
 use sha2::Sha256;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -109,7 +109,7 @@ impl frost_core::Field for BLS12381ScalarField {
             .ok_or(frost_core::FieldError::InvalidZeroScalar)
     }
 
-    fn random<R: RngCore + CryptoRng>(rng: &mut R) -> Self::Scalar {
+    fn random<R: CryptoRng>(rng: &mut R) -> Self::Scalar {
         Scalar::random(rng)
     }
 
@@ -242,7 +242,7 @@ pub fn verify_signature(
 
     // Concatenate the master public key (96 bytes) in the hash computation
     // H(pk || app_id) when H is a random oracle
-    let hash_point = hash_app_id_with_pk(verifying_key, msg);
+    let hash_point = confidential_key_derivation::hash_app_id_with_pk(verifying_key, msg);
 
     if pairing_eq(
         &(hash_point, verifying_key.to_element()),
@@ -260,16 +260,13 @@ pub fn hash_to_curve(bytes: &[u8]) -> ElementG1 {
 
 // From https://github.com/ZcashFoundation/frost/blob/3ffc19d8f473d5bc4e07ed41bc884bdb42d6c29f/frost-secp256k1/src/lib.rs#L161
 fn hash_to_scalar(domain: &[&[u8]], msg: &[u8]) -> Scalar {
-    let mut u = [super::scalar_wrapper::ScalarWrapper(
-        <BLS12381ScalarField as frost_core::Field>::zero(),
-    )];
-    hash_to_field::<ExpandMsgXmd<Sha256>, super::scalar_wrapper::ScalarWrapper>(
+    // Security level k = 128 bits (16 bytes), L = 48 bytes per field element.
+    let [u] = hash2curve::hash_to_field::<1, ExpandMsgXmd<Sha256>, U16, ScalarWrapper, U48>(
         &[msg],
         domain,
-        &mut u,
     )
     .expect("should never return error according to error cases described in ExpandMsgXmd");
-    u[0].0
+    u.0
 }
 
 // Checks that e(a1, b1) . e(a2, b2) .. = 1
@@ -297,8 +294,10 @@ pub(crate) fn pairing_eq(lhs: &(ElementG1, ElementG2), rhs: &(ElementG1, Element
 
 #[cfg(test)]
 mod tests {
-    use digest::generic_array::GenericArray;
-    use elliptic_curve::{Field, Group, hash2curve::FromOkm};
+    use elliptic_curve::array::Array;
+    use elliptic_curve::ops::Reduce;
+    use elliptic_curve::{Field, Group};
+    use frost_core::Ciphersuite as _;
     use rand_core::SeedableRng;
 
     use crate::confidential_key_derivation::Scalar;
@@ -306,16 +305,15 @@ mod tests {
     use crate::test_utils::MockCryptoRng;
     use crate::{
         confidential_key_derivation::{
-            ElementG2, VerifyingKey,
-            ciphersuite::{BLS12381SHA256, verify_signature},
-            hash_app_id_with_pk,
+            self, ElementG2, VerifyingKey,
+            ciphersuite::{self, BLS12381SHA256},
         },
-        test_utils::check_common_traits_for_type,
+        test_utils,
     };
 
     #[test]
     fn check_bls12381_g2_sha256_common_traits() {
-        check_common_traits_for_type(&BLS12381SHA256);
+        test_utils::check_common_traits_for_type(&BLS12381SHA256);
     }
 
     // Taken from bls12_381 implementation https://github.com/zkcrypto/bls12_381/blob/6bb96951d5c2035caf4989b6e4a018435379590f/src/hash_to_curve/map_scalar.rs#L26
@@ -338,7 +336,7 @@ mod tests {
         for (input, expected) in tests {
             let output = format!(
                 "{:?}",
-                <ScalarWrapper as FromOkm>::from_okm(GenericArray::from_slice(input)).0
+                <ScalarWrapper as Reduce<_>>::reduce(&Array::try_from(*input).unwrap()).0
             );
             assert_eq!(&output, expected);
         }
@@ -350,10 +348,15 @@ mod tests {
         let x = Scalar::random(&mut rng);
         let g2 = ElementG2::generator();
         let g2x = g2 * x;
-        let hm = hash_app_id_with_pk(&VerifyingKey::new(g2x), b"hello world");
+        let hm = confidential_key_derivation::hash_app_id_with_pk(
+            &VerifyingKey::new(g2x),
+            b"hello world",
+        );
         let sigma = hm * x;
 
-        assert!(verify_signature(&VerifyingKey::new(g2x), b"hello world", &sigma).is_ok());
+        assert!(
+            ciphersuite::verify_signature(&VerifyingKey::new(g2x), b"hello world", &sigma).is_ok()
+        );
     }
 
     #[test]
@@ -362,18 +365,23 @@ mod tests {
         let x = Scalar::random(&mut rng);
         let g2 = ElementG2::generator();
         let g2x = g2 * Scalar::ZERO;
-        let hm = hash_app_id_with_pk(&VerifyingKey::new(g2x), b"hello world");
+        let hm = confidential_key_derivation::hash_app_id_with_pk(
+            &VerifyingKey::new(g2x),
+            b"hello world",
+        );
         let sigma = hm * x;
 
         assert_eq!(
-            verify_signature(&VerifyingKey::new(g2x), b"hello world", &sigma).unwrap_err(),
+            ciphersuite::verify_signature(&VerifyingKey::new(g2x), b"hello world", &sigma)
+                .unwrap_err(),
             frost_core::Error::MalformedVerifyingKey
         );
 
         let g2x = g2 * x;
         let sigma = hm * Scalar::ZERO;
         assert_eq!(
-            verify_signature(&VerifyingKey::new(g2x), b"hello world", &sigma).unwrap_err(),
+            ciphersuite::verify_signature(&VerifyingKey::new(g2x), b"hello world", &sigma)
+                .unwrap_err(),
             frost_core::Error::InvalidSignature
         );
     }
@@ -386,12 +394,31 @@ mod tests {
         let x = Scalar::random(&mut rng);
         let y = Scalar::random(&mut rng);
         let verifying_key = VerifyingKey::new(ElementG2::generator() * x);
-        let sigma = hash_app_id_with_pk(&verifying_key, b"hello world") * y;
+        let sigma =
+            confidential_key_derivation::hash_app_id_with_pk(&verifying_key, b"hello world") * y;
 
         // When
-        let result = verify_signature(&verifying_key, b"hello world", &sigma);
+        let result = ciphersuite::verify_signature(&verifying_key, b"hello world", &sigma);
 
         // Then
         assert_eq!(result.unwrap_err(), frost_core::Error::InvalidSignature);
+    }
+
+    /// The DKG proof-of-knowledge challenge must not change across versions, or nodes on
+    /// different versions reject each other's proofs.
+    #[test]
+    #[expect(non_snake_case)]
+    fn hdkg__should_match_fixed_vector() {
+        // Given
+        let message = b"hello world";
+
+        // When
+        let challenge = BLS12381SHA256::HDKG(message).unwrap();
+
+        // Then
+        assert_eq!(
+            format!("{challenge:?}"),
+            "Scalar(0x37b081a5b149e746bc8646a99da5817dbb63cbb3b3dc4d84c037f81e1ce180d6)"
+        );
     }
 }

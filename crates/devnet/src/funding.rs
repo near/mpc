@@ -1,4 +1,4 @@
-use crate::account::{OperatingAccount, OperatingAccounts, make_random_account_name};
+use crate::account::{self, OperatingAccount, OperatingAccounts};
 use crate::constants::{
     MINIMUM_BALANCE_TO_REMAIN_IN_ACCOUNTS, ONE_NEAR,
     PERCENT_OF_ORIGINAL_BALANCE_BELOW_WHICH_TO_REFILL,
@@ -141,7 +141,7 @@ pub async fn fund_accounts(
                     balance.saturating_sub(MINIMUM_BALANCE_TO_REMAIN_IN_ACCOUNTS),
                 ));
             } else {
-                let funding_account = make_random_account_name("", ".testnet");
+                let funding_account = account::make_random_account_name("", ".testnet");
                 println!(
                     "Creating new funding account {} from faucet",
                     funding_account

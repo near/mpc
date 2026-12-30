@@ -55,6 +55,10 @@ pub const CANCEL_NODE_MIGRATION: &str = "cancel_node_migration";
 pub const REGISTER_BACKUP_SERVICE: &str = "register_backup_service";
 pub const CLEAN_TEE_STATUS: &str = "clean_tee_status";
 pub const CLEAN_INVALID_ATTESTATIONS: &str = "clean_invalid_attestations";
+pub const CLEAN_FOREIGN_CHAIN_DATA: &str = "clean_foreign_chain_data";
+pub const CLEANUP_ORPHANED_NODE_MIGRATIONS: &str = "cleanup_orphaned_node_migrations";
+pub const REMOVE_NON_PARTICIPANT_TEE_VERIFIER_VOTES: &str =
+    "remove_non_participant_tee_verifier_votes";
 
 // Callbacks (used in promise_yield_create and indexed by the node)
 pub const RETURN_SIGNATURE_AND_CLEAN_STATE_ON_SUCCESS: &str =
@@ -67,6 +71,7 @@ pub const RETURN_VERIFY_FOREIGN_TX_AND_CLEAN_STATE_ON_SUCCESS: &str =
 pub const STATE: &str = "state";
 pub const CURRENT_KEYSET: &str = "current_keyset";
 pub const CONFIG: &str = "config";
+pub const GENESIS_HASH: &str = "genesis_hash";
 pub const PUBLIC_KEY: &str = "public_key";
 pub const DERIVED_PUBLIC_KEY: &str = "derived_public_key";
 pub const VERSION: &str = "version";
@@ -79,6 +84,7 @@ pub const AVAILABLE_ATTESTATION_GRANTS: &str = "available_attestation_grants";
 pub const TEE_VERIFIER_ACCOUNT_ID: &str = "tee_verifier_account_id";
 pub const TEE_VERIFIER_VOTES: &str = "tee_verifier_votes";
 pub const PARAMETERS_VOTES: &str = "parameters_votes";
+pub const ADD_DOMAINS_VOTES: &str = "add_domains_votes";
 pub const GET_ATTESTATION: &str = "get_attestation";
 pub const GET_AVAILABLE_FOREIGN_CHAINS: &str = "get_available_foreign_chains";
 pub const GET_FOREIGN_CHAINS_CONFIGS: &str = "get_foreign_chains_configs";

@@ -63,7 +63,7 @@ mod tests {
 
     use crate::{
         adapters::contract_state_fixture::ContractStateFixture, ports::ReadCurrentKeyset,
-        test_utils::fixture_keyset,
+        test_utils,
     };
 
     pub const TEST_CONTRACT_STATE_PATH: &str = "assets/";
@@ -77,6 +77,6 @@ mod tests {
         let current_keyset = contract_interface.current_keyset().await.unwrap();
 
         // Then
-        assert_eq!(current_keyset, Some(fixture_keyset()));
+        assert_eq!(current_keyset, Some(test_utils::fixture_keyset()));
     }
 }

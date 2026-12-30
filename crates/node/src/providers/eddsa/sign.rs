@@ -7,16 +7,17 @@ use crate::providers::eddsa::EddsaSignatureProvider;
 use crate::types::SignatureId;
 use anyhow::Context;
 use near_mpc_contract_interface::types::Tweak;
-use rand::rngs::OsRng;
+use rand::rand_core::UnwrapErr;
+use rand::rngs::SysRng;
 use std::time::Duration;
 use threshold_signatures::ReconstructionThreshold;
 use threshold_signatures::frost::eddsa::KeygenOutput;
-use threshold_signatures::frost::eddsa::sign::sign;
+use threshold_signatures::frost::eddsa::sign;
 use threshold_signatures::frost_core::Scalar;
 use threshold_signatures::frost_ed25519::VerifyingKey;
 use threshold_signatures::frost_ed25519::{Ed25519Sha512, Signature};
 use threshold_signatures::participants::Participant;
-use tokio::time::timeout;
+use tokio::time;
 
 impl EddsaSignatureProvider {
     pub(super) async fn make_signature_leader(
@@ -45,9 +46,12 @@ impl EddsaSignatureProvider {
             )
             .context("Can't choose active participants for a eddsa signature")?;
 
-        let channel = self
-            .client
-            .new_channel_for_task(EddsaTaskId::Signature { id }, participants.clone())?;
+        let channel = self.client.new_channel_for_task(
+            EddsaTaskId::Signature {
+                id: id.yield_receipt_id(),
+            },
+            participants.clone(),
+        )?;
 
         let result = SignComputation {
             keygen_output: keyshare.keygen_output,
@@ -87,7 +91,7 @@ impl EddsaSignatureProvider {
         id: SignatureId,
     ) -> anyhow::Result<()> {
         metrics::MPC_NUM_PASSIVE_SIGN_REQUESTS_RECEIVED.inc();
-        let sign_request = timeout(
+        let sign_request = time::timeout(
             Duration::from_secs(self.config.signature.timeout_sec),
             self.sign_request_store.get(id),
         )
@@ -163,14 +167,14 @@ impl MpcLeaderCentricComputation<Option<(Signature, VerifyingKey)>> for SignComp
             .map(Participant::from)
             .collect::<Vec<_>>();
 
-        let protocol = sign(
+        let protocol = sign::sign(
             cs_participants.as_slice(),
             self.reconstruction_threshold,
             channel.my_participant_id().into(),
             channel.sender().get_leader().into(),
             derived_keygen_output.clone(),
             self.message,
-            OsRng,
+            UnwrapErr(SysRng),
         )?;
 
         let _timer = metrics::MPC_SIGNATURE_TIME_ELAPSED.start_timer();

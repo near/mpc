@@ -4,10 +4,7 @@ use criterion::{Criterion, criterion_group, criterion_main};
 use rand_core::SeedableRng;
 
 mod bench_utils;
-use crate::bench_utils::{
-    MAX_MALICIOUS, PreparedOutputs, SAMPLE_SIZE, analyze_received_sizes, participant_rng,
-    robust_ecdsa_prepare_sign,
-};
+use crate::bench_utils::{MAX_MALICIOUS, PreparedOutputs, SAMPLE_SIZE};
 use threshold_signatures::{
     ecdsa::{
         KeygenOutput, Scalar, SignatureOption, Tweak,
@@ -15,9 +12,7 @@ use threshold_signatures::{
     },
     participants::Participant,
     protocol::Protocol,
-    test_utils::{
-        MockCryptoRng, Simulator, run_protocol_and_take_snapshots, run_simulated_protocol,
-    },
+    test_utils::{self, MockCryptoRng, Simulator},
 };
 
 type PreparedSimulatedSig = PreparedOutputs<SignatureOption>;
@@ -42,14 +37,18 @@ fn bench_sign(c: &mut Criterion) {
             b.iter_batched(
                 || prepare_simulated_sign(&setup),
                 |preps| {
-                    run_simulated_protocol(preps.participant, preps.protocol, preps.simulator)
-                        .expect("simulated replay should complete")
+                    test_utils::run_simulated_protocol(
+                        preps.participant,
+                        preps.protocol,
+                        preps.simulator,
+                    )
+                    .expect("simulated replay should complete")
                 },
                 criterion::BatchSize::SmallInput,
             );
         },
     );
-    analyze_received_sizes(&[size], true);
+    bench_utils::analyze_received_sizes(&[size], true);
 }
 
 criterion_group!(benches, bench_sign);
@@ -68,9 +67,9 @@ struct SignSetup {
 /// Expensive one-time setup for sign: runs the full N-party protocol to capture snapshots
 fn setup_sign_snapshot(num_participants: usize) -> SignSetup {
     let mut rng = MockCryptoRng::seed_from_u64(42);
-    let preps = robust_ecdsa_prepare_sign(num_participants, &mut rng);
+    let preps = bench_utils::robust_ecdsa_prepare_sign(num_participants, &mut rng);
 
-    let (_, protocol_snapshot) = run_protocol_and_take_snapshots(preps.protocols)
+    let (_, protocol_snapshot) = test_utils::run_protocol_and_take_snapshots(preps.protocols)
         .expect("Running protocol with snapshot should not have issues");
 
     // choose the real_participant being the coordinator
@@ -82,7 +81,7 @@ fn setup_sign_snapshot(num_participants: usize) -> SignSetup {
         .expect("the coordinator has a key package");
 
     // rebuild the exact rng the real participant used during snapshot capture
-    let real_participant_rng = participant_rng(&preps.seeds, real_participant);
+    let real_participant_rng = bench_utils::participant_rng(&preps.seeds, real_participant);
 
     let cached_simulator = Simulator::new(real_participant, &protocol_snapshot)
         .expect("Simulator should not be empty");

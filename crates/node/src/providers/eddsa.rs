@@ -20,10 +20,12 @@ use mpc_primitives::domain::DomainId;
 use near_mpc_contract_interface::types::Ed25519PublicKey;
 use std::collections::HashMap;
 use std::sync::Arc;
+use threshold_signatures::DkgOutput;
 use threshold_signatures::ReconstructionThreshold as TSReconstructionThreshold;
-use threshold_signatures::frost::eddsa::{Ed25519Sha512, KeygenOutput};
+use threshold_signatures::frost::eddsa::Ed25519Sha512;
 use threshold_signatures::frost_ed25519::keys::SigningShare;
 use threshold_signatures::frost_ed25519::{Signature, VerifyingKey};
+use zeroize::Zeroizing;
 
 #[derive(Clone)]
 pub struct EddsaSignatureProvider {
@@ -64,9 +66,10 @@ impl EddsaSignatureProvider {
 impl SignatureProvider for EddsaSignatureProvider {
     type PublicKey = VerifyingKey;
     type SecretShare = SigningShare;
-    type KeygenOutput = KeygenOutput;
+    type DkgOutput = DkgOutput<Ed25519Sha512>;
     type Signature = Signature;
     type TaskId = EddsaTaskId;
+    type RequestId = SignatureId;
 
     async fn make_signature(
         &self,
@@ -81,18 +84,18 @@ impl SignatureProvider for EddsaSignatureProvider {
     async fn run_key_generation_client(
         reconstruction_threshold: TSReconstructionThreshold,
         channel: NetworkTaskChannel,
-    ) -> anyhow::Result<Self::KeygenOutput> {
+    ) -> anyhow::Result<Self::DkgOutput> {
         Self::run_key_generation_client_internal(reconstruction_threshold, channel).await
     }
 
     async fn run_key_resharing_client(
         new_reconstruction_threshold: TSReconstructionThreshold,
         old_reconstruction_threshold: TSReconstructionThreshold,
-        key_share: Option<SigningShare>,
+        key_share: Option<Zeroizing<SigningShare>>,
         public_key: VerifyingKey,
         old_participants: &ParticipantsConfig,
         channel: NetworkTaskChannel,
-    ) -> anyhow::Result<Self::KeygenOutput> {
+    ) -> anyhow::Result<Self::DkgOutput> {
         Self::run_key_resharing_client_internal(
             new_reconstruction_threshold,
             old_reconstruction_threshold,
@@ -116,7 +119,7 @@ impl SignatureProvider for EddsaSignatureProvider {
                 EddsaTaskId::Signature { id } => {
                     EDDSA_TASK_MONITORS
                         .make_signature_follower
-                        .instrument(self.make_signature_follower(channel, id))
+                        .instrument(self.make_signature_follower(channel, id.into()))
                         .await?;
                 }
             },
@@ -172,14 +175,14 @@ mod tests {
 
     use rand::SeedableRng as _;
     use threshold_signatures::frost_ed25519::{Ed25519Sha512, VerifyingKey};
-    use threshold_signatures::test_utils::{generate_participants_with_random_ids, run_keygen};
+    use threshold_signatures::test_utils;
 
     use crate::providers::PublicKeyConversion;
     #[test]
     fn check_pubkey_conversion_to_sdk() -> anyhow::Result<()> {
         let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
-        let x = run_keygen::<Ed25519Sha512, _>(
-            &generate_participants_with_random_ids(4, &mut rng),
+        let x = test_utils::run_keygen::<Ed25519Sha512, _>(
+            &test_utils::generate_participants_with_random_ids(4, &mut rng),
             3,
             &mut rng,
         )

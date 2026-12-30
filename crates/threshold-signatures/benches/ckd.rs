@@ -4,20 +4,13 @@ use criterion::{Criterion, criterion_group, criterion_main};
 use rand_core::SeedableRng;
 
 mod bench_utils;
-use crate::bench_utils::{
-    MAX_MALICIOUS, PreparedOutputs, SAMPLE_SIZE, analyze_received_sizes, participant_rng,
-    prepare_ckd,
-};
+use crate::bench_utils::{MAX_MALICIOUS, PreparedOutputs, SAMPLE_SIZE};
 use threshold_signatures::{
     ReconstructionThreshold,
-    confidential_key_derivation::{
-        AppId, CKDOutputOption, ElementG1, KeygenOutput, protocol::ckd as ckd_protocol,
-    },
+    confidential_key_derivation::{AppId, CKDOutputOption, ElementG1, KeygenOutput, protocol},
     participants::Participant,
     protocol::Protocol,
-    test_utils::{
-        MockCryptoRng, Simulator, run_protocol_and_take_snapshots, run_simulated_protocol,
-    },
+    test_utils::{self, MockCryptoRng, Simulator},
 };
 
 type PreparedSimulatedCkd = PreparedOutputs<CKDOutputOption>;
@@ -42,14 +35,18 @@ fn bench_ckd(c: &mut Criterion) {
             b.iter_batched(
                 || prepare_simulated_ckd(&setup),
                 |preps| {
-                    run_simulated_protocol(preps.participant, preps.protocol, preps.simulator)
-                        .expect("simulated replay should complete")
+                    test_utils::run_simulated_protocol(
+                        preps.participant,
+                        preps.protocol,
+                        preps.simulator,
+                    )
+                    .expect("simulated replay should complete")
                 },
                 criterion::BatchSize::SmallInput,
             );
         },
     );
-    analyze_received_sizes(&[size], true);
+    bench_utils::analyze_received_sizes(&[size], true);
 }
 
 criterion_group!(benches, bench_ckd);
@@ -68,8 +65,8 @@ struct CkdSetup {
 /// Expensive one-time setup: runs the full N-party protocol to capture snapshots
 fn setup_ckd_snapshot(threshold: ReconstructionThreshold) -> CkdSetup {
     let mut rng = MockCryptoRng::seed_from_u64(41);
-    let preps = prepare_ckd(threshold, &mut rng);
-    let (_, protocol_snapshot) = run_protocol_and_take_snapshots(preps.protocols)
+    let preps = bench_utils::prepare_ckd(threshold, &mut rng);
+    let (_, protocol_snapshot) = test_utils::run_protocol_and_take_snapshots(preps.protocols)
         .expect("Running protocol with snapshot should not have issues");
 
     let participants: Vec<Participant> = preps
@@ -82,7 +79,7 @@ fn setup_ckd_snapshot(threshold: ReconstructionThreshold) -> CkdSetup {
     let (real_participant, keygen_out) = preps.key_packages[preps.index].clone();
 
     // rebuild the exact rng the real participant used during snapshot capture
-    let rng_for_protocol = participant_rng(&preps.seeds, real_participant);
+    let rng_for_protocol = bench_utils::participant_rng(&preps.seeds, real_participant);
 
     let cached_simulator = Simulator::new(real_participant, &protocol_snapshot)
         .expect("Simulator should not be empty");
@@ -100,7 +97,7 @@ fn setup_ckd_snapshot(threshold: ReconstructionThreshold) -> CkdSetup {
 
 /// Cheap per-sample setup: creates fresh ckd protocol and clones the cached simulator
 fn prepare_simulated_ckd(setup: &CkdSetup) -> PreparedSimulatedCkd {
-    let real_protocol = ckd_protocol(
+    let real_protocol = protocol::ckd(
         &setup.participants,
         setup.real_participant,
         setup.real_participant,

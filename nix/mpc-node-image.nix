@@ -32,6 +32,8 @@ dockerTools.buildLayeredImage {
     ln -s ${lib.getExe mpc-node} app/mpc-node
     install -m 755 ${../deployment/start.sh} app/start.sh
     install -m 644 ${../deployment/localnet/genesis.json} app/localnet-genesis.json
+    # Make /data writable by any user; a new volume mounted on it gets the same mode
+    mkdir -m 1777 data
   '';
 
   config = {

@@ -3,7 +3,6 @@ use backon::{BackoffBuilder, ExponentialBuilder};
 use core::{future::Future, time::Duration};
 use dcap_qvl::http::{HttpClient, HttpResponse};
 use derive_more::{Constructor, From};
-use dstack_sdk::dstack_client::DstackClient;
 use launcher_interface::types::{PccsEndpointConfig, PccsTlsTrust};
 use mpc_attestation::{
     attestation::{Attestation, DstackAttestation, MockAttestation},
@@ -422,7 +421,12 @@ impl TeeAuthority {
             .dstack_endpoint
             .to_str()
             .ok_or(AttestationError::InvalidEndpoint)?;
-        let client = DstackClient::new(Some(endpoint));
+        // TODO(#5428): move to the v1 guest API
+        #[expect(
+            deprecated,
+            reason = "the v1 guest API has no GetQuote, and its Info lacks the TCB info"
+        )]
+        let client = dstack_sdk::dstack_client_v0::DstackClientV0::new(Some(endpoint));
 
         let client_info_response = get_with_dstack_bounds(|| client.info(), "dstack client info")
             .await
@@ -770,10 +774,7 @@ mod tests {
         },
     };
 
-    #[cfg(feature = "external-services-tests")]
-    use test_utils::attestation::quote;
-
-    use test_utils::attestation::{account_key, p2p_tls_key};
+    use test_utils::attestation;
 
     extern crate std;
 
@@ -782,8 +783,8 @@ mod tests {
     async fn test_generate_and_verify_attestation_local(
         #[values(true, false)] quote_verification_result: bool,
     ) {
-        let tls_key = p2p_tls_key();
-        let account_key = account_key();
+        let tls_key = attestation::p2p_tls_key();
+        let account_key = attestation::account_key();
         let report_data: ReportData = ReportDataV1::new(tls_key, account_key).into();
 
         let authority =
@@ -808,7 +809,8 @@ mod tests {
             PathBuf::from("/nonexistent/dstack.sock"),
             endpoints(&["https://unused.example/"]),
         ));
-        let report_data: ReportData = ReportDataV1::new(p2p_tls_key(), account_key()).into();
+        let report_data: ReportData =
+            ReportDataV1::new(attestation::p2p_tls_key(), attestation::account_key()).into();
 
         // When
         let result = authority.generate_attestation(report_data).await;
@@ -827,7 +829,8 @@ mod tests {
             socket_path,
             endpoints(&["https://unused.example/"]),
         ));
-        let report_data: ReportData = ReportDataV1::new(p2p_tls_key(), account_key()).into();
+        let report_data: ReportData =
+            ReportDataV1::new(attestation::p2p_tls_key(), attestation::account_key()).into();
         let start = tokio::time::Instant::now();
 
         // When
@@ -1186,11 +1189,10 @@ mod tests {
         );
     }
 
-    /// PCK CRL bytes from the captured test fixture. Its `thisUpdate` is
-    /// `2026-03-30T11:17:23Z` (verified via `openssl crl -lastupdate`).
-    /// [`test_now`] is set to land just after this so the fixture CRL is
-    /// fresh for the JSON-field tests; the dedicated CRL-staleness tests
-    /// drive their own `now` past the window.
+    /// PCK CRL bytes from the captured test fixture. [`test_now`] is set to
+    /// land just after its `thisUpdate` so the fixture CRL is fresh for the
+    /// JSON-field tests; the dedicated CRL-staleness tests drive their own
+    /// `now` past the window.
     fn fixture_pck_crl() -> Vec<u8> {
         test_utils::attestation::collateral().pck_crl
     }
@@ -1353,8 +1355,8 @@ mod tests {
     /// max-age check applies uniformly to all three.
     #[test]
     fn check_collateral_freshness__should_reject_when_pck_crl_too_old() {
-        // Fixture CRL's thisUpdate is 2026-03-30T11:17:23Z; pick a `now`
-        // past MAX_COLLATERAL_AGE so the CRL is stale.
+        // Pick a `now` more than MAX_COLLATERAL_AGE after the fixture CRL's
+        // thisUpdate so the CRL is stale.
         let now = test_now() + MAX_COLLATERAL_AGE + time::Duration::days(1);
         // JSON fields fresh relative to `now` so only the CRL trips.
         let fresh_iso = rfc3339(now - time::Duration::days(1));
@@ -1417,7 +1419,7 @@ mod tests {
     #[tokio::test]
     #[cfg(feature = "external-services-tests")]
     async fn test_fetch_collateral_from_pccs() {
-        let quote_bytes: Vec<u8> = quote().into();
+        let quote_bytes: Vec<u8> = attestation::quote().into();
 
         let config = DstackTeeAuthorityConfig::default();
 

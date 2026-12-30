@@ -40,13 +40,13 @@ jobs:
           prefix-key: v0-rust-week-${{ env.WEEK }}
 
       - name: Install cargo-nextest
-        uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: nextest@0.9.126
 
-      - name: Run contract-history tests
+      - name: Run historic-contracts tests
         if: always()
-        run: cargo nextest run -p contract-history --features external-services-tests --cargo-profile test-release --locked
+        run: cargo nextest run -p historic-contracts --features external-services-tests --cargo-profile test-release --locked
 
       - name: Run tee-launcher registry tests
         if: always()

@@ -37,7 +37,8 @@ use near_primitives::hash::CryptoHash;
 use near_primitives::types::Finality;
 use near_primitives::types::{Balance, BlockReference, Gas};
 use near_primitives::views::{QueryRequest, TxExecutionStatus};
-use rand::rngs::OsRng;
+use rand::rand_core::UnwrapErr;
+use rand::rngs::SysRng;
 use reqwest::StatusCode;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -368,7 +369,7 @@ impl OperatingAccount {
                 let key = key.clone();
                 async move {
                     let mut key = key.lock().await;
-                    let new_signing_key = SigningKey::generate(&mut OsRng);
+                    let new_signing_key = SigningKey::generate(&mut UnwrapErr(SysRng));
                     let verifying_key = new_signing_key.verifying_key();
 
                     key.add_access_key(verifying_key).await;
@@ -508,7 +509,7 @@ impl OperatingAccounts {
         amount: u128,
         funding_account: &AccountId,
     ) -> AccountId {
-        let secret_key = SigningKey::generate(&mut OsRng);
+        let secret_key = SigningKey::generate(&mut UnwrapErr(SysRng));
         let new_account = self.accounts.get(funding_account).unwrap().keys[0]
             .lock()
             .await
@@ -544,7 +545,7 @@ impl OperatingAccounts {
     /// Creates a new account from the Testnet faucet, using it as a funding account to create or
     /// refill other accounts.
     pub async fn create_funding_account_from_faucet(&mut self, new_account_id: &AccountId) {
-        let secret_key = SigningKey::generate(&mut OsRng);
+        let secret_key = SigningKey::generate(&mut UnwrapErr(SysRng));
 
         let verifying_key = secret_key.verifying_key();
         let ed25519_pk = near_mpc_contract_interface::types::Ed25519PublicKey::from(&verifying_key);

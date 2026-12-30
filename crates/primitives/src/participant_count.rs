@@ -1,9 +1,10 @@
 /// Number of participants: the size of a participant set, or how many participants cast a
-/// given vote. Compared against thresholds through [`GovernanceThreshold::is_met_by`] and
-/// [`ReconstructionThreshold::is_met_by`].
+/// given vote. Compared against thresholds through [`GovernanceThreshold::is_met_by`],
+/// [`ReconstructionThreshold::is_met_by`] and [`SigningThreshold::is_met_by`].
 ///
 /// [`GovernanceThreshold::is_met_by`]: crate::GovernanceThreshold::is_met_by
 /// [`ReconstructionThreshold::is_met_by`]: crate::ReconstructionThreshold::is_met_by
+/// [`SigningThreshold::is_met_by`]: crate::SigningThreshold::is_met_by
 #[derive(
     Clone,
     Copy,

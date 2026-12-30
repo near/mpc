@@ -1,14 +1,14 @@
 #![allow(clippy::expect_fun_call)] // to reduce verbosity of expect calls
-use crate::account::{OperatingAccessKey, OperatingAccounts, resolve_funding_account};
+use crate::account::{self, OperatingAccessKey, OperatingAccounts};
 use crate::cli::{
     DeployParallelSignContractCmd, ListLoadtestCmd, NewLoadtestCmd, RunLoadtestCmd,
     UpdateLoadtestCmd,
 };
 use crate::constants::{DEFAULT_PARALLEL_SIGN_CONTRACT_PATH, ONE_NEAR};
-use crate::contracts::{ContractActionCall, ParallelSignCallArgs, make_actions};
+use crate::contracts::{self, ContractActionCall, ParallelSignCallArgs};
 use crate::devnet::OperatingDevnetSetup;
-use crate::funding::{AccountToFund, fund_accounts};
-use crate::mpc::read_contract_state;
+use crate::funding::{self, AccountToFund};
+use crate::mpc;
 use crate::types::{LoadtestSetup, NearAccount, ParsedConfig};
 use anyhow::anyhow;
 use futures::FutureExt;
@@ -21,7 +21,7 @@ use near_mpc_contract_interface::types::{DomainConfig, ProtocolContractState};
 use near_primitives::transaction::SignedTransaction;
 use near_primitives::views::{FinalExecutionStatus, TxExecutionStatus};
 use std::f64;
-use std::io::{Write, stdout};
+use std::io::{self, Write};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::Mutex;
@@ -60,7 +60,7 @@ async fn update_loadtest_setup(
             ));
         }
     }
-    let funded_accounts = fund_accounts(accounts, accounts_to_fund, funding_account).await;
+    let funded_accounts = funding::fund_accounts(accounts, accounts_to_fund, funding_account).await;
 
     loadtest_setup.load_senders = funded_accounts.clone();
 
@@ -84,7 +84,7 @@ impl NewLoadtestCmd {
             self.near_per_account,
         );
 
-        let funding_account = resolve_funding_account(&config);
+        let funding_account = account::resolve_funding_account(&config);
         let mut setup = OperatingDevnetSetup::load(config.rpc).await;
         if setup.loadtest_setups.contains_key(name) {
             println!(
@@ -115,7 +115,7 @@ impl UpdateLoadtestCmd {
     pub async fn run(&self, name: &str, config: ParsedConfig) {
         println!("Going to update loadtest setup {}", name);
 
-        let funding_account = resolve_funding_account(&config);
+        let funding_account = account::resolve_funding_account(&config);
         let mut setup = OperatingDevnetSetup::load(config.rpc).await;
         let loadtest_setup = setup
             .loadtest_setups
@@ -155,7 +155,7 @@ impl DeployParallelSignContractCmd {
             .unwrap_or(DEFAULT_PARALLEL_SIGN_CONTRACT_PATH.to_string());
         let contract_data = std::fs::read(&contract_path).unwrap();
 
-        let funding_account = resolve_funding_account(&config);
+        let funding_account = account::resolve_funding_account(&config);
         let mut setup = OperatingDevnetSetup::load(config.rpc).await;
         let loadtest_setup = setup
             .loadtest_setups
@@ -186,7 +186,7 @@ impl DeployParallelSignContractCmd {
             } else {
                 AccountToFund::from_new(self.deposit_near * ONE_NEAR, format!("par-sign-{}-", name))
             };
-        let contract_account = fund_accounts(
+        let contract_account = funding::fund_accounts(
             &mut setup.accounts,
             vec![contract_account_to_fund],
             funding_account,
@@ -266,7 +266,7 @@ impl RunLoadtestCmd {
             let contract = loadtest_setup.parallel_signatures_contract.clone().expect(
                 "Signatures per contract call specified, but no parallel signatures contract is deployed",
             );
-            let contract_state = read_contract_state(&config.rpc, &mpc_account).await;
+            let contract_state = mpc::read_contract_state(&config.rpc, &mpc_account).await;
             let calls_by_domain: Vec<(DomainConfig, u64)> = self
                 .parallel_sign_calls_per_domain
                 .as_ref()
@@ -287,7 +287,7 @@ impl RunLoadtestCmd {
             };
             crate::contracts::ContractActionCall::ParallelSignCall(args)
         } else if let Some(domain_id) = self.domain_id {
-            let contract_state = read_contract_state(&config.rpc, &mpc_account).await;
+            let contract_state = mpc::read_contract_state(&config.rpc, &mpc_account).await;
             let domain_config = find_domain_config(&contract_state, DomainId(domain_id))
                 .expect("require valid domain id");
             match domain_config.protocol {
@@ -311,7 +311,7 @@ impl RunLoadtestCmd {
         };
         let sender: LoadSenderAsyncFn = {
             Arc::new(move |key: &mut OperatingAccessKey| {
-                let action_call = make_actions(contract_action.clone());
+                let action_call = contracts::make_actions(contract_action.clone());
                 let rpc_clone = rpc_clone.clone();
                 async move {
                     let signed_tx = key.sign_tx_from_actions(action_call).await;
@@ -366,7 +366,7 @@ impl RunLoadtestCmd {
                     "\rSubmitted {} {}signature requests. Received {} RPC errors",
                     n_rpc_requests, parallel, n_rpc_errors
                 );
-                let _ = stdout().flush();
+                let _ = io::stdout().flush();
             }
             println!(
                 "\rSubmitted {} {}signature requests. Received {} RPC errors",

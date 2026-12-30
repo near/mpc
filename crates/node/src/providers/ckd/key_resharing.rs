@@ -4,22 +4,24 @@ use crate::network::computation::MpcLeaderCentricComputation;
 use crate::primitives::ParticipantId;
 use crate::protocol::NamedProtocol;
 use crate::providers::ckd::CKDProvider;
-use rand::rngs::OsRng;
+use rand::rand_core::UnwrapErr;
+use rand::rngs::SysRng;
+use threshold_signatures::DkgOutput;
 use threshold_signatures::ReconstructionThreshold;
-use threshold_signatures::confidential_key_derivation::KeygenOutput;
 use threshold_signatures::confidential_key_derivation::SigningShare;
 use threshold_signatures::confidential_key_derivation::{BLS12381SHA256, VerifyingKey};
 use threshold_signatures::participants::Participant;
+use zeroize::Zeroizing;
 
 impl CKDProvider {
     pub(super) async fn run_key_resharing_client_internal(
         new_reconstruction_threshold: ReconstructionThreshold,
         old_reconstruction_threshold: ReconstructionThreshold,
-        my_share: Option<SigningShare>,
+        my_share: Option<Zeroizing<SigningShare>>,
         public_key: VerifyingKey,
         old_participants: &ParticipantsConfig,
         channel: NetworkTaskChannel,
-    ) -> anyhow::Result<KeygenOutput> {
+    ) -> anyhow::Result<DkgOutput<BLS12381SHA256>> {
         let new_keyshare = KeyResharingComputation {
             reconstruction_threshold: new_reconstruction_threshold,
             old_participants: old_participants.participants.iter().map(|p| p.id).collect(),
@@ -32,7 +34,7 @@ impl CKDProvider {
         tracing::info!("Key resharing completed");
 
         anyhow::ensure!(
-            new_keyshare.public_key == public_key,
+            new_keyshare.keygen_output.public_key == public_key,
             "Public key should not change after key resharing"
         );
 
@@ -52,7 +54,7 @@ pub struct KeyResharingComputation {
     reconstruction_threshold: ReconstructionThreshold,
     old_participants: Vec<ParticipantId>,
     old_reconstruction_threshold: ReconstructionThreshold,
-    my_share: Option<SigningShare>,
+    my_share: Option<Zeroizing<SigningShare>>,
     public_key: VerifyingKey,
 }
 
@@ -61,8 +63,11 @@ impl NamedProtocol for KeyResharingComputation {
 }
 
 #[async_trait::async_trait]
-impl MpcLeaderCentricComputation<KeygenOutput> for KeyResharingComputation {
-    async fn compute(self, channel: &mut NetworkTaskChannel) -> anyhow::Result<KeygenOutput> {
+impl MpcLeaderCentricComputation<DkgOutput<BLS12381SHA256>> for KeyResharingComputation {
+    async fn compute(
+        self,
+        channel: &mut NetworkTaskChannel,
+    ) -> anyhow::Result<DkgOutput<BLS12381SHA256>> {
         let me = channel.my_participant_id();
         let new_participants = channel
             .participants()
@@ -85,7 +90,7 @@ impl MpcLeaderCentricComputation<KeygenOutput> for KeyResharingComputation {
             &new_participants,
             self.reconstruction_threshold,
             me.into(),
-            OsRng,
+            UnwrapErr(SysRng),
         )?;
         Self::run(channel, protocol).await
     }
@@ -97,25 +102,26 @@ impl MpcLeaderCentricComputation<KeygenOutput> for KeyResharingComputation {
 
 #[cfg(test)]
 mod tests {
+    use crate::network;
     use crate::network::computation::MpcLeaderCentricComputation;
-    use crate::network::testing::run_test_clients;
     use crate::network::wire_format::CKDTaskId;
     use crate::network::{MeshNetworkClient, NetworkTaskChannel};
     use crate::primitives::ParticipantId;
     use crate::providers::ckd::key_resharing::KeyResharingComputation;
-    use crate::tests::into_participant_ids;
-    use crate::tracking::testing::start_root_task_with_periodic_dump;
+    use crate::tests;
+    use crate::tracking::testing;
     use mpc_primitives::domain::DomainId;
     use near_mpc_contract_interface::types::{AttemptId, EpochId, KeyEventId};
-    use rand::{Rng as _, SeedableRng as _};
+    use rand::{RngExt as _, SeedableRng as _};
     use std::sync::Arc;
     use threshold_signatures::ReconstructionThreshold;
     use threshold_signatures::confidential_key_derivation::BLS12381SHA256;
     use threshold_signatures::frost_core::Group;
     use threshold_signatures::participants::Participant;
-    use threshold_signatures::test_utils::{generate_participants_with_random_ids, run_keygen};
+    use threshold_signatures::test_utils;
     use threshold_signatures::{ParticipantList, confidential_key_derivation as ckd};
     use tokio::sync::mpsc;
+    use zeroize::Zeroizing;
 
     #[tokio::test]
     async fn test_key_resharing() {
@@ -123,14 +129,18 @@ mod tests {
         const NUM_PARTICIPANTS: usize = 4;
         const RECONSTRUCTION_THRESHOLD: usize = 3;
         let reconstruction_threshold = ReconstructionThreshold::from(RECONSTRUCTION_THRESHOLD);
-        let participants = generate_participants_with_random_ids(NUM_PARTICIPANTS, &mut rng);
-        let keygens: std::collections::HashMap<_, _> =
-            run_keygen::<BLS12381SHA256, _>(&participants, reconstruction_threshold, &mut rng)
-                .into_iter()
-                .collect();
-        let old_participants = into_participant_ids(&participants);
-        let mut new_participants = into_participant_ids(&participants);
-        new_participants.push(ParticipantId::from_raw(rng.r#gen()));
+        let participants =
+            test_utils::generate_participants_with_random_ids(NUM_PARTICIPANTS, &mut rng);
+        let keygens: std::collections::HashMap<_, _> = test_utils::run_keygen::<BLS12381SHA256, _>(
+            &participants,
+            reconstruction_threshold,
+            &mut rng,
+        )
+        .into_iter()
+        .collect();
+        let old_participants = tests::into_participant_ids(&participants);
+        let mut new_participants = tests::into_participant_ids(&participants);
+        new_participants.push(ParticipantId::from_raw(rng.random()));
 
         let key_resharing_client_runner =
             move |client: Arc<MeshNetworkClient>,
@@ -163,17 +173,17 @@ mod tests {
                         reconstruction_threshold,
                         old_participants,
                         old_reconstruction_threshold: reconstruction_threshold,
-                        my_share: keyshare,
+                        my_share: keyshare.map(Zeroizing::new),
                         public_key: pubkey,
                     }
                     .perform_leader_centric_computation(channel, std::time::Duration::from_mins(1))
                     .await?;
-                    anyhow::Ok(key)
+                    anyhow::Ok(key.keygen_output)
                 }
             };
 
-        start_root_task_with_periodic_dump(async move {
-            let results = run_test_clients(new_participants.clone(), key_resharing_client_runner)
+        testing::start_root_task_with_periodic_dump(async move {
+            let results = network::testing::run_test_clients(new_participants.clone(), key_resharing_client_runner)
                 .await
                 .unwrap();
             let mut msk = ckd::Scalar::from(0);
