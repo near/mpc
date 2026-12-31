@@ -234,8 +234,11 @@ One PR per step; each step waits for the one before.
    [node operator metrics guide](../guide/node-operator-metrics.md) lists the counts. Tests run both
    ends over an in-memory TLS connection, and an e2e test checks that a node sending invalid mock
    evidence is reported.
-3. The check while a connection stays open, report-only: the collateral kept on disk, its refresh
-   and the re-checks. Mock evidence is refreshed the same way, before it expires.
+3. The check while a connection stays open, report-only: the collateral kept on disk, the refresh,
+   behind a network protocol version of its own, and the re-checks. Mock evidence is refreshed the
+   same way, before it expires. Failed re-checks are counted as in step 2, with peers too old to
+   refresh counted apart. Tests cover a refresh that extends, fails or expires sooner, and re-checks
+   at expiry and after an allowlist change.
 4. Enforcement, behind a new field of the contract's `Config`, which participants vote on through
    the existing config update and a node reads before it connects. While it is set, a connection
    that hasn't passed the check is closed, whenever it was opened and whatever protocol version the
@@ -250,9 +253,9 @@ One PR per step; each step waits for the one before.
    [attestation verifier contract](./attestation-verifier-contract.md) design.
 
 A network votes enforcement on once only node images with step 4 are allowed and, for every node it
-wants to keep, the counts from step 2 have stayed at zero through an image upgrade and a collateral
-renewal. Voting it off needs no release, and comes before allowing an older image again, since a
-node on such an image ignores the value.
+wants to keep, the counts from steps 2 and 3 have stayed at zero through an image upgrade and a
+collateral renewal. Voting it off needs no release, and comes before allowing an older image again,
+since a node on such an image ignores the value.
 
 ## Open question
 
