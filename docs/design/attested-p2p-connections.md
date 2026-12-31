@@ -158,8 +158,10 @@ dstack, which gets TDX quotes in a CVM, or local, which makes mock attestations.
 node sends and accepts only TDX evidence; under the local authority it sends and accepts mock
 evidence. So a node that accepts mock evidence can't connect to nodes under dstack, which reject
 what it sends, although the contract still accepts mock attestations
-([#823](https://github.com/near/mpc/issues/823)). In return, a network that mixes both kinds of
-node can't turn enforcement on.
+([#823](https://github.com/near/mpc/issues/823)). Nor can a host switch a CVM with approved code to
+mock evidence: its launcher sets dstack, and
+[the operator's config can't change it](https://github.com/near/mpc/blob/5e8872a2555555619a941217c8a951b5095facc2/crates/tee-launcher/src/config.rs#L7-L23).
+In return, a network that mixes both kinds of node can't turn enforcement on.
 
 **Reuse the collateral, keep it on disk, and refresh it on open connections.** A node sends the
 collateral that passed its own check and expires last, and keeps it on disk, so it can connect
@@ -236,11 +238,12 @@ One PR per step; each step waits for the one before.
    evidence is reported.
 3. The check while a connection stays open, report-only: the collateral kept on disk, the refresh,
    behind a network protocol version of its own, and the re-checks. Mock evidence is refreshed the
-   same way, before it expires. Failed re-checks are counted as in step 2, with peers too old to
-   refresh counted apart. Tests cover a refresh that extends, fails or expires sooner, and re-checks
-   at expiry and after an allowlist change.
+   same way, before it expires. Failed re-checks are counted and documented as in step 2, with peers
+   too old to refresh counted apart. Tests cover a refresh that extends, fails or expires sooner,
+   and re-checks at expiry and after an allowlist change.
 4. Enforcement, behind a new field of the contract's `Config`, which participants vote on through
-   the existing config update and a node reads before it connects. While it is set, a connection
+   the existing config update and a node reads before it connects. A contract without the field
+   counts as not enforcing, so nodes can upgrade first. While the field is set, a connection
    that hasn't passed the check is closed, whenever it was opened and whatever protocol version the
    peer claims, and the contract checks the caller instead of pausing. Turning it on lifts a pause
    in force; turning it off applies the pause rule again at once. e2e tests check that a node with
