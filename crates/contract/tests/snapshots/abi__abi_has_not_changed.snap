@@ -317,7 +317,7 @@ expression: abi
       },
       {
         "name": "fail_attestation_submission",
-        "kind": "view",
+        "kind": "call",
         "modifiers": [
           "private"
         ],
@@ -335,7 +335,7 @@ expression: abi
       },
       {
         "name": "fail_on_timeout",
-        "kind": "view",
+        "kind": "call",
         "modifiers": [
           "private"
         ]
