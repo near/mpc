@@ -17,10 +17,10 @@ made of:
 - the collateral: Intel's signed data for checking the quote;
 - the TCB info that dstack reports: the CVM's measurements, event log and app compose.
 
-Nodes submit attestations to the contract, which checks them against allowlists that participants
-vote on: OS measurements, launcher compose hashes and node image hashes. This document calls code
-that matches all three approved. Nodes outside a CVM, in tests and localnet, submit mock
-attestations instead.
+Nodes submit attestations to the contract, which checks them against allowlists that follow from
+participants' votes: OS measurements, launcher compose hashes and node image hashes. This document
+calls code that matches all three approved. Nodes outside a CVM, in tests and localnet, submit
+mock attestations instead.
 
 Every pair of nodes is connected by two mutually authenticated TLS connections, one per direction:
 on each, the dialing node sends MPC messages and the listening node receives them. A node accepts a
@@ -72,7 +72,7 @@ that TLS connection, and checks the other's proof against the allowlists in the 
 that fails the check is disconnected, and the other nodes keep signing without it.**
 
 Each time the node process starts, it generates an Ed25519 key pair that it keeps only in memory,
-the boot key, and gets one quote whose report data is a hash of its TLS public key and the boot
+the boot key, and gets a quote whose report data is a hash of its TLS public key and the boot
 public key. On each connection, both ends derive the same value from the TLS session's secrets with
 an exporter ([RFC 8446 §7.5](https://www.rfc-editor.org/rfc/rfc8446#section-7.5)). Each end then
 sends its evidence: the attestation with that quote, the boot public key, and the boot key's
@@ -105,10 +105,10 @@ node's connection.
 
 The receiver re-checks every open connection with
 [`VerifiedAttestation::re_verify`](https://github.com/near/mpc/blob/5e8872a2555555619a941217c8a951b5095facc2/crates/mpc-attestation/src/attestation.rs#L274)
-when an allowlist changes or its evidence expires, and closes it if that fails. Both checks take
-the time from the newest block the node has indexed, not from the CVM's clock, which the host can
-set. A host can still hold blocks back from its node, which delays the time and the allowlist
-changes that node sees.
+when an allowlist changes or its evidence expires, and closes it if that fails. Every check of
+evidence, and expiry, goes by the time of the block at which the node last read the allowlists,
+never by the CVM's clock, which the host can set. A host can still hold blocks back from its node,
+which delays the time and the contract changes that node sees.
 
 A leader already picks a computation's participants only among peers it considers alive, which
 requires a connection in both directions, so excluding a peer needs no change to the MPC protocols.
@@ -167,12 +167,14 @@ In return, a network that mixes both kinds of node can't turn enforcement on.
 collateral that passed its own check and expires last, and keeps it on disk, so it can connect
 without asking a collateral server, even after a restart while that server is down. When it gets
 collateral that expires later, it sends that over the connections it dialed, and each peer verifies
-again the quote of every connection between them. Closing a connection when its collateral expires
-would need no refresh, but each such reconnect interrupts the computations running on it. A refresh
-can only extend a connection: one that fails, or expires sooner, changes nothing. A receiver accepts
+again the quote of every connection between them. A quote shows the platform as it was when the
+quote was made, so if that collateral no longer finds it up to date, the node gets a new quote over
+the same report data and sends both. Closing a connection when its collateral expires would need no
+refresh, but each such reconnect interrupts the computations running on it. A refresh can only
+extend a passing connection: one that fails, or expires sooner, changes nothing. A receiver accepts
 any unexpired collateral that passes, as the contract does. In return, a node can keep presenting
-older collateral until it expires: a platform that newer collateral marks out of date passes for up
-to 30 more days, and a certificate that Intel's root CRL revokes for up to a year.
+older collateral until it expires: a platform that freshly fetched collateral would reject passes
+for up to 30 more days, and a certificate that Intel's root CRL revokes for up to a year.
 
 **Under enforcement, the contract checks the caller instead of pausing.** The pause is also what
 keeps a participant with an invalid attestation from responding to requests: the
@@ -198,10 +200,10 @@ nodes are offline; a pause that participants control is tracked in
 
 ## Good to know
 
-- Only participants reach the exchange, since the TLS key check comes first, and the exchange is
-  bounded in size and time. A leaked TLS key still lets its holder keep the real node from
-  reconnecting, by filling the few connections a node accepts per participant with exchanges that
-  stall until they time out.
+- Only participants reach the exchange, since the TLS key check comes first, and the exchange has
+  its own limits on time and on size, far below the 100 MiB allowed for an MPC message. A leaked
+  TLS key still lets its holder keep the real node from reconnecting, by filling the few
+  connections a node accepts per participant with exchanges that stall until they time out.
 - While enforcement is on, a node that can't get its quote at start, or has no unexpired
   collateral, can't set up connections until it does. If no node has unexpired collateral, for
   example because Intel publishes none in time, signing stops; the attestations in the contract
@@ -216,7 +218,8 @@ nodes are offline; a pause that participants control is tracked in
 - Nodes can disagree about a peer: briefly, while one has not yet read an allowlist change, or for a
   whole rollout, if two releases verify quotes differently. A leader may then pick a peer that
   another node rejects; that computation fails and is retried.
-- A node that rejects a peer tells it which check failed before closing the connection.
+- A node tells a peer which check its evidence failed, as one of a fixed set of codes, so that both
+  sides can report it.
 
 ## Implementation plan
 
@@ -225,40 +228,69 @@ One PR per step; each step waits for the one before.
 1. `mpc-attestation`: report data version 2, the version 1 layout with the hash taken over the TLS
    and boot public keys; the signed message: a fixed label, the signer's role and the exporter
    value, which is exported under a label of its own; and the evidence with its verification.
-   Verification must not panic on any evidence, since a panic aborts the node; tests feed it
-   arbitrary evidence.
+   Verification is told which TEE authority the node runs under and, under dstack, rejects mock
+   evidence, which `verify_locally` alone would pass. Neither decoding nor verifying what a peer
+   sends may panic, since a panic aborts the node. Tests change each thing that evidence binds, the
+   TLS key, boot key, label, role, exporter value and report data version, and expect a rejection;
+   feed decoding and verification arbitrary input; and give a verifier under dstack valid mock
+   evidence. The TDX cases need a quote over version 2 report data, captured from a CVM.
 2. The check when a connection opens, report-only: the boot key and its quote at start, TLS session
-   resumption turned off so that every handshake presents both TLS keys, and the exchange behind a
-   new network protocol version. A node connects only once it has read the allowlists. Failed checks
-   and connections without evidence are only logged and counted, on both sides, with an alert on
-   that count. Peers on older versions, and mock evidence that a node under dstack receives, are
-   counted apart, outside the alert. The
+   resumption turned off on both ends so that every handshake presents both TLS keys, and the
+   exchange, with its limits and failure codes, behind a new network protocol version and before
+   the connection can replace an earlier one. A node reads the allowlists together, takes the time
+   from every read, not only from one that changes a list, and neither dials nor accepts
+   connections before the first. A read that fails leaves the last result in place and is counted,
+   with an alert. Failed checks and connections without evidence are only logged and counted, on
+   both sides, with an alert on that count; a node counts a failure code only from a peer whose
+   evidence passed. Peers on older versions, and mock evidence that a node under dstack receives,
+   are counted apart, outside the alert. Logs and metric labels carry the participant and a fixed
+   reason, no value that a peer chose. The
    [node operator metrics guide](../guide/node-operator-metrics.md) lists the counts. Tests run both
-   ends over an in-memory TLS connection, and an e2e test checks that a node sending invalid mock
-   evidence is reported.
+   ends over an in-memory TLS connection, with evidence that is valid, taken from another
+   connection, missing, oversized or stalled, and an e2e test checks that a node sending invalid
+   mock evidence is reported.
 3. The check while a connection stays open, report-only: the collateral kept on disk, the refresh,
-   behind a network protocol version of its own, and the re-checks. Mock evidence is refreshed the
-   same way, before it expires. Failed re-checks are counted and documented as in step 2, with peers
-   too old to refresh counted apart. Tests cover a refresh that extends, fails or expires sooner,
-   and re-checks at expiry and after an allowlist change.
-4. Enforcement, behind a new field of the contract's `Config`, which participants vote on through
-   the existing config update and a node reads before it connects. A contract without the field
-   counts as not enforcing, so nodes can upgrade first. While the field is set, a connection
-   that hasn't passed the check is closed, whenever it was opened and whatever protocol version the
-   peer claims, and the contract checks the caller instead of pausing. Turning it on lifts a pause
-   in force; turning it off applies the pause rule again at once. e2e tests check that a node with
-   invalid evidence is cut off and that the others keep signing. The docs that describe the pause
-   are updated: the threat model (T11),
-   [Securing MPC with TEE](./securing-mpc-with-tee/securing-mpc-with-tee.md),
+   behind a network protocol version of its own, and the re-checks. They cover a connection that a
+   newer one from the same peer has replaced, which a listener keeps open and reading. Mock evidence
+   is refreshed the same way, before it expires. Only the check at open makes a connection pass, and
+   only a failed re-check ends that, in report-only mode too. Failed re-checks and refreshes are
+   counted and documented as in step 2, with peers too old to refresh counted apart. A node also
+   counts, inside the alert, newer collateral that finds even a new quote of its own out of date:
+   the early warning that its peers will reject it too. Tests cover a refresh that extends, brings a
+   new quote, fails, expires sooner or arrives on a connection that isn't passing, and re-checks at
+   expiry and after an allowlist change, of a replaced connection too.
+4. Enforcement, behind a new field of the contract's `Config`, off by default, which participants
+   vote on through the existing config update and a node reads with the allowlists, parsing only
+   this field, so that no other change to `Config` breaks the read. A contract without the field
+   counts as not enforcing, so nodes can upgrade first; a read that fails doesn't, and leaves the
+   last value in place. A config update replaces the whole `Config`, and the field is required in
+   it, so none turns enforcement off by leaving it out. While the field is set, a connection that
+   isn't passing is closed, whenever it was opened and whatever protocol version the peer claims,
+   and the contract checks the caller instead of pausing. It keeps the pause flag up to date as
+   before, and the field only decides whether it goes by that flag or by the caller's attestation,
+   so turning it on lifts a pause in force and turning it off applies the pause rule again at once,
+   in any protocol state. Nodes export the value they follow as a metric. Contract tests cover both
+   transitions and every call that the pause or the caller check gates, and show that a refused
+   node can still submit a new attestation; node tests show that a connection that isn't passing
+   carries no MPC message and replaces no earlier one, and that turning the field on closes one
+   opened before, replaced or not; e2e tests check that a node with invalid evidence is cut off and
+   that the others keep signing. The docs that describe the pause are updated: the threat model
+   (T11), [Securing MPC with TEE](./securing-mpc-with-tee/securing-mpc-with-tee.md),
    [TEE lifecycle](./tee-lifecycle.md), the [TDX TCB status guide](../guide/tdx-tcb-status.md), the
    [TDX operator guide](../guide/running-an-mpc-node-in-tdx-external-guide/running-an-mpc-node-in-tdx-external-guide.md),
    the [node operator metrics guide](../guide/node-operator-metrics.md) and the
    [attestation verifier contract](./attestation-verifier-contract.md) design.
 
-A network votes enforcement on once only node images with step 4 are allowed and, for every node it
-wants to keep, the counts from steps 2 and 3 have stayed at zero through an image upgrade and a
-collateral renewal. Voting it off needs no release, and comes before allowing an older image again,
-since a node on such an image ignores the value.
+A network votes enforcement on once only node images with step 4 and launchers from `3.20.0` on are
+allowed and, for every node it wants to keep, the counts from steps 2 and 3, those kept apart
+included, have stayed at zero through an image upgrade and a collateral renewal. Failed checks that
+peers count for a node whose own connections all pass point to someone else holding its TLS key, a
+reason to vote rather than to wait. Those launchers fix the contract and chain from which a node
+reads the allowlists and this vote
+([#4982](https://github.com/near/mpc/pull/4982), [#5104](https://github.com/near/mpc/pull/5104)),
+and start only the image they measured ([#5401](https://github.com/near/mpc/pull/5401)). Voting it
+off needs no release, and comes before allowing an older image again, since a node on such an image
+ignores the value.
 
 ## Open question
 
@@ -269,3 +301,5 @@ that disagree keep failing.
 ## Possible follow-ups
 
 - Use the same exchange where other CVMs talk to the node, such as the backup service.
+- Keep the node's secrets in memory off its disk. An operator's app compose can turn swap on, so the
+  kernel can write the boot key, like the key shares, to the CVM's encrypted disk.
