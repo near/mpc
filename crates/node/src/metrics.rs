@@ -608,7 +608,7 @@ pub static MPC_ALLOWLIST_READ_FAILURES_TOTAL: LazyLock<prometheus::IntCounter> =
         prometheus::register_int_counter!(
             "mpc_allowlist_read_failures_total",
             "Failed reads of the contract's allowlists of node images, launchers and OS \
-             measurements"
+             measurements, and of whether to enforce them on P2P connections"
         )
         .unwrap()
     });

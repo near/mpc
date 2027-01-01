@@ -59,11 +59,12 @@ These gauges tell you how much runway is left:
 Every second, the node reads from the contract which node images, launchers and
 OS measurements are allowed, and the time of the block it reads them at. It
 checks its own attestation and the [evidence of its peers](#evidence-between-nodes)
-against both, and connects to no peer before the first read.
+against both, and connects to no peer before the first read. The same read includes
+`enforce_attested_connections`, which decides whether nodes act on evidence that fails.
 
 | Metric | What it tracks | When to worry |
 | --- | --- | --- |
-| `mpc_allowlist_read_failures_total` | reads that failed. Until one succeeds, the node goes by the lists and the time it read last. | should stay flat. While it grows, the node misses the changes that participants vote in. |
+| `mpc_allowlist_read_failures_total` | reads that failed. Until one succeeds, the node goes by the lists, the time and the setting it read last. | should stay flat. While it grows, the node misses the changes that participants vote in. |
 
 ## Evidence between nodes
 
