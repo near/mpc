@@ -27,6 +27,8 @@ pub const CKDS_QUEUE_ATTEMPTS: &str =
 
 pub const FAILOVER_LEADER_ATTEMPTS: &str = "mpc_failover_leader_attempts_total";
 
+pub const P2P_EVIDENCE_CHECKS: &str = "mpc_p2p_evidence_checks_total";
+
 pub const INDEXER_LATEST_BLOCK_HEIGHT: &str = "mpc_indexer_latest_block_height";
 
 pub const TIMEOUTS_INDEXED: &str = "mpc_num_fail_on_timeout_indexed";

@@ -22,6 +22,8 @@ const DUMMY_IMAGE_HASH: &str =
 
 const LISTEN_BLOCKS_FILE: &str = "listen_blocks.flag";
 
+const INVALID_ATTESTATIONS_FILE: &str = "invalid_attestations.flag";
+
 const TEMP_KEYS_FILE: &str = "temporary_keys";
 
 /// Handle to a running `mpc-node` OS process. Always represents a live process.
@@ -327,6 +329,13 @@ impl MpcNodeSetup {
         self.write_secrets_json()?;
         self.write_start_config()?;
         Ok(())
+    }
+
+    /// Makes the node attest with invalid mocks from its next start on. Requires the `test-utils`
+    /// feature on the mpc-node binary.
+    pub fn invalidate_attestations(&self) -> anyhow::Result<()> {
+        let path = self.home_dir.join(INVALID_ATTESTATIONS_FILE);
+        std::fs::write(&path, "").with_context(|| format!("failed to write {}", path.display()))
     }
 
     /// Deletes RocksDB files and temporary key state from the data directory.

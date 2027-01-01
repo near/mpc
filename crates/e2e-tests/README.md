@@ -154,9 +154,11 @@ drop. It exposes:
   (requires the `network-hardship-simulation` feature, which CI builds with).
 - `web_address()`, `pprof_address()`, `setup()` for accessors.
 
-`MpcNodeSetup` also offers `wipe_db()` (targeted SST/MANIFEST cleanup) and
+`MpcNodeSetup` also offers `wipe_db()` (targeted SST/MANIFEST cleanup),
 `reset_mpc_state()` (nuke the entire home dir — used after SIGKILL where the
-indexer state may be corrupt).
+indexer state may be corrupt) and `invalidate_attestations()` (a flag file that
+makes the node attest with invalid mocks; requires the `test-utils` feature,
+which CI builds with).
 
 ### 4. `MpcCluster` — orchestration
 

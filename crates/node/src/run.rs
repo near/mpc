@@ -32,6 +32,8 @@ use std::{
     sync::{Arc, Mutex, OnceLock},
     time::Duration,
 };
+#[cfg(feature = "test-utils")]
+use tee_authority::tee_authority::LocalTeeAuthorityConfig;
 use tee_authority::tee_authority::TeeAuthority;
 use tokio::signal::unix::{self, SignalKind};
 use tokio::sync::{RwLock, broadcast, mpsc, oneshot, watch};
@@ -141,6 +143,12 @@ pub async fn run_mpc_node(mut config: StartConfig) -> anyhow::Result<()> {
         .tee
         .clone()
         .into_tee_authority(config.pccs_endpoints.clone())?;
+    #[cfg(feature = "test-utils")]
+    let tee_authority = if config.home_dir.join("invalid_attestations.flag").exists() {
+        LocalTeeAuthorityConfig::new(false).into()
+    } else {
+        tee_authority
+    };
     let tls_public_key = &secrets.persistent_secrets.p2p_private_key.verifying_key();
 
     let account_public_key = &secrets.persistent_secrets.near_signer_key.verifying_key();

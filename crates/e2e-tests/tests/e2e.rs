@@ -2,6 +2,7 @@ mod cancellation_of_resharing;
 mod ckd_verification;
 mod cleanup_lagging_node;
 mod common;
+mod connection_evidence;
 mod contract_upgrade_compatibility;
 mod distinct_reconstruction_thresholds;
 mod foreign_chain_configuration;
