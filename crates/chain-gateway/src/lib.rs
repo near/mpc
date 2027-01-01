@@ -15,6 +15,6 @@ mod nearcore_workarounds;
 mod node_config;
 mod signature_compat;
 
-pub use chain_gateway::{BlockEventStream, ChainGateway, NodeHandle};
+pub use chain_gateway::{BlockEventStream, ChainGateway, NodeHandle, ViewAtBlock};
 pub use home_paths::near_data_dir;
 pub use node_config::NodeConfig;

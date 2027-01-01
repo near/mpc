@@ -9,6 +9,7 @@ use near_contract_transport::{HasPollInterval, PollInterval, ViewArgs, ViewContr
 use near_indexer::StreamerMessage;
 use near_indexer::near_primitives::transaction::SignedTransaction;
 use near_indexer_primitives::CryptoHash;
+use near_indexer_primitives::types::{BlockId, BlockReference, Finality};
 use near_store::db::RocksDB;
 use nearcore::{NearConfig, NearNode};
 use tokio::sync::mpsc::Receiver;
@@ -56,7 +57,43 @@ impl ViewContract for ChainGateway {
         contract_id: &AccountId,
         view_args: ViewArgs,
     ) -> Result<SerializedObservation, Self::Error> {
-        primitives::view_when_synced(self, || self.view_client.view_near(contract_id, view_args))
+        primitives::view_when_synced(self, || {
+            self.view_client.view_near(
+                BlockReference::Finality(Finality::Final),
+                contract_id,
+                view_args,
+            )
+        })
+        .await
+    }
+}
+
+/// Answers every view call from the state at the same block.
+#[derive(Clone)]
+pub struct ViewAtBlock {
+    view_client: NearViewClientActorHandle,
+    block_hash: CryptoHash,
+    block_time: Duration,
+}
+
+impl ViewAtBlock {
+    /// Time of the block since the Unix epoch.
+    pub fn block_time(&self) -> Duration {
+        self.block_time
+    }
+}
+
+impl ViewContract for ViewAtBlock {
+    type Error = NearViewClientError;
+
+    async fn view_contract(
+        &self,
+        contract_id: &AccountId,
+        view_args: ViewArgs,
+    ) -> Result<SerializedObservation, Self::Error> {
+        let block_reference = BlockReference::BlockId(BlockId::Hash(self.block_hash));
+        self.view_client
+            .view_near(block_reference, contract_id, view_args)
             .await
     }
 }
@@ -209,6 +246,18 @@ impl ChainGateway {
             shutdown: stop_unless_started.disarm(),
         };
         Ok((chain_gateway, node_handle, stream))
+    }
+
+    /// The latest final block, once the node is synced. View calls on the result agree with each
+    /// other, unlike those on the gateway, which each go to the block that is final by then.
+    pub async fn view_at_latest_final_block(&self) -> Result<ViewAtBlock, NearViewClientError> {
+        let block =
+            primitives::view_when_synced(self, || self.view_client.latest_final_block()).await?;
+        Ok(ViewAtBlock {
+            view_client: self.view_client.clone(),
+            block_hash: block.header.hash,
+            block_time: Duration::from_nanos(block.header.timestamp_nanosec),
+        })
     }
 
     /// Can be removed once <https://github.com/near/nearcore/issues/16004> is resolved.

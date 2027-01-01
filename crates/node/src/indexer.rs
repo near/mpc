@@ -4,7 +4,7 @@ use self::stats::IndexerStats;
 use anyhow::Context;
 use chain_gateway::ChainGateway;
 use handler::ChainBlockUpdate;
-use mpc_primitives::hash::LauncherDockerComposeHash;
+use mpc_attestation::connection_evidence::AllowlistsAtBlock;
 use near_account_id::AccountId;
 use near_indexer::near_primitives::hash::CryptoHash;
 use near_mpc_contract_interface::client::MpcContractHandle;
@@ -82,10 +82,8 @@ pub struct IndexerAPI<TransactionSender> {
     pub txn_sender: TransactionSender,
     /// Watcher that keeps track of [`dtos::AllowedMpcDockerImageHash`]es on the contract
     pub allowed_docker_images_receiver: watch::Receiver<Vec<dtos::AllowedMpcDockerImageHash>>,
-    /// Watcher that keeps track of allowed [`LauncherDockerComposeHash`]es on the contract.
-    pub allowed_launcher_compose_receiver: watch::Receiver<Vec<LauncherDockerComposeHash>>,
-    /// Watcher that keeps track of the allowed OS [`dtos::ExpectedMeasurements`] on the contract.
-    pub allowed_os_measurements_receiver: watch::Receiver<Vec<dtos::ExpectedMeasurements>>,
+    /// The contract's allowlists at the last block read, seeded with the first successful read.
+    pub allowlists_receiver: watch::Receiver<AllowlistsAtBlock>,
 
     pub my_migration_info_receiver: watch::Receiver<MigrationInfo>,
 

@@ -3,6 +3,10 @@ use std::sync::Arc;
 use near_account_id::AccountId;
 use near_async::messaging::CanSendAsync as _;
 use near_contract_transport::{ObservedState, SerializedObservation, ViewArgs};
+use near_indexer_primitives::{
+    types::{BlockReference, Finality},
+    views::BlockView,
+};
 
 use crate::types::LatestFinalBlockInfo;
 use crate::{
@@ -31,17 +35,16 @@ impl NearViewClientActorHandle {
 }
 
 impl NearViewClientActorHandle {
-    /// calls view method contract_id::method_name(args) and returns the result
+    /// calls view method contract_id::method_name(args) at `block_reference` and returns the result
     pub(crate) async fn view_near(
         &self,
+        block_reference: BlockReference,
         contract_id: &AccountId,
         view_args: ViewArgs,
     ) -> Result<SerializedObservation, NearViewClientError> {
         let method_name = view_args.method_name;
         let query = near_client::Query {
-            block_reference: near_indexer_primitives::types::BlockReference::Finality(
-                near_indexer_primitives::types::Finality::Final,
-            ),
+            block_reference,
             request: near_indexer_primitives::views::QueryRequest::CallFunction {
                 account_id: account_id_compat::to_near_internal(contract_id),
                 method_name: method_name.clone(),
@@ -91,28 +94,29 @@ impl NearViewClientActorHandle {
             message: format!("expected CallResult, got {variant}"),
         })
     }
+
+    pub(crate) async fn latest_final_block(&self) -> Result<BlockView, NearViewClientError> {
+        let block_query = near_client::GetBlock(BlockReference::Finality(Finality::Final));
+        let send_result = self.view_client.send_async(block_query).await;
+        let response_result = send_result.map_err(|err| NearViewClientError::AsyncSendError {
+            query: NearViewClientQuery::LatestFinalBlock,
+            message: err.to_string(),
+        })?;
+        response_result.map_err(|err| NearViewClientError::ResponseError {
+            query: NearViewClientQuery::LatestFinalBlock,
+            message: err.to_string(),
+        })
+    }
 }
 
 impl FetchLatestFinalBlockInfo for NearViewClientActorHandle {
     type Error = NearViewClientError;
     /// queries the near view client for the latest final block info
     async fn fetch_latest_final_block_info(&self) -> Result<LatestFinalBlockInfo, Self::Error> {
-        let block_query =
-            near_client::GetBlock(near_indexer_primitives::types::BlockReference::Finality(
-                near_indexer_primitives::types::Finality::Final,
-            ));
-        let send_result = self.view_client.send_async(block_query).await;
-        let response_result = send_result.map_err(|err| NearViewClientError::AsyncSendError {
-            query: NearViewClientQuery::LatestFinalBlock,
-            message: err.to_string(),
-        })?;
-        let response = response_result.map_err(|err| NearViewClientError::ResponseError {
-            query: NearViewClientQuery::LatestFinalBlock,
-            message: err.to_string(),
-        })?;
+        let block = self.latest_final_block().await?;
         Ok(LatestFinalBlockInfo {
-            observed_at: response.header.height.into(),
-            value: response.header.hash,
+            observed_at: block.header.height.into(),
+            value: block.header.hash,
         })
     }
 }

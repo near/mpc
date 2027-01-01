@@ -603,6 +603,16 @@ pub static MPC_ATTESTATION_LAST_LANDED_TIMESTAMP_SECONDS: LazyLock<prometheus::I
         .unwrap()
     });
 
+pub static MPC_ALLOWLIST_READ_FAILURES_TOTAL: LazyLock<prometheus::IntCounter> =
+    LazyLock::new(|| {
+        prometheus::register_int_counter!(
+            "mpc_allowlist_read_failures_total",
+            "Failed reads of the contract's allowlists of node images, launchers and OS \
+             measurements"
+        )
+        .unwrap()
+    });
+
 /// An alert cannot fire on a series that does not exist yet.
 pub fn init_attestation_freshness_metrics() {
     LazyLock::force(&MPC_ATTESTATION_EXPIRY_TIMESTAMP_SECONDS);
