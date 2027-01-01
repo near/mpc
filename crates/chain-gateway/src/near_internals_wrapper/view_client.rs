@@ -35,7 +35,7 @@ impl NearViewClientActorHandle {
 }
 
 impl NearViewClientActorHandle {
-    /// calls view method contract_id::method_name(args) at `block_reference` and returns the result
+    /// calls view method contract_id::method_name(args) at a block and returns the result
     pub(crate) async fn view_near(
         &self,
         block_reference: BlockReference,
