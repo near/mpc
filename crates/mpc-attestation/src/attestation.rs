@@ -259,6 +259,19 @@ pub struct ValidatedDstackAttestation {
 }
 
 impl VerifiedAttestation {
+    /// When the attestation expires. An accepted one always does.
+    pub fn expiry(&self) -> Option<UnixSeconds> {
+        let expiry_timestamp_seconds = match self {
+            Self::Dstack(attestation) => Some(attestation.expiry_timestamp_seconds),
+            Self::Mock(MockAttestation::WithConstraints {
+                expiry_timestamp_seconds,
+                ..
+            }) => *expiry_timestamp_seconds,
+            Self::Mock(_) => None,
+        };
+        expiry_timestamp_seconds.map(UnixSeconds)
+    }
+
     /// The launcher compose hash this attestation was validated against, if it carries one.
     pub fn launcher_compose_hash(&self) -> Option<LauncherDockerComposeHash> {
         match self {

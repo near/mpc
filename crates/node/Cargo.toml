@@ -126,6 +126,7 @@ statrs = { workspace = true }
 tempfile = { workspace = true }
 test-log = { workspace = true }
 test-port-allocator = { workspace = true }
+test-utils = { workspace = true }
 threshold-signatures = { workspace = true, features = ["test-utils"] }
 tokio = { workspace = true, features = ["test-util"] }
 tracing-test = { workspace = true }

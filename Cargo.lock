@@ -6220,6 +6220,7 @@ dependencies = [
  "tempfile",
  "test-log",
  "test-port-allocator",
+ "test-utils",
  "thiserror 2.0.21",
  "thread-priority 3.1.1",
  "threshold-signatures",

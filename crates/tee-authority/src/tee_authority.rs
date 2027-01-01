@@ -398,9 +398,11 @@ impl TeeAuthority {
         }
     }
 
+    /// Fetches the collateral, unless the caller has some to reuse.
     pub async fn generate_attestation(
         &self,
         report_data: ReportData,
+        collateral: Option<Collateral>,
     ) -> Result<Attestation, AttestationError> {
         match self {
             TeeAuthority::Local(config) => {
@@ -415,7 +417,8 @@ impl TeeAuthority {
                 Ok(Attestation::Mock(attestation))
             }
             TeeAuthority::Dstack(config) => {
-                self.generate_dstack_attestation(config, report_data).await
+                self.generate_dstack_attestation(config, report_data, collateral)
+                    .await
             }
         }
     }
@@ -424,6 +427,7 @@ impl TeeAuthority {
         &self,
         config: &DstackTeeAuthorityConfig,
         report_data: ReportData,
+        collateral: Option<Collateral>,
     ) -> Result<Attestation, AttestationError> {
         let endpoint = config
             .dstack_endpoint
@@ -455,9 +459,12 @@ impl TeeAuthority {
         let quote_bytes: Vec<u8> =
             hex::decode(&quote).map_err(|e| AttestationError::QuoteDecode(e.into()))?;
 
-        let collateral = Self::fetch_collateral(&config.pccs_endpoints, &quote_bytes)
-            .await
-            .map_err(AttestationError::CollateralFetch)?;
+        let collateral = match collateral {
+            Some(collateral) => collateral,
+            None => Self::fetch_collateral(&config.pccs_endpoints, &quote_bytes)
+                .await
+                .map_err(AttestationError::CollateralFetch)?,
+        };
 
         Ok(Attestation::Dstack(DstackAttestation::new(
             quote_bytes.into(),
@@ -798,7 +805,7 @@ mod tests {
         let authority =
             TeeAuthority::Local(LocalTeeAuthorityConfig::new(quote_verification_result));
         let attestation = authority
-            .generate_attestation(report_data.clone())
+            .generate_attestation(report_data.clone(), None)
             .await
             .unwrap();
         let timestamp_s = 0u64;
@@ -821,7 +828,7 @@ mod tests {
             ReportDataV1::new(attestation::p2p_tls_key(), attestation::account_key()).into();
 
         // When
-        let result = authority.generate_attestation(report_data).await;
+        let result = authority.generate_attestation(report_data, None).await;
 
         // Then
         assert_matches!(result, Err(AttestationError::DstackClientInfo(_)));
@@ -843,7 +850,7 @@ mod tests {
 
         // When
         let error = authority
-            .generate_attestation(report_data)
+            .generate_attestation(report_data, None)
             .await
             .unwrap_err();
 

@@ -153,7 +153,7 @@ pub async fn run_mpc_node(mut config: StartConfig) -> anyhow::Result<()> {
     )
     .into();
 
-    let attestation = match tee_authority.generate_attestation(report_data).await {
+    let attestation = match tee_authority.generate_attestation(report_data, None).await {
         Ok(att) => {
             crate::metrics::MPC_TEE_ATTESTATION_ATTEMPTS_TOTAL
                 .with_label_values(&[crate::metrics::MPC_TEE_ATTESTATION_OUTCOME_SUCCESS])
@@ -406,9 +406,11 @@ where
         tee_authority
     };
     let connection_attestor = ConnectionAttestor::start(
+        tee_authority.kind(),
         tee_authority,
         &secrets.persistent_secrets.p2p_private_key.verifying_key(),
         indexer_api.allowlists_receiver.clone(),
+        &home_dir,
     )
     .await
     .into();
