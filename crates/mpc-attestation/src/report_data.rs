@@ -93,7 +93,6 @@ impl ReportDataV1 {
         }
     }
 
-    // Hash both TLS and account public keys and return the hash.
     pub fn to_bytes(&self) -> [u8; REPORT_DATA_SIZE] {
         lay_out(
             ReportDataVersion::V1,
@@ -107,7 +106,6 @@ impl ReportDataV1 {
     /// Parses V1 report data from bytes. Returns the hash of public keys.
     /// Note: This only extracts the hash, not the original public keys.
     pub fn from_bytes(bytes: &[u8; REPORT_DATA_SIZE]) -> [u8; PUBLIC_KEYS_HASH_SIZE] {
-        // Extract hash using V1 format
         let mut hash = [0u8; PUBLIC_KEYS_HASH_SIZE];
         hash.copy_from_slice(
             &bytes[PUBLIC_KEYS_OFFSET..PUBLIC_KEYS_OFFSET + PUBLIC_KEYS_HASH_SIZE],
