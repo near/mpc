@@ -8,7 +8,7 @@ use near_contract_transport::{
     Json, ObservedState, TransportError, ViewArgs, ViewContract, WatchContractState,
 };
 use std::assert_matches;
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 
 use crate::common::localnet::{Localnet, LocalnetBuilder};
 
@@ -77,7 +77,9 @@ async fn view_at_latest_final_block__should_keep_answering_from_that_block() {
     let signer = localnet.take_test_account().signer;
     let contract_id = localnet.contract.account_id.clone();
     let gateway = &localnet.observer.chain_gateway;
+    let before = UNIX_EPOCH.elapsed().unwrap();
     let view = gateway.view_at_latest_final_block().await.unwrap();
+    let after = UNIX_EPOCH.elapsed().unwrap();
     let new_value = "set after the block";
     gateway
         .submit_function_call_tx(
@@ -104,5 +106,6 @@ async fn view_at_latest_final_block__should_keep_answering_from_that_block() {
     // Then
     assert_eq!(observed.value, DEFAULT_VALUE);
     assert!(observed.observed_at < latest.observed_at);
+    assert!((before - Duration::from_mins(1)..=after).contains(&view.block_time()));
     localnet.shutdown().await;
 }
