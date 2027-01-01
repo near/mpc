@@ -76,7 +76,7 @@ impl EchoTracker {
         let Some(index) = self.outstanding.iter().position(|e| e.nonce == ack.nonce) else {
             return EchoStatus::Failed;
         };
-        let echo = self.outstanding.swap_remove(index);
+        let echo = self.outstanding[index];
         let elapsed = now.saturating_duration_since(echo.sent_at);
         if now > echo.deadline {
             EchoStatus::Expired {
@@ -84,6 +84,7 @@ impl EchoTracker {
                 elapsed,
             }
         } else {
+            self.outstanding.swap_remove(index);
             EchoStatus::Accepted {
                 nonce: echo.nonce,
                 rtt: elapsed,
@@ -189,6 +190,35 @@ mod tests {
         assert_eq!(
             tracker.register_echo(start + TIMEOUT, TIMEOUT).err(),
             Some(RegisterEchoError::CapacityExceeded(2))
+        );
+    }
+
+    #[test]
+    fn receive_ack__should_leave_expired_echo_for_purge() {
+        // Given
+        let mut tracker = EchoTracker::new(1);
+        let sent_at = Instant::now();
+        let nonce = tracker.register_echo(sent_at, TIMEOUT).unwrap().nonce;
+        let expired_at = sent_at + TIMEOUT + TICK;
+
+        // When
+        let ack_status = tracker.receive_ack(Heartbeat { nonce }, expired_at);
+        let purged = tracker.purge_expired(expired_at);
+
+        // Then
+        assert_eq!(
+            ack_status,
+            EchoStatus::Expired {
+                nonce,
+                elapsed: TIMEOUT + TICK,
+            }
+        );
+        assert_eq!(
+            purged,
+            vec![EchoStatus::Expired {
+                nonce,
+                elapsed: TIMEOUT + TICK,
+            }]
         );
     }
 }
