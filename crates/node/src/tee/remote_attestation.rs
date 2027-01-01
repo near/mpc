@@ -286,7 +286,7 @@ mod tests {
     use crate::indexer::tx_sender::TransactionProcessorError;
     use crate::tick::MockTicker;
     use ed25519_dalek::SigningKey;
-    use mpc_attestation::attestation::UnixSeconds;
+    use mpc_attestation::attestation::{self, UnixSeconds};
     use near_mpc_contract_interface::types::{
         MockAttestation, VerifiedDstackAttestation, VerifiedMeasurements,
     };
@@ -629,6 +629,30 @@ mod tests {
 
         // Then
         result.expect("Valid attestation should pass validation");
+    }
+
+    #[test]
+    fn validate_remote_attestation__should_go_by_the_time_of_the_block() {
+        // Given
+        let (tls_public_key, account_public_key) = test_keys();
+        let block_time = UnixSeconds(1_000);
+        let expired_by_the_clock = Attestation::Mock(
+            attestation::MockAttestation::Valid.with_expiry_capped_at(block_time.0),
+        );
+
+        // When
+        let result = validate_remote_attestation(
+            &expired_by_the_clock,
+            tls_public_key,
+            account_public_key,
+            &AllowlistsAtBlock {
+                block_time,
+                ..allowlists()
+            },
+        );
+
+        // Then
+        result.expect("the attestation should be valid at the time of the block");
     }
 
     #[tokio::test]

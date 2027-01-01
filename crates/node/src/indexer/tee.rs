@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use backon::{BackoffBuilder, ExponentialBuilder};
 use chain_gateway::ChainGateway;
+use futures::TryFutureExt as _;
 use mpc_attestation::{attestation::UnixSeconds, connection_evidence::AllowlistsAtBlock};
 use near_contract_transport::{ObservedState, ViewContract};
 use near_mpc_contract_interface::client::MpcContractHandle;
@@ -29,36 +30,9 @@ async fn monitor_tee_state<Fetcher, T, FetcherResponse, E>(
     FetcherResponse::IntoFuture: Send,
     E: std::fmt::Debug,
 {
-    let fetch_tee_state_with_retry = {
-        async move || {
-            let mut backoff = ExponentialBuilder::default()
-                .with_min_delay(MIN_BACKOFF_DURATION)
-                .with_max_delay(MAX_BACKOFF_DURATION)
-                .without_max_times()
-                .with_jitter()
-                .build();
-
-            loop {
-                match fetch_tee_state().await {
-                    Ok(observed) => {
-                        break observed.value;
-                    }
-                    Err(e) => {
-                        tracing::error!(target: "mpc", "error reading tee state from chain: {:?}", e);
-
-                        let backoff_duration = backoff.next().unwrap_or(MAX_BACKOFF_DURATION);
-                        tokio::time::sleep(backoff_duration).await;
-
-                        continue;
-                    }
-                };
-            }
-        }
-    };
-
     loop {
         tokio::time::sleep(TEE_STATE_REFRESH_INTERVAL).await;
-        let tee_state = fetch_tee_state_with_retry().await;
+        let tee_state = read_until_success(fetch_tee_state).await.value;
         sender.send_if_modified(|previous_tee_state| {
             if *previous_tee_state != tee_state {
                 *previous_tee_state = tee_state;
@@ -67,6 +41,31 @@ async fn monitor_tee_state<Fetcher, T, FetcherResponse, E>(
                 false
             }
         });
+    }
+}
+
+async fn read_until_success<Read, T, E>(read: impl Fn() -> Read) -> T
+where
+    Read: IntoFuture<Output = Result<T, E>>,
+    E: std::fmt::Debug,
+{
+    let mut backoff = ExponentialBuilder::default()
+        .with_min_delay(MIN_BACKOFF_DURATION)
+        .with_max_delay(MAX_BACKOFF_DURATION)
+        .without_max_times()
+        .with_jitter()
+        .build();
+
+    loop {
+        match read().await {
+            Ok(value) => break value,
+            Err(e) => {
+                tracing::error!(target: "mpc", "error reading tee state from chain: {:?}", e);
+
+                let backoff_duration = backoff.next().unwrap_or(MAX_BACKOFF_DURATION);
+                tokio::time::sleep(backoff_duration).await;
+            }
+        };
     }
 }
 
@@ -119,24 +118,13 @@ async fn keep_reading_allowlists<Read>(
 where
     Read: Future<Output = anyhow::Result<AllowlistsAtBlock>> + Send,
 {
-    let read_until_success = async move || {
-        loop {
-            match read().await {
-                Ok(allowlists) => break allowlists,
-                Err(error) => {
-                    MPC_ALLOWLIST_READ_FAILURES_TOTAL.inc();
-                    tracing::error!(?error, "failed to read the contract's allowlists");
-                    tokio::time::sleep(TEE_STATE_REFRESH_INTERVAL).await;
-                }
-            }
-        }
-    };
+    let read = move || read().inspect_err(|_| MPC_ALLOWLIST_READ_FAILURES_TOTAL.inc());
 
-    let (sender, receiver) = watch::channel(read_until_success().await);
+    let (sender, receiver) = watch::channel(read_until_success(&read).await);
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(TEE_STATE_REFRESH_INTERVAL).await;
-            sender.send_replace(read_until_success().await);
+            sender.send_replace(read_until_success(&read).await);
         }
     });
     receiver
