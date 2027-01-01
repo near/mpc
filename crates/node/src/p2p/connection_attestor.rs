@@ -443,7 +443,7 @@ pub(super) mod tests {
         // Then
         let connected = result == "passed" || !enforced;
         assert_eq!(
-            [dialer_result.is_ok(), listener_result.is_ok()],
+            [dialer_result, listener_result].map(is_open),
             [connected; 2]
         );
         assert_eq!(recorded(listener_id), expected_record(recorded_by_dialer));
@@ -570,12 +570,20 @@ pub(super) mod tests {
         dialer.stream.shutdown().await.unwrap();
         let mut sent = vec![];
         listener.stream.read_to_end(&mut sent).await.unwrap();
-        assert_eq!(result.is_ok(), !enforced);
+        assert_eq!(is_open(result), !enforced);
         assert_eq!(sent, Vec::<u8>::new());
         assert_eq!(
             recorded(peer_id),
             expected_record(&[(PEER_EVIDENCE, "old_version")])
         );
+    }
+
+    fn is_open(result: Result<Arc<OpenConnection>, ExchangeError>) -> bool {
+        match result {
+            Ok(_) => true,
+            Err(ExchangeError::NotPassing) => false,
+            Err(error) => panic!("the peer should complete the exchange: {error}"),
+        }
     }
 
     /// What a test can change about a [`ConnectionAttestor`].

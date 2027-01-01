@@ -19,7 +19,7 @@ async fn evidence_exchange__should_report_a_node_with_invalid_evidence() {
         .await;
 
     // When
-    restart_with_invalid_evidence(&mut cluster, 1);
+    must_restart_with_invalid_evidence(&mut cluster, 1);
 
     // Then
     for (node, evidence, peer) in [(0, "peer", 1), (1, "own", 0)] {
@@ -49,7 +49,7 @@ async fn evidence_exchange__should_cut_off_a_node_with_invalid_evidence_once_enf
     let mut rng = StdRng::seed_from_u64(0);
     let (mut cluster, running) =
         common::must_setup_cluster(common::ENFORCED_CONNECTION_EVIDENCE_PORT_SEED, |_| {}).await;
-    restart_with_invalid_evidence(&mut cluster, 2);
+    must_restart_with_invalid_evidence(&mut cluster, 2);
     wait_for_connected_nodes(&cluster, [3, 3, 3]).await;
     let config = cluster
         .contract_handle(cluster.default_user_account())
@@ -83,7 +83,7 @@ async fn evidence_exchange__should_cut_off_a_node_with_invalid_evidence_once_enf
         .expect("signing should work without the node that was cut off");
 }
 
-fn restart_with_invalid_evidence(cluster: &mut MpcCluster, node: usize) {
+fn must_restart_with_invalid_evidence(cluster: &mut MpcCluster, node: usize) {
     cluster.kill_nodes(&[node]).expect("the node should stop");
     cluster
         .invalidate_evidence(&[node])

@@ -248,14 +248,14 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn keep_reading_evidence_policy__should_move_the_time_when_no_list_changes() {
         // Given
-        let (_results, read) = reads([Ok(policy_at(1, false)), Ok(policy_at(2, true))]);
+        let (_results, read) = reads([Ok(policy_at(1, false)), Ok(policy_at(2, false))]);
         let receiver = keep_reading_evidence_policy(read).await;
 
         // When
         tokio::time::sleep(TEE_STATE_REFRESH_INTERVAL * 3).await;
 
         // Then
-        assert_eq!(*receiver.borrow(), policy_at(2, true));
+        assert_eq!(*receiver.borrow(), policy_at(2, false));
     }
 
     #[tokio::test(start_paused = true)]
@@ -270,6 +270,7 @@ mod tests {
 
         // Then
         assert_eq!(*receiver.borrow(), policy_at(1, true));
+        assert_eq!(MPC_ATTESTED_CONNECTIONS_ENFORCED.get(), 1);
         assert_eq!(MPC_ALLOWLIST_READ_FAILURES_TOTAL.get(), failures_before + 1);
     }
 
