@@ -400,7 +400,18 @@ mod tests {
         AllowlistsAtBlock { launcher_compose_hashes: vec![[0; 32].into()], ..allowlists() },
         Err(EvidenceError::CodeNotAllowed)
     )]
-    fn expected_report_data__should_match_only_a_quote_over_both_keys_of_the_peer(
+    #[case::other_os(
+        report_over(v2(TLS_KEY, boot_key())),
+        AllowlistsAtBlock {
+            os_measurements: vec![ExpectedMeasurements {
+                key_provider_event_digest: [0; 48],
+                ..LATEST.measurements
+            }],
+            ..allowlists()
+        },
+        Err(EvidenceError::CodeNotAllowed)
+    )]
+    fn tdx_evidence__should_pass_only_for_allowed_code_with_both_keys_of_the_peer(
         #[case] report: VerifiedReport,
         #[case] allowlists: AllowlistsAtBlock,
         #[case] expected: Result<VerifiedAttestation, EvidenceError>,
