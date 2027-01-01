@@ -57,12 +57,36 @@ is left:
 
 Every second, the node reads from the contract which node images, launchers and
 OS measurements are allowed, and the time of the block it reads them at. It
-checks its own attestation against both, and connects to no peer before the first
-read.
+checks its own attestation and the [evidence of its peers](#evidence-between-nodes)
+against both, and connects to no peer before the first read.
 
 | Metric | What it tracks | When to worry |
 | --- | --- | --- |
 | `mpc_allowlist_read_failures_total` | reads that failed. Until one succeeds, the node goes by the lists and the time it read last. | should stay flat. While it grows, the node misses the changes that participants vote in. |
+
+## Evidence between nodes
+
+When two nodes connect, each shows the other what code it runs: an attestation,
+and a signature that ties it to this one connection. Each checks what it is shown
+against the [allowlists](#allowlists) and tells the other the result. For now,
+evidence that fails its check is only reported, and the connection stays open.
+
+| Metric | What it tracks | When to worry |
+| --- | --- | --- |
+| `mpc_p2p_evidence_checks_total` | checks of this evidence by `peer_participant_id` and `result`. `evidence="peer"` counts this node's checks of that peer, `evidence="own"` what that peer said about this node. | any `result` but `passed`. With `own`, this node needs attention, with `peer` usually the other one. |
+
+| `result` | Meaning |
+| --- | --- |
+| `passed` | the evidence shows code that the contract allows, at the other end of this connection |
+| `old_version` | the peer runs a release that shows no evidence, which is normal during an upgrade |
+| `mock_under_dstack` | the evidence is a mock, from a node outside a CVM |
+| `missing` | the node has no attestation to show, for example because no collateral server answered |
+| `invalid_quote` | the quote or its collateral is invalid or has expired |
+| `platform_out_of_date` | the collateral finds the node's platform out of date, see [TDX TCB status](tdx-tcb-status.md) |
+| `code_not_allowed` | the contract doesn't allow the node's image, launcher or OS |
+| `wrong_report_data`, `invalid_signature` | the evidence was made for another node or connection. Someone else may hold that node's TLS key. |
+| `malformed`, `oversized`, `unknown` | the peer sent something that this node doesn't understand or accept |
+| `timed_out` | the peer didn't finish within 10 seconds, so the connection was closed. The peers then try again. |
 
 ## Foreign chain RPC providers
 
@@ -306,6 +330,12 @@ mpc_attestation_expiry_timestamp_seconds == 0  for 15m
 # Warn: the node can't read the contract's allowlists, so it goes by the last
 # ones it read.
 increase(mpc_allowlist_read_failures_total[5m]) > 0  for 10m
+
+# Warn: evidence between this node and a peer failed its check in the last hour.
+# The second half catches the first failure of its kind, which increase() misses.
+increase(mpc_p2p_evidence_checks_total{result!~"passed|old_version|mock_under_dstack"}[1h]) > 0
+  or (mpc_p2p_evidence_checks_total{result!~"passed|old_version|mock_under_dstack"} > 0
+      unless mpc_p2p_evidence_checks_total offset 1h)
 ```
 
 A `-1` expiry satisfies neither expiry alert, so a node holding an attestation

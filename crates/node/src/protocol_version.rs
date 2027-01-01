@@ -2,7 +2,7 @@ use derive_more::Display;
 use num_enum::{FromPrimitive, IntoPrimitive};
 
 /// the current protocol version
-pub const CURRENT_PROTOCOL_VERSION: NetworkProtocolVersion = NetworkProtocolVersion::Oct2026;
+pub const CURRENT_PROTOCOL_VERSION: NetworkProtocolVersion = NetworkProtocolVersion::Jan2027;
 
 /// This must be extended every time we introduce an incompatible protocol
 /// change.
@@ -20,6 +20,10 @@ pub enum NetworkProtocolVersion {
     /// [`EcdsaTaskId::ManyTriples`](crate::network::wire_format::EcdsaTaskId::ManyTriples)
     /// instead of requiring it to equal 64.
     Oct2026 = 10,
+    /// Both ends send
+    /// [`ConnectionEvidence`](mpc_attestation::connection_evidence::ConnectionEvidence) after the
+    /// handshake, and tell each other how its check went.
+    Jan2027 = 11,
     #[num_enum(catch_all)]
     Unknown(u32),
 }

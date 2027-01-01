@@ -16,7 +16,7 @@ use crate::metrics::tokio_runtime_metrics;
 use crate::mpc_client::MpcClient;
 use crate::network::wire_format::{EcdsaTaskId, EddsaTaskId, MpcTaskId};
 use crate::network::{self, MeshNetworkClient, MeshNetworkTransportSender, NetworkTaskChannel};
-use crate::p2p;
+use crate::p2p::{self, ConnectionAttestor};
 use crate::primitives::ParticipantId;
 use crate::providers::ckd::CKDProvider;
 use crate::providers::ecdsa::triple;
@@ -64,6 +64,7 @@ pub struct Coordinator<TransactionSender> {
     pub keyshare_storage: Arc<RwLock<KeyshareStorage>>,
     /// For interaction with the indexer.
     pub indexer: IndexerAPI<TransactionSender>,
+    pub connection_attestor: Arc<ConnectionAttestor>,
 
     /// For testing, to know what the current state is.
     pub currently_running_job_name: Arc<Mutex<String>>,
@@ -135,6 +136,7 @@ where
                                 state.participants.clone(),
                                 self.indexer.txn_sender.clone(),
                                 key_event_receiver,
+                                self.connection_attestor.clone(),
                             ),
                         )?,
                         stop_fn,
@@ -183,6 +185,7 @@ where
                                 self.debug_request_sender.subscribe(),
                                 key_event_receiver,
                                 self.indexer.contract_state_receiver.clone(),
+                                self.connection_attestor.clone(),
                             ),
                         )?,
                         stop_fn,
@@ -319,6 +322,7 @@ where
         participants: ParticipantsConfig,
         chain_txn_sender: TransactionSender,
         key_event_receiver: watch::Receiver<ContractKeyEventInstance>,
+        connection_attestor: Arc<ConnectionAttestor>,
     ) -> anyhow::Result<MpcJobResult> {
         let p2p_key = &secrets.persistent_secrets.p2p_private_key;
         let Some(mpc_config) = MpcConfig::from_participants_with_near_account_id(
@@ -337,7 +341,8 @@ where
             mpc_config.my_participant_id
         ));
 
-        let (sender, receiver) = p2p::new_tls_mesh_network(&mpc_config, p2p_key).await?;
+        let (sender, receiver) =
+            p2p::new_tls_mesh_network(&mpc_config, p2p_key, connection_attestor).await?;
         let (network_client, channel_receiver, _handle) =
             network::run_network_client(Arc::new(sender), Box::new(receiver));
         let expected_participant_ids = mpc_config.participants.participant_id_set();
@@ -384,6 +389,7 @@ where
         debug_request_receiver: broadcast::Receiver<DebugRequest>,
         resharing_state_receiver: Option<watch::Receiver<ContractKeyEventInstance>>,
         contract_state_receiver: watch::Receiver<ContractState>,
+        connection_attestor: Arc<ConnectionAttestor>,
     ) -> anyhow::Result<MpcJobResult> {
         tracing::info!("Entering running state.");
 
@@ -449,6 +455,7 @@ where
         let (sender, receiver) = p2p::new_tls_mesh_network_with_address_updates(
             &mpc_config,
             p2p_key,
+            connection_attestor,
             resolve_peer_address,
         )
         .await?;

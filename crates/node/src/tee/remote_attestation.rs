@@ -164,21 +164,7 @@ impl<T: TransactionSender + Clone, A: GenerateAttestation> AttestationSubmitter<
             *self.account_public_key.as_bytes(),
         )
         .into();
-        let result = self.tee_authority.generate_attestation(report_data).await;
-        MPC_TEE_ATTESTATION_ATTEMPTS_TOTAL
-            .with_label_values(&[outcome_label(result.is_ok())])
-            .inc();
-        match result {
-            Ok(attestation) => Some(attestation),
-            Err(error @ AttestationError::CollateralFetch(_)) => {
-                tracing::warn!(%error, "TEE attestation collateral fetch failed");
-                None
-            }
-            Err(error) => {
-                tracing::error!(%error, "TEE attestation generation failed");
-                None
-            }
-        }
+        generate_attestation(&self.tee_authority, report_data).await
     }
 
     async fn submit_attestation(&self, attestation: Attestation) {
@@ -202,6 +188,27 @@ impl<T: TransactionSender + Clone, A: GenerateAttestation> AttestationSubmitter<
         MPC_TEE_ATTESTATION_SUBMISSIONS_TOTAL
             .with_label_values(&[MPC_TEE_ATTESTATION_OUTCOME_SENT])
             .inc();
+    }
+}
+
+pub(crate) async fn generate_attestation(
+    generator: &impl GenerateAttestation,
+    report_data: ReportData,
+) -> Option<Attestation> {
+    let result = generator.generate_attestation(report_data).await;
+    MPC_TEE_ATTESTATION_ATTEMPTS_TOTAL
+        .with_label_values(&[outcome_label(result.is_ok())])
+        .inc();
+    match result {
+        Ok(attestation) => Some(attestation),
+        Err(error @ AttestationError::CollateralFetch(_)) => {
+            tracing::warn!(%error, "TEE attestation collateral fetch failed");
+            None
+        }
+        Err(error) => {
+            tracing::error!(%error, "TEE attestation generation failed");
+            None
+        }
     }
 }
 

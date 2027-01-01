@@ -1,4 +1,7 @@
+mod connection_attestor;
 mod outgoing_queue;
+
+pub use connection_attestor::ConnectionAttestor;
 
 use crate::log_throttle::{Decision, LogThrottle};
 use crate::{
@@ -28,8 +31,10 @@ use anyhow::{Context, anyhow};
 use async_trait::async_trait;
 use borsh::BorshDeserialize;
 use bytes::Bytes;
+use connection_attestor::TlsSession;
 use ed25519_dalek::VerifyingKey;
 use futures::{SinkExt, StreamExt};
+use mpc_attestation::connection_evidence::ConnectionRole;
 use outgoing_queue::{OutgoingQueue, OutgoingQueueReceiver};
 use rustls::{ClientConfig, CommonState};
 use std::{
@@ -217,6 +222,7 @@ impl OutgoingConnection {
         target_participant_id: ParticipantId,
         participant_identities: &ParticipantIdentities,
         sender_connection_id: u32,
+        connection_attestor: &ConnectionAttestor,
     ) -> anyhow::Result<OutgoingConnection> {
         let mut tls_stream = Self::connect_tls(client_config, target_address).await?;
         let peer_id =
@@ -226,6 +232,15 @@ impl OutgoingConnection {
         tracing::info!("performing P2P handshake with: {:?}", target_address);
         let peer_network_protocol_version =
             Self::negotiate_protocol(&mut tls_stream, sender_connection_id).await?;
+        let session = TlsSession::new(tls_stream.get_ref().1, ConnectionRole::Dialer)?;
+        connection_attestor
+            .exchange_evidence(
+                &mut tls_stream,
+                &session,
+                peer_id,
+                peer_network_protocol_version,
+            )
+            .await?;
 
         let (queue, receiver) = OutgoingQueue::new();
         let closed = CancellationToken::new();
@@ -482,6 +497,7 @@ impl PersistentConnection {
     }
     const MIN_CONNECTION_ID: u32 = 0;
 
+    #[expect(clippy::too_many_arguments)]
     pub fn new(
         client_config: Arc<ClientConfig>,
         my_id: ParticipantId,
@@ -490,6 +506,7 @@ impl PersistentConnection {
         participant_identities: Arc<ParticipantIdentities>,
         connectivity: Arc<NodeConnectivity<OutgoingConnection, IncomingConnectionInfo>>,
         resolve_address: impl Fn() -> Option<String> + Send + 'static,
+        connection_attestor: Arc<ConnectionAttestor>,
     ) -> anyhow::Result<PersistentConnection> {
         let connectivity_clone = connectivity.clone();
         let task = tracking::spawn(
@@ -508,6 +525,7 @@ impl PersistentConnection {
                         target_participant_id,
                         &participant_identities,
                         connection_attempt,
+                        &connection_attestor,
                     )
                     .await
                     {
@@ -582,11 +600,15 @@ impl HasPeerNetworkProtocolVersion for IncomingConnectionInfo {
 pub async fn new_tls_mesh_network(
     config: &MpcConfig,
     p2p_private_key: &ed25519_dalek::SigningKey,
+    connection_attestor: Arc<ConnectionAttestor>,
 ) -> anyhow::Result<(
     impl MeshNetworkTransportSender + use<>,
     impl MeshNetworkTransportReceiver + use<>,
 )> {
-    new_tls_mesh_network_with_address_updates(config, p2p_private_key, |_| None).await
+    new_tls_mesh_network_with_address_updates(config, p2p_private_key, connection_attestor, |_| {
+        None
+    })
+    .await
 }
 
 /// Like [`new_tls_mesh_network`], but `resolve_peer_address` is consulted on every (re)connect,
@@ -596,6 +618,7 @@ pub async fn new_tls_mesh_network(
 pub async fn new_tls_mesh_network_with_address_updates<F>(
     config: &MpcConfig,
     p2p_private_key: &ed25519_dalek::SigningKey,
+    connection_attestor: Arc<ConnectionAttestor>,
     resolve_peer_address: F,
 ) -> anyhow::Result<(
     impl MeshNetworkTransportSender + use<F>,
@@ -659,6 +682,7 @@ where
                 participant_identities.clone(),
                 connectivities.get(participant.id)?,
                 resolve_address,
+                connection_attestor.clone(),
             )?),
         );
     }
@@ -697,6 +721,7 @@ where
                         participant_identities.clone(),
                         my_id,
                         incoming_connection_limits.clone(),
+                        connection_attestor.clone(),
                     ),
                 );
             })
@@ -723,6 +748,7 @@ where
     Ok((sender, receiver))
 }
 
+#[expect(clippy::too_many_arguments)]
 async fn incoming_connection_handler(
     message_sender: tokio::sync::mpsc::UnboundedSender<PeerMessage>,
     connectivities: Arc<AllNodeConnectivities<OutgoingConnection, IncomingConnectionInfo>>,
@@ -731,6 +757,7 @@ async fn incoming_connection_handler(
     participant_identities: Arc<ParticipantIdentities>,
     my_id: ParticipantId,
     incoming_connection_limits: Arc<IncomingConnectionLimits>,
+    connection_attestor: Arc<ConnectionAttestor>,
 ) -> anyhow::Result<()> {
     let tcp_stream = configure_tcp_stream(tcp_stream)?;
     let mut tls_stream = time::timeout(TLS_ACCEPT_TIMEOUT, tls_acceptor.accept(tcp_stream))
@@ -808,6 +835,15 @@ async fn incoming_connection_handler(
         }
     };
     tracing::info!("Incoming {} <-- {} handshake succeeded", my_id, peer_id);
+    let session = TlsSession::new(tls_stream.get_ref().1, ConnectionRole::Listener)?;
+    connection_attestor
+        .exchange_evidence(
+            &mut tls_stream,
+            &session,
+            peer_id,
+            peer_network_protocol_version,
+        )
+        .await?;
     let incoming_conn = Arc::new(IncomingConnectionInfo {
         sender_connection_id,
         peer_network_protocol_version,
@@ -1207,7 +1243,7 @@ pub mod testing {
 #[expect(non_snake_case)]
 mod tests {
     use super::{
-        IncomingConnectionInfo, IncomingConnectionLimits,
+        ConnectionAttestor, IncomingConnectionInfo, IncomingConnectionLimits,
         MAX_CONCURRENT_CONNECTIONS_PER_PARTICIPANT, OutgoingConnection, ParticipantIdentities,
         PersistentConnection, outgoing_queue::OutgoingQueue,
     };
@@ -1216,7 +1252,10 @@ mod tests {
         config::MpcConfig,
         metrics::networking_metrics::{INCOMING_CONNECTION, TLS_HANDSHAKES},
         network::{
-            conn::{AllNodeConnectivities, ConnectionVersion, NodeConnectivity},
+            conn::{
+                AllNodeConnectivities, ConnectionVersion, NodeConnectivity,
+                OptionSenderConnectionId,
+            },
             handshake::{self, DialerData, MIN_EXPECTED_CONNECTION_ID},
             wire_format::{EcdsaTaskId, MpcTaskId, Packet},
             {MeshNetworkTransportReceiver, MeshNetworkTransportSender},
@@ -1264,14 +1303,8 @@ mod tests {
         let all_participants = [participant0, participant1];
 
         testing::start_root_task_with_periodic_dump(async move {
-            let (sender0, mut receiver0) =
-                super::new_tls_mesh_network(&configs[0].0, &configs[0].1)
-                    .await
-                    .unwrap();
-            let (sender1, mut receiver1) =
-                super::new_tls_mesh_network(&configs[1].0, &configs[1].1)
-                    .await
-                    .unwrap();
+            let (sender0, mut receiver0) = new_mesh(&configs[0]).await;
+            let (sender1, mut receiver1) = new_mesh(&configs[1]).await;
 
             sender0.wait_for_ready(2, &all_participants).await.unwrap();
             sender1.wait_for_ready(2, &all_participants).await.unwrap();
@@ -1349,18 +1382,14 @@ mod tests {
         let all_participants = [participant0, participant1];
 
         testing::start_root_task_with_periodic_dump(async move {
-            let (sender0, _receiver0) = super::new_tls_mesh_network(&configs[0].0, &configs[0].1)
-                .await
-                .unwrap();
+            let (sender0, _receiver0) = new_mesh(&configs[0]).await;
             assert_eq!(
                 sender0
                     .connectivity(participant1)
                     .peer_network_protocol_version(),
                 None
             );
-            let (sender1, _receiver1) = super::new_tls_mesh_network(&configs[1].0, &configs[1].1)
-                .await
-                .unwrap();
+            let (sender1, _receiver1) = new_mesh(&configs[1]).await;
 
             // When
             sender0.wait_for_ready(2, &all_participants).await.unwrap();
@@ -1431,18 +1460,10 @@ mod tests {
         // except from 3 to 0.
         configs[3].0.participants.participants[0].address = "169.254.1.1".to_owned();
         testing::start_root_task_with_periodic_dump(async move {
-            let (sender0, _receiver0) = super::new_tls_mesh_network(&configs[0].0, &configs[0].1)
-                .await
-                .unwrap();
-            let (sender1, receiver1) = super::new_tls_mesh_network(&configs[1].0, &configs[1].1)
-                .await
-                .unwrap();
-            let (sender2, _receiver2) = super::new_tls_mesh_network(&configs[2].0, &configs[2].1)
-                .await
-                .unwrap();
-            let (sender3, _receiver3) = super::new_tls_mesh_network(&configs[3].0, &configs[3].1)
-                .await
-                .unwrap();
+            let (sender0, _receiver0) = new_mesh(&configs[0]).await;
+            let (sender1, receiver1) = new_mesh(&configs[1]).await;
+            let (sender2, _receiver2) = new_mesh(&configs[2]).await;
+            let (sender3, _receiver3) = new_mesh(&configs[3]).await;
 
             let all_participants0 = &all_participants(&configs[0].0);
             let all_participants1 = &all_participants(&configs[1].0);
@@ -1505,9 +1526,7 @@ mod tests {
             );
 
             // Reconnect node 1. Other nodes should re-establish the connections.
-            let (sender1, _receiver1) = super::new_tls_mesh_network(&configs[1].0, &configs[1].1)
-                .await
-                .unwrap();
+            let (sender1, _receiver1) = new_mesh(&configs[1]).await;
             sender0.wait_for_ready(3, all_participants0).await.unwrap();
             sender1.wait_for_ready(4, all_participants1).await.unwrap();
             sender2.wait_for_ready(4, all_participants2).await.unwrap();
@@ -1597,14 +1616,8 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         testing::start_root_task_with_periodic_dump(async move {
-            let (alice, _alice_receiver) =
-                super::new_tls_mesh_network(&configs[0].0, &configs[0].1)
-                    .await
-                    .unwrap();
-            let (bob_initial, _bob_receiver) =
-                super::new_tls_mesh_network(&configs[1].0, &configs[1].1)
-                    .await
-                    .unwrap();
+            let (alice, _alice_receiver) = new_mesh(&configs[0]).await;
+            let (bob_initial, _bob_receiver) = new_mesh(&configs[1]).await;
 
             let participants = all_participants(&configs[0].0);
             assert_eq!(&participants, &all_participants(&configs[1].0));
@@ -1641,10 +1654,7 @@ mod tests {
 
             configs[1].0.participants.participants[1].port =
                 port_seed::RECONNECTION_TEST.p2p_port(2);
-            let (bob_new, _bob_new_receiver) =
-                super::new_tls_mesh_network(&configs[1].0, &configs[1].1)
-                    .await
-                    .unwrap();
+            let (bob_new, _bob_new_receiver) = new_mesh(&configs[1]).await;
             tokio::time::sleep(std::time::Duration::from_millis(500)).await;
 
             // bob_new will never connect bidirectionally with Alice
@@ -1759,6 +1769,7 @@ mod tests {
                 ParticipantId::from_raw(1),
                 &ParticipantIdentities::default(),
                 0,
+                &ConnectionAttestor::local(),
             ),
         )
         .await
@@ -1800,6 +1811,7 @@ mod tests {
                 Arc::new(ParticipantIdentities::default()),
                 connectivities.get(target_id).unwrap(),
                 || None,
+                ConnectionAttestor::local().into(),
             )
             .unwrap();
 
@@ -1846,6 +1858,7 @@ mod tests {
                 Arc::new(ParticipantIdentities::default()),
                 connectivities.get(target_id).unwrap(),
                 resolve_address,
+                ConnectionAttestor::local().into(),
             )
             .unwrap();
 
@@ -1893,6 +1906,7 @@ mod tests {
                 Arc::new(ParticipantIdentities::default()),
                 my_id,
                 Arc::new(IncomingConnectionLimits::default()),
+                ConnectionAttestor::local().into(),
             ),
         )
         .await
@@ -1920,7 +1934,12 @@ mod tests {
                 .map(|_| limits.try_reserve(peer_id).unwrap())
                 .collect();
             let (server_tcp, client_tcp) = must_accept_silent_connection().await;
-            let _handler = spawn_incoming_connection_handler(peer_id, limits, server_tcp);
+            let _handler = spawn_incoming_connection_handler(
+                peer_id,
+                make_connectivities(peer_id),
+                limits,
+                server_tcp,
+            );
 
             // When
             let mut client = tokio_rustls::TlsConnector::from(make_client_config())
@@ -1951,7 +1970,12 @@ mod tests {
             let peer_id = ParticipantId::from_raw(u32::MAX);
             let limits = Arc::new(IncomingConnectionLimits::new([peer_id]));
             let (server_tcp, client_tcp) = must_accept_silent_connection().await;
-            let _handler = spawn_incoming_connection_handler(peer_id, limits, server_tcp);
+            let _handler = spawn_incoming_connection_handler(
+                peer_id,
+                make_connectivities(peer_id),
+                limits,
+                server_tcp,
+            );
 
             // When
             let mut client = tokio_rustls::TlsConnector::from(make_client_config())
@@ -1981,8 +2005,70 @@ mod tests {
         .await;
     }
 
+    #[tokio::test]
+    #[test_log::test]
+    async fn incoming_connection_handler__should_keep_the_earlier_connection_until_it_has_evidence()
+    {
+        testing::start_root_task_with_periodic_dump(async move {
+            // Given
+            let peer_id = ParticipantId::from_raw(1);
+            let connectivities = make_connectivities(peer_id);
+            let earlier_connection = Arc::new(IncomingConnectionInfo {
+                sender_connection_id: 0,
+                peer_network_protocol_version: CURRENT_PROTOCOL_VERSION,
+            });
+            let connectivity = connectivities.get(peer_id).unwrap();
+            connectivity
+                .set_incoming_connection(&earlier_connection)
+                .unwrap();
+            let limits = Arc::new(IncomingConnectionLimits::new([peer_id]));
+            let (server_tcp, client_tcp) = must_accept_silent_connection().await;
+            let _handler =
+                spawn_incoming_connection_handler(peer_id, connectivities, limits, server_tcp);
+
+            // When
+            let mut client = tokio_rustls::TlsConnector::from(make_client_config())
+                .connect("dummy".try_into().unwrap(), client_tcp)
+                .await
+                .unwrap();
+            handshake::p2p_handshake_dialer(
+                DialerData {
+                    sender_connection_id: 1,
+                },
+                &mut client,
+            )
+            .await
+            .unwrap();
+            // Once the handler has sent its evidence, it waits for the peer's.
+            client.read_u8().await.unwrap();
+
+            // Then
+            assert_eq!(connectivity.sender_connection_id(), Some(0));
+        })
+        .await;
+    }
+
+    async fn new_mesh(
+        (config, p2p_key): &(MpcConfig, SigningKey),
+    ) -> (
+        impl MeshNetworkTransportSender + use<>,
+        impl MeshNetworkTransportReceiver + use<>,
+    ) {
+        super::new_tls_mesh_network(config, p2p_key, ConnectionAttestor::local().into())
+            .await
+            .unwrap()
+    }
+
+    fn make_connectivities(
+        peer_id: ParticipantId,
+    ) -> Arc<AllNodeConnectivities<OutgoingConnection, IncomingConnectionInfo>> {
+        let my_id = ParticipantId::from_raw(0);
+        Arc::new(AllNodeConnectivities::new(my_id, &[my_id, peer_id]))
+    }
+
     fn spawn_incoming_connection_handler(
         peer_id: ParticipantId,
+        connectivities: Arc<AllNodeConnectivities<OutgoingConnection, IncomingConnectionInfo>>,
         limits: Arc<IncomingConnectionLimits>,
         server_tcp: TcpStream,
     ) -> tracking::AutoAbortTask<anyhow::Result<()>> {
@@ -1991,10 +2077,6 @@ mod tests {
         participant_identities
             .key_to_participant_id
             .insert(make_signing_key().verifying_key(), peer_id);
-        let connectivities = Arc::new(AllNodeConnectivities::<
-            OutgoingConnection,
-            IncomingConnectionInfo,
-        >::new(my_id, &[my_id, peer_id]));
         let (message_sender, _message_receiver) = mpsc::unbounded_channel();
         tracking::spawn(
             "incoming connection handler",
@@ -2006,6 +2088,7 @@ mod tests {
                 Arc::new(participant_identities),
                 my_id,
                 limits,
+                ConnectionAttestor::local().into(),
             ),
         )
     }

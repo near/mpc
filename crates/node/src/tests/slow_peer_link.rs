@@ -12,8 +12,7 @@
 use crate::network::liveness::{ReadAllAliveParticipants, ReadFirstHandIndexerHeights};
 use crate::network::wire_format::EcdsaTaskId;
 use crate::network::{self, MeshNetworkClient, MeshNetworkTransportSender};
-use crate::p2p;
-use crate::p2p::testing::port_seed;
+use crate::p2p::{self, ConnectionAttestor, testing::port_seed};
 use crate::primitives::UniqueId;
 use crate::tracking::{AutoAbortTask, testing};
 use rand::{SeedableRng, rngs::StdRng};
@@ -73,12 +72,15 @@ async fn slow_peer_link__should_keep_peer_alive_while_bulk_traffic_saturates_it(
         let (proxy_port, _proxy) = must_spawn_throttling_proxy(node1_address).await;
         p1_in_node0_config.port = proxy_port;
 
-        let (sender0, receiver0) = p2p::new_tls_mesh_network(&configs[0].0, &configs[0].1)
-            .await
-            .unwrap();
-        let (sender1, receiver1) = p2p::new_tls_mesh_network(&configs[1].0, &configs[1].1)
-            .await
-            .unwrap();
+        let attestor = Arc::new(ConnectionAttestor::local());
+        let (sender0, receiver0) =
+            p2p::new_tls_mesh_network(&configs[0].0, &configs[0].1, attestor.clone())
+                .await
+                .unwrap();
+        let (sender1, receiver1) =
+            p2p::new_tls_mesh_network(&configs[1].0, &configs[1].1, attestor)
+                .await
+                .unwrap();
         sender0.wait_for_ready(2, &participants).await.unwrap();
         sender1.wait_for_ready(2, &participants).await.unwrap();
         let (client0, _channels0, _tasks0) =
