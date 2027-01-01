@@ -76,11 +76,12 @@ shows the one that passes and expires last, also to the peers it is connected to
 While a connection is open, the node checks the peer's evidence again every time it
 reads the allowlists, and counts only a failure. It also counts each attestation that
 the peer renews. One that fails its check changes nothing: the connection goes by the
-earlier one until that expires.
+earlier one until that expires. A peer whose evidence failed when it connected has to
+connect again before the node takes its renewals.
 
 | Metric | What it tracks | When to worry |
 | --- | --- | --- |
-| `mpc_p2p_evidence_checks_total` | checks of this evidence by `peer_participant_id` and `result`. `evidence="peer"` counts this node's checks of that peer, `evidence="own"` what that peer said about this node, if its own evidence passed. | any `result` but `passed`, and the two below that can be normal. With `own`, this node needs attention, with `peer` usually the other one. |
+| `mpc_p2p_evidence_checks_total` | checks of this evidence by `peer_participant_id` and `result`. `evidence="peer"` counts this node's checks of that peer, `evidence="own"` what that peer said about this node when they connected, if its own evidence passed. | any `result` but `passed`, and the two below that can be normal. With `own`, this node needs attention, with `peer` usually the other one. |
 | `mpc_p2p_own_evidence_renewals_total` | renewed attestations by `result` of this node's own check. | any `result` but `passed`, if it repeats. Peers will report this node as well once the attestation that it still shows expires. |
 
 | `result` | Meaning |
