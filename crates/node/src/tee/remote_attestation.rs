@@ -168,11 +168,12 @@ impl<T: TransactionSender + Clone, A: GenerateAttestation> AttestationSubmitter<
     }
 
     async fn submit_attestation(&self, attestation: Attestation) {
+        let allowlists = self.allowlists.borrow().clone();
         if let Err(error) = validate_remote_attestation(
             &attestation,
             self.tls_public_key.clone(),
             self.account_public_key.clone(),
-            &self.allowlists.borrow(),
+            &allowlists,
         ) {
             // Submit anyway: the contract runs the authoritative check, and this local one can
             // fail on a stale view of the allowlists

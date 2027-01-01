@@ -193,8 +193,9 @@ mod tests {
         },
         report_data::ReportDataV1,
     };
-    use alloc::{string::ToString as _, vec};
+    use alloc::{format, string::ToString as _, vec};
     use rstest::rstest;
+    use serde_json::Value;
     use sha3::{Digest as _, Sha3_256};
     use tee_verifier_interface::{Report, VerifiedReport};
     use test_utils::attestation::{DSTACK_0_6_8, LATEST};
@@ -470,22 +471,32 @@ mod tests {
     }
 
     /// Expects the version 1 report data that the quote is over, to reach the checks behind it.
-    #[test]
-    fn verify_locally__should_not_accept_anything_else_after_a_bit_flip() {
+    #[rstest]
+    #[case::one_bit_flipped(
+        with_one_bit_flipped(
+            &evidence(
+                Attestation::Dstack(LATEST.dstack_attestation_inner()),
+                ConnectionRole::Dialer,
+            ),
+            101,
+        )
+        .map(|evidence| evidence.attestation)
+        .collect()
+    )]
+    #[case::one_field_cut_short(with_one_field_cut_short())]
+    fn verify_locally__should_not_accept_anything_else_after_a_change(
+        #[case] changed: Vec<Attestation>,
+    ) {
         // Given
-        let evidence = evidence(
-            Attestation::Dstack(LATEST.dstack_attestation_inner()),
-            ConnectionRole::Dialer,
-        );
         let report_data: ReportData =
             ReportDataV1::new(LATEST.p2p_tls_key(), LATEST.account_key()).into();
         let allowlists = allowlists();
 
         // When
-        let mut accepted: Vec<_> = with_one_bit_flipped(&evidence, 101)
-            .filter_map(|evidence| {
-                evidence
-                    .attestation
+        let mut accepted: Vec<_> = changed
+            .iter()
+            .filter_map(|attestation| {
+                attestation
                     .verify_locally(
                         report_data.clone().into(),
                         allowlists.block_time.0,
@@ -577,5 +588,30 @@ mod tests {
             bytes[bit / 8] ^= 1 << (bit % 8);
             ConnectionEvidence::try_from_slice(&bytes).ok()
         })
+    }
+
+    /// Cuts each part of the latest attestation that can have any length short in turn.
+    fn with_one_field_cut_short() -> Vec<Attestation> {
+        let encoded = serde_json::to_value(LATEST.dstack_attestation_inner()).unwrap();
+        let collateral = encoded["collateral"].as_object().unwrap();
+        ["/quote", "/tcb_info/app_compose", "/tcb_info/event_log"]
+            .map(|field| field.to_string())
+            .into_iter()
+            .chain(collateral.keys().map(|name| format!("/collateral/{name}")))
+            .flat_map(|field| {
+                (0..100)
+                    .step_by(7)
+                    .map(move |percent| (field.clone(), percent))
+            })
+            .map(|(field, percent)| {
+                let mut cut = encoded.clone();
+                match cut.pointer_mut(&field).unwrap() {
+                    Value::String(text) => text.truncate(text.len() * percent / 100),
+                    Value::Array(items) => items.truncate(items.len() * percent / 100),
+                    other => panic!("{other} has no length"),
+                }
+                Attestation::Dstack(serde_json::from_value(cut).unwrap())
+            })
+            .collect()
     }
 }
