@@ -76,11 +76,11 @@ operations:
 | `add_owned(id, value)` | Stores a newly generated asset as owned. Persists to `RocksDB` and pushes to the in-memory queue. |
 | `take_owned()` | Blocks until an online asset is available, removes it from storage, and returns it. |
 | `take_owned_matching(eligible)` | Like `take_owned()`, but only returns an asset whose borrowers are additionally all in `eligible`. Used by the verify-foreign-tx leader with the requested chain's supporters. |
-| `maybe_discard_owned(n)` | Examines up to `n` assets. Discards those with offline borrowers; keeps online ones aside as ready. |
+| `classify_owned_with_condition(condition, n)` | Checks up to `n` owned assets against the supplied condition. Never deletes assets. |
+| `evict_expired_owned(retained, target)` | Returns how many owned assets have all borrowers in `retained`. Deletes the rest, but only while more than `target` are stored. |
 | `add_unowned(id, value)` | Stores another owner's asset share in `RocksDB`. |
 | `take_unowned(id)` | Looks up an unowned asset by ID, removes it from `RocksDB`, and returns it. Fails if not found. |
 | `generate_and_reserve_id_range(n)` | Returns the start of a contiguous range of `n` unique IDs. |
-| `num_owned()` | Count of owned assets excluding confirmed-offline (online + unknown). |
 | `owned_asset_counts()` | Available, online and offline counts, read together under one lock. |
 
 ### Properties of an asset taken from the queue
@@ -112,14 +112,20 @@ filter**, not a guarantee that the protocol will succeed.
 
 ### Asset Cleanup
 
-The queue discards assets to prevent the store from filling up with
-unusable entries:
+Only the triple store deletes offline assets. So that a brief disconnect
+doesn't cost any triples, a participant is **retained** if it has been online
+in the last 60 seconds (see `crates/node/src/assets/retention.rs`). When the
+generation loop starts, everyone is retained.
 
-- **Offline assets** are the only ones subject to discarding. They are
-  evicted from the back of the queue once the store has reached its target
-  buffer size.
-- **Online assets are never discarded.** If an asset is online, it is
-  moved to the front of the queue, even during a discard pass.
+- If all of an asset's borrowers are retained, it counts towards the target,
+  even if some are offline right now. It isn't replaced or deleted.
+- If any borrower isn't retained, the asset has expired. It no longer counts,
+  so a replacement is generated.
+- Expired assets are only deleted while the store holds more than the target.
+  Temporarily unusable assets are retained, but may be evicted when storage exceeds the target.
+
+Checking every asset is slow in a large store, so the number of expired assets
+is cached. It's recounted when the set of retained participants changes.
 
 Additional bulk cleanup happens on startup — see
 [Asset cleanup on epoch transition](#asset-cleanup-on-epoch-transition).
@@ -163,17 +169,18 @@ A `VecDeque` divided into three logical regions by two barriers:
  ───────────────────────────────────────────────────────────────────────────
 ```
 
-- **`cold_ready`** (index 0..cold_ready): online assets. Returned
-  immediately by `take()`.
-- **Unknown** (cold_ready..cold_available): not yet checked against
-  current condition. Checked lazily during `take()`.
-- **Non-satisfying** (cold_available..len): offline assets. Skipped by
-  `take()`, targeted by `discard()`.
+- **`cold_ready`** (index 0..cold_ready): online assets. Returned immediately by `take()`.
+- **Unknown** (cold_ready..cold_available): not checked yet. `take()` and `classify_owned_with_condition()` check them as they go.
+- **Non-satisfying** (cold_available..len): offline assets. `take()` skips them.
 
 The **condition** is whether the asset is online. The set of corresponding
 online participants is cached for up to 1 second. When it changes, the barriers
 reset — the entire queue becomes "unknown" — and assets are re-classified lazily
 on next access.
+
+Background classification uses `classify_owned_with_condition(condition, n)`.
+This allows classification to use the same participant
+snapshot as retention does.
 
 Offline assets are kept rather than immediately removed, because they may
 become usable again when participants reconnect. However, `take_owned()`
@@ -200,25 +207,25 @@ iteration, so this classification is never read stale.
 4. A freshly received hot-queue item that doesn't satisfy the condition
    is pushed to the cold queue's non-satisfying region.
 
-### maybe_discard_owned() flow
+### Maintenance flow
 
-Called by the generation loops when the store is full
-(`num_owned >= desired_to_buffer`). It processes a fixed number of elements:
+The triple generation loop does two things on every iteration:
 
-1. Pops from the back of the cold queue. If an asset doesn't satisfy
-   the condition, it is permanently removed (deleted from DB too).
-2. If the cold queue is exhausted, drains available hot-queue items and
-   classifies them. An item that doesn't satisfy the condition is dropped from
-   the queue, but its database row stays until the epoch-transition cleanup.
+1. Obtains the current participant snapshot and updates the retained
+   participant set.
+2. Calls `classify_owned_with_condition(condition, 32)` to check a few
+   assets, including ones still in the hot queue. This keeps the online and
+   offline gauges up to date using the same condition snapshot as the
+   retention decision.
+3. Calls `evict_expired_owned(retained, target)` to determine how many
+   assets count towards the target and delete expired assets if the store
+   is over it. The hot queue is drained before eviction so all queued assets 
+   are included in the count.
 
-This prevents the store from filling up with unusable assets when participants
-go offline. It is also the only path that moves a hot-queue asset into the
-ready region, so the online count only converges while it runs.
-
-**Note on orphaned unowned assets:** When an owned asset is discarded, only the
+**Note on orphaned unowned assets:** When an owned asset is evicted, only the
 local copy is deleted. There is no mechanism to notify borrower nodes to delete
 their unowned copies of the same asset. Since `take_unowned(id)` is never called
-for a discarded asset, those copies remain in borrowers' `RocksDB` indefinitely.
+for an evicted asset, those copies remain in borrowers' `RocksDB` indefinitely.
 `clean_db()` cannot find them either — it only iterates keys namespaced by
 `my_participant_id`, while unowned assets are keyed by the original owner's
 participant ID. This also means the same-epoch TLS-key-change cleanup
@@ -304,13 +311,14 @@ set.
 
 | Metric | Labels | Description |
 |--------|--------|-------------|
-| `mpc_owned_num_triples_available` | `reconstruction_threshold` | Owned triples excluding confirmed-offline (online + unknown). Maps to `num_owned()`. |
+| `mpc_owned_num_triples_available` | `reconstruction_threshold` | Owned triples excluding confirmed-offline (online + unknown). Maps to `owned_asset_counts().available`. |
 | `mpc_owned_num_triples_online` | `reconstruction_threshold` | Owned online triples. Maps to `owned_asset_counts().online`. |
 | `mpc_owned_num_triples_with_offline_participant` | `reconstruction_threshold` | Owned offline triples. Maps to `owned_asset_counts().offline`. |
 
 The online and offline gauges only count classified assets; assets still in
-the "unknown" state count towards neither. For an asset sitting in the hot
-queue, only `maybe_discard_owned()` classifies it as online.
+the "unknown" state count towards neither. An asset in the hot queue is only
+counted as online once `classify_owned_with_condition()` or
+`evict_expired_owned()` has checked it.
 
 ### Computation duration (histogram)
 
@@ -327,7 +335,7 @@ Defined in `crates/node-config/src/lib.rs` and set in `config.yaml`.
 | Field | Type | Description |
 |-------|------|-------------|
 | `concurrency` | `usize` | Max concurrent triple generation protocol executions (semaphore permits). |
-| `desired_triples_to_buffer` | `usize` | Target number of owned triples to maintain. Generation pauses when `num_owned + in_flight >= desired`. |
+| `desired_triples_to_buffer` | `usize` | Target number of owned triples to maintain. Generation pauses when the assets that count towards it (see [Asset Cleanup](#asset-cleanup)) plus those in flight reach it. |
 | `timeout_sec` | `u64` | Timeout for a single triple generation protocol execution. |
 | `parallel_triple_generation_stagger_time_sec` | `u64` | Delay between spawning successive triple generation tasks, to prevent all tasks from starting at the same time. |
 | `batch_size` | `usize` | Triples produced per generation computation. Even, non-zero and at most 64; defaults to 16. Only the leader reads it; followers take the size from the leader's task id. |
@@ -350,7 +358,11 @@ Source: `crates/node/src/providers/ecdsa/triple.rs`
 
 ```
 loop {
-    if num_owned + in_flight < desired_triples_to_buffer
+    (condition, retained) = get_participant_snapshots()
+    classify_owned_with_condition(condition, 32)
+    count = evict_expired_owned(retained, desired_triples_to_buffer)
+
+    if count + in_flight < desired_triples_to_buffer
        AND in_flight < concurrency * 2 * batch_size:
         pick threshold random online participants
         reserve batch of batch_size IDs
@@ -359,9 +371,6 @@ loop {
             pair and store each as owned
         sleep(parallel_triple_generation_stagger_time_sec)
         continue
-
-    if store is full (num_owned >= desired):
-        maybe_discard_owned(32)   // clean out unusable assets
 
     sleep 100ms
 }
