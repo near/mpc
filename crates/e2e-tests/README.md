@@ -154,9 +154,11 @@ drop. It exposes:
   (requires the `network-hardship-simulation` feature, which CI builds with).
 - `web_address()`, `pprof_address()`, `setup()` for accessors.
 
-`MpcNodeSetup` also offers `wipe_db()` (targeted SST/MANIFEST cleanup) and
+`MpcNodeSetup` also offers `wipe_db()` (targeted SST/MANIFEST cleanup),
 `reset_mpc_state()` (nuke the entire home dir — used after SIGKILL where the
-indexer state may be corrupt).
+indexer state may be corrupt) and `invalidate_evidence()` (a flag file that
+makes the node show its peers invalid evidence; requires the `test-utils`
+feature, which CI builds with).
 
 ### 4. `MpcCluster` — orchestration
 
@@ -201,7 +203,7 @@ The returned cluster exposes:
 - **Resharing:** `start_resharing`, `start_resharing_and_wait`,
   `vote_cancel_resharing_from`, `add_domains_and_wait`, `start_add_domains`.
 - **Metrics:** `get_metric_all_nodes`, `wait_for_metric_all_nodes`.
-- **Data management:** `wipe_db`, `set_block_ingestion`.
+- **Data management:** `wipe_db`, `set_block_ingestion`, `invalidate_evidence`.
 - **Request submission:** `send_sign_request`, `send_ckd_request`,
   `send_verify_foreign_transaction`.
 - **Foreign chains:** `view_allowed_foreign_chain_providers`, `whitelist_foreign_chains`,
@@ -347,9 +349,9 @@ runs with the `ci-e2e` profile. Do not put flags after a `--` separator: it is
 forwarded verbatim, and nextest only accepts filters, not flags, after `--`.
 
 The task runner builds five things before tests run: the mpc-node binary with
-the `network-hardship-simulation` feature, the MPC contract WASM, the
-tee-verifier WASM, the test parallel contract WASM, and the backup CLI. WASM
-paths are passed to tests via the `MPC_CONTRACT_WASM`,
+the `network-hardship-simulation` and `test-utils` features, the MPC contract
+WASM, the tee-verifier WASM, the test parallel contract WASM, and the backup
+CLI. WASM paths are passed to tests via the `MPC_CONTRACT_WASM`,
 `MPC_TEE_VERIFIER_WASM` and `MPC_PARALLEL_CONTRACT_WASM` environment
 variables, read by the `must_load_*` helpers in `tests/common.rs`; if the
 env var is unset and no pre-built WASM is found,

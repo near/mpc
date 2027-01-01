@@ -32,6 +32,8 @@ use std::{
     sync::{Arc, Mutex, OnceLock},
     time::Duration,
 };
+#[cfg(feature = "test-utils")]
+use tee_authority::tee_authority::LocalTeeAuthorityConfig;
 use tee_authority::tee_authority::TeeAuthority;
 use tokio::signal::unix::{self, SignalKind};
 use tokio::sync::{RwLock, broadcast, mpsc, oneshot, watch};
@@ -396,6 +398,13 @@ where
     )
     .await?;
 
+    #[cfg(feature = "test-utils")]
+    let tee_authority = if home_dir.join("invalid_evidence.flag").exists() {
+        tracing::warn!("showing peers invalid evidence");
+        LocalTeeAuthorityConfig::new(false).into()
+    } else {
+        tee_authority
+    };
     let connection_attestor = ConnectionAttestor::start(
         tee_authority,
         &secrets.persistent_secrets.p2p_private_key.verifying_key(),

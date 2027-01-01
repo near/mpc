@@ -870,6 +870,19 @@ impl MpcCluster {
         Ok(())
     }
 
+    /// Makes stopped nodes show their peers invalid evidence from their next start on.
+    pub fn invalidate_evidence(&self, indices: &[usize]) -> anyhow::Result<()> {
+        for &idx in indices {
+            match &self.nodes[idx] {
+                MpcNodeState::Stopped(setup) => setup.invalidate_evidence()?,
+                MpcNodeState::Running(_) => {
+                    anyhow::bail!("cannot invalidate the evidence of running node {idx}")
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub fn set_block_ingestion(&self, indices: &[usize], active: bool) -> anyhow::Result<()> {
         for &idx in indices {
             match &self.nodes[idx] {
