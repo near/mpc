@@ -172,6 +172,7 @@ mod tests {
         report_data::ReportDataV1,
     };
     use rstest::rstest;
+    use serial_test::serial;
     use std::{collections::VecDeque, sync::Mutex};
     use tee_authority::tee_authority::AttestationError;
     use test_utils::attestation::LATEST;
@@ -205,6 +206,7 @@ mod tests {
         vec![(0, Some(expiring_in(60))), (2, Some(MockAttestation::Invalid))]
     )]
     #[tokio::test(start_paused = true)]
+    #[serial(own_evidence_renewals)]
     async fn keep__should_renew_the_attestation(
         #[case] generated: [Option<MockAttestation>; 3],
         #[case] shown_from_minute: Vec<(u64, Option<MockAttestation>)>,
@@ -233,6 +235,7 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    #[serial(own_evidence_renewals)]
     async fn keep__should_count_how_renewals_pass_its_own_check() {
         // Given
         let directory = tempfile::tempdir().unwrap();
@@ -276,6 +279,7 @@ mod tests {
     #[case::unreadable(vec![42; 100], false, None)]
     #[case::unreadable_but_a_server_answers(vec![42; 100], true, Some(LATEST.collateral()))]
     #[tokio::test]
+    #[serial(own_evidence_renewals)]
     async fn keep__should_reuse_the_collateral_on_disk(
         #[case] stored: Vec<u8>,
         #[case] server_answers: bool,
@@ -303,6 +307,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial(own_evidence_renewals)]
     async fn keep__should_store_the_collateral_that_it_fetched() {
         // Given
         let directory = tempfile::tempdir().unwrap();

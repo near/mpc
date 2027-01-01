@@ -331,6 +331,7 @@ pub(super) mod tests {
     };
     use prometheus::core::Collector;
     use rstest::rstest;
+    use serial_test::serial;
     use std::{
         assert_matches,
         collections::BTreeMap,
@@ -358,6 +359,7 @@ pub(super) mod tests {
     type ListenerEnd = End<server::TlsStream<DuplexStream>>;
 
     #[tokio::test]
+    #[serial(own_evidence_renewals)]
     async fn start__should_attest_to_the_tls_key_and_the_boot_key() {
         // Given
         let home_dir = tempfile::tempdir().unwrap();

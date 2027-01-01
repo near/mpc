@@ -183,6 +183,7 @@ mod tests {
         },
         types as dtos,
     };
+    use serial_test::serial;
     use std::sync::Arc;
     use tokio::sync::{Mutex, mpsc};
 
@@ -229,6 +230,7 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    #[serial(evidence_policy_metrics)]
     async fn keep_reading_evidence_policy__should_not_return_before_a_read_succeeds() {
         // Given
         let (results, read) = reads([Err(anyhow!("first read"))]);
@@ -246,6 +248,7 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    #[serial(evidence_policy_metrics)]
     async fn keep_reading_evidence_policy__should_move_the_time_when_no_list_changes() {
         // Given
         let (_results, read) = reads([Ok(policy_at(1, false)), Ok(policy_at(2, false))]);
@@ -259,6 +262,7 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    #[serial(evidence_policy_metrics)]
     async fn keep_reading_evidence_policy__should_count_a_failed_read_and_keep_the_last_result() {
         // Given
         let (_results, read) = reads([Ok(policy_at(1, true)), Err(anyhow!("second read"))]);
