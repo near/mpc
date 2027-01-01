@@ -264,22 +264,20 @@ mod tests {
     }
 
     #[rstest]
-    #[case::stored_by_an_earlier_run(
-        borsh::to_vec(&LATEST.collateral()).unwrap(),
-        false,
-        Some(LATEST.dstack_attestation_inner())
+    #[case::stored_by_an_earlier_run(stored(LATEST.collateral()), false, Some(LATEST.collateral()))]
+    #[case::not_passing(stored(unsigned_collateral()), false, Some(unsigned_collateral()))]
+    #[case::not_passing_but_a_server_answers(
+        stored(unsigned_collateral()),
+        true,
+        Some(LATEST.collateral())
     )]
     #[case::unreadable(vec![42; 100], false, None)]
-    #[case::unreadable_but_a_server_answers(
-        vec![42; 100],
-        true,
-        Some(LATEST.dstack_attestation_inner())
-    )]
+    #[case::unreadable_but_a_server_answers(vec![42; 100], true, Some(LATEST.collateral()))]
     #[tokio::test]
     async fn keep__should_reuse_the_collateral_on_disk(
         #[case] stored: Vec<u8>,
         #[case] server_answers: bool,
-        #[case] expected: Option<DstackAttestation>,
+        #[case] expected: Option<Collateral>,
     ) {
         // Given
         let directory = tempfile::tempdir().unwrap();
@@ -298,7 +296,7 @@ mod tests {
         // Then
         assert_eq!(
             borsh::to_vec(&*shown.borrow()).unwrap(),
-            borsh::to_vec(&expected.map(Attestation::Dstack)).unwrap()
+            borsh::to_vec(&expected.map(attestation_with)).unwrap()
         );
     }
 
@@ -322,7 +320,7 @@ mod tests {
         // Then
         assert_eq!(
             fs::read(collateral_file).await.unwrap(),
-            borsh::to_vec(&LATEST.collateral()).unwrap()
+            stored(LATEST.collateral())
         );
     }
 
@@ -352,14 +350,29 @@ mod tests {
             collateral: Option<Collateral>,
         ) -> Result<Attestation, AttestationError> {
             let fetched = self.server_answers.then(|| LATEST.collateral());
-            let collateral = collateral
+            collateral
                 .or(fetched)
-                .ok_or(AttestationError::InvalidEndpoint)?;
-            Ok(Attestation::Dstack(DstackAttestation {
-                collateral,
-                ..LATEST.dstack_attestation_inner()
-            }))
+                .map(attestation_with)
+                .ok_or(AttestationError::InvalidEndpoint)
         }
+    }
+
+    fn attestation_with(collateral: Collateral) -> Attestation {
+        Attestation::Dstack(DstackAttestation {
+            collateral,
+            ..LATEST.dstack_attestation_inner()
+        })
+    }
+
+    fn unsigned_collateral() -> Collateral {
+        Collateral {
+            tcb_info_signature: vec![],
+            ..LATEST.collateral()
+        }
+    }
+
+    fn stored(collateral: Collateral) -> Vec<u8> {
+        borsh::to_vec(&collateral).unwrap()
     }
 
     fn report_data() -> ReportData {
