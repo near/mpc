@@ -33,7 +33,7 @@ pub(super) struct OwnAttestation<G> {
     /// One that doesn't pass is only shown for want of any that does, so that peers can name the
     /// reason.
     shown: watch::Sender<Option<Attestation>>,
-    /// Of the attestation that is shown, or [`None`] if that one doesn't pass.
+    /// Of the attestation that is shown, or [`None`] if that one failed its check.
     expiry: Option<UnixSeconds>,
 }
 
@@ -68,11 +68,17 @@ impl<G: GenerateAttestation + 'static> OwnAttestation<G> {
     }
 
     async fn reuse_stored_collateral(&mut self) {
-        let Some(collateral) = self.stored_collateral().await else {
-            return;
+        let collateral = match self.stored_collateral().await {
+            Ok(collateral) => collateral,
+            Err(error) => {
+                tracing::info!(%error, "no collateral to reuse for the node's evidence");
+                return;
+            }
         };
-        if let Some(attestation) = self.generate(Some(collateral)).await {
-            let _ = self.offer(attestation);
+        if let Some(attestation) = self.generate(Some(collateral)).await
+            && let Err(error) = self.offer(attestation)
+        {
+            tracing::info!(%error, "the node's evidence does not pass with the stored collateral");
         }
     }
 
@@ -80,9 +86,7 @@ impl<G: GenerateAttestation + 'static> OwnAttestation<G> {
         let Some(attestation) = self.generate(None).await else {
             return;
         };
-        let now = self.allowlists.borrow().block_time;
-        self.expiry = self.expiry.filter(|expiry| !expiry.has_expired_at(now));
-        if self.expiry.is_some() {
+        if self.passes_for(SETTLING_TIME) {
             time::sleep(SETTLING_TIME).await;
         }
 
@@ -114,7 +118,7 @@ impl<G: GenerateAttestation + 'static> OwnAttestation<G> {
         let allowlists = self.allowlists.borrow().clone();
         let verified = allowlists.verify(&attestation, self.report_data.clone());
         let expiry = verified.as_ref().ok().and_then(VerifiedAttestation::expiry);
-        if self.expiry.is_none() || expiry > self.expiry {
+        if !self.passes_for(Duration::ZERO) || expiry > self.expiry {
             self.expiry = expiry;
             self.shown.send_replace(Some(attestation));
         }
@@ -122,17 +126,23 @@ impl<G: GenerateAttestation + 'static> OwnAttestation<G> {
     }
 
     fn time_to_renewal(&self) -> Duration {
-        let now = self.allowlists.borrow().block_time;
-        let in_an_interval = UnixSeconds(now.0.saturating_add(RENEWAL_INTERVAL.as_secs()));
-        match self.expiry {
-            Some(expiry) if !expiry.has_expired_at(in_an_interval) => RENEWAL_INTERVAL,
-            _ => RETRY_INTERVAL,
+        if self.passes_for(RENEWAL_INTERVAL) {
+            RENEWAL_INTERVAL
+        } else {
+            RETRY_INTERVAL
         }
     }
 
-    async fn stored_collateral(&self) -> Option<Collateral> {
-        let stored = fs::read(&self.collateral_file).await.ok()?;
-        Collateral::try_from_slice(&stored).ok()
+    /// Whether the attestation that is shown passes and has at least this long until it expires.
+    fn passes_for(&self, duration: Duration) -> bool {
+        let now = self.allowlists.borrow().block_time;
+        let then = UnixSeconds(now.0.saturating_add(duration.as_secs()));
+        self.expiry
+            .is_some_and(|expiry| !expiry.has_expired_at(then))
+    }
+
+    async fn stored_collateral(&self) -> io::Result<Collateral> {
+        Collateral::try_from_slice(&fs::read(&self.collateral_file).await?)
     }
 
     async fn store_collateral(&self) {
@@ -184,9 +194,9 @@ mod tests {
         [Some(expiring_in(600)), None, Some(expiring_in(DAY))],
         vec![(0, Some(expiring_in(600))), (3, Some(expiring_in(DAY)))]
     )]
-    #[case::shows_a_new_one_at_once_when_the_current_one_has_expired(
-        [Some(expiring_in(60)), None, Some(expiring_in(DAY))],
-        vec![(0, Some(expiring_in(60))), (2, Some(expiring_in(DAY)))]
+    #[case::shows_a_new_one_at_once_when_the_current_one_expires_within_the_settling_time(
+        [Some(expiring_in(150)), None, Some(expiring_in(DAY))],
+        vec![(0, Some(expiring_in(150))), (2, Some(expiring_in(DAY)))]
     )]
     #[case::names_the_reason_when_the_current_one_has_expired(
         [Some(expiring_in(60)), None, Some(MockAttestation::Invalid)],
