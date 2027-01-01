@@ -22,7 +22,7 @@ const DUMMY_IMAGE_HASH: &str =
 
 const LISTEN_BLOCKS_FILE: &str = "listen_blocks.flag";
 
-const INVALID_ATTESTATIONS_FILE: &str = "invalid_attestations.flag";
+const INVALID_EVIDENCE_FILE: &str = "invalid_evidence.flag";
 
 const TEMP_KEYS_FILE: &str = "temporary_keys";
 
@@ -331,10 +331,10 @@ impl MpcNodeSetup {
         Ok(())
     }
 
-    /// Makes the node attest with invalid mocks from its next start on. Requires the `test-utils`
-    /// feature on the mpc-node binary.
-    pub fn invalidate_attestations(&self) -> anyhow::Result<()> {
-        let path = self.home_dir.join(INVALID_ATTESTATIONS_FILE);
+    /// Makes the node show its peers invalid evidence from its next start on. Requires the
+    /// `test-utils` feature on the mpc-node binary.
+    pub fn invalidate_evidence(&self) -> anyhow::Result<()> {
+        let path = self.home_dir.join(INVALID_EVIDENCE_FILE);
         std::fs::write(&path, "").with_context(|| format!("failed to write {}", path.display()))
     }
 

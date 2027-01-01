@@ -870,13 +870,13 @@ impl MpcCluster {
         Ok(())
     }
 
-    /// Makes stopped nodes attest with invalid mocks from their next start on.
-    pub fn invalidate_attestations(&self, indices: &[usize]) -> anyhow::Result<()> {
+    /// Makes stopped nodes show their peers invalid evidence from their next start on.
+    pub fn invalidate_evidence(&self, indices: &[usize]) -> anyhow::Result<()> {
         for &idx in indices {
             match &self.nodes[idx] {
-                MpcNodeState::Stopped(setup) => setup.invalidate_attestations()?,
+                MpcNodeState::Stopped(setup) => setup.invalidate_evidence()?,
                 MpcNodeState::Running(_) => {
-                    anyhow::bail!("cannot invalidate attestations of running node {idx}")
+                    anyhow::bail!("cannot invalidate the evidence of running node {idx}")
                 }
             }
         }

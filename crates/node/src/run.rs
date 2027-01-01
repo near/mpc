@@ -143,12 +143,6 @@ pub async fn run_mpc_node(mut config: StartConfig) -> anyhow::Result<()> {
         .tee
         .clone()
         .into_tee_authority(config.pccs_endpoints.clone())?;
-    #[cfg(feature = "test-utils")]
-    let tee_authority = if config.home_dir.join("invalid_attestations.flag").exists() {
-        LocalTeeAuthorityConfig::new(false).into()
-    } else {
-        tee_authority
-    };
     let tls_public_key = &secrets.persistent_secrets.p2p_private_key.verifying_key();
 
     let account_public_key = &secrets.persistent_secrets.near_signer_key.verifying_key();
@@ -404,6 +398,13 @@ where
     )
     .await?;
 
+    #[cfg(feature = "test-utils")]
+    let tee_authority = if home_dir.join("invalid_evidence.flag").exists() {
+        tracing::warn!("showing peers invalid evidence");
+        LocalTeeAuthorityConfig::new(false).into()
+    } else {
+        tee_authority
+    };
     let connection_attestor = ConnectionAttestor::start(
         tee_authority,
         &secrets.persistent_secrets.p2p_private_key.verifying_key(),

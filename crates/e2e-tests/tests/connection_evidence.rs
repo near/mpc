@@ -15,13 +15,13 @@ async fn evidence_exchange__should_report_a_node_with_invalid_evidence() {
             c.threshold = 2;
         })
         .await;
-    cluster.kill_nodes(&[1]).expect("failed to kill node 1");
+    cluster.kill_nodes(&[1]).expect("node 1 should stop");
     cluster
-        .invalidate_attestations(&[1])
-        .expect("failed to invalidate the attestations of node 1");
+        .invalidate_evidence(&[1])
+        .expect("node 1 should be stopped");
 
     // When
-    cluster.start_nodes(&[1]).expect("failed to restart node 1");
+    cluster.start_nodes(&[1]).expect("node 1 should start");
 
     // Then
     for (node, evidence, peer) in [(0, "peer", 1), (1, "own", 0)] {
@@ -41,5 +41,5 @@ async fn evidence_exchange__should_report_a_node_with_invalid_evidence() {
     }
     common::send_sign_request(&cluster, &running, &mut rng, cluster.default_user_account())
         .await
-        .expect("sign request failed with a node whose evidence is invalid");
+        .expect("signing should work with a node whose evidence is invalid");
 }
