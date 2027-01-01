@@ -194,6 +194,7 @@ mod tests {
         report_data::ReportDataV1,
     };
     use alloc::{format, string::ToString as _, vec};
+    use core::iter;
     use rstest::rstest;
     use serde_json::Value;
     use sha3::{Digest as _, Sha3_256};
@@ -488,13 +489,14 @@ mod tests {
         #[case] changed: Vec<Attestation>,
     ) {
         // Given
+        let unchanged = Attestation::Dstack(LATEST.dstack_attestation_inner());
         let report_data: ReportData =
             ReportDataV1::new(LATEST.p2p_tls_key(), LATEST.account_key()).into();
         let allowlists = allowlists();
 
         // When
-        let mut accepted: Vec<_> = changed
-            .iter()
+        let mut accepted: Vec<_> = iter::once(&unchanged)
+            .chain(&changed)
             .filter_map(|attestation| {
                 attestation
                     .verify_locally(
