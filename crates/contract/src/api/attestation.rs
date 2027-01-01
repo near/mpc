@@ -1002,7 +1002,7 @@ mod tests {
     }
 
     #[rstest]
-    fn verify_tee__should_stop_requests_without_kicking_out_when_an_attestation_expired(
+    fn verify_tee__should_set_the_pause_flag_without_kicking_out_when_an_attestation_expired(
         #[values(false, true)] enforce_attested_connections: bool,
     ) {
         // Given
