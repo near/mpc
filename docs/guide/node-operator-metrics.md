@@ -53,6 +53,17 @@ is left:
 | `mpc_attestation_last_landed_timestamp_seconds` | when the contract last accepted an attestation for this node, measured in NEAR block time | should be under an hour old; the node resubmits hourly. A sustained gap starts the countdown to the attestation expiring. |
 | `mpc_attestation_expiry_timestamp_seconds` | when the attestation stored for this node expires, measured in NEAR block time | subtract `mpc_indexer_latest_block_timestamp_seconds` for the remaining runway. `0` means nothing is stored and the node already counts as unattested. `-1` means an attestation is stored that carries no expiry. |
 
+## Allowlists
+
+Every second, the node reads from the contract which node images, launchers and
+OS measurements are allowed, and the time of the block it reads them at. It
+checks its own attestation against both, and connects to no peer before the first
+read.
+
+| Metric | What it tracks | When to worry |
+| --- | --- | --- |
+| `mpc_allowlist_read_failures_total` | reads that failed. Until one succeeds, the node goes by the lists and the time it read last. | should stay flat. While it grows, the node misses the changes that participants vote in. |
+
 ## Foreign chain RPC providers
 
 The node verifies transactions on other chains through the RPC providers you
@@ -291,6 +302,10 @@ mpc_attestation_expiry_timestamp_seconds > 0
 # Page: nothing is stored for this node's TLS key, so the node is out of the
 # attested set. Also covers a node that never landed one.
 mpc_attestation_expiry_timestamp_seconds == 0  for 15m
+
+# Warn: the node can't read the contract's allowlists, so it goes by the last
+# ones it read.
+increase(mpc_allowlist_read_failures_total[5m]) > 0  for 10m
 ```
 
 A `-1` expiry satisfies neither expiry alert, so a node holding an attestation

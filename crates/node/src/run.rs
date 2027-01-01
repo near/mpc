@@ -373,9 +373,7 @@ where
         tx_sender: indexer_api.txn_sender.clone(),
         tls_public_key,
         account_public_key,
-        allowed_image_hashes: indexer_api.allowed_docker_images_receiver.clone(),
-        allowed_launcher_compose_hashes: indexer_api.allowed_launcher_compose_receiver.clone(),
-        allowed_os_measurements: indexer_api.allowed_os_measurements_receiver.clone(),
+        allowlists: indexer_api.allowlists_receiver.clone(),
         stored_attestation: indexer_api.my_attestation_receiver.clone(),
     };
     tokio::spawn(remote_attestation::run_periodic_attestation_submission(

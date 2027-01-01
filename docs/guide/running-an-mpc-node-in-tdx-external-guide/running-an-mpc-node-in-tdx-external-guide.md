@@ -2983,7 +2983,7 @@ WARN periodic_attestation_submission: mpc_node::tee::remote_attestation:
   Attestation is not valid: custom error: `the allowed mpc image hashes list is empty`
 ```
 
-Right after a restart the node may not have read these lists from the contract yet, so a warning on the first submission can be a false alarm: if `get_attestation` returns your attestation, the contract accepted it and the warning can be ignored.
+The check goes by the last final block at which the node read these lists, and by that block's time. A warning right after a vote, or while the node fails to read the lists, can therefore be a false alarm: if `get_attestation` returns your attestation, the contract accepted it and the warning can be ignored.
 
 Common messages:
 

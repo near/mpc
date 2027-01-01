@@ -72,12 +72,10 @@ pub fn spawn_real_indexer(
         oneshot::channel();
     let (foreign_chain_whitelist_sender_oneshot, foreign_chain_whitelist_receiver_oneshot) =
         oneshot::channel();
+    let (allowlists_sender_oneshot, allowlists_receiver_oneshot) = oneshot::channel();
 
     let (block_update_sender, block_update_receiver) = mpsc::unbounded_channel();
     let (allowed_docker_images_sender, allowed_docker_images_receiver) = watch::channel(vec![]);
-    let (allowed_launcher_compose_sender, allowed_launcher_compose_receiver) =
-        watch::channel(vec![]);
-    let (allowed_os_measurements_sender, allowed_os_measurements_receiver) = watch::channel(vec![]);
     let (my_attestation_sender, my_attestation_receiver) = watch::channel(None);
 
     let my_near_account_id_clone = my_near_account_id.clone();
@@ -194,16 +192,6 @@ pub fn spawn_real_indexer(
                 indexer_state.contract.clone(),
             ));
 
-            tokio::spawn(tee::monitor_allowed_launcher_compose_hashes(
-                allowed_launcher_compose_sender,
-                indexer_state.contract.clone(),
-            ));
-
-            tokio::spawn(tee::monitor_allowed_os_measurements(
-                allowed_os_measurements_sender,
-                indexer_state.contract.clone(),
-            ));
-
             tokio::spawn(tee::monitor_my_attestation(
                 my_attestation_sender,
                 indexer_state.contract.clone(),
@@ -233,6 +221,14 @@ pub fn spawn_real_indexer(
             {
                 tracing::error!(
                     "Indexer thread could not send foreign chain whitelist receiver back to main driver."
+                )
+            };
+
+            let allowlists_receiver =
+                tee::monitor_allowlists(indexer_state.contract.clone()).await;
+            if allowlists_sender_oneshot.send(allowlists_receiver).is_err() {
+                tracing::error!(
+                    "Indexer thread could not send allowlists receiver back to main driver."
                 )
             };
 
@@ -334,13 +330,16 @@ pub fn spawn_real_indexer(
         .blocking_recv()
         .expect("foreign chain whitelist receiver must be returned by indexer");
 
+    let allowlists_receiver = allowlists_receiver_oneshot
+        .blocking_recv()
+        .expect("allowlists receiver must be returned by indexer");
+
     IndexerAPI {
         contract_state_receiver,
         block_update_receiver: Arc::new(Mutex::new(block_update_receiver)),
         txn_sender,
         allowed_docker_images_receiver,
-        allowed_launcher_compose_receiver,
-        allowed_os_measurements_receiver,
+        allowlists_receiver,
         my_migration_info_receiver,
         my_attestation_receiver,
         foreign_chain_supporters_receiver: foreign_chain_registrations.supporters,
