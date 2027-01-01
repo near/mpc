@@ -76,8 +76,8 @@ shows the one that passes and expires last, also to the peers it is connected to
 While a connection is open, the node checks the peer's evidence again every time it
 reads the allowlists, and counts only a failure. It also counts each attestation that
 the peer renews. One that fails its check changes nothing: the connection goes by the
-earlier one until that expires. A peer whose evidence failed when it connected has to
-connect again before the node takes its renewals.
+earlier one until that expires. A peer whose evidence failed, when it connected or in
+a later check, has to connect again before the node takes its renewals.
 
 | Metric | What it tracks | When to worry |
 | --- | --- | --- |
