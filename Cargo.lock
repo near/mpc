@@ -6031,10 +6031,13 @@ dependencies = [
  "borsh",
  "dcap-qvl",
  "derive_more 2.1.1",
+ "ed25519-dalek 3.0.0",
  "hex",
  "include-measurements",
+ "insta",
  "mpc-attestation",
  "mpc-primitives",
+ "rand_core 0.10.1",
  "rstest",
  "serde",
  "serde_json",
@@ -6042,6 +6045,8 @@ dependencies = [
  "sha3 0.12.0",
  "tee-verifier-interface",
  "test-utils",
+ "thiserror 2.0.21",
+ "zeroize",
 ]
 
 [[package]]

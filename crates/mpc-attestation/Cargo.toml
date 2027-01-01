@@ -9,25 +9,36 @@ abi = ["borsh/unstable__schema", "mpc-primitives/abi", "attestation/borsh-schema
 dstack-conversions = ["attestation/dstack-conversions"]
 test-utils = ["attestation/test-utils"]
 # Enables full local DCAP + post-DCAP verification, forwarding to
-# `attestation/local-verify` which pulls in `dcap-qvl`. Off-chain only (node,
-# tee-authority, attestation-cli).
-local-verify = ["attestation/local-verify"]
+# `attestation/local-verify` which pulls in `dcap-qvl`, and the evidence that
+# nodes send each other. Off-chain only (node, tee-authority, attestation-cli).
+local-verify = [
+    "attestation/local-verify",
+    "dep:ed25519-dalek",
+    "dep:rand_core",
+    "dep:thiserror",
+    "dep:zeroize",
+]
 
 [dependencies]
 attestation = { workspace = true }
 borsh = { workspace = true }
 derive_more = { workspace = true }
+ed25519-dalek = { workspace = true, optional = true }
 hex = { workspace = true }
 include-measurements = { workspace = true }
 mpc-primitives = { workspace = true }
+rand_core = { workspace = true, optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
 sha3 = { workspace = true }
 tee-verifier-interface = { workspace = true }
+thiserror = { workspace = true, optional = true }
+zeroize = { workspace = true, optional = true }
 
 [dev-dependencies]
 dcap-qvl = { workspace = true }
+insta = { workspace = true }
 mpc-attestation = { path = ".", features = ["local-verify", "test-utils"] }
 rstest = { workspace = true }
 test-utils = { workspace = true }
