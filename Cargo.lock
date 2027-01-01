@@ -11352,6 +11352,7 @@ name = "tee-authority"
 version = "3.20.0"
 dependencies = [
  "anyhow",
+ "axum",
  "backon",
  "dcap-qvl",
  "derive_more 2.1.1",
