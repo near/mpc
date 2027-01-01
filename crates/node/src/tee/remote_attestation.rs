@@ -1,7 +1,9 @@
 use std::{future::Future, time::Duration};
 
 use crate::{
-    indexer::{tx_sender::TransactionSender, types::ChainSendTransactionRequest},
+    indexer::{
+        tee::EvidencePolicy, tx_sender::TransactionSender, types::ChainSendTransactionRequest,
+    },
     metrics::{
         MPC_TEE_ATTESTATION_ATTEMPTS_TOTAL, MPC_TEE_ATTESTATION_OUTCOME_FAILURE,
         MPC_TEE_ATTESTATION_OUTCOME_SENT, MPC_TEE_ATTESTATION_OUTCOME_SUCCESS,
@@ -64,7 +66,7 @@ pub struct AttestationSubmitter<T, A> {
     pub tx_sender: T,
     pub tls_public_key: Ed25519PublicKey,
     pub account_public_key: Ed25519PublicKey,
-    pub allowlists: watch::Receiver<AllowlistsAtBlock>,
+    pub evidence_policy: watch::Receiver<EvidencePolicy>,
     pub stored_attestation: watch::Receiver<Option<StoredAttestation>>,
 }
 
@@ -166,7 +168,7 @@ impl<T: TransactionSender + Clone, A: GenerateAttestation> AttestationSubmitter<
     }
 
     async fn submit_attestation(&self, attestation: Attestation) {
-        let allowlists = self.allowlists.borrow().clone();
+        let allowlists = self.evidence_policy.borrow().allowlists.clone();
         if let Err(error) = validate_remote_attestation(
             &attestation,
             self.tls_public_key.clone(),
@@ -416,7 +418,10 @@ mod tests {
 
     fn test_setup_with<A: GenerateAttestation>(tee_authority: A) -> TestSetup<A> {
         let (tls_public_key, account_public_key) = test_keys();
-        let (_, allowlists) = watch::channel(allowlists());
+        let (_, evidence_policy) = watch::channel(EvidencePolicy {
+            allowlists: allowlists(),
+            enforced: false,
+        });
         let (stored_attestation, stored_attestation_receiver) =
             watch::channel(Some(StoredAttestation {
                 attestation: STORED_MOCK,
@@ -427,7 +432,7 @@ mod tests {
             tx_sender: MockSender::default(),
             tls_public_key,
             account_public_key,
-            allowlists,
+            evidence_policy,
             stored_attestation: stored_attestation_receiver,
         };
         TestSetup {

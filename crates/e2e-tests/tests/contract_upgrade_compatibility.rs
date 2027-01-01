@@ -7,7 +7,7 @@
 use crate::common;
 
 use e2e_tests::CLUSTER_WAIT_TIMEOUT;
-use near_mpc_contract_interface::types::ProtocolContractState;
+use near_mpc_contract_interface::types::{ProtocolContractState, Update};
 use rand::SeedableRng;
 use rstest::rstest;
 
@@ -63,7 +63,7 @@ async fn contract_upgrade_compatibility__current_node_runs_against_production_co
 
     // When: we vote in and submit an update to the current contract WASM.
     cluster
-        .vote_and_submit_contract_update(&current_contract_wasm)
+        .vote_and_submit_contract_update(Update::Code(current_contract_wasm.clone()))
         .await
         .expect("contract upgrade to current WASM failed");
     cluster

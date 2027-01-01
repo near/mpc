@@ -31,7 +31,7 @@ use anyhow::{Context, anyhow};
 use async_trait::async_trait;
 use borsh::BorshDeserialize;
 use bytes::Bytes;
-use connection_attestor::{OpenConnection, TlsSession};
+use connection_attestor::{ExchangeError, OpenConnection, TlsSession};
 use ed25519_dalek::VerifyingKey;
 use futures::{SinkExt, StreamExt};
 use mpc_attestation::{attestation::Attestation, connection_evidence::ConnectionRole};
@@ -171,10 +171,7 @@ struct OutgoingConnection {
     _keepalive_task: AutoAbortTask<()>,
     /// Task that sends the other side every renewal of this node's attestation.
     _refresh_task: AutoAbortTask<()>,
-    _open_connection: Arc<OpenConnection>,
-    /// This is cancelled when the connection is closed. Used to wait for the
-    /// connection to close.
-    closed: CancellationToken,
+    open_connection: Arc<OpenConnection>,
     peer_network_protocol_version: NetworkProtocolVersion,
 }
 
@@ -251,10 +248,14 @@ impl OutgoingConnection {
             .await?;
 
         let (queue, receiver) = OutgoingQueue::new();
-        let closed = CancellationToken::new();
         let sender_task = tracking::spawn_checked(
             &format!("TLS connection to {}", target_participant_id),
-            Self::run_sender_loop(tls_stream, receiver, peer_id, closed.clone()),
+            Self::run_sender_loop(
+                tls_stream,
+                receiver,
+                peer_id,
+                open_connection.closed.clone(),
+            ),
         );
         let keepalive_task = tracking::spawn(
             &format!("ping keepalive task for {}", target_participant_id),
@@ -269,8 +270,7 @@ impl OutgoingConnection {
             _sender_task: sender_task,
             _keepalive_task: keepalive_task,
             _refresh_task: refresh_task,
-            _open_connection: open_connection,
-            closed,
+            open_connection,
             peer_network_protocol_version,
         })
     }
@@ -463,7 +463,7 @@ impl OutgoingConnection {
     }
 
     async fn wait_for_close(&self) {
-        self.closed.cancelled().await;
+        self.open_connection.closed.cancelled().await;
     }
 
     fn send(&self, packet: Packet) -> anyhow::Result<()> {
@@ -866,14 +866,23 @@ async fn incoming_connection_handler(
     };
     tracing::info!("Incoming {} <-- {} handshake succeeded", my_id, peer_id);
     let session = TlsSession::new(tls_stream.get_ref().1, ConnectionRole::Listener)?;
-    let open_connection = connection_attestor
+    let open_connection = match connection_attestor
         .exchange_evidence(
             &mut tls_stream,
             &session,
             peer_id,
             peer_network_protocol_version,
         )
-        .await?;
+        .await
+    {
+        Ok(open_connection) => open_connection,
+        Err(ExchangeError::NotPassing) => {
+            // An older peer takes the connection for open, and dials again as soon as it closes
+            time::sleep(PersistentConnection::CONNECTION_RETRY_DELAY).await;
+            return Ok(());
+        }
+        Err(error) => return Err(error.into()),
+    };
     let incoming_conn = Arc::new(IncomingConnectionInfo {
         sender_connection_id,
         peer_network_protocol_version,
@@ -894,11 +903,17 @@ async fn incoming_connection_handler(
 
     let result: anyhow::Result<()> = async {
         loop {
-            let payload_bytes = match framed_tls_stream_reader
+            let next_message = framed_tls_stream_reader
                 .next()
-                .timeout(MESSAGE_READ_TIMEOUT_DURATION)
-                .await?
-            {
+                .timeout(MESSAGE_READ_TIMEOUT_DURATION);
+            let Some(next_message) = open_connection
+                .closed
+                .run_until_cancelled(next_message)
+                .await
+            else {
+                return Ok(());
+            };
+            let payload_bytes = match next_message? {
                 Some(result) => result?,
                 None => {
                     // Stream ended cleanly (peer closed connection).
@@ -924,7 +939,9 @@ async fn incoming_connection_handler(
 
             match packet {
                 Packet::Ping => {
-                    // Do nothing. Pings are just for TCP keepalive.
+                    // If a newer connection replaced this one and has closed since, the node goes
+                    // back to this one. Otherwise this does nothing
+                    let _ = peer.set_incoming_connection(&incoming_conn);
                 }
                 Packet::MpcMessage(mpc_message) => {
                     message_sender.send(PeerMessage::Mpc(MpcPeerMessage {
@@ -1279,7 +1296,7 @@ mod tests {
         ConnectionAttestor, IncomingConnectionInfo, IncomingConnectionLimits,
         MAX_CONCURRENT_CONNECTIONS_PER_PARTICIPANT, OpenConnection, OutgoingConnection,
         ParticipantIdentities, PersistentConnection,
-        connection_attestor::tests::{self, BLOCK_TIME},
+        connection_attestor::tests::{self, BLOCK_TIME, Inputs},
         outgoing_queue::OutgoingQueue,
     };
     use crate::p2p;
@@ -1299,16 +1316,17 @@ mod tests {
         },
         p2p::testing::port_seed,
         primitives::{
-            ChannelId, ConnectedPeersInfo, MpcMessage, MpcStartMessage, ParticipantId, PeerMessage,
-            UniqueId,
+            ChannelId, ConnectedPeersInfo, IndexerHeightMessage, MpcMessage, MpcStartMessage,
+            ParticipantId, PeerMessage, UniqueId,
         },
         protocol_version::{CURRENT_PROTOCOL_VERSION, NetworkProtocolVersion},
         tracking::{self, testing},
     };
     use ed25519_dalek::SigningKey;
     use futures::FutureExt;
-    use mpc_attestation::attestation::{
-        Attestation, MOCK_EXPIRATION_DURATION_SECONDS, MockAttestation,
+    use mpc_attestation::{
+        attestation::{Attestation, MOCK_EXPIRATION_DURATION_SECONDS, MockAttestation},
+        connection_evidence::TeeAuthorityKind,
     };
     use mpc_primitives::{AttemptId, EpochId, KeyEventId, domain::DomainId};
     use mpc_tls::tls;
@@ -1321,10 +1339,9 @@ mod tests {
         net::{TcpListener, TcpStream},
         sync::{mpsc, watch},
         task::JoinHandle,
-        time,
+        time::{self, Instant, error::Elapsed},
     };
     use tokio_rustls::TlsAcceptor;
-    use tokio_util::sync::CancellationToken;
 
     #[tokio::test]
     #[test_log::test]
@@ -1607,8 +1624,7 @@ mod tests {
             _sender_task: tokio::spawn(std::future::pending()).into(),
             _keepalive_task: tokio::spawn(std::future::pending()).into(),
             _refresh_task: tokio::spawn(std::future::pending()).into(),
-            _open_connection: OpenConnection::not_passing(peer_version),
-            closed: CancellationToken::new(),
+            open_connection: OpenConnection::not_passing(peer_version),
             peer_network_protocol_version: peer_version,
         });
         let connectivity =
@@ -2102,12 +2118,14 @@ mod tests {
     async fn outgoing_connection__should_send_every_renewal_of_the_evidence() {
         testing::start_root_task_with_periodic_dump(async move {
             // Given
-            let (dialer, attestation, _allowlists) = ConnectionAttestor::local_with_inputs();
+            let (dialer, inputs) = attestor_with(MockAttestation::Valid);
             let link = Link::new(dialer, ConnectionAttestor::local());
             let _connection = link.open_connection(0).await;
 
             // When
-            attestation.send_replace(Some(Attestation::Mock(MockAttestation::Valid)));
+            inputs
+                .attestation
+                .send_replace(Some(Attestation::Mock(MockAttestation::Valid)));
 
             // Then
             let expected = [
@@ -2125,18 +2143,19 @@ mod tests {
     async fn p2p_connections__should_be_rechecked_at_both_ends_even_if_replaced() {
         testing::start_root_task_with_periodic_dump(async move {
             // Given
-            let (dialer, _dialer_attestation, dialer_allowlists) =
-                ConnectionAttestor::local_with_inputs();
-            let (listener, _listener_attestation, listener_allowlists) =
-                ConnectionAttestor::local_with_inputs();
+            let (dialer, dialer_inputs) = attestor_with(MockAttestation::Valid);
+            let (listener, listener_inputs) = attestor_with(MockAttestation::Valid);
             let link = Link::new(dialer, listener);
             let _replaced = link.open_connection(0).await;
             let _connection = link.open_connection(1).await;
 
             // When
-            let expired = tests::allowlists_at(BLOCK_TIME + MOCK_EXPIRATION_DURATION_SECONDS + 1);
-            dialer_allowlists.send_replace(expired.clone());
-            listener_allowlists.send_replace(expired);
+            let after_expiry = BLOCK_TIME + MOCK_EXPIRATION_DURATION_SECONDS + 1;
+            for inputs in [&dialer_inputs, &listener_inputs] {
+                inputs
+                    .policy
+                    .send_replace(tests::policy_at(after_expiry, false));
+            }
 
             // Then
             let expected = [
@@ -2147,6 +2166,118 @@ mod tests {
             .repeat(2);
             assert_soon_recorded(link.dialer_id, &expected).await;
             assert_soon_recorded(link.listener_id, &expected).await;
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    #[test_log::test]
+    async fn incoming_connection_handler__should_take_nothing_from_a_peer_that_it_refuses() {
+        testing::start_root_task_with_periodic_dump(async move {
+            // Given
+            let (dialer, _dialer_inputs) = attestor_with(MockAttestation::Invalid);
+            let (listener, listener_inputs) = attestor_with(MockAttestation::Valid);
+            listener_inputs
+                .policy
+                .send_replace(tests::policy_at(BLOCK_TIME, true));
+            let link = Link::new(dialer, listener);
+            let connectivity = link.listener_connectivities.get(link.dialer_id).unwrap();
+            let earlier_connection = Arc::new(IncomingConnectionInfo {
+                sender_connection_id: 0,
+                peer_network_protocol_version: CURRENT_PROTOCOL_VERSION,
+            });
+            connectivity
+                .set_incoming_connection(&earlier_connection)
+                .unwrap();
+
+            // When
+            let start = Instant::now();
+            let (connection, (_handler, mut messages)) = link.open_connection(1).await;
+            connection
+                .send(Packet::IndexerHeight(IndexerHeightMessage { height: 1 }))
+                .unwrap();
+            let closed_without_message = time::timeout(Duration::from_secs(5), messages.recv())
+                .await
+                .map(|message| message.is_none());
+            let closed_after = start.elapsed();
+
+            // Then
+            assert_eq!(closed_without_message, Ok(true));
+            assert!(closed_after >= PersistentConnection::CONNECTION_RETRY_DELAY);
+            assert_eq!(connectivity.sender_connection_id(), Some(0));
+        })
+        .await;
+    }
+
+    #[rstest]
+    #[case::evidence_of_the_dialer(MockAttestation::Invalid, MockAttestation::Valid, BLOCK_TIME)]
+    #[case::evidence_of_the_listener(MockAttestation::Valid, MockAttestation::Invalid, BLOCK_TIME)]
+    #[case::evidence_that_has_expired(
+        MockAttestation::Valid,
+        MockAttestation::Valid,
+        BLOCK_TIME + MOCK_EXPIRATION_DURATION_SECONDS + 1
+    )]
+    #[tokio::test]
+    #[test_log::test]
+    async fn p2p_connections__should_close_once_evidence_is_enforced_even_if_replaced(
+        #[case] dialer: MockAttestation,
+        #[case] listener: MockAttestation,
+        #[case] block_time: u64,
+    ) {
+        testing::start_root_task_with_periodic_dump(async move {
+            // Given
+            let (dialer, dialer_inputs) = attestor_with(dialer);
+            let (listener, listener_inputs) = attestor_with(listener);
+            let link = Link::new(dialer, listener);
+            let (replaced, _replaced_handler) = link.open_connection(0).await;
+            let (connection, _handler) = link.open_connection(1).await;
+
+            // When
+            for inputs in [&dialer_inputs, &listener_inputs] {
+                inputs
+                    .policy
+                    .send_replace(tests::policy_at(block_time, true));
+            }
+            let both_closed = async {
+                replaced.wait_for_close().await;
+                connection.wait_for_close().await;
+            };
+            let result = time::timeout(Duration::from_secs(5), both_closed).await;
+
+            // Then
+            assert_eq!(result, Ok(()));
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    #[test_log::test]
+    async fn incoming_connection_handler__should_go_back_to_a_replaced_connection() {
+        testing::start_root_task_with_periodic_dump(async move {
+            // Given
+            let (dialer, _dialer_inputs) = attestor_with(MockAttestation::Valid);
+            let (impostor, _impostor_inputs) = attestor_with(MockAttestation::Invalid);
+            let (listener, listener_inputs) = attestor_with(MockAttestation::Valid);
+            let link = Link::new(dialer, listener);
+            let impostor_link = Link {
+                dialer: impostor,
+                listener: link.listener.clone(),
+                listener_connectivities: link.listener_connectivities.clone(),
+                ..link
+            };
+            let (connection, _handler) = link.open_connection(0).await;
+            let _impostor_connection = impostor_link.open_connection(1).await;
+            link.listener_uses_soon(Some(1)).await.unwrap();
+
+            // When
+            listener_inputs
+                .policy
+                .send_replace(tests::policy_at(BLOCK_TIME, true));
+            link.listener_uses_soon(None).await.unwrap();
+            connection.send(Packet::Ping).unwrap();
+
+            // Then
+            assert_eq!(link.listener_uses_soon(Some(0)).await, Ok(()));
         })
         .await;
     }
@@ -2196,20 +2327,26 @@ mod tests {
         Arc::new(AllNodeConnectivities::new(my_id, &[my_id, peer_id]))
     }
 
+    /// The handler, and the messages that it takes from the peer.
+    type IncomingConnectionHandler = (
+        tracking::AutoAbortTask<anyhow::Result<()>>,
+        mpsc::UnboundedReceiver<PeerMessage>,
+    );
+
     fn spawn_incoming_connection_handler(
         peer_id: ParticipantId,
         connectivities: Arc<AllNodeConnectivities<OutgoingConnection, IncomingConnectionInfo>>,
         limits: Arc<IncomingConnectionLimits>,
         server_tcp: TcpStream,
         connection_attestor: Arc<ConnectionAttestor>,
-    ) -> tracking::AutoAbortTask<anyhow::Result<()>> {
+    ) -> IncomingConnectionHandler {
         let my_id = ParticipantId::from_raw(0);
         let mut participant_identities = ParticipantIdentities::default();
         participant_identities
             .key_to_participant_id
             .insert(make_signing_key().verifying_key(), peer_id);
-        let (message_sender, _message_receiver) = mpsc::unbounded_channel();
-        tracking::spawn(
+        let (message_sender, messages) = mpsc::unbounded_channel();
+        let task = tracking::spawn(
             "incoming connection handler",
             super::incoming_connection_handler(
                 message_sender,
@@ -2221,7 +2358,12 @@ mod tests {
                 limits,
                 connection_attestor,
             ),
-        )
+        );
+        (task, messages)
+    }
+
+    fn attestor_with(attestation: MockAttestation) -> (ConnectionAttestor, Inputs) {
+        ConnectionAttestor::with_mock(TeeAuthorityKind::Local, Some(attestation))
     }
 
     /// Two nodes, of which one can open connections to the other.
@@ -2249,10 +2391,7 @@ mod tests {
         async fn open_connection(
             &self,
             sender_connection_id: u32,
-        ) -> (
-            OutgoingConnection,
-            tracking::AutoAbortTask<anyhow::Result<()>>,
-        ) {
+        ) -> (OutgoingConnection, IncomingConnectionHandler) {
             let tcp_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let address = tcp_listener.local_addr().unwrap().to_string();
             let identities = ParticipantIdentities {
@@ -2281,6 +2420,20 @@ mod tests {
                 accept,
             );
             (connection.unwrap(), handler)
+        }
+
+        /// Waits a few seconds for the listener to go by the connection with this id, or by none.
+        async fn listener_uses_soon(
+            &self,
+            sender_connection_id: Option<u32>,
+        ) -> Result<(), Elapsed> {
+            let connectivity = self.listener_connectivities.get(self.dialer_id).unwrap();
+            time::timeout(Duration::from_secs(5), async {
+                while connectivity.sender_connection_id() != sender_connection_id {
+                    time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
         }
     }
 

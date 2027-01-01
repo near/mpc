@@ -3,6 +3,7 @@ use super::foreign_chain::{self, ForeignChainSupporters, ForeignChainWhitelist};
 use super::handler::{ChainBlockUpdate, SignatureRequestFromChain};
 use super::migrations::ContractMigrationInfo;
 use super::participants::ContractState;
+use super::tee::EvidencePolicy;
 use super::types::ChainSendTransactionRequest;
 use crate::config::{self, ParticipantsConfig};
 use crate::indexer::handler::{CKDRequestFromChain, VerifyForeignTxRequestFromChain};
@@ -1166,11 +1167,14 @@ impl FakeIndexerManager {
         let (api_txn_sender, api_txn_receiver) = mpsc::channel(1000);
         let (_allowed_docker_images_sender, allowed_docker_images_receiver) =
             watch::channel(vec![]);
-        let (_allowlists_sender, allowlists_receiver) = watch::channel(AllowlistsAtBlock {
-            block_time: UnixSeconds(0),
-            node_image_hashes: vec![],
-            launcher_compose_hashes: vec![],
-            os_measurements: vec![],
+        let (_evidence_policy_sender, evidence_policy_receiver) = watch::channel(EvidencePolicy {
+            allowlists: AllowlistsAtBlock {
+                block_time: UnixSeconds(0),
+                node_image_hashes: vec![],
+                launcher_compose_hashes: vec![],
+                os_measurements: vec![],
+            },
+            enforced: false,
         });
         let (_my_attestation_sender, my_attestation_receiver) = watch::channel(None);
 
@@ -1190,7 +1194,7 @@ impl FakeIndexerManager {
             )),
             txn_sender: mock_transaction_sender,
             allowed_docker_images_receiver,
-            allowlists_receiver,
+            evidence_policy_receiver,
             my_migration_info_receiver,
             my_attestation_receiver,
             foreign_chain_supporters_receiver: self.foreign_chain_supporters_receiver.clone(),

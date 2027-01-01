@@ -721,6 +721,17 @@ impl<C: ViewContract + Clone> MpcContractHandle<C> {
         )))
     }
 
+    /// Whether [`Config::enforce_attested_connections`] is set. Parses no other field of the
+    /// [`Config`], so no change to those breaks this. A contract without this field enforces
+    /// nothing.
+    pub async fn enforces_attested_connections(&self) -> Result<bool, TransportError<C::Error>>
+    where
+        C: Send + 'static,
+    {
+        let config: EnforcementConfig = self.view(ViewArgs::no_args(CONFIG)).await?.value;
+        Ok(config.enforce_attested_connections)
+    }
+
     pub fn genesis_hash(&self) -> ViewCall<C, Option<GenesisHash>> {
         self.view(ViewArgs::no_args(GENESIS_HASH))
     }
@@ -831,6 +842,12 @@ struct StorageFeeConfig {
     attestation_storage_fee_millinear: u64,
 }
 
+#[derive(serde::Deserialize)]
+struct EnforcementConfig {
+    #[serde(default)]
+    enforce_attested_connections: bool,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum MpcContractHandleError<E> {
     #[error("failed to serialize call arguments: {0}")]
@@ -866,6 +883,7 @@ mod tests {
     };
     use near_mpc_bounded_collections::NonEmptyBTreeMap;
     use near_mpc_crypto_types::{Bls12381G1PublicKey, Bls12381G2PublicKey};
+    use rstest::rstest;
     use std::collections::BTreeMap;
     use std::sync::Mutex;
 
@@ -1212,20 +1230,47 @@ mod tests {
         insta::assert_snapshot!(catalog);
     }
 
+    #[rstest]
+    #[case::set(
+        r#"{"enforce_attested_connections":true,"verifier_tera_gas":"of another type"}"#,
+        Some(true)
+    )]
+    #[case::not_set(r#"{"enforce_attested_connections":false}"#, Some(false))]
+    #[case::older_contract(r#"{"verifier_tera_gas":100}"#, Some(false))]
+    #[case::of_another_type(r#"{"enforce_attested_connections":"yes"}"#, None)]
+    #[tokio::test]
+    async fn enforces_attested_connections__should_depend_on_that_field_alone(
+        #[case] config: &str,
+        #[case] expected: Option<bool>,
+    ) {
+        // Given
+        let handle = handle_of_contract_with_config(config);
+
+        // When
+        let enforced = handle.enforces_attested_connections().await;
+
+        // Then
+        assert_eq!(enforced.ok(), expected);
+    }
+
     #[tokio::test]
     async fn attestation_storage_fee__should_parse_the_config_of_an_older_contract() {
         // Given
-        let viewer = MockViewContract::new(Ok(ObservedState {
-            observed_at: 0.into(),
-            value: br#"{"attestation_storage_fee_millinear":20}"#.to_vec(),
-        }));
-        let handle = MpcContractHandle::new(viewer, "mpc.near".parse().unwrap());
+        let handle = handle_of_contract_with_config(r#"{"attestation_storage_fee_millinear":20}"#);
 
         // When
         let fee = handle.attestation_storage_fee().await.unwrap();
 
         // Then
         assert_eq!(fee, NearToken::from_millinear(20));
+    }
+
+    fn handle_of_contract_with_config(config: &str) -> MpcContractHandle<MockViewContract> {
+        let viewer = MockViewContract::new(Ok(ObservedState {
+            observed_at: 0.into(),
+            value: config.into(),
+        }));
+        MpcContractHandle::new(viewer, "mpc.near".parse().unwrap())
     }
 
     /// One catalog snapshot for the handle's views: every view is called once

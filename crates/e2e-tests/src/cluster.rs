@@ -1158,18 +1158,17 @@ impl MpcCluster {
             .context("failed to send verify_foreign_transaction request")
     }
 
-    /// Vote a contract code update in through the update API of the production binary the
-    /// cluster runs, then submit the code once `vote_contract_update` reports the threshold
-    /// reached. Pair with [`Self::ensure_deployed_code`]: the deploy and `migrate()` promise
-    /// runs asynchronously, and a panicking `migrate` rolls the deploy back without failing
+    /// Vote a contract update in through the update API of the production binary the
+    /// cluster runs, then submit it once `vote_contract_update` reports the threshold
+    /// reached. Pair a code update with [`Self::ensure_deployed_code`]: the deploy and `migrate()`
+    /// promise runs asynchronously, and a panicking `migrate` rolls the deploy back without failing
     /// the submission.
-    pub async fn vote_and_submit_contract_update(&self, new_wasm: &[u8]) -> anyhow::Result<()> {
+    pub async fn vote_and_submit_contract_update(&self, update: Update) -> anyhow::Result<()> {
         anyhow::ensure!(
             !self.nodes.is_empty(),
             "cannot submit contract update with no nodes"
         );
 
-        let update = Update::Code(new_wasm.to_vec());
         let update_hash = near_mpc_sdk::update::hash(&update);
         let mut approved = false;
         for (i, node) in self.nodes.iter().enumerate() {
@@ -1193,13 +1192,13 @@ impl MpcCluster {
                     self.threshold,
                     i + 1,
                 );
-                tracing::info!(votes = i + 1, "contract code update vote threshold reached");
+                tracing::info!(votes = i + 1, "contract update vote threshold reached");
                 break;
             }
         }
         anyhow::ensure!(
             approved,
-            "contract code update was not approved after votes from every node"
+            "contract update was not approved after votes from every node"
         );
 
         let proposer_account = self

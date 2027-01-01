@@ -613,6 +613,16 @@ pub static MPC_ALLOWLIST_READ_FAILURES_TOTAL: LazyLock<prometheus::IntCounter> =
         .unwrap()
     });
 
+pub static MPC_ATTESTED_CONNECTIONS_ENFORCED: LazyLock<prometheus::IntGauge> =
+    LazyLock::new(|| {
+        prometheus::register_int_gauge!(
+            "mpc_attested_connections_enforced",
+            "Whether the node closes P2P connections to peers without evidence that passes, as \
+             participants voted"
+        )
+        .unwrap()
+    });
+
 /// An alert cannot fire on a series that does not exist yet.
 pub fn init_attestation_freshness_metrics() {
     LazyLock::force(&MPC_ATTESTATION_EXPIRY_TIMESTAMP_SECONDS);
