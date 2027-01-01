@@ -255,6 +255,10 @@ mod tests {
         let hash: [u8; 48] = Sha3_384::digest([TLS_KEY, OTHER_KEY].concat()).into();
         let expected = [version.as_slice(), &hash, &[0; 14]].concat();
         assert_eq!(bytes.as_slice(), expected);
+        assert_eq!(
+            ReportDataVersion::from_be_bytes(version),
+            Some(report_data.version())
+        );
     }
 
     #[test]
