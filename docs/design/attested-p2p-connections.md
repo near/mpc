@@ -235,20 +235,23 @@ One PR per step; each step waits for the one before.
    feed decoding and verification arbitrary input; and give a verifier under dstack valid mock
    evidence. The TDX cases need a quote over version 2 report data, captured from a CVM.
 2. The check when a connection opens, report-only: the boot key and its quote at start, TLS session
-   resumption turned off on both ends so that every handshake presents both TLS keys, and the
-   exchange, with its limits and failure codes, behind a new network protocol version and before
-   the connection can replace an earlier one. A node reads the allowlists together, takes the time
-   from every read, not only from one that changes a list, and neither dials nor accepts
-   connections before the first. A read that fails leaves the last result in place and is counted,
-   with an alert. Failed checks and connections without evidence are only logged and counted, on
-   both sides, with an alert on that count; a node counts a failure code only from a peer whose
-   evidence passed. Peers on older versions, and mock evidence that a node under dstack receives,
-   are counted apart, outside the alert. Logs and metric labels carry the participant and a fixed
-   reason, no value that a peer chose. The
+   resumption, which is on today, turned off on both ends so that every handshake presents both
+   TLS keys, and the exchange, with its limits and failure codes, behind a new network protocol
+   version and before the connection can replace an earlier one. A node reads the allowlists at one
+   final block and takes the time from that block, on every read, not only on one that changes a
+   list. It neither dials nor accepts connections before the first read, which waits, as the reads
+   do today, until the node has synced. A read that fails leaves the last result in place and is
+   counted, with an alert. Failed checks and connections without evidence are only logged and
+   counted, on both sides, with an alert on that count; a node counts a failure code only from a
+   peer whose evidence passed. Peers on older versions, and mock evidence that a node under dstack
+   receives, are counted apart, outside the alert. Logs and metric labels carry the participant and
+   a fixed reason, no value that a peer chose. The
    [node operator metrics guide](../guide/node-operator-metrics.md) lists the counts. Tests run both
    ends over an in-memory TLS connection, with evidence that is valid, taken from another
-   connection, missing, oversized or stalled, and an e2e test checks that a node sending invalid
-   mock evidence is reported.
+   connection, missing, oversized or stalled, and show that a second connection between the same
+   nodes is a full handshake again. Tests of the read show that no connection opens before the
+   first, that the time moves when no list changes and that a failed read keeps the last result. An
+   e2e test checks that a node sending invalid mock evidence is reported.
 3. The check while a connection stays open, report-only: the collateral kept on disk, the refresh,
    behind a network protocol version of its own, and the re-checks. They cover a connection that a
    newer one from the same peer has replaced, which a listener keeps open and reading. Mock evidence
@@ -271,11 +274,13 @@ One PR per step; each step waits for the one before.
    so turning it on lifts a pause in force and turning it off applies the pause rule again at once,
    in any protocol state. Nodes export the value they follow as a metric. Contract tests cover both
    transitions and every call that the pause or the caller check gates, and show that a refused
-   node can still submit a new attestation; node tests show that a connection that isn't passing
-   carries no MPC message and replaces no earlier one, and that turning the field on closes one
-   opened before, replaced or not; e2e tests check that a node with invalid evidence is cut off and
-   that the others keep signing. The docs that describe the pause are updated: the threat model
-   (T11), [Securing MPC with TEE](./securing-mpc-with-tee/securing-mpc-with-tee.md),
+   node can still submit a new attestation; node tests show that the read takes a contract without
+   the field as not enforcing, doesn't depend on the other fields of `Config` and keeps the last
+   value when it fails, that a connection that isn't passing carries no MPC message and replaces no
+   earlier one, and that turning the field on closes one opened before, replaced or not; e2e tests
+   check that a node with invalid evidence is cut off and that the others keep signing. The docs
+   that describe the pause are updated: the threat model (T11),
+   [Securing MPC with TEE](./securing-mpc-with-tee/securing-mpc-with-tee.md),
    [TEE lifecycle](./tee-lifecycle.md), the [TDX TCB status guide](../guide/tdx-tcb-status.md), the
    [TDX operator guide](../guide/running-an-mpc-node-in-tdx-external-guide/running-an-mpc-node-in-tdx-external-guide.md),
    the [node operator metrics guide](../guide/node-operator-metrics.md) and the
