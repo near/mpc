@@ -73,20 +73,20 @@ evidence that fails its check is only reported, and the connection stays open.
 
 | Metric | What it tracks | When to worry |
 | --- | --- | --- |
-| `mpc_p2p_evidence_checks_total` | checks of this evidence by `peer_participant_id` and `result`. `evidence="peer"` counts this node's checks of that peer, `evidence="own"` what that peer said about this node. | any `result` but `passed`. With `own`, this node needs attention, with `peer` usually the other one. |
+| `mpc_p2p_evidence_checks_total` | checks of this evidence by `peer_participant_id` and `result`. `evidence="peer"` counts this node's checks of that peer, `evidence="own"` what that peer said about this node. | any `result` but `passed`, and the two below that can be normal. With `own`, this node needs attention, with `peer` usually the other one. |
 
 | `result` | Meaning |
 | --- | --- |
 | `passed` | the evidence shows code that the contract allows, at the other end of this connection |
 | `old_version` | the peer runs a release that shows no evidence, which is normal during an upgrade |
-| `mock_under_dstack` | the evidence is a mock, from a node outside a CVM |
+| `mock_under_dstack` | the evidence is a mock, from a node outside a CVM, which is normal while the contract allows such nodes |
 | `missing` | the node has no attestation to show, for example because no collateral server answered |
 | `invalid_quote` | the quote or its collateral is invalid or has expired |
 | `platform_out_of_date` | the collateral finds the node's platform out of date, see [TDX TCB status](tdx-tcb-status.md) |
 | `code_not_allowed` | the contract doesn't allow the node's image, launcher or OS |
 | `wrong_report_data`, `invalid_signature` | the evidence was made for another node or connection. Someone else may hold that node's TLS key. |
-| `malformed`, `oversized`, `unknown` | the peer sent something that this node doesn't understand or accept |
-| `timed_out` | the peer didn't finish within 10 seconds, so the connection was closed. The peers then try again. |
+| `malformed`, `unknown` | the peer sent something that this node doesn't understand |
+| `timed_out`, `oversized` | the peer didn't finish within 10 seconds, or sent more than 1 MiB, so the connection was closed. The peers then try again. |
 
 ## Foreign chain RPC providers
 

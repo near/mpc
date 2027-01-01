@@ -3025,7 +3025,7 @@ The `reason` is the same `VerificationError` the client-side WARN reports (see s
 - **`the allowed measurements list is empty`** — the contract has no allowed measurements yet; the first set must be voted in before any node can attest.
 - **`Caller is not the signer account.`** — the access key used to sign does not match the node's `my_near_account_id`.
 
-If you see no error logs at all but `get_attestation` still returns `null`, the node has not yet generated a quote. Check `mpc_tee_attestation_attempts_total` on the `/metrics` endpoint.
+If you see no error logs at all but `get_attestation` still returns `null`, the node has not yet generated a quote. Check `mpc_tee_attestation_attempts_total` on the `/metrics` endpoint, which also counts the attestations that the node shows its peers.
 
 ## Transition phase {#transition-phase}
 

@@ -211,8 +211,14 @@ fn record(peer_id: ParticipantId, evidence: &str, result: CheckResult) {
     EVIDENCE_CHECKS
         .with_label_values(&[&peer_id.to_string(), evidence, &result.to_string()])
         .inc();
-    if !matches!(result, CheckResult::Passed) {
-        tracing::warn!(%peer_id, evidence, %result, "evidence did not pass on a P2P connection");
+    match result {
+        CheckResult::Passed => {}
+        CheckResult::OldVersion => {
+            tracing::info!(%peer_id, "the peer is too old to show current evidence")
+        }
+        _ => {
+            tracing::warn!(%peer_id, evidence, %result, "evidence did not pass on a P2P connection")
+        }
     }
 }
 
@@ -369,7 +375,8 @@ mod tests {
         );
     }
 
-    /// A peer whose own evidence fails claims the same of this node's, which must not count.
+    /// The peer always claims that this node's evidence failed, which counts only if its own
+    /// passes.
     #[rstest]
     #[case::evidence_from_another_connection(
         |_: &TlsSession, other: &TlsSession| [
