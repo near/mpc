@@ -72,7 +72,11 @@ against the [allowlists](#allowlists) and tells the other the result. For now,
 evidence that fails its check is only reported, and the connection stays open.
 
 The node renews its attestation every hour, checks it the way its peers will, and
-shows the one that passes and expires last.
+shows the one that passes and expires last, also to the peers it is connected to.
+While a connection is open, the node checks the peer's evidence again every time it
+reads the allowlists, and counts only a failure. It also counts each attestation that
+the peer renews. One that fails its check changes nothing: the connection goes by the
+earlier one until that expires.
 
 | Metric | What it tracks | When to worry |
 | --- | --- | --- |
@@ -82,7 +86,7 @@ shows the one that passes and expires last.
 | `result` | Meaning |
 | --- | --- |
 | `passed` | the evidence shows code that the contract allows, at the other end of this connection |
-| `old_version` | the peer runs a release that shows no evidence, which is normal during an upgrade |
+| `old_version` | the peer runs a release that shows no evidence, or that can't renew it on an open connection, which is normal during an upgrade |
 | `mock_under_dstack` | the evidence is a mock, from a node outside a CVM, which is normal while the contract allows such nodes |
 | `missing` | the node has no attestation to show, for example because no collateral server answered |
 | `invalid_quote` | the quote or its collateral is invalid or has expired |

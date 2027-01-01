@@ -1123,7 +1123,7 @@ pub mod testing {
                 .ok_or(SendError::PeerNotConnected(recipient_id))?;
             let from = self.my_participant_id;
             let message = match packet.clone() {
-                Packet::Ping => return Ok(()),
+                Packet::Ping | Packet::RenewedAttestation(_) => return Ok(()),
                 Packet::MpcMessage(message) => PeerMessage::Mpc(MpcPeerMessage { from, message }),
                 Packet::IndexerHeight(message) => {
                     PeerMessage::IndexerHeight(PeerIndexerHeightMessage { from, message })
