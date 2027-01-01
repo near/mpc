@@ -132,6 +132,7 @@ fn client_tls_config(
 /// - Constructs:
 ///   - a [`rustls::server::ServerConfig`] that requires client certificates chaining to the dummy root (mTLS),
 ///   - a [`rustls::client::ClientConfig`] that presents the issued peer certificate and trusts the same root.
+/// - Turns off session resumption in both, so that both ends prove their keys on every connection.
 ///
 /// # Parameters
 /// - `p2p_private_key`: The Ed25519 secret key of this node, used as its identity in P2P handshakes.
