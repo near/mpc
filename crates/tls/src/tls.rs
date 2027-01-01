@@ -1,6 +1,7 @@
 use crate::constants;
 use crate::keygen;
 use anyhow::Context;
+use rustls::client::Resumption;
 use rustls::crypto::{CryptoProvider, aws_lc_rs};
 use rustls::pki_types::PrivateKeyDer;
 use rustls::{pki_types::PrivatePkcs8KeyDer, server::WebPkiClientVerifier};
@@ -49,6 +50,7 @@ fn issue_peer_certificate(
 /// - Uses `p2p_cert` and `p2p_private_key` as the server's identity (certificate + private key).
 /// - Enforces **mutual TLS (mTLS)** by requiring connecting clients to present certificates
 ///   that chain back to one of the roots in `root_cert_store`.
+/// - Sends no session tickets, so that a client has to prove its key again on every connection.
 ///
 /// # Parameters
 /// - `provider`: Crypto provider supplying the key exchange groups, cipher suites and signature
@@ -73,10 +75,12 @@ fn server_tls_config(
 ) -> anyhow::Result<rustls::server::ServerConfig> {
     let client_verifier =
         WebPkiClientVerifier::builder_with_provider(root_cert_store, provider.clone()).build()?;
-    Ok(rustls::ServerConfig::builder_with_provider(provider)
+    let mut config = rustls::ServerConfig::builder_with_provider(provider)
         .with_protocol_versions(&[constants::TLS_PROTOCOL_VERSION])?
         .with_client_cert_verifier(client_verifier) // enforcing mTLS
-        .with_single_cert(vec![p2p_cert.der().clone()], p2p_private_key.clone_key())?)
+        .with_single_cert(vec![p2p_cert.der().clone()], p2p_private_key.clone_key())?;
+    config.send_tls13_tickets = 0;
+    Ok(config)
 }
 
 /// Builds a [`rustls::client::ClientConfig`] for peer-to-peer connections.
@@ -87,6 +91,7 @@ fn server_tls_config(
 ///   (in this setup, the dummy issuer).
 /// - Configures the client to authenticate itself with `p2p_cert` and `p2p_private_key`,
 ///   so that both peers verify each other’s identity (mutual TLS).
+/// - Resumes no session, so that the server has to prove its key again on every connection.
 ///
 /// # Parameters
 /// - `provider`: Crypto provider supplying the key exchange groups, cipher suites and signature
@@ -107,10 +112,12 @@ fn client_tls_config(
     p2p_cert: &rcgen::Certificate,
     p2p_private_key: &PrivateKeyDer,
 ) -> anyhow::Result<rustls::client::ClientConfig> {
-    Ok(rustls::ClientConfig::builder_with_provider(provider)
+    let mut config = rustls::ClientConfig::builder_with_provider(provider)
         .with_protocol_versions(&[constants::TLS_PROTOCOL_VERSION])?
         .with_root_certificates(root_cert_store)
-        .with_client_auth_cert(vec![p2p_cert.der().clone()], p2p_private_key.clone_key())?)
+        .with_client_auth_cert(vec![p2p_cert.der().clone()], p2p_private_key.clone_key())?;
+    config.resumption = Resumption::disabled();
+    Ok(config)
 }
 
 /// Builds both server and client TLS configurations for a P2P node.
@@ -260,7 +267,8 @@ mod tests {
     use rand::{SeedableRng, rngs::StdRng};
     use rstest::rstest;
     use rustls::{
-        ClientConnection, Connection, NamedGroup, ServerConnection, pki_types::ServerName,
+        ClientConnection, Connection, HandshakeKind, NamedGroup, ServerConnection,
+        pki_types::ServerName,
     };
 
     type BuildTlsConfigs = fn(
@@ -288,10 +296,45 @@ mod tests {
         let (server_config, _) = configure_server(&server_key).unwrap();
 
         // When
-        let negotiated_group = complete_handshake(client_config, server_config);
+        let client = complete_handshake(client_config, server_config);
 
         // Then
+        let negotiated_group = client.negotiated_key_exchange_group().unwrap().name();
         assert_eq!(negotiated_group, expected_group);
+    }
+
+    #[rstest]
+    #[case::both_upgraded(configure_tls, configure_tls, HandshakeKind::Full)]
+    #[case::legacy_client(configure_resuming_tls, configure_tls, HandshakeKind::Full)]
+    #[case::legacy_server(configure_tls, configure_resuming_tls, HandshakeKind::Full)]
+    #[case::both_legacy(configure_resuming_tls, configure_resuming_tls, HandshakeKind::Resumed)]
+    fn configure_tls__should_keep_either_end_from_resuming_a_session(
+        #[case] configure_client: BuildTlsConfigs,
+        #[case] configure_server: BuildTlsConfigs,
+        #[case] expected: HandshakeKind,
+    ) {
+        // Given
+        let client_key = ed25519_dalek::SigningKey::generate(&mut StdRng::seed_from_u64(1));
+        let server_key = ed25519_dalek::SigningKey::generate(&mut StdRng::seed_from_u64(2));
+        let (_, client_config) = configure_client(&client_key).unwrap();
+        let (server_config, _) = configure_server(&server_key).unwrap();
+        complete_handshake(client_config.clone(), server_config.clone());
+
+        // When
+        let client = complete_handshake(client_config, server_config);
+
+        // Then
+        assert_eq!(client.handshake_kind(), Some(expected));
+    }
+
+    /// Emulates a peer on a release that left session resumption on.
+    fn configure_resuming_tls(
+        p2p_private_key: &ed25519_dalek::SigningKey,
+    ) -> anyhow::Result<(rustls::ServerConfig, rustls::ClientConfig)> {
+        let (mut server_config, mut client_config) = configure_tls(p2p_private_key)?;
+        server_config.send_tls13_tickets = 2;
+        client_config.resumption = Resumption::default();
+        Ok((server_config, client_config))
     }
 
     #[expect(
@@ -312,8 +355,9 @@ mod tests {
     ) -> anyhow::Result<(rustls::ServerConfig, rustls::ClientConfig)> {
         let (server_config, client_config) = configure_tls(p2p_private_key)?;
         let (legacy_server_config, _) = configure_legacy_ring_tls(p2p_private_key)?;
-        // rustls caches the negotiated group per server name and all peers share one name, so the
-        // client's next handshake offers only an X25519 key share, whoever the server is.
+        // With resumption on, rustls caches the negotiated group per server name. All peers share
+        // one name, so the client's next handshake would offer only an X25519 key share, whoever
+        // the server is.
         complete_handshake(client_config.clone(), legacy_server_config);
         Ok((server_config, client_config))
     }
@@ -321,7 +365,7 @@ mod tests {
     fn complete_handshake(
         client_config: rustls::ClientConfig,
         server_config: rustls::ServerConfig,
-    ) -> NamedGroup {
+    ) -> Connection {
         let server_name = ServerName::try_from(constants::SERVER_NAME).unwrap();
         let mut client =
             Connection::from(ClientConnection::new(Arc::new(client_config), server_name).unwrap());
@@ -330,7 +374,7 @@ mod tests {
             transfer(&mut client, &mut server);
             transfer(&mut server, &mut client);
         }
-        client.negotiated_key_exchange_group().unwrap().name()
+        client
     }
 
     fn transfer(from: &mut Connection, to: &mut Connection) {
