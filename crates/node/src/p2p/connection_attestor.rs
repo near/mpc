@@ -68,7 +68,7 @@ impl ConnectionAttestor {
 
     /// Exchanges evidence with the peer over a new connection, and records how the check went at
     /// both ends. Evidence that fails its check is only reported. The call fails if the peer
-    /// doesn't complete the exchange, since `stream` can't carry anything else after that.
+    /// doesn't complete the exchange, since the stream can't carry anything else after that.
     pub(super) async fn exchange_evidence(
         &self,
         stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
@@ -617,7 +617,7 @@ mod tests {
         [length.to_be_bytes().to_vec(), content].concat()
     }
 
-    /// Sends `bytes`, and returns the verdict of the node at the other end.
+    /// Sends these bytes, and returns the verdict of the node at the other end.
     async fn run_scripted_peer(
         stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
         bytes: &[u8],

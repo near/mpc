@@ -2039,7 +2039,7 @@ mod tests {
             )
             .await
             .unwrap();
-            // Once the handler has sent its evidence, it waits for the peer's.
+            // Once the handler has sent its evidence, it waits for the peer's
             client.read_u8().await.unwrap();
 
             // Then
