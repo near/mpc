@@ -73,7 +73,7 @@ evidence that fails its check is only reported, and the connection stays open.
 
 | Metric | What it tracks | When to worry |
 | --- | --- | --- |
-| `mpc_p2p_evidence_checks_total` | checks of this evidence by `peer_participant_id` and `result`. `evidence="peer"` counts this node's checks of that peer, `evidence="own"` what that peer said about this node. | any `result` but `passed`, and the two below that can be normal. With `own`, this node needs attention, with `peer` usually the other one. |
+| `mpc_p2p_evidence_checks_total` | checks of this evidence by `peer_participant_id` and `result`. `evidence="peer"` counts this node's checks of that peer, `evidence="own"` what that peer said about this node, if its own evidence passed. | any `result` but `passed`, and the two below that can be normal. With `own`, this node needs attention, with `peer` usually the other one. |
 
 | `result` | Meaning |
 | --- | --- |
