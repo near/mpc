@@ -26,7 +26,10 @@ use crate::metrics::{
     TRIPLE_GENERATION_TASK_LABEL,
 };
 use crate::migration_service;
-use crate::p2p::testing::{self, TestPorts};
+use crate::p2p::{
+    ConnectionAttestor,
+    testing::{self, TestPorts},
+};
 use mpc_node_config::{
     CKDConfig, ConfigFile, ForeignChainsConfig, IndexerConfig, KeygenConfig, SignatureConfig,
     SyncMode, TripleBatchSize, TripleConfig,
@@ -163,6 +166,7 @@ impl OneNodeTestConfig {
                     keyshare_storage: RwLock::new(key_storage_config.create().await.unwrap())
                         .into(),
                     indexer: self.indexer,
+                    connection_attestor: ConnectionAttestor::local().into(),
                     currently_running_job_name: self.currently_running_job_name,
                     debug_request_sender,
                 };

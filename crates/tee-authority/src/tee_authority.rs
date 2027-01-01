@@ -7,6 +7,7 @@ use launcher_interface::types::{PccsEndpointConfig, PccsTlsTrust};
 use mpc_attestation::{
     attestation::{Attestation, DstackAttestation, MockAttestation},
     collateral::Collateral,
+    connection_evidence::TeeAuthorityKind,
     report_data::ReportData,
 };
 use near_mpc_bounded_collections::NonEmptyVec;
@@ -390,6 +391,13 @@ pub enum TeeAuthority {
 }
 
 impl TeeAuthority {
+    pub fn kind(&self) -> TeeAuthorityKind {
+        match self {
+            TeeAuthority::Dstack(_) => TeeAuthorityKind::Dstack,
+            TeeAuthority::Local(_) => TeeAuthorityKind::Local,
+        }
+    }
+
     pub async fn generate_attestation(
         &self,
         report_data: ReportData,

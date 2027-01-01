@@ -16,12 +16,17 @@ pub(crate) const MPC_COMPUTATION_MESSAGE: &str = "mpc_computation";
 pub(crate) const MPC_ABORT_MESSAGE: &str = "mpc_abort";
 pub(crate) const MPC_SUCCESS_MESSAGE: &str = "mpc_success";
 
+pub(crate) const PEER_EVIDENCE: &str = "peer";
+pub(crate) const OWN_EVIDENCE: &str = "own";
+
 // TODO(#1852): remove this label. Don't reuse for new metrics.
 const LABEL_MY_PARTICIPANT_ID: &str = "my_participant_id";
 const LABEL_PEER_PARTICIPANT_ID: &str = "peer_participant_id";
 const LABEL_CONNECTION_DIRECTION: &str = "connection_direction";
 const LABEL_MESSAGE_TYPE: &str = "message_type";
 const LABEL_KEY_EXCHANGE_GROUP: &str = "key_exchange_group";
+const LABEL_EVIDENCE: &str = "evidence";
+const LABEL_RESULT: &str = "result";
 
 // Conservative estimate of maximum transmission unit
 // https://en.wikipedia.org/wiki/Maximum_transmission_unit
@@ -90,6 +95,15 @@ pub(crate) static TLS_HANDSHAKES: LazyLock<IntCounterVec> = LazyLock::new(|| {
             LABEL_CONNECTION_DIRECTION,
             LABEL_KEY_EXCHANGE_GROUP,
         ],
+    )
+    .unwrap()
+});
+
+pub(crate) static EVIDENCE_CHECKS: LazyLock<IntCounterVec> = LazyLock::new(|| {
+    register_int_counter_vec!(
+        "mpc_p2p_evidence_checks_total",
+        "Checks of the evidence that the two ends of a new P2P connection send each other",
+        &[LABEL_PEER_PARTICIPANT_ID, LABEL_EVIDENCE, LABEL_RESULT],
     )
     .unwrap()
 });

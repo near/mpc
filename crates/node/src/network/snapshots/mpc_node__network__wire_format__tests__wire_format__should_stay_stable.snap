@@ -26,3 +26,13 @@ RobustEcdsaTaskId(KeyGeneration { key_event: KeyEventId { epoch_id: EpochId(1), 
 RobustEcdsaTaskId(KeyResharing { key_event: KeyEventId { epoch_id: EpochId(1), domain_id: DomainId(2), attempt_id: AttemptId(3) } }) => 03 01 01 00 00 00 00 00 00 00 02 00 00 00 00 00 00 00 03 00 00 00 00 00 00 00
 RobustEcdsaTaskId(Signature { id: 4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi }) => 03 02 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01
 VerifyForeignTxTaskId(VerifyForeignTx { id: 4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi, paired_triple_id: UniqueId(0, 1, 2) }) => 04 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 00 00 00 00 00 00 00 00 00 00 00 01 00 00 00 02
+
+Ok(()) => 01
+Err(Missing) => 00 00
+Err(Malformed) => 00 01
+Err(MockUnderDstack) => 00 02
+Err(InvalidQuote) => 00 03
+Err(PlatformOutOfDate) => 00 04
+Err(WrongReportData) => 00 05
+Err(CodeNotAllowed) => 00 06
+Err(InvalidSignature) => 00 07

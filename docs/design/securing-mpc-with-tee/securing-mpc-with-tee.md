@@ -102,7 +102,7 @@ This is a more detailed component view of the MPC solution, covering both on-cha
 
 - Executes MPC operations.
 - Synchronizes the approved MPC Docker image hash with the on-chain contract state.
-- Produces remote attestation quotes for both the contract and the operator.
+- Produces remote attestation quotes for the contract, the operator and the other MPC nodes.
 
 #### Node Behavior
 
@@ -396,12 +396,13 @@ _Note_: submit_participant_info must be called by the node itself - the quote's 
 - Send remote attestation to the contract (via submit_participant_info)
   - On each boot (after state sync is completed)
   - Every hour.
+- Show an attestation to each MPC node it connects to, and check the other node's ([metrics](../../guide/node-operator-metrics.md#evidence-between-nodes))
 - Call verify_tee every 2 days - in order to trigger a re-validation of attestation information on the contract.
 - Monitor contract state - and if a new MPC docker image hash was voted successfully, pull that image and store on disk (so that the Launcher will use it for next boot)
 
 ### Secret key Handling
 
-The MPC node has two key pairs to protect:
+The MPC node has two key pairs to protect on disk:
 
 - Account key
 
@@ -424,6 +425,8 @@ We grant access to all contract methods rather than an explicit allow-list becau
 
 Node-only contract APIs (`respond`, `respond_ckd`, `respond_verify_foreign_tx`, the key-event calls, `register_foreign_chains_config`) reject the operator key: the contract requires the signer key to be the attested node account key.
 
+At each start, the node also generates a boot key, which exists only in memory. When it shows another MPC node its attestation, it signs their connection with that key. This shows the other node that the attested code itself is at the other end, not just someone who holds the TLS key.
+
 ## Remote Attestation
 
 This section covers both sides of the **remote attestation process** in the MPC solution:
@@ -439,6 +442,8 @@ The node will use the Dstack APIs in order to generate the remote attestation in
 - A TDX quote (including RTMRs and reportData)
 
   - reportData == Version (2 bytes, big endian) || SHA3-384(node's TLS P2P public key || node's account public key), zero-padded to 64 bytes
+
+  - The quote for the other MPC nodes has a version of its own, and the node's boot public key in place of the account public key
 
 - Collateral (TCB Info, QE Identity, PCK CRL) — fetched from a configurable PCCS endpoint chain. See [PCCS Collateral Handling](#pccs-collateral-handling) below for endpoint configuration, freshness, and TLS trust.
 

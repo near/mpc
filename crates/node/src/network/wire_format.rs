@@ -9,6 +9,8 @@ use crate::primitives::{
 };
 use crate::protocol_version::NetworkProtocolVersion;
 use borsh::{BorshDeserialize, BorshSerialize};
+use derive_more::Display;
+use mpc_attestation::connection_evidence::EvidenceError;
 use near_indexer_primitives::CryptoHash;
 use near_mpc_contract_interface::types::KeyEventId;
 use std::fmt::Debug;
@@ -181,12 +183,41 @@ impl From<VerifyForeignTxTaskId> for MpcTaskId {
     }
 }
 
+/// Why a node rejected the evidence of its peer, as it tells that peer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Display, BorshSerialize, BorshDeserialize)]
+#[display(rename_all = "snake_case")]
+#[borsh(use_discriminant = true)]
+#[repr(u8)]
+pub enum EvidenceFailure {
+    Missing = 0,
+    Malformed = 1,
+    MockUnderDstack = 2,
+    InvalidQuote = 3,
+    PlatformOutOfDate = 4,
+    WrongReportData = 5,
+    CodeNotAllowed = 6,
+    InvalidSignature = 7,
+}
+
+impl From<EvidenceError> for EvidenceFailure {
+    fn from(error: EvidenceError) -> Self {
+        match error {
+            EvidenceError::MockUnderDstack => Self::MockUnderDstack,
+            EvidenceError::InvalidQuote => Self::InvalidQuote,
+            EvidenceError::PlatformOutOfDate => Self::PlatformOutOfDate,
+            EvidenceError::WrongReportData => Self::WrongReportData,
+            EvidenceError::CodeNotAllowed => Self::CodeNotAllowed,
+            EvidenceError::InvalidSignature => Self::InvalidSignature,
+        }
+    }
+}
+
 #[cfg(test)]
 #[expect(non_snake_case)]
 mod tests {
     use super::{
-        CKDTaskId, EcdsaTaskId, EddsaTaskId, MpcMessageKind, MpcTaskId, Packet, RobustEcdsaTaskId,
-        VerifyForeignTxTaskId,
+        CKDTaskId, EcdsaTaskId, EddsaTaskId, EvidenceFailure, MpcMessageKind, MpcTaskId, Packet,
+        RobustEcdsaTaskId, VerifyForeignTxTaskId,
     };
     use crate::primitives::{
         ChannelId, ConnectedPeersInfo, IndexerHeightMessage, MpcMessage, MpcStartMessage,
@@ -312,6 +343,17 @@ mod tests {
                     id: hash(1),
                     paired_triple_id: uid(2),
                 }),
+            ]),
+            rows(&[
+                Ok(()),
+                Err(EvidenceFailure::Missing),
+                Err(EvidenceFailure::Malformed),
+                Err(EvidenceFailure::MockUnderDstack),
+                Err(EvidenceFailure::InvalidQuote),
+                Err(EvidenceFailure::PlatformOutOfDate),
+                Err(EvidenceFailure::WrongReportData),
+                Err(EvidenceFailure::CodeNotAllowed),
+                Err(EvidenceFailure::InvalidSignature),
             ]),
         ]
         .join("\n\n");

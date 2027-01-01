@@ -8,7 +8,9 @@ use crate::{
     home_paths,
     indexer::{IndexerAPI, real, tx_sender::TransactionSender},
     keyshare::{KeyStorageConfig, KeyshareStorage},
-    migration_service, profiler, tracking,
+    migration_service,
+    p2p::ConnectionAttestor,
+    profiler, tracking,
     types::SubmittedTransaction,
     web::{
         self, DebugRequest,
@@ -369,7 +371,7 @@ where
     };
 
     let submitter = AttestationSubmitter {
-        tee_authority,
+        tee_authority: tee_authority.clone(),
         tx_sender: indexer_api.txn_sender.clone(),
         tls_public_key,
         account_public_key,
@@ -394,6 +396,14 @@ where
     )
     .await?;
 
+    let connection_attestor = ConnectionAttestor::start(
+        tee_authority,
+        &secrets.persistent_secrets.p2p_private_key.verifying_key(),
+        indexer_api.allowlists_receiver.clone(),
+    )
+    .await
+    .into();
+
     let coordinator = Coordinator {
         clock: Clock::real(),
         config_file: config,
@@ -401,6 +411,7 @@ where
         secret_db,
         keyshare_storage,
         indexer: indexer_api,
+        connection_attestor,
         currently_running_job_name: Arc::new(Mutex::new(String::new())),
         debug_request_sender,
     };
