@@ -425,7 +425,7 @@ We grant access to all contract methods rather than an explicit allow-list becau
 
 Node-only contract APIs (`respond`, `respond_ckd`, `respond_verify_foreign_tx`, the key-event calls, `register_foreign_chains_config`) reject the operator key: the contract requires the signer key to be the attested node account key.
 
-At each start, the node also generates a boot key, which exists only in memory. It signs every connection to another MPC node with that key, which shows the other node that the attested code itself is at the other end, not just someone who holds the TLS key.
+At each start, the node also generates a boot key, which exists only in memory. When it shows another MPC node its attestation, it signs their connection with that key. This shows the other node that the attested code itself is at the other end, not just someone who holds the TLS key.
 
 ## Remote Attestation
 
