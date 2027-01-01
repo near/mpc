@@ -134,6 +134,8 @@ impl ConnectionAttestor {
             ConnectionRole::Dialer => ConnectionRole::Listener,
             ConnectionRole::Listener => ConnectionRole::Dialer,
         };
+        // A borrow would block the next update of the allowlists for as long as the check takes
+        let allowlists = self.allowlists.borrow().clone();
         evidence
             .ok_or(EvidenceFailure::Malformed)?
             .ok_or(EvidenceFailure::Missing)?
@@ -142,7 +144,7 @@ impl ConnectionAttestor {
                 peer_role,
                 &session.exporter_value,
                 self.tee_authority,
-                &self.allowlists.borrow(),
+                &allowlists,
             )?;
         Ok(())
     }
@@ -213,8 +215,8 @@ fn record(peer_id: ParticipantId, evidence: &str, result: CheckResult) {
         .inc();
     match result {
         CheckResult::Passed => {}
-        CheckResult::OldVersion => {
-            tracing::info!(%peer_id, "the peer is too old to show current evidence")
+        CheckResult::OldVersion | CheckResult::Failed(EvidenceFailure::MockUnderDstack) => {
+            tracing::info!(%peer_id, evidence, %result, "evidence did not pass on a P2P connection")
         }
         _ => {
             tracing::warn!(%peer_id, evidence, %result, "evidence did not pass on a P2P connection")
