@@ -57,7 +57,8 @@ is left:
 
 Every second, the node reads from the contract which node images, launchers and
 OS measurements are allowed, and the time of the block it reads them at. It
-checks attestations against both, and connects to no peer before the first read.
+checks its own attestation against both, and connects to no peer before the first
+read.
 
 | Metric | What it tracks | When to worry |
 | --- | --- | --- |
