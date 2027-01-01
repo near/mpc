@@ -94,6 +94,9 @@ pub(crate) struct Config {
     /// Genesis hash that the contract stores when this config is applied, if it has none.
     // TODO(#5267): remove once the migration requires the genesis hash
     pub(crate) migration_genesis_hash: Option<GenesisHash>,
+    /// Whether the contract checks the attestation of the calling node instead of pausing; see
+    /// [`near_mpc_contract_interface::types::Config::enforce_attested_connections`].
+    pub(crate) enforce_attested_connections: bool,
 }
 
 impl Default for Config {
@@ -126,6 +129,7 @@ impl Default for Config {
             launcher_hash_unused_ttl_seconds: DEFAULT_LAUNCHER_HASH_UNUSED_TTL_SECONDS,
             attestation_storage_fee_millinear: DEFAULT_ATTESTATION_STORAGE_FEE_MILLINEAR,
             migration_genesis_hash: None,
+            enforce_attested_connections: false,
         }
     }
 }

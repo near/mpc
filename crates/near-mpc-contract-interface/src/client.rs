@@ -6,7 +6,8 @@
 //! [`ViewContract`] get the typed view methods.
 
 use near_contract_transport::{
-    CallContract, FunctionCallArgs, Json, NearGas, NearToken, ViewArgs, ViewCall, ViewContract,
+    CallContract, FunctionCallArgs, Json, NearGas, NearToken, TransportError, ViewArgs, ViewCall,
+    ViewContract,
 };
 use serde::de::DeserializeOwned;
 
@@ -708,6 +709,18 @@ impl<C: ViewContract + Clone> MpcContractHandle<C> {
         self.view(ViewArgs::no_args(CONFIG))
     }
 
+    /// The fee for one attestation-storage grant. Parses no other field of the [`Config`], since
+    /// the deployed contract can lack newer ones.
+    pub async fn attestation_storage_fee(&self) -> Result<NearToken, TransportError<C::Error>>
+    where
+        C: Send + 'static,
+    {
+        let config: StorageFeeConfig = self.view(ViewArgs::no_args(CONFIG)).await?.value;
+        Ok(NearToken::from_millinear(u128::from(
+            config.attestation_storage_fee_millinear,
+        )))
+    }
+
     pub fn genesis_hash(&self) -> ViewCall<C, Option<GenesisHash>> {
         self.view(ViewArgs::no_args(GENESIS_HASH))
     }
@@ -811,6 +824,11 @@ impl<C: ViewContract + Clone> MpcContractHandle<C> {
     fn view<T: DeserializeOwned>(&self, args: ViewArgs) -> ViewCall<C, T> {
         self.caller.view::<T, Json>(self.contract_id.clone(), args)
     }
+}
+
+#[derive(serde::Deserialize)]
+struct StorageFeeConfig {
+    attestation_storage_fee_millinear: u64,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -1192,6 +1210,22 @@ mod tests {
             .collect::<Vec<_>>()
             .join("\n\n");
         insta::assert_snapshot!(catalog);
+    }
+
+    #[tokio::test]
+    async fn attestation_storage_fee__should_parse_the_config_of_an_older_contract() {
+        // Given
+        let viewer = MockViewContract::new(Ok(ObservedState {
+            observed_at: 0.into(),
+            value: br#"{"attestation_storage_fee_millinear":20}"#.to_vec(),
+        }));
+        let handle = MpcContractHandle::new(viewer, "mpc.near".parse().unwrap());
+
+        // When
+        let fee = handle.attestation_storage_fee().await.unwrap();
+
+        // Then
+        assert_eq!(fee, NearToken::from_millinear(20));
     }
 
     /// One catalog snapshot for the handle's views: every view is called once

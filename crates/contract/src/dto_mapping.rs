@@ -471,6 +471,7 @@ impl IntoInterfaceType<dtos::Config> for &Config {
             launcher_hash_unused_ttl_seconds: self.launcher_hash_unused_ttl_seconds,
             attestation_storage_fee_millinear: self.attestation_storage_fee_millinear,
             migration_genesis_hash: self.migration_genesis_hash,
+            enforce_attested_connections: self.enforce_attested_connections,
         }
     }
 }
@@ -536,6 +537,9 @@ impl From<near_mpc_contract_interface::types::InitConfig> for Config {
         if let Some(v) = config_ext.launcher_hash_unused_ttl_seconds {
             config.launcher_hash_unused_ttl_seconds = v;
         }
+        if let Some(v) = config_ext.enforce_attested_connections {
+            config.enforce_attested_connections = v;
+        }
 
         config
     }
@@ -571,6 +575,7 @@ impl From<&Config> for near_mpc_contract_interface::types::Config {
             attestation_storage_fee_millinear: value.attestation_storage_fee_millinear,
             launcher_hash_unused_ttl_seconds: value.launcher_hash_unused_ttl_seconds,
             migration_genesis_hash: value.migration_genesis_hash,
+            enforce_attested_connections: value.enforce_attested_connections,
         }
     }
 }
@@ -605,6 +610,7 @@ impl From<near_mpc_contract_interface::types::Config> for Config {
             attestation_storage_fee_millinear: value.attestation_storage_fee_millinear,
             launcher_hash_unused_ttl_seconds: value.launcher_hash_unused_ttl_seconds,
             migration_genesis_hash: value.migration_genesis_hash,
+            enforce_attested_connections: value.enforce_attested_connections,
         }
     }
 }

@@ -3030,7 +3030,7 @@ If you see no error logs at all but `get_attestation` still returns `null`, the 
 ## Transition phase {#transition-phase}
 
 During the transition phase, both MPC nodes with TEE and without TEE will be allowed.
-After the transition phase is completed, only MPC nodes with valid remote attestation of a valid TEE configuration will be allowed to join the MPC cluster. While any participant lacks a valid TEE configuration, the network stops serving signature requests until that participant attests again or a vote removes it from the cluster.
+After the transition phase is completed, only MPC nodes with valid remote attestation of a valid TEE configuration will be allowed to join the MPC cluster. While any participant lacks a valid TEE configuration, the network stops serving signature requests until that participant attests again or a vote removes it from the cluster. With `enforce_attested_connections` set in the contract's config, the contract refuses only that participant's node instead.
 
 ## Appendix: Self-hosting a local PCCS
 

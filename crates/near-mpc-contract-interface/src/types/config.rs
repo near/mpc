@@ -63,6 +63,8 @@ pub struct InitConfig {
     pub launcher_hash_unused_ttl_seconds: Option<u64>,
     /// Fee, in milliNEAR, for one attestation-storage grant.
     pub attestation_storage_fee_millinear: Option<u64>,
+    /// See [`Config::enforce_attested_connections`].
+    pub enforce_attested_connections: Option<bool>,
 }
 
 /// Configuration parameters of the contract.
@@ -127,6 +129,12 @@ pub struct Config {
     pub attestation_storage_fee_millinear: u64,
     /// Genesis hash that the contract stores when this config is applied, if it has none.
     pub migration_genesis_hash: Option<GenesisHash>,
+    /// Whether nodes close P2P connections to peers that show no valid evidence of the code they
+    /// run. While it is set, an invalid attestation doesn't pause requests and responses for
+    /// everyone: the contract refuses only that node's responses, and its key generation and
+    /// resharing calls. Set it only once every allowed node image supports it, since older ones
+    /// keep such connections open.
+    pub enforce_attested_connections: bool,
 }
 
 #[cfg(test)]
@@ -156,6 +164,7 @@ mod tests {
             resolve_verification_tera_gas: Some(60),
             attestation_storage_fee_millinear: Some(20),
             launcher_hash_unused_ttl_seconds: Some(1_209_600),
+            enforce_attested_connections: Some(true),
         };
         let json = serde_json::to_string(&original_config).unwrap();
         let serialized_and_deserialized_config: InitConfig = serde_json::from_str(&json).unwrap();
@@ -214,6 +223,7 @@ mod tests {
             resolve_verification_tera_gas: None,
             attestation_storage_fee_millinear: None,
             launcher_hash_unused_ttl_seconds: None,
+            enforce_attested_connections: None,
         };
 
         assert_eq!(default_config, config_with_all_values_as_none);

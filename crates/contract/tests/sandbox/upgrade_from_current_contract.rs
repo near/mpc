@@ -116,6 +116,7 @@ async fn submit_contract_update__should_apply_an_approved_config() {
         attestation_storage_fee_millinear: 20,
         launcher_hash_unused_ttl_seconds: 14 * 24 * 60 * 60,
         migration_genesis_hash: Some(test_utils::bogus_genesis_hash()),
+        enforce_attested_connections: true,
     };
 
     let update = Update::Config(new_config.clone());

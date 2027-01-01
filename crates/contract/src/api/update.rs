@@ -674,6 +674,35 @@ mod tests {
     }
 
     #[rstest]
+    #[case::turned_on(true)]
+    #[case::turned_off(false)]
+    fn update_config__should_lift_a_pause_only_while_connections_are_enforced(
+        #[values(
+            api::test_utils::running_state,
+            api::test_utils::resharing_state,
+            api::test_utils::initializing_state
+        )]
+        gen_state: fn(&mut StdRng) -> ProtocolContractState,
+        #[case] enforce_attested_connections: bool,
+    ) {
+        // Given
+        let mut rng = StdRng::seed_from_u64(42);
+        let mut contract = MpcContract::new_from_protocol_state(gen_state(&mut rng));
+        contract.accept_requests = false;
+        contract.config.enforce_attested_connections = !enforce_attested_connections;
+        let config = dtos::Config {
+            enforce_attested_connections,
+            ..contract.config()
+        };
+
+        // When
+        contract.update_config(config);
+
+        // Then
+        assert_eq!(contract.is_paused(), !enforce_attested_connections);
+    }
+
+    #[rstest]
     fn update_config__should_take_the_migration_genesis_hash_and_allow_its_compose_hashes_only_if_unset(
         #[values(None, Some(GenesisHash::MAINNET))] genesis_hash: Option<GenesisHash>,
         #[values(None, Some(primitives::test_utils::bogus_genesis_hash()))] migration_genesis_hash: Option<GenesisHash>,

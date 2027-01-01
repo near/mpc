@@ -13,6 +13,13 @@ use near_sdk::{
 const DATA_ID_REGISTER: u64 = 0;
 
 impl MpcContract {
+    /// Whether requests and responses are refused because the attestation of some participant is
+    /// invalid. Under [`crate::config::Config::enforce_attested_connections`] they aren't: only a
+    /// caller whose own attestation is invalid is refused.
+    pub(crate) fn is_paused(&self) -> bool {
+        !self.accept_requests && !self.config.enforce_attested_connections
+    }
+
     /// Common preconditions enforced on every user-facing request method (`sign`,
     /// `request_app_private_key`, `verify_foreign_transaction`):
     ///
@@ -70,10 +77,7 @@ impl MpcContract {
 
         // 4. Refuse the request if the contract is not currently accepting requests
         //    (e.g. because TEE validation has failed).
-        require!(
-            self.accept_requests,
-            TeeError::TeeValidationFailed.to_string()
-        );
+        require!(!self.is_paused(), TeeError::TeeValidationFailed.to_string());
 
         (domain_config, predecessor)
     }

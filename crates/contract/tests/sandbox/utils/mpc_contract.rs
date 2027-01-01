@@ -4,12 +4,16 @@ use crate::sandbox::utils::sandbox_mpc_contract::SandboxMpcContract;
 use crate::sandbox::utils::transactions::CallMpcContract;
 
 use super::transactions;
+use anyhow::Context as _;
 use mpc_primitives::hash::{LauncherImageHash, NodeImageHash, TeeVerifierCodeHash};
 use near_mpc_contract_interface::types::{
     Attestation, Config, Ed25519PublicKey, GovernanceThreshold, NodeInfo, Participants,
     ProtocolContractState, StoredAttestation,
 };
-use near_workspaces::{Account, AccountId, result::ExecutionFinalResult, types::NearToken};
+use near_workspaces::{
+    Account, AccountId, Worker, network::Sandbox, result::ExecutionFinalResult, types::NearToken,
+};
+use test_utils::attestation;
 
 pub fn total_gas_fee(result: &ExecutionFinalResult) -> NearToken {
     result
@@ -61,22 +65,13 @@ pub async fn prepay_attestation_grants(
     beneficiary: &AccountId,
     grants: u32,
 ) -> anyhow::Result<ExecutionFinalResult> {
-    let fee = attestation_storage_fee(contract).await?;
+    let fee = contract.attestation_storage_fee().await?;
     let total = NearToken::from_yoctonear(fee.as_yoctonear() * u128::from(grants));
     payer
         .call_mpc(contract.id())
         .prepay_attestation_storage(beneficiary.clone(), grants, total)
         .await
         .map_err(Into::into)
-}
-
-pub async fn attestation_storage_fee(contract: &SandboxMpcContract) -> anyhow::Result<NearToken> {
-    let fee = contract
-        .config()
-        .await?
-        .value
-        .attestation_storage_fee_millinear;
-    Ok(NearToken::from_millinear(u128::from(fee)))
 }
 
 /// Prepays one grant, then submits. For a first submission; a re-attestation of a key the
@@ -105,6 +100,50 @@ pub async fn submit_participant_info(
         .submit_participant_info(attestation.clone(), tls_key.clone())
         .await
         .map_err(Into::into)
+}
+
+/// Replaces the attestation of a participant with one that has expired on return.
+pub async fn let_attestation_expire(
+    participant: &Account,
+    contract: &SandboxMpcContract,
+    worker: &Worker<Sandbox>,
+) -> anyhow::Result<()> {
+    const ATTESTATION_EXPIRY_SECONDS: u64 = 5;
+    // 100 blocks reliably advances the block timestamp past the 5-second expiry window.
+    const BLOCKS_TO_FAST_FORWARD: u64 = 100;
+
+    let block_time = async || {
+        let block = worker.view_block().await?;
+        anyhow::Ok(block.timestamp() / 1_000_000_000)
+    };
+    let expiry = block_time().await? + ATTESTATION_EXPIRY_SECONDS;
+    submit_participant_info(
+        participant,
+        contract,
+        &Attestation::Mock(attestation::mock_expiring_at(expiry)),
+        &participant_tls_key(participant, contract).await?,
+    )
+    .await?
+    .into_result()?;
+    worker.fast_forward(BLOCKS_TO_FAST_FORWARD).await?;
+    anyhow::ensure!(
+        block_time().await? > expiry,
+        "fast-forwarding should go past the expiry"
+    );
+    Ok(())
+}
+
+pub async fn participant_tls_key(
+    participant: &Account,
+    contract: &SandboxMpcContract,
+) -> anyhow::Result<Ed25519PublicKey> {
+    get_participants(contract)
+        .await?
+        .participants
+        .into_iter()
+        .find(|(account_id, _, _)| account_id == participant.id())
+        .map(|(_, _, info)| info.tls_public_key)
+        .context("the account should be a participant")
 }
 
 pub async fn tee_verifier_account_id(contract: &SandboxMpcContract) -> AccountId {

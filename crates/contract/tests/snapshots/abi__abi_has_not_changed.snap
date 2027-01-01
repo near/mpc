@@ -2029,6 +2029,10 @@ expression: abi
                       [
                         "migration_genesis_hash",
                         "Option<GenesisHash>"
+                      ],
+                      [
+                        "enforce_attested_connections",
+                        "bool"
                       ]
                     ]
                   },
@@ -2100,6 +2104,9 @@ expression: abi
                       },
                       "elements": "u8"
                     }
+                  },
+                  "bool": {
+                    "Primitive": 1
                   },
                   "u64": {
                     "Primitive": 8
@@ -2241,7 +2248,7 @@ expression: abi
       },
       {
         "name": "verify_tee",
-        "doc": " Verifies whether every current participant has an accepted TEE state and returns the\n result. While one does not, the contract stops accepting new signature requests or\n responses. No participant is removed: requests resume once every participant has an\n accepted TEE state again, or once a vote replaces the participant set.\n Also retires launcher hashes that no current participant uses (see\n [`dtos::Config::launcher_hash_unused_ttl_seconds`]).",
+        "doc": " Verifies whether every current participant has an accepted TEE state and returns the\n result. While one does not, the contract stops accepting new signature requests or\n responses, unless [`dtos::Config::enforce_attested_connections`] is set. No participant is\n removed: requests resume once every participant has an accepted TEE state again, or once a\n vote replaces the participant set.\n Also retires launcher hashes that no current participant uses (see\n [`dtos::Config::launcher_hash_unused_ttl_seconds`]).",
         "kind": "call",
         "result": {
           "serialization_type": "json",
@@ -3239,6 +3246,7 @@ expression: abi
             "clean_invalid_attestations_tera_gas",
             "clean_tee_status_tera_gas",
             "cleanup_orphaned_node_migrations_tera_gas",
+            "enforce_attested_connections",
             "fail_attestation_submission_tera_gas",
             "fail_on_timeout_tera_gas",
             "key_event_timeout_blocks",
@@ -3294,6 +3302,10 @@ expression: abi
               "type": "integer",
               "format": "uint64",
               "minimum": 0.0
+            },
+            "enforce_attested_connections": {
+              "description": "Whether nodes close P2P connections to peers that show no valid evidence of the code they run. While it is set, an invalid attestation doesn't pause requests and responses for everyone: the contract refuses only that node's responses, and its key generation and resharing calls. Set it only once every allowed node image supports it, since older ones keep such connections open.",
+              "type": "boolean"
             },
             "fail_attestation_submission_tera_gas": {
               "description": "Prepaid gas for a `fail_attestation_submission` call.",
@@ -4005,6 +4017,13 @@ expression: abi
               ],
               "format": "uint64",
               "minimum": 0.0
+            },
+            "enforce_attested_connections": {
+              "description": "See [`Config::enforce_attested_connections`].",
+              "type": [
+                "boolean",
+                "null"
+              ]
             },
             "fail_attestation_submission_tera_gas": {
               "description": "Prepaid gas for a `fail_attestation_submission` call.",

@@ -277,8 +277,9 @@ impl MpcContract {
 
     /// Verifies whether every current participant has an accepted TEE state and returns the
     /// result. While one does not, the contract stops accepting new signature requests or
-    /// responses. No participant is removed: requests resume once every participant has an
-    /// accepted TEE state again, or once a vote replaces the participant set.
+    /// responses, unless [`dtos::Config::enforce_attested_connections`] is set. No participant is
+    /// removed: requests resume once every participant has an accepted TEE state again, or once a
+    /// vote replaces the participant set.
     /// Also retires launcher hashes that no current participant uses (see
     /// [`dtos::Config::launcher_hash_unused_ttl_seconds`]).
     #[handle_result]
@@ -309,7 +310,7 @@ impl MpcContract {
             }
             TeeValidationResult::Partial { .. } => {
                 self.accept_requests = false;
-                log!("Not accepting requests until all participants have an accepted Tee status");
+                log!("Not all participants have an accepted Tee status");
                 Ok(false)
             }
         }
@@ -1000,11 +1001,14 @@ mod tests {
         contract.assert_caller_is_attested_participant_and_protocol_active();
     }
 
-    #[test]
-    fn verify_tee__should_stop_requests_without_kicking_out_when_an_attestation_expired() {
+    #[rstest]
+    fn verify_tee__should_stop_requests_without_kicking_out_when_an_attestation_expired(
+        #[values(false, true)] enforce_attested_connections: bool,
+    ) {
         // Given
         let mut rng = StdRng::seed_from_u64(42);
         let mut contract = running_contract_with_expired_last_attestation(&mut rng);
+        contract.config.enforce_attested_connections = enforce_attested_connections;
         let state_before = contract.state();
 
         // When

@@ -460,9 +460,7 @@ pub async fn prepay_and_submit_attestations(
     accounts: &[Account],
     participants: &Participants,
 ) {
-    let fee = utils::mpc_contract::attestation_storage_fee(contract)
-        .await
-        .unwrap();
+    let fee = contract.attestation_storage_fee().await.unwrap();
     transactions::execute_async_handle_calls(accounts, contract, |handle| async move {
         let account_id = handle.caller().0.id().clone();
         handle.prepay_attestation_storage(account_id, 1, fee).await

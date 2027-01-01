@@ -45,8 +45,9 @@ These gauges say whether that happened:
 The node runs in trusted hardware and proves this by submitting an attestation
 on chain. If it stops doing so, the attestation eventually expires and the
 contract stops accepting signature requests until the node attests again or a
-vote removes it from the participant set. These gauges tell you how much runway
-is left:
+vote removes it from the participant set. With `enforce_attested_connections` set
+in its config, the contract refuses only this node instead. These gauges tell you
+how much runway is left:
 
 | Metric | What it tracks | When to worry |
 | --- | --- | --- |

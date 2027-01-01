@@ -1,12 +1,11 @@
 use crate::sandbox::common::SandboxTestSetup;
 use mpc_contract::primitives::test_utils;
-use near_mpc_contract_interface::types::BlockCount;
+use near_mpc_contract_interface::types::{BlockCount, InitConfig};
 use rand::{SeedableRng, rngs::StdRng};
 
-#[tokio::test]
-async fn contract_configuration_can_be_set_on_initialization() {
-    let mut rng = StdRng::seed_from_u64(42);
-    let init_config = near_mpc_contract_interface::types::InitConfig {
+/// Sets every field, and no two of the same type to the same value.
+pub fn full_init_config() -> InitConfig {
+    InitConfig {
         attestation_storage_fee_millinear: Some(20),
         key_event_timeout_blocks: Some(BlockCount::from(11)),
         tee_upgrade_deadline_duration_seconds: Some(22),
@@ -26,7 +25,14 @@ async fn contract_configuration_can_be_set_on_initialization() {
         verifier_tera_gas: Some(15),
         resolve_verification_tera_gas: Some(16),
         launcher_hash_unused_ttl_seconds: Some(14 * 24 * 60 * 60),
-    };
+        enforce_attested_connections: Some(true),
+    }
+}
+
+#[tokio::test]
+async fn contract_configuration_can_be_set_on_initialization() {
+    let mut rng = StdRng::seed_from_u64(42);
+    let init_config = full_init_config();
 
     let SandboxTestSetup {
         worker: _worker,
