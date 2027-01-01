@@ -35,7 +35,7 @@ pub struct ConnectionEvidence {
 }
 
 impl ConnectionEvidence {
-    /// `attestation` has to be over [`ReportDataV2`] with the public key of `boot_key`.
+    /// The [`Attestation`] has to be over [`ReportDataV2`] with the public key of this [`BootKey`].
     pub fn new(
         attestation: Attestation,
         boot_key: &BootKey,
@@ -52,8 +52,8 @@ impl ConnectionEvidence {
         }
     }
 
-    /// Checks the evidence of the peer at the `peer_role` end of the connection, which presented
-    /// `peer_tls_public_key` in the TLS handshake.
+    /// Checks the evidence of a peer, given its [`ConnectionRole`] and the key that it presented in
+    /// the TLS handshake.
     pub fn verify(
         &self,
         peer_tls_public_key: Ed25519PublicKey,
@@ -579,7 +579,7 @@ mod tests {
         })
     }
 
-    /// Flips every `step`-th bit of the encoding in turn, and returns what still decodes.
+    /// Flips bits of the encoding in turn, evenly spaced, and returns what still decodes.
     fn with_one_bit_flipped(
         evidence: &ConnectionEvidence,
         step: usize,
