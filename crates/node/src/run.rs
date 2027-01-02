@@ -398,6 +398,7 @@ where
     )
     .await?;
 
+    let accepted_tee_authority = tee_authority.kind();
     #[cfg(feature = "test-utils")]
     let tee_authority = if home_dir.join("invalid_evidence.flag").exists() {
         tracing::warn!("showing peers invalid evidence");
@@ -406,7 +407,7 @@ where
         tee_authority
     };
     let connection_attestor = ConnectionAttestor::start(
-        tee_authority.kind(),
+        accepted_tee_authority,
         tee_authority,
         &secrets.persistent_secrets.p2p_private_key.verifying_key(),
         indexer_api.allowlists_receiver.clone(),
