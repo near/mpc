@@ -377,7 +377,7 @@ where
         tx_sender: indexer_api.txn_sender.clone(),
         tls_public_key,
         account_public_key,
-        allowlists: indexer_api.allowlists_receiver.clone(),
+        evidence_policy: indexer_api.evidence_policy_receiver.clone(),
         stored_attestation: indexer_api.my_attestation_receiver.clone(),
     };
     tokio::spawn(remote_attestation::run_periodic_attestation_submission(
@@ -410,7 +410,7 @@ where
         accepted_tee_authority,
         tee_authority,
         &secrets.persistent_secrets.p2p_private_key.verifying_key(),
-        indexer_api.allowlists_receiver.clone(),
+        indexer_api.evidence_policy_receiver.clone(),
         &home_dir,
     )
     .await

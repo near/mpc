@@ -621,7 +621,7 @@ _Note_ - Each MPC node will periodically call the `verify_tee` every 2 days.
 
 If any participant fails this check (since it did not submit a remote attestation with the new MPC docker image hash), the contract stops accepting signing requests. No participant is removed automatically: requests resume once every participant attestation is valid again, or once a vote replaces the participant set.
 
-Once every allowed node image supports it, participants can vote to stop only that participant's node instead, by setting `enforce_attested_connections` in the contract's config. The contract then keeps accepting requests and refuses the responses, and the key generation and resharing calls, of each node whose own attestation is invalid, until that node attests again.
+Once every allowed node image supports it, participants can vote to stop only that participant's node instead, by setting `enforce_attested_connections` in the contract's config. The contract then keeps accepting requests and refuses the responses, and the key generation and resharing calls, of each node whose own attestation is invalid, until that node attests again. Nodes also show each other an attestation on every connection, and close it if the other's is invalid. Before they vote, participants can see in the [metrics of their nodes](../../guide/node-operator-metrics.md#evidence-between-nodes) whom this would cut off.
 
 # CVM Upgrades
 

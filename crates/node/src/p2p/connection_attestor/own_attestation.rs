@@ -2,6 +2,7 @@
 
 use super::CheckResult;
 use crate::{
+    indexer::tee::EvidencePolicy,
     metrics::networking_metrics::OWN_EVIDENCE_RENEWALS,
     network::wire_format::EvidenceFailure,
     tee::remote_attestation::{self, GenerateAttestation},
@@ -10,7 +11,7 @@ use borsh::BorshDeserialize;
 use mpc_attestation::{
     attestation::{Attestation, UnixSeconds, VerificationError, VerifiedAttestation},
     collateral::Collateral,
-    connection_evidence::{AllowlistsAtBlock, EvidenceError},
+    connection_evidence::EvidenceError,
     report_data::ReportData,
 };
 use std::{io, path::PathBuf, time::Duration};
@@ -28,7 +29,7 @@ const SETTLING_TIME: Duration = Duration::from_mins(1);
 pub(super) struct OwnAttestation<G> {
     generator: G,
     report_data: ReportData,
-    allowlists: watch::Receiver<AllowlistsAtBlock>,
+    policy: watch::Receiver<EvidencePolicy>,
     collateral_file: PathBuf,
     /// One that doesn't pass is only shown for want of any that does, so that peers can name the
     /// reason.
@@ -42,14 +43,14 @@ impl<G: GenerateAttestation + 'static> OwnAttestation<G> {
     pub(super) async fn keep(
         generator: G,
         report_data: ReportData,
-        allowlists: watch::Receiver<AllowlistsAtBlock>,
+        policy: watch::Receiver<EvidencePolicy>,
         collateral_file: PathBuf,
     ) -> watch::Receiver<Option<Attestation>> {
         let (shown, receiver) = watch::channel(None);
         let mut own_attestation = Self {
             generator,
             report_data,
-            allowlists,
+            policy,
             collateral_file,
             shown,
             expiry: None,
@@ -115,7 +116,7 @@ impl<G: GenerateAttestation + 'static> OwnAttestation<G> {
 
     /// Shows this [`Attestation`] from now on, unless the current one passes and expires no sooner.
     fn offer(&mut self, attestation: Attestation) -> Result<(), VerificationError> {
-        let allowlists = self.allowlists.borrow().clone();
+        let allowlists = self.policy.borrow().allowlists.clone();
         let verified = allowlists.verify(&attestation, self.report_data.clone());
         let expiry = verified.as_ref().ok().and_then(VerifiedAttestation::expiry);
         if !self.passes_for(Duration::ZERO) || expiry > self.expiry {
@@ -135,7 +136,7 @@ impl<G: GenerateAttestation + 'static> OwnAttestation<G> {
 
     /// Whether the attestation that is shown passes and has at least this long until it expires.
     fn passes_for(&self, duration: Duration) -> bool {
-        let now = self.allowlists.borrow().block_time;
+        let now = self.policy.borrow().allowlists.block_time;
         let then = UnixSeconds(now.0.saturating_add(duration.as_secs()));
         self.expiry
             .is_some_and(|expiry| !expiry.has_expired_at(then))
@@ -167,9 +168,11 @@ mod tests {
     use super::*;
     use mpc_attestation::{
         attestation::{DstackAttestation, MockAttestation},
+        connection_evidence::AllowlistsAtBlock,
         report_data::ReportDataV1,
     };
     use rstest::rstest;
+    use serial_test::serial;
     use std::{collections::VecDeque, sync::Mutex};
     use tee_authority::tee_authority::AttestationError;
     use test_utils::attestation::LATEST;
@@ -203,6 +206,7 @@ mod tests {
         vec![(0, Some(expiring_in(60))), (2, Some(MockAttestation::Invalid))]
     )]
     #[tokio::test(start_paused = true)]
+    #[serial(own_evidence_renewals)]
     async fn keep__should_renew_the_attestation(
         #[case] generated: [Option<MockAttestation>; 3],
         #[case] shown_from_minute: Vec<(u64, Option<MockAttestation>)>,
@@ -216,7 +220,7 @@ mod tests {
         let mut shown = OwnAttestation::keep(
             generator,
             report_data(),
-            allowlists(),
+            policy(),
             directory.path().join("collateral"),
         )
         .await;
@@ -231,6 +235,7 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    #[serial(own_evidence_renewals)]
     async fn keep__should_count_how_renewals_pass_its_own_check() {
         // Given
         let directory = tempfile::tempdir().unwrap();
@@ -253,7 +258,7 @@ mod tests {
         OwnAttestation::keep(
             generator,
             report_data(),
-            allowlists(),
+            policy(),
             directory.path().join("collateral"),
         )
         .await;
@@ -274,6 +279,7 @@ mod tests {
     #[case::unreadable(vec![42; 100], false, None)]
     #[case::unreadable_but_a_server_answers(vec![42; 100], true, Some(LATEST.collateral()))]
     #[tokio::test]
+    #[serial(own_evidence_renewals)]
     async fn keep__should_reuse_the_collateral_on_disk(
         #[case] stored: Vec<u8>,
         #[case] server_answers: bool,
@@ -288,7 +294,7 @@ mod tests {
         let shown = OwnAttestation::keep(
             DstackGenerator { server_answers },
             report_data(),
-            allowlists(),
+            policy(),
             collateral_file,
         )
         .await;
@@ -301,6 +307,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial(own_evidence_renewals)]
     async fn keep__should_store_the_collateral_that_it_fetched() {
         // Given
         let directory = tempfile::tempdir().unwrap();
@@ -312,7 +319,7 @@ mod tests {
                 server_answers: true,
             },
             report_data(),
-            allowlists(),
+            policy(),
             collateral_file.clone(),
         )
         .await;
@@ -379,21 +386,24 @@ mod tests {
         ReportDataV1::new(LATEST.p2p_tls_key(), LATEST.account_key()).into()
     }
 
-    /// Their time moves along with the clock of the test.
-    fn allowlists() -> watch::Receiver<AllowlistsAtBlock> {
-        let (sender, allowlists) = watch::channel(AllowlistsAtBlock {
-            block_time: UnixSeconds(LATEST.valid_timestamp),
-            node_image_hashes: vec![LATEST.image_digest()],
-            launcher_compose_hashes: vec![LATEST.launcher_compose_digest()],
-            os_measurements: vec![LATEST.measurements],
+    /// Its time moves along with the clock of the test.
+    fn policy() -> watch::Receiver<EvidencePolicy> {
+        let (sender, policy) = watch::channel(EvidencePolicy {
+            allowlists: AllowlistsAtBlock {
+                block_time: UnixSeconds(LATEST.valid_timestamp),
+                node_image_hashes: vec![LATEST.image_digest()],
+                launcher_compose_hashes: vec![LATEST.launcher_compose_digest()],
+                os_measurements: vec![LATEST.measurements],
+            },
+            enforced: false,
         });
         tokio::spawn(async move {
             loop {
                 time::sleep(Duration::from_secs(1)).await;
-                sender.send_modify(|allowlists| allowlists.block_time.0 += 1);
+                sender.send_modify(|policy| policy.allowlists.block_time.0 += 1);
             }
         });
-        allowlists
+        policy
     }
 
     fn expiring_in(seconds: u64) -> MockAttestation {

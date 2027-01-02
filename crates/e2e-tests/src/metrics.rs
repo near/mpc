@@ -28,6 +28,9 @@ pub const CKDS_QUEUE_ATTEMPTS: &str =
 pub const FAILOVER_LEADER_ATTEMPTS: &str = "mpc_failover_leader_attempts_total";
 
 pub const P2P_EVIDENCE_CHECKS: &str = "mpc_p2p_evidence_checks_total";
+pub const ATTESTED_CONNECTIONS_ENFORCED: &str = "mpc_attested_connections_enforced";
+/// Adds up to the number of nodes that a node is connected to, itself included.
+pub const NETWORK_LIVE_CONNECTIONS: &str = "mpc_network_live_connections";
 
 pub const INDEXER_LATEST_BLOCK_HEIGHT: &str = "mpc_indexer_latest_block_height";
 

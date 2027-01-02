@@ -2,8 +2,9 @@
 
 use super::CheckResult;
 use crate::{
-    metrics::networking_metrics::PEER_EVIDENCE, network::wire_format::EvidenceFailure,
-    primitives::ParticipantId, protocol_version::NetworkProtocolVersion,
+    indexer::tee::EvidencePolicy, metrics::networking_metrics::PEER_EVIDENCE,
+    network::wire_format::EvidenceFailure, primitives::ParticipantId,
+    protocol_version::NetworkProtocolVersion,
 };
 use mpc_attestation::{
     attestation::Attestation,
@@ -11,6 +12,7 @@ use mpc_attestation::{
 };
 use std::sync::{Arc, Mutex, Weak};
 use tokio::sync::watch;
+use tokio_util::sync::CancellationToken;
 
 /// Every P2P connection that is open, also those that a newer one from the same peer replaced.
 #[derive(Default)]
@@ -29,6 +31,7 @@ impl OpenConnections {
             peer_id,
             peer_version,
             attested_peer: Mutex::new(attested_peer),
+            closed: CancellationToken::new(),
         });
         let mut connections = self.0.lock().unwrap();
         connections.retain(|connection| connection.strong_count() > 0);
@@ -36,16 +39,16 @@ impl OpenConnections {
         connection
     }
 
-    /// Checks every connection again each time the node has read the allowlists, which also moves
-    /// the time.
+    /// Checks every connection again each time the node has read the policy, which also moves the
+    /// time.
     pub(super) async fn keep_rechecking(
         self: Arc<Self>,
-        mut allowlists: watch::Receiver<AllowlistsAtBlock>,
+        mut policy: watch::Receiver<EvidencePolicy>,
     ) {
-        while allowlists.changed().await.is_ok() {
-            let allowlists = allowlists.borrow_and_update().clone();
+        while policy.changed().await.is_ok() {
+            let policy = policy.borrow_and_update().clone();
             for connection in self.all() {
-                connection.recheck(&allowlists);
+                connection.recheck(&policy);
             }
         }
     }
@@ -87,23 +90,30 @@ pub struct OpenConnection {
     peer_version: NetworkProtocolVersion,
     /// [`None`] once a check has failed.
     attested_peer: Mutex<Option<AttestedPeer>>,
+    /// Cancelled when the connection has to close. The dialer also cancels it once it has closed.
+    pub closed: CancellationToken,
 }
 
 impl OpenConnection {
-    /// Ends the pass of the connection if its evidence has expired or its code is no longer allowed.
-    pub(super) fn recheck(&self, allowlists: &AllowlistsAtBlock) {
+    /// Ends the pass of the connection if its evidence has expired or its code is no longer
+    /// allowed. If the policy is enforced, a connection that isn't passing has to close.
+    pub(super) fn recheck(&self, policy: &EvidencePolicy) {
         let mut attested_peer = self.attested_peer.lock().unwrap();
-        let Some(Err(error)) = attested_peer.as_ref().map(|peer| peer.recheck(allowlists)) else {
-            return;
-        };
-        *attested_peer = None;
-
-        let can_refresh = self.peer_version.supports(NetworkProtocolVersion::Feb2027);
-        let result = match error {
-            EvidenceError::InvalidQuote if !can_refresh => CheckResult::OldVersion,
-            _ => CheckResult::Failed(error.into()),
-        };
-        super::record(self.peer_id, PEER_EVIDENCE, result);
+        let result = attested_peer
+            .as_ref()
+            .map(|peer| peer.recheck(&policy.allowlists));
+        if let Some(Err(error)) = result {
+            *attested_peer = None;
+            let can_refresh = self.peer_version.supports(NetworkProtocolVersion::Feb2027);
+            let result = match error {
+                EvidenceError::InvalidQuote if !can_refresh => CheckResult::OldVersion,
+                _ => CheckResult::Failed(error.into()),
+            };
+            super::record(self.peer_id, PEER_EVIDENCE, result);
+        }
+        if policy.enforced && attested_peer.is_none() {
+            self.closed.cancel();
+        }
     }
 
     /// Returns [`None`] if the connection isn't passing.
@@ -237,12 +247,16 @@ mod tests {
         let peer_id = tests::unique_peer_id();
         let connection = connections.add(peer_id, peer_version, Some(attested_at(BLOCK_TIME)));
         drop(connections.add(peer_id, peer_version, Some(attested_at(BLOCK_TIME))));
-        let (sender, receiver) = watch::channel(allowlists(BLOCK_TIME));
+        let policy = |allowlists| EvidencePolicy {
+            allowlists,
+            enforced: false,
+        };
+        let (sender, receiver) = watch::channel(policy(allowlists(BLOCK_TIME)));
         tokio::spawn(connections.clone().keep_rechecking(receiver));
 
         // When
         for _ in 0..2 {
-            sender.send_replace(changed.clone());
+            sender.send_replace(policy(changed.clone()));
             time::sleep(Duration::from_millis(1)).await;
         }
 

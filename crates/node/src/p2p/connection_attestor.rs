@@ -8,6 +8,7 @@ pub(super) use open_connections::OpenConnection;
 
 use crate::{
     home_paths,
+    indexer::tee::EvidencePolicy,
     metrics::networking_metrics::{EVIDENCE_CHECKS, OWN_EVIDENCE, PEER_EVIDENCE},
     network::wire_format::EvidenceFailure,
     primitives::ParticipantId,
@@ -20,8 +21,8 @@ use ed25519_dalek::VerifyingKey;
 use mpc_attestation::{
     attestation::Attestation,
     connection_evidence::{
-        AllowlistsAtBlock, AttestedPeer, BootKey, ConnectionEvidence, ConnectionRole,
-        EXPORTER_LABEL, ExporterValue, TeeAuthorityKind,
+        AttestedPeer, BootKey, ConnectionEvidence, ConnectionRole, EXPORTER_LABEL, ExporterValue,
+        TeeAuthorityKind,
     },
     report_data::{Ed25519PublicKey, ReportDataV2},
 };
@@ -49,7 +50,7 @@ pub struct ConnectionAttestor {
     tee_authority: TeeAuthorityKind,
     /// Binds the boot key. [`None`] until the node gets one.
     attestation: watch::Receiver<Option<Attestation>>,
-    allowlists: watch::Receiver<AllowlistsAtBlock>,
+    policy: watch::Receiver<EvidencePolicy>,
     open_connections: Arc<OpenConnections>,
 }
 
@@ -60,7 +61,7 @@ impl ConnectionAttestor {
         tee_authority: TeeAuthorityKind,
         generator: impl GenerateAttestation + 'static,
         tls_public_key: &VerifyingKey,
-        allowlists: watch::Receiver<AllowlistsAtBlock>,
+        policy: watch::Receiver<EvidencePolicy>,
         home_dir: &Path,
     ) -> Self {
         let boot_key = BootKey::generate(&mut UnwrapErr(SysRng));
@@ -68,26 +69,26 @@ impl ConnectionAttestor {
         let attestation = OwnAttestation::keep(
             generator,
             report_data.into(),
-            allowlists.clone(),
+            policy.clone(),
             home_paths::evidence_collateral_file(home_dir),
         )
         .await;
-        Self::new(boot_key, tee_authority, attestation, allowlists)
+        Self::new(boot_key, tee_authority, attestation, policy)
     }
 
     fn new(
         boot_key: BootKey,
         tee_authority: TeeAuthorityKind,
         attestation: watch::Receiver<Option<Attestation>>,
-        allowlists: watch::Receiver<AllowlistsAtBlock>,
+        policy: watch::Receiver<EvidencePolicy>,
     ) -> Self {
         let open_connections = Arc::<OpenConnections>::default();
-        tokio::spawn(open_connections.clone().keep_rechecking(allowlists.clone()));
+        tokio::spawn(open_connections.clone().keep_rechecking(policy.clone()));
         Self {
             boot_key,
             tee_authority,
             attestation,
-            allowlists,
+            policy,
             open_connections,
         }
     }
@@ -101,15 +102,16 @@ impl ConnectionAttestor {
 
     /// Takes over the renewed [`Attestation`] that the peer sent over this [`OpenConnection`].
     pub(super) fn refresh(&self, connection: &OpenConnection, attestation: &Attestation) {
-        let allowlists = self.allowlists.borrow().clone();
+        let allowlists = self.policy.borrow().allowlists.clone();
         self.open_connections
             .refresh(connection, attestation, &allowlists);
     }
 
     /// Exchanges evidence with the peer over a new connection, and records how the check went at
-    /// both ends. Evidence that fails its check is only reported. The call fails if the peer
-    /// doesn't complete the exchange, since the stream can't carry anything else after that. Keep
-    /// the result for as long as the connection is open.
+    /// both ends. Evidence that fails its check is only reported, unless participants voted to
+    /// enforce it: then the call fails. It also fails if the peer doesn't complete the exchange,
+    /// since the stream can't carry anything else after that. Keep the result for as long as the
+    /// connection is open.
     pub(super) async fn exchange_evidence(
         &self,
         stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
@@ -119,7 +121,7 @@ impl ConnectionAttestor {
     ) -> Result<Arc<OpenConnection>, ExchangeError> {
         if !peer_version.supports(NetworkProtocolVersion::Jan2027) {
             record(peer_id, PEER_EVIDENCE, CheckResult::OldVersion);
-            return Ok(self.open_connections.add(peer_id, peer_version, None));
+            return self.open(peer_id, peer_version, None);
         }
         let result = self
             .exchange(stream, session, peer_id)
@@ -129,12 +131,9 @@ impl ConnectionAttestor {
         match result {
             Err(ExchangeError::TimedOut) => record(peer_id, PEER_EVIDENCE, CheckResult::TimedOut),
             Err(ExchangeError::Oversized) => record(peer_id, PEER_EVIDENCE, CheckResult::Oversized),
-            Ok(_) | Err(ExchangeError::Io(_)) => {}
+            Ok(_) | Err(ExchangeError::NotPassing | ExchangeError::Io(_)) => {}
         }
-        let connection = self.open_connections.add(peer_id, peer_version, result?);
-        // The allowlists may have changed between the check and the line above
-        connection.recheck(&self.allowlists.borrow());
-        Ok(connection)
+        self.open(peer_id, peer_version, result?)
     }
 
     async fn exchange(
@@ -166,8 +165,29 @@ impl ConnectionAttestor {
         if peer_verdict.is_ok() {
             let own_result = own_verdict.map_or(CheckResult::Unknown, EvidenceVerdict::into);
             record(peer_id, OWN_EVIDENCE, own_result);
+            // The peer closes the connection, so this end must not take it for open
+            if self.policy.borrow().enforced && !matches!(own_result, CheckResult::Passed) {
+                return Err(ExchangeError::NotPassing);
+            }
         }
         Ok(checked.ok())
+    }
+
+    fn open(
+        &self,
+        peer_id: ParticipantId,
+        peer_version: NetworkProtocolVersion,
+        attested_peer: Option<AttestedPeer>,
+    ) -> Result<Arc<OpenConnection>, ExchangeError> {
+        let connection = self
+            .open_connections
+            .add(peer_id, peer_version, attested_peer);
+        // The policy may have changed since the check
+        connection.recheck(&self.policy.borrow());
+        if connection.closed.is_cancelled() {
+            return Err(ExchangeError::NotPassing);
+        }
+        Ok(connection)
     }
 
     fn check(
@@ -179,8 +199,8 @@ impl ConnectionAttestor {
             ConnectionRole::Dialer => ConnectionRole::Listener,
             ConnectionRole::Listener => ConnectionRole::Dialer,
         };
-        // A borrow would block the next update of the allowlists for as long as the check takes
-        let allowlists = self.allowlists.borrow().clone();
+        // A borrow would block the next update of the policy for as long as the check takes
+        let allowlists = self.policy.borrow().allowlists.clone();
         let attested_peer = evidence
             .ok_or(EvidenceFailure::Malformed)?
             .ok_or(EvidenceFailure::Missing)?
@@ -220,6 +240,8 @@ impl TlsSession {
 
 #[derive(Debug, thiserror::Error)]
 pub(super) enum ExchangeError {
+    #[error("the evidence of one end did not pass")]
+    NotPassing,
     #[error("the peer did not complete the exchange of evidence in time")]
     TimedOut,
     #[error("the peer announced more evidence than this node accepts")]
@@ -304,10 +326,12 @@ pub(super) mod tests {
     use mpc_attestation::{
         attestation::{MockAttestation, UnixSeconds},
         collateral::Collateral,
+        connection_evidence::AllowlistsAtBlock,
         report_data::ReportData,
     };
     use prometheus::core::Collector;
     use rstest::rstest;
+    use serial_test::serial;
     use std::{
         assert_matches,
         collections::BTreeMap,
@@ -335,19 +359,20 @@ pub(super) mod tests {
     type ListenerEnd = End<server::TlsStream<DuplexStream>>;
 
     #[tokio::test]
+    #[serial(own_evidence_renewals)]
     async fn start__should_attest_to_the_tls_key_and_the_boot_key() {
         // Given
         let home_dir = tempfile::tempdir().unwrap();
         let tls_public_key = SigningKey::from(DIALER_KEY).verifying_key();
         let generator = RecordingGenerator::default();
-        let (_, allowlists) = watch::channel(allowlists_at(BLOCK_TIME));
+        let (_, policy) = watch::channel(policy_at(BLOCK_TIME, false));
 
         // When
         let attestor = ConnectionAttestor::start(
             TeeAuthorityKind::Local,
             generator.clone(),
             &tls_public_key,
-            allowlists,
+            policy,
             home_dir.path(),
         )
         .await;
@@ -384,6 +409,7 @@ pub(super) mod tests {
     )]
     #[tokio::test]
     async fn exchange_evidence__should_record_the_check_at_both_ends(
+        #[values(false, true)] enforced: bool,
         #[case] dialer_authority: TeeAuthorityKind,
         #[case] listener_attestation: Option<MockAttestation>,
         #[case] result: &str,
@@ -392,10 +418,13 @@ pub(super) mod tests {
         // Given
         let (mut dialer, mut listener) = connect().await;
         let (dialer_id, listener_id) = (unique_peer_id(), unique_peer_id());
-        let dialer_attestor =
+        let (dialer_attestor, dialer_inputs) =
             ConnectionAttestor::with_mock(dialer_authority, Some(MockAttestation::Valid));
-        let listener_attestor =
+        let (listener_attestor, listener_inputs) =
             ConnectionAttestor::with_mock(TeeAuthorityKind::Local, listener_attestation);
+        for inputs in [&dialer_inputs, &listener_inputs] {
+            inputs.policy.send_replace(policy_at(BLOCK_TIME, enforced));
+        }
 
         // When
         let (dialer_result, listener_result) = tokio::join!(
@@ -414,7 +443,11 @@ pub(super) mod tests {
         );
 
         // Then
-        assert_matches!((dialer_result, listener_result), (Ok(_), Ok(_)));
+        let connected = result == "passed" || !enforced;
+        assert_eq!(
+            [dialer_result, listener_result].map(is_open),
+            [connected; 2]
+        );
         assert_eq!(recorded(listener_id), expected_record(recorded_by_dialer));
         assert_eq!(
             recorded(dialer_id),
@@ -513,14 +546,20 @@ pub(super) mod tests {
         );
     }
 
+    #[rstest]
     #[tokio::test]
-    async fn exchange_evidence__should_send_nothing_to_an_older_peer() {
+    async fn exchange_evidence__should_send_nothing_to_an_older_peer(
+        #[values(false, true)] enforced: bool,
+    ) {
         // Given
         let (mut dialer, mut listener) = connect().await;
         let peer_id = unique_peer_id();
+        let (attestor, inputs) =
+            ConnectionAttestor::with_mock(TeeAuthorityKind::Local, Some(MockAttestation::Valid));
+        inputs.policy.send_replace(policy_at(BLOCK_TIME, enforced));
 
         // When
-        let result = ConnectionAttestor::local()
+        let result = attestor
             .exchange_evidence(
                 &mut dialer.stream,
                 &dialer.session,
@@ -533,7 +572,7 @@ pub(super) mod tests {
         dialer.stream.shutdown().await.unwrap();
         let mut sent = vec![];
         listener.stream.read_to_end(&mut sent).await.unwrap();
-        assert_matches!(result, Ok(_));
+        assert_eq!(is_open(result), !enforced);
         assert_eq!(sent, Vec::<u8>::new());
         assert_eq!(
             recorded(peer_id),
@@ -541,37 +580,48 @@ pub(super) mod tests {
         );
     }
 
+    fn is_open(result: Result<Arc<OpenConnection>, ExchangeError>) -> bool {
+        match result {
+            Ok(_) => true,
+            Err(ExchangeError::NotPassing) => false,
+            Err(error) => panic!("the peer should complete the exchange: {error}"),
+        }
+    }
+
+    /// What a test can change about a [`ConnectionAttestor`].
+    pub struct Inputs {
+        pub attestation: watch::Sender<Option<Attestation>>,
+        pub policy: watch::Sender<EvidencePolicy>,
+    }
+
     impl ConnectionAttestor {
         /// Shows mock evidence that passes, and accepts such evidence.
         pub fn local() -> Self {
-            Self::with_mock(TeeAuthorityKind::Local, Some(MockAttestation::Valid))
+            Self::with_mock(TeeAuthorityKind::Local, Some(MockAttestation::Valid)).0
         }
 
-        fn with_mock(
+        pub fn with_mock(
             tee_authority: TeeAuthorityKind,
             attestation: Option<MockAttestation>,
-        ) -> Self {
-            let (_, attestation) = watch::channel(attestation.map(Attestation::Mock));
-            let (_, allowlists) = watch::channel(allowlists_at(BLOCK_TIME));
+        ) -> (Self, Inputs) {
             let boot_key = BootKey::generate(&mut UnwrapErr(SysRng));
-            Self::new(boot_key, tee_authority, attestation, allowlists)
-        }
-
-        /// Like [`Self::local`], with an attestation and allowlists that a test can change.
-        pub fn local_with_inputs() -> (
-            Self,
-            watch::Sender<Option<Attestation>>,
-            watch::Sender<AllowlistsAtBlock>,
-        ) {
             let (attestation_sender, attestation) =
-                watch::channel(Some(Attestation::Mock(MockAttestation::Valid)));
-            let (allowlists_sender, allowlists) = watch::channel(allowlists_at(BLOCK_TIME));
-            let boot_key = BootKey::generate(&mut UnwrapErr(SysRng));
+                watch::channel(attestation.map(Attestation::Mock));
+            let (policy_sender, policy) = watch::channel(policy_at(BLOCK_TIME, false));
             (
-                Self::new(boot_key, TeeAuthorityKind::Local, attestation, allowlists),
-                attestation_sender,
-                allowlists_sender,
+                Self::new(boot_key, tee_authority, attestation, policy),
+                Inputs {
+                    attestation: attestation_sender,
+                    policy: policy_sender,
+                },
             )
+        }
+    }
+
+    pub fn policy_at(block_time: u64, enforced: bool) -> EvidencePolicy {
+        EvidencePolicy {
+            allowlists: allowlists_at(block_time),
+            enforced,
         }
     }
 

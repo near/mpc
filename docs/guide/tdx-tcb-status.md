@@ -114,7 +114,7 @@ expires with the collateral of the last accepted one (Intel's earliest
 your node attests again or a vote removes it from the participant set. It
 becomes a network problem, not only yours, unless participants set
 `enforce_attested_connections` in the contract's config: then the contract
-refuses only your node.
+and the other nodes refuse only your node.
 
 ### Symptoms
 

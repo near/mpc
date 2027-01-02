@@ -4,13 +4,13 @@ use self::stats::IndexerStats;
 use anyhow::Context;
 use chain_gateway::ChainGateway;
 use handler::ChainBlockUpdate;
-use mpc_attestation::connection_evidence::AllowlistsAtBlock;
 use near_account_id::AccountId;
 use near_indexer::near_primitives::hash::CryptoHash;
 use near_mpc_contract_interface::client::MpcContractHandle;
 use near_mpc_contract_interface::types as dtos;
 use participants::ContractState;
 use std::sync::Arc;
+use tee::EvidencePolicy;
 use tokio::sync::{
     Mutex, {mpsc, watch},
 };
@@ -82,8 +82,8 @@ pub struct IndexerAPI<TransactionSender> {
     pub txn_sender: TransactionSender,
     /// Watcher that keeps track of [`dtos::AllowedMpcDockerImageHash`]es on the contract
     pub allowed_docker_images_receiver: watch::Receiver<Vec<dtos::AllowedMpcDockerImageHash>>,
-    /// The contract's allowlists at the last block read, seeded with the first successful read.
-    pub allowlists_receiver: watch::Receiver<AllowlistsAtBlock>,
+    /// The contract's policy at the last block read, seeded with the first successful read.
+    pub evidence_policy_receiver: watch::Receiver<EvidencePolicy>,
 
     pub my_migration_info_receiver: watch::Receiver<MigrationInfo>,
 

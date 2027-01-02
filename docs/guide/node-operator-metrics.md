@@ -46,8 +46,8 @@ The node runs in trusted hardware and proves this by submitting an attestation
 on chain. If it stops doing so, the attestation eventually expires and the
 contract stops accepting signature requests until the node attests again or a
 vote removes it from the participant set. With `enforce_attested_connections` set
-in its config, the contract refuses only this node instead. These gauges tell you
-how much runway is left:
+in its config, the contract and the other nodes refuse only this node instead.
+These gauges tell you how much runway is left:
 
 | Metric | What it tracks | When to worry |
 | --- | --- | --- |
@@ -59,18 +59,22 @@ how much runway is left:
 Every second, the node reads from the contract which node images, launchers and
 OS measurements are allowed, and the time of the block it reads them at. It
 checks its own attestation and the [evidence of its peers](#evidence-between-nodes)
-against both, and connects to no peer before the first read.
+against both, and connects to no peer before the first read. The same read includes
+`enforce_attested_connections`, which decides whether nodes act on evidence that fails.
 
 | Metric | What it tracks | When to worry |
 | --- | --- | --- |
-| `mpc_allowlist_read_failures_total` | reads that failed. Until one succeeds, the node goes by the lists and the time it read last. | should stay flat. While it grows, the node misses the changes that participants vote in. |
+| `mpc_allowlist_read_failures_total` | reads that failed. Until one succeeds, the node goes by the lists, the time and the setting it read last. | should stay flat. While it grows, the node misses the changes that participants vote in. |
 
 ## Evidence between nodes
 
 When two nodes connect, each shows the other what code it runs: an attestation,
 and a signature that ties it to this one connection. Each checks what it is shown
-against the [allowlists](#allowlists) and tells the other the result. For now,
-evidence that fails its check is only reported, and the connection stays open.
+against the [allowlists](#allowlists) and tells the other the result. Evidence that
+fails its check is reported, and the connection stays open unless participants set
+`enforce_attested_connections` in the contract's config. Then such a connection
+closes, as does one to a peer that shows no evidence, and the nodes try again every
+second.
 
 The node renews its attestation every hour, checks it the way its peers will, and
 shows the one that passes and expires last, also to the peers it is connected to.
@@ -83,6 +87,7 @@ a later check, has to connect again before the node takes its renewals.
 | Metric | What it tracks | When to worry |
 | --- | --- | --- |
 | `mpc_p2p_evidence_checks_total` | checks of this evidence by `peer_participant_id` and `result`. `evidence="peer"` counts this node's checks of that peer, `evidence="own"` what that peer said about this node when they connected, if its own evidence passed. | any `result` but `passed`, and the two below that can be normal. With `own`, this node needs attention, with `peer` usually the other one. |
+| `mpc_attested_connections_enforced` | `1` while this node closes connections whose evidence didn't pass | differs from the contract's config for more than a minute, since the node then goes by an old state of the contract. |
 | `mpc_p2p_own_evidence_renewals_total` | renewed attestations by `result` of this node's own check. | any `result` but `passed`, if it repeats. Peers will report this node as well once the attestation that it still shows expires. |
 
 | `result` | Meaning |
