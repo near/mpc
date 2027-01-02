@@ -218,6 +218,10 @@ BorshSchemaContainer {
                         "migration_genesis_hash",
                         "Option<GenesisHash>",
                     ),
+                    (
+                        "enforce_attested_connections",
+                        "bool",
+                    ),
                 ],
             ),
         },

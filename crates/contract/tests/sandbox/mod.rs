@@ -1,5 +1,6 @@
 pub mod contract_configuration;
 pub mod duplicate_requests_fan_out;
+pub mod enforcement;
 pub mod foreign_chain_request;
 pub mod mainnet_protocol;
 pub mod participants_gas;

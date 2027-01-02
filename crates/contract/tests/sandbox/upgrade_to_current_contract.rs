@@ -2,7 +2,7 @@
 
 use crate::sandbox::utils;
 use crate::sandbox::{
-    common,
+    common, contract_configuration,
     utils::{
         consts::PARTICIPANT_LEN,
         contract_build,
@@ -141,6 +141,44 @@ async fn back_compatibility_without_state(
     anyhow::bail!(
         "❌Back compatibility check failed: state() call doesnt work after migration(). Probably you should introduce new logic to the `migrate()` method."
     )
+}
+
+#[rstest]
+#[tokio::test]
+async fn migrate__should_keep_the_config_and_leave_enforcement_off(
+    #[values(Network::Mainnet, Network::Testnet)] network: Network,
+) {
+    // Given
+    let mut rng = StdRng::seed_from_u64(42);
+    let worker = test_utils::sandbox::start_sandbox().await.unwrap();
+    let contract = deploy_old(&worker, network).await.unwrap();
+    let (_, participants) = common::gen_accounts(&worker, PARTICIPANT_LEN, &mut rng).await;
+    common::init_contract(
+        &contract,
+        common::make_threshold_params(&participants),
+        Some(contract_configuration::full_init_config()),
+    )
+    .await;
+    let mut expected = config_json(&contract).await;
+    expected["enforce_attested_connections"] = false.into();
+
+    // When
+    upgrade_to_new(&contract).await.unwrap();
+    migrate_and_assert_contract_code(&contract).await.unwrap();
+
+    // Then
+    assert_eq!(config_json(&contract).await, expected);
+}
+
+/// The config with the fields that the deployed contract has, which can be an older one.
+async fn config_json(contract: &SandboxMpcContract) -> serde_json::Value {
+    contract
+        .as_account()
+        .view(contract.id(), method_names::CONFIG)
+        .await
+        .unwrap()
+        .json()
+        .unwrap()
 }
 
 /// The contract stores attestations of non-participants too, so the upgrade under test

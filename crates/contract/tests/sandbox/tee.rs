@@ -726,9 +726,6 @@ async fn verify_tee__should_stop_signing_without_kicking_out_when_an_attestation
     // Given
     let mut rng = StdRng::seed_from_u64(42);
     const PARTICIPANT_COUNT: usize = 3;
-    const ATTESTATION_EXPIRY_SECONDS: u64 = 5;
-    // 100 blocks reliably advances the block timestamp past the 5-second expiry window.
-    const BLOCKS_TO_FAST_FORWARD: u64 = 100;
 
     let SandboxTestSetup {
         worker,
@@ -743,29 +740,12 @@ async fn verify_tee__should_stop_signing_without_kicking_out_when_an_attestation
 
     let initial_participants =
         utils::mpc_contract::assert_running_return_participants(&contract).await?;
-    let expiry_timestamp =
-        worker.view_block().await?.timestamp() / 1_000_000_000 + ATTESTATION_EXPIRY_SECONDS;
-    let target_account = &mpc_signer_accounts[PARTICIPANT_COUNT - 1];
-    let internal_participants: Participants = (&initial_participants).into_contract_type();
-    let target_info = internal_participants
-        .info(target_account.id())
-        .expect("target participant not found");
-    let submit_success = utils::mpc_contract::submit_participant_info(
-        target_account,
+    utils::mpc_contract::let_attestation_expire(
+        &mpc_signer_accounts[PARTICIPANT_COUNT - 1],
         &contract,
-        &Attestation::Mock(attestation::mock_expiring_at(expiry_timestamp)),
-        &target_info.tls_public_key,
+        &worker,
     )
-    .await?
-    .is_success();
-    assert!(submit_success, "failed to submit expiring attestation");
-
-    worker.fast_forward(BLOCKS_TO_FAST_FORWARD).await?;
-    let current_timestamp = worker.view_block().await?.timestamp() / 1_000_000_000;
-    assert!(
-        current_timestamp > expiry_timestamp,
-        "fast-forwarding {BLOCKS_TO_FAST_FORWARD} blocks was not enough: {current_timestamp} {expiry_timestamp}"
-    );
+    .await?;
 
     // When
     let verify_result = mpc_signer_accounts[0]

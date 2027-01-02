@@ -1077,7 +1077,7 @@ impl MpcCluster {
 
     /// Prepay one attestation-storage grant for a specific node's account, paid by its operator.
     pub async fn prepay_attestation_grant(&self, node_index: usize) -> anyhow::Result<()> {
-        let fee = attestation_storage_fee(&self.mpc_contract_handle).await?;
+        let fee = self.mpc_contract_handle.attestation_storage_fee().await?;
         let account_id = self.nodes[node_index].account_id().clone();
         let outcome = self
             .operator_client_for(node_index)
@@ -1394,15 +1394,6 @@ async fn prepay_attestation_grants(
     Ok(())
 }
 
-async fn attestation_storage_fee(
-    mpc_contract_handle: &MpcContractHandle<NearKitCaller<SigningNear<ExecutedOptimistic>>>,
-) -> anyhow::Result<NearToken> {
-    let config = mpc_contract_handle.config().await?.value;
-    Ok(NearToken::from_millinear(u128::from(
-        config.attestation_storage_fee_millinear,
-    )))
-}
-
 async fn init_contract(
     blockchain: &NearBlockchain,
     contract: &DeployedContract,
@@ -1456,7 +1447,7 @@ async fn init_contract(
         outcome.failure_message()
     );
 
-    let fee = attestation_storage_fee(mpc_contract_handle).await?;
+    let fee = mpc_contract_handle.attestation_storage_fee().await?;
     prepay_attestation_grants(blockchain, contract, fee, &near_keys, &attestation_grants).await?;
 
     for &i in &participant_indices {

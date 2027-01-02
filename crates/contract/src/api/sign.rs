@@ -96,7 +96,7 @@ impl MpcContract {
             return Err(InvalidState::ProtocolStateNotRunning.into());
         }
 
-        if !self.accept_requests {
+        if self.is_paused() {
             return Err(TeeError::TeeValidationFailed.into());
         }
 

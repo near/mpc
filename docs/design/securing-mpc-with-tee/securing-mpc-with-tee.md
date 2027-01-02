@@ -282,7 +282,7 @@ sequenceDiagram
 4. **Operator**: Restarts the CVM (see _Node Boot Flow_ for details).
 5. **MPC Node → Contract**:
    - If the node sends an updated remote attestation **within the required time period**, the contract validates and updates the node's attestation info.
-   - Otherwise, if the node does not comply, the contract stops accepting signature requests until the node attests again or a vote removes it from the participant set.
+   - Otherwise, if the node does not comply, the contract stops accepting signature requests until the node attests again or a vote removes it from the participant set (see [Participants with invalid attestation](#participants-with-invalid-attestation)).
 
 ## Adding a New Participant
 
@@ -380,8 +380,9 @@ pub struct Contract {
 
     /// Verifies whether every current participant has an accepted TEE state and returns the
     /// result. While one does not, the contract stops accepting new signature requests or
-    /// responses. No participant is removed: requests resume once every participant has an
-    /// accepted TEE state again, or once a vote replaces the participant set.
+    /// responses, unless `Config::enforce_attested_connections` is set. No participant is
+    /// removed: requests resume once every participant has an accepted TEE state again, or once a
+    /// vote replaces the participant set.
     pub fn verify_tee(&mut self) -> Result<bool, Error>
 }
 ```
@@ -619,6 +620,8 @@ After 7 days, any call to the contract API `verify_tee` will removing the old
 _Note_ - Each MPC node will periodically call the `verify_tee` every 2 days.
 
 If any participant fails this check (since it did not submit a remote attestation with the new MPC docker image hash), the contract stops accepting signing requests. No participant is removed automatically: requests resume once every participant attestation is valid again, or once a vote replaces the participant set.
+
+Once every allowed node image supports it, participants can vote to stop only that participant's node instead, by setting `enforce_attested_connections` in the contract's config. The contract then keeps accepting requests and refuses the responses, and the key generation and resharing calls, of each node whose own attestation is invalid, until that node attests again.
 
 # CVM Upgrades
 
