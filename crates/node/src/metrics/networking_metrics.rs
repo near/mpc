@@ -99,6 +99,15 @@ pub(crate) static TLS_HANDSHAKES: LazyLock<IntCounterVec> = LazyLock::new(|| {
     .unwrap()
 });
 
+pub(crate) static OWN_EVIDENCE_RENEWALS: LazyLock<IntCounterVec> = LazyLock::new(|| {
+    register_int_counter_vec!(
+        "mpc_p2p_own_evidence_renewals_total",
+        "New attestations for this node's own evidence, by the result of the node's own check",
+        &[LABEL_RESULT],
+    )
+    .unwrap()
+});
+
 pub(crate) static EVIDENCE_CHECKS: LazyLock<IntCounterVec> = LazyLock::new(|| {
     register_int_counter_vec!(
         "mpc_p2p_evidence_checks_total",

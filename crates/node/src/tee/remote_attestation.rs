@@ -15,6 +15,7 @@ use anyhow::Context;
 use backon::{BackoffBuilder, ExponentialBuilder, Retryable};
 use mpc_attestation::{
     attestation::{Attestation, VerificationError},
+    collateral::Collateral,
     connection_evidence::AllowlistsAtBlock,
     report_data::{ReportData, ReportDataV1},
 };
@@ -37,9 +38,11 @@ const STALE_LANDING_AGE_SECONDS: i64 =
     ATTESTATION_RESUBMISSION_INTERVAL.as_secs().cast_signed() * 3 / 2;
 
 pub(crate) trait GenerateAttestation: Send + Sync {
+    /// Fetches the collateral, unless the caller has some to reuse.
     fn generate_attestation(
         &self,
         report_data: ReportData,
+        collateral: Option<Collateral>,
     ) -> impl Future<Output = Result<Attestation, AttestationError>> + Send;
 }
 
@@ -47,8 +50,9 @@ impl GenerateAttestation for TeeAuthority {
     async fn generate_attestation(
         &self,
         report_data: ReportData,
+        collateral: Option<Collateral>,
     ) -> Result<Attestation, AttestationError> {
-        TeeAuthority::generate_attestation(self, report_data).await
+        TeeAuthority::generate_attestation(self, report_data, collateral).await
     }
 }
 
@@ -146,14 +150,8 @@ fn validate_remote_attestation(
 ) -> Result<(), VerificationError> {
     let expected_report_data: ReportData =
         ReportDataV1::new(*tls_public_key.as_bytes(), *account_public_key.as_bytes()).into();
-    attestation
-        .verify_locally(
-            expected_report_data.into(),
-            allowlists.block_time.0,
-            &allowlists.node_image_hashes,
-            &allowlists.launcher_compose_hashes,
-            &allowlists.os_measurements,
-        )
+    allowlists
+        .verify(attestation, expected_report_data)
         .map(|_| ())
 }
 
@@ -164,7 +162,7 @@ impl<T: TransactionSender + Clone, A: GenerateAttestation> AttestationSubmitter<
             *self.account_public_key.as_bytes(),
         )
         .into();
-        generate_attestation(&self.tee_authority, report_data).await
+        generate_attestation(&self.tee_authority, report_data, None).await
     }
 
     async fn submit_attestation(&self, attestation: Attestation) {
@@ -195,8 +193,11 @@ impl<T: TransactionSender + Clone, A: GenerateAttestation> AttestationSubmitter<
 pub(crate) async fn generate_attestation(
     generator: &impl GenerateAttestation,
     report_data: ReportData,
+    collateral: Option<Collateral>,
 ) -> Option<Attestation> {
-    let result = generator.generate_attestation(report_data).await;
+    let result = generator
+        .generate_attestation(report_data, collateral)
+        .await;
     MPC_TEE_ATTESTATION_ATTEMPTS_TOTAL
         .with_label_values(&[outcome_label(result.is_ok())])
         .inc();
@@ -324,6 +325,7 @@ mod tests {
         async fn generate_attestation(
             &self,
             _report_data: ReportData,
+            _collateral: Option<Collateral>,
         ) -> Result<Attestation, AttestationError> {
             self.attempts.fetch_add(1, Ordering::Relaxed);
             Err(AttestationError::InvalidEndpoint)
@@ -337,6 +339,7 @@ mod tests {
         async fn generate_attestation(
             &self,
             _report_data: ReportData,
+            _collateral: Option<Collateral>,
         ) -> Result<Attestation, AttestationError> {
             std::future::pending().await
         }
@@ -616,7 +619,7 @@ mod tests {
         let report_data: ReportData =
             ReportDataV1::new(*tls_public_key.as_bytes(), *account_public_key.as_bytes()).into();
         let attestation = TeeAuthority::from(config)
-            .generate_attestation(report_data)
+            .generate_attestation(report_data, None)
             .await
             .unwrap();
         validate_remote_attestation(

@@ -67,12 +67,9 @@ impl ConnectionEvidence {
             return Err(EvidenceError::MockUnderDstack);
         }
 
-        let accepted = self.attestation.verify_locally(
-            self.expected_report_data(peer_tls_public_key).into(),
-            allowlists.block_time.0,
-            &allowlists.node_image_hashes,
-            &allowlists.launcher_compose_hashes,
-            &allowlists.os_measurements,
+        let verified = allowlists.verify(
+            &self.attestation,
+            self.expected_report_data(peer_tls_public_key),
         )?;
 
         VerifyingKey::from_bytes(&self.boot_public_key)
@@ -84,7 +81,7 @@ impl ConnectionEvidence {
             })
             .map_err(|_| EvidenceError::InvalidSignature)?;
 
-        Ok(accepted.attestation)
+        Ok(verified)
     }
 
     fn expected_report_data(&self, tls_public_key: Ed25519PublicKey) -> ReportData {
@@ -138,6 +135,25 @@ pub struct AllowlistsAtBlock {
     pub node_image_hashes: Vec<NodeImageHash>,
     pub launcher_compose_hashes: Vec<LauncherDockerComposeHash>,
     pub os_measurements: Vec<ExpectedMeasurements>,
+}
+
+impl AllowlistsAtBlock {
+    /// Runs [`Attestation::verify_locally`] with these allowlists at the time of their block.
+    pub fn verify(
+        &self,
+        attestation: &Attestation,
+        expected_report_data: ReportData,
+    ) -> Result<VerifiedAttestation, VerificationError> {
+        attestation
+            .verify_locally(
+                expected_report_data.into(),
+                self.block_time.0,
+                &self.node_image_hashes,
+                &self.launcher_compose_hashes,
+                &self.os_measurements,
+            )
+            .map(|accepted| accepted.attestation)
+    }
 }
 
 /// The check that evidence failed. It leaves out the offending value, because the peer chose it
@@ -485,7 +501,7 @@ mod tests {
         .collect()
     )]
     #[case::one_field_cut_short(with_one_field_cut_short())]
-    fn verify_locally__should_not_accept_anything_else_after_a_change(
+    fn allowlists_at_block__should_not_accept_anything_else_after_a_change(
         #[case] changed: Vec<Attestation>,
     ) {
         // Given
@@ -497,18 +513,7 @@ mod tests {
         // When
         let mut accepted: Vec<_> = iter::once(&unchanged)
             .chain(&changed)
-            .filter_map(|attestation| {
-                attestation
-                    .verify_locally(
-                        report_data.clone().into(),
-                        allowlists.block_time.0,
-                        &allowlists.node_image_hashes,
-                        &allowlists.launcher_compose_hashes,
-                        &allowlists.os_measurements,
-                    )
-                    .ok()
-            })
-            .map(|accepted| accepted.attestation)
+            .filter_map(|attestation| allowlists.verify(attestation, report_data.clone()).ok())
             .collect();
         accepted.dedup();
 

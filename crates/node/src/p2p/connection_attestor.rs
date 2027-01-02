@@ -1,11 +1,14 @@
 //! The exchange of [`ConnectionEvidence`] that opens a P2P connection.
 
+mod own_attestation;
+
 use crate::{
+    home_paths,
     metrics::networking_metrics::{EVIDENCE_CHECKS, OWN_EVIDENCE, PEER_EVIDENCE},
     network::wire_format::EvidenceFailure,
     primitives::ParticipantId,
     protocol_version::NetworkProtocolVersion,
-    tee::remote_attestation::{self, GenerateAttestation},
+    tee::remote_attestation::GenerateAttestation,
 };
 use borsh::{BorshDeserialize, BorshSerialize};
 use derive_more::Display;
@@ -16,17 +19,16 @@ use mpc_attestation::{
         AllowlistsAtBlock, BootKey, ConnectionEvidence, ConnectionRole, EXPORTER_LABEL,
         ExporterValue, TeeAuthorityKind,
     },
-    report_data::{Ed25519PublicKey, ReportData, ReportDataV2},
+    report_data::{Ed25519PublicKey, ReportDataV2},
 };
 use mpc_tls::tls;
+use own_attestation::OwnAttestation;
 use rand::{rand_core::UnwrapErr, rngs::SysRng};
 use rustls::ConnectionCommon;
-use std::{io, time::Duration};
-use tee_authority::tee_authority::TeeAuthority;
+use std::{io, path::Path, time::Duration};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     sync::watch,
-    time,
 };
 use tokio_util::time::FutureExt;
 
@@ -34,9 +36,6 @@ const EXCHANGE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Evidence from a CVM takes up about 30 KB.
 const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
-
-const ATTESTATION_RENEWAL_INTERVAL: Duration = Duration::from_hours(1);
-const ATTESTATION_RETRY_INTERVAL: Duration = Duration::from_mins(1);
 
 /// Shows peers what code this process runs, and checks what code they run, when a connection
 /// opens.
@@ -51,17 +50,25 @@ pub struct ConnectionAttestor {
 impl ConnectionAttestor {
     /// Generates the boot key of this process and gets an attestation that binds it. When that
     /// fails, the node goes on without evidence and tries again in the background.
-    pub async fn start(
-        tee_authority: TeeAuthority,
+    pub(crate) async fn start(
+        tee_authority: TeeAuthorityKind,
+        generator: impl GenerateAttestation + 'static,
         tls_public_key: &VerifyingKey,
         allowlists: watch::Receiver<AllowlistsAtBlock>,
+        home_dir: &Path,
     ) -> Self {
         let boot_key = BootKey::generate(&mut UnwrapErr(SysRng));
         let report_data = ReportDataV2::new(tls_public_key.to_bytes(), boot_key.public_key());
         Self {
             boot_key,
-            tee_authority: tee_authority.kind(),
-            attestation: keep_attested(tee_authority, report_data.into()).await,
+            tee_authority,
+            attestation: OwnAttestation::keep(
+                generator,
+                report_data.into(),
+                allowlists.clone(),
+                home_paths::evidence_collateral_file(home_dir),
+            )
+            .await,
             allowlists,
         }
     }
@@ -224,33 +231,6 @@ fn record(peer_id: ParticipantId, evidence: &str, result: CheckResult) {
     }
 }
 
-/// Returns after the first attempt, and keeps renewing the attestation in the background, so that
-/// its collateral doesn't expire. An attempt that fails leaves the last attestation in place.
-async fn keep_attested(
-    generator: impl GenerateAttestation + 'static,
-    report_data: ReportData,
-) -> watch::Receiver<Option<Attestation>> {
-    let (sender, receiver) = watch::channel(
-        remote_attestation::generate_attestation(&generator, report_data.clone()).await,
-    );
-    tokio::spawn(async move {
-        loop {
-            let delay = if sender.borrow().is_some() {
-                ATTESTATION_RENEWAL_INTERVAL
-            } else {
-                ATTESTATION_RETRY_INTERVAL
-            };
-            time::sleep(delay).await;
-            let renewed =
-                remote_attestation::generate_attestation(&generator, report_data.clone()).await;
-            if renewed.is_some() {
-                sender.send_replace(renewed);
-            }
-        }
-    });
-    receiver
-}
-
 async fn send(
     writer: &mut (impl AsyncWrite + Unpin),
     message: &impl BorshSerialize,
@@ -283,12 +263,16 @@ mod tests {
     use super::*;
     use crate::protocol_version::CURRENT_PROTOCOL_VERSION;
     use ed25519_dalek::SigningKey;
-    use mpc_attestation::attestation::{MockAttestation, UnixSeconds};
+    use mpc_attestation::{
+        attestation::{MockAttestation, UnixSeconds},
+        collateral::Collateral,
+        report_data::ReportData,
+    };
     use prometheus::core::Collector;
     use rstest::rstest;
     use std::{
         assert_matches,
-        collections::{BTreeMap, VecDeque},
+        collections::BTreeMap,
         sync::{
             Arc, Mutex,
             atomic::{AtomicU32, Ordering},
@@ -300,7 +284,6 @@ mod tests {
 
     const DIALER_KEY: [u8; 32] = [1; 32];
     const LISTENER_KEY: [u8; 32] = [2; 32];
-    const REPORT_DATA_KEY: [u8; 32] = [3; 32];
     /// Smaller than any evidence, so that an end can't send its own without reading the peer's.
     const STREAM_BUFFER_BYTES: usize = 64;
 
@@ -311,6 +294,28 @@ mod tests {
 
     type DialerEnd = End<client::TlsStream<DuplexStream>>;
     type ListenerEnd = End<server::TlsStream<DuplexStream>>;
+
+    #[tokio::test]
+    async fn start__should_attest_to_the_tls_key_and_the_boot_key() {
+        // Given
+        let home_dir = tempfile::tempdir().unwrap();
+        let tls_public_key = SigningKey::from(DIALER_KEY).verifying_key();
+        let generator = RecordingGenerator::default();
+
+        // When
+        let attestor = ConnectionAttestor::start(
+            TeeAuthorityKind::Local,
+            generator.clone(),
+            &tls_public_key,
+            allowlists(),
+            home_dir.path(),
+        )
+        .await;
+
+        // Then
+        let expected = ReportDataV2::new(tls_public_key.to_bytes(), attestor.boot_key.public_key());
+        assert_eq!(*generator.0.lock().unwrap(), [expected.to_bytes()]);
+    }
 
     #[rstest]
     #[case::valid(
@@ -496,41 +501,6 @@ mod tests {
         );
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn keep_attested__should_retry_and_keep_the_last_attestation() {
-        // Given
-        let generator = ScriptedGenerator(Mutex::new(VecDeque::from([
-            None,
-            Some(MockAttestation::Valid),
-            None,
-            Some(MockAttestation::Invalid),
-        ])));
-        let report_data = ReportDataV2::new(REPORT_DATA_KEY, REPORT_DATA_KEY);
-
-        // When
-        let attestation = keep_attested(generator, report_data.into()).await;
-        let mut held = vec![held_mock(&attestation)];
-        for interval in [
-            ATTESTATION_RETRY_INTERVAL,
-            ATTESTATION_RENEWAL_INTERVAL,
-            ATTESTATION_RENEWAL_INTERVAL,
-        ] {
-            time::sleep(interval + Duration::from_millis(1)).await;
-            held.push(held_mock(&attestation));
-        }
-
-        // Then
-        assert_eq!(
-            held,
-            [
-                None,
-                Some(MockAttestation::Valid),
-                Some(MockAttestation::Valid),
-                Some(MockAttestation::Invalid),
-            ]
-        );
-    }
-
     impl ConnectionAttestor {
         /// Shows mock evidence that passes, and accepts such evidence.
         pub fn local() -> Self {
@@ -542,39 +512,38 @@ mod tests {
             attestation: Option<MockAttestation>,
         ) -> Self {
             let (_, attestation) = watch::channel(attestation.map(Attestation::Mock));
-            let (_, allowlists) = watch::channel(AllowlistsAtBlock {
-                block_time: UnixSeconds(1_800_000_000),
-                node_image_hashes: vec![],
-                launcher_compose_hashes: vec![],
-                os_measurements: vec![],
-            });
             Self {
                 boot_key: BootKey::generate(&mut UnwrapErr(SysRng)),
                 tee_authority,
                 attestation,
-                allowlists,
+                allowlists: allowlists(),
             }
         }
     }
 
-    struct ScriptedGenerator(Mutex<VecDeque<Option<MockAttestation>>>);
+    /// Keeps the report data that each attestation should bind.
+    #[derive(Clone, Default)]
+    struct RecordingGenerator(Arc<Mutex<Vec<[u8; 64]>>>);
 
-    impl GenerateAttestation for ScriptedGenerator {
+    impl GenerateAttestation for RecordingGenerator {
         async fn generate_attestation(
             &self,
-            _report_data: ReportData,
+            report_data: ReportData,
+            _collateral: Option<Collateral>,
         ) -> Result<Attestation, AttestationError> {
-            let next = self.0.lock().unwrap().pop_front().flatten();
-            next.map(Attestation::Mock)
-                .ok_or(AttestationError::InvalidEndpoint)
+            self.0.lock().unwrap().push(report_data.to_bytes());
+            Ok(Attestation::Mock(MockAttestation::Valid))
         }
     }
 
-    fn held_mock(attestation: &watch::Receiver<Option<Attestation>>) -> Option<MockAttestation> {
-        match attestation.borrow().clone() {
-            Some(Attestation::Mock(mock)) => Some(mock),
-            _ => None,
-        }
+    fn allowlists() -> watch::Receiver<AllowlistsAtBlock> {
+        let (_, allowlists) = watch::channel(AllowlistsAtBlock {
+            block_time: UnixSeconds(1_800_000_000),
+            node_image_hashes: vec![],
+            launcher_compose_hashes: vec![],
+            os_measurements: vec![],
+        });
+        allowlists
     }
 
     async fn connect() -> (DialerEnd, ListenerEnd) {

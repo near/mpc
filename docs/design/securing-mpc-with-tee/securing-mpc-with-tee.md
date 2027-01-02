@@ -461,6 +461,8 @@ Beyond the TDX quote itself, attestation requires PCCS-supplied collateral — T
 
 - **Freshness validation.** Collateral older than 31 days is rejected, just past Intel's 30-day re-issuance window. The threshold applies uniformly to `tcb_info.issueDate`, `qe_identity.issueDate`, and the PCK CRL `thisUpdate`. A stale response from one endpoint causes the node to fall back to the next.
 
+- **Collateral on disk.** The node keeps the collateral of the attestation that it shows other MPC nodes on disk, and uses it again after a restart, so that it can connect while no endpoint answers. That attestation has to pass the check that those nodes run on it, which rejects expired collateral.
+
 - **Freshness threshold is part of the attested image.** That value is hard-coded in the node binary rather than in operator config. Governance voters approve an image hash that already encodes this policy, so an operator cannot relax freshness without going through image-hash voting.
 
 - **Evaluation data set.** The fetch asks for Intel's `standard` TCB evaluation data set, the one the contract judges a submission against. Intel publishes sets ahead of promotion, the newest under `update=early` and each by its `tcbEvaluationDataNumber`; a node has no reason to submit collateral judged more strictly than the contract requires, so only the [`attestation-cli tcb-status`](../../../crates/attestation-cli/README.md#tcb-status) diagnostic fetches them, as advance warning that a coming promotion will demote the platform.

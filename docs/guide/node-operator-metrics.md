@@ -71,9 +71,13 @@ and a signature that ties it to this one connection. Each checks what it is show
 against the [allowlists](#allowlists) and tells the other the result. For now,
 evidence that fails its check is only reported, and the connection stays open.
 
+The node renews its attestation every hour, checks it the way its peers will, and
+shows the one that passes and expires last.
+
 | Metric | What it tracks | When to worry |
 | --- | --- | --- |
 | `mpc_p2p_evidence_checks_total` | checks of this evidence by `peer_participant_id` and `result`. `evidence="peer"` counts this node's checks of that peer, `evidence="own"` what that peer said about this node, if its own evidence passed. | any `result` but `passed`, and the two below that can be normal. With `own`, this node needs attention, with `peer` usually the other one. |
+| `mpc_p2p_own_evidence_renewals_total` | renewed attestations by `result` of this node's own check. | any `result` but `passed`, if it repeats. Peers will report this node as well once the attestation that it still shows expires. |
 
 | `result` | Meaning |
 | --- | --- |
@@ -336,6 +340,10 @@ increase(mpc_allowlist_read_failures_total[5m]) > 0  for 10m
 increase(mpc_p2p_evidence_checks_total{result!~"passed|old_version|mock_under_dstack"}[1h]) > 0
   or (mpc_p2p_evidence_checks_total{result!~"passed|old_version|mock_under_dstack"} > 0
       unless mpc_p2p_evidence_checks_total offset 1h)
+
+# Warn: this node's renewed attestations keep failing its own check. This fires while
+# its peers still accept an earlier one, up to 30 days before they don't.
+increase(mpc_p2p_own_evidence_renewals_total{result!="passed"}[3h]) > 0
 ```
 
 A `-1` expiry satisfies neither expiry alert, so a node holding an attestation

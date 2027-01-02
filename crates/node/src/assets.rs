@@ -739,7 +739,7 @@ mod tests {
     fn test_cold_queue() {
         let clock = FakeClock::default();
         let cond_value = Arc::new(AtomicI32::new(0));
-        let mut queue = ColdQueue::new(clock.clock(), |cond, val| val % 2 == *cond, {
+        let mut queue = ColdQueue::new(clock.clock(), |cond, val: &i32| val % 2 == *cond, {
             let cond_value = cond_value.clone();
             Arc::new(move || cond_value.load(Ordering::Relaxed))
         });
@@ -805,7 +805,7 @@ mod tests {
         let clock = FakeClock::default();
         let cond_value = Arc::new(AtomicI32::new(0));
         let cond_value_query_count = Arc::new(AtomicUsize::new(0));
-        let queue = DoubleQueue::new(clock.clock(), |cond, val| val % 2 == *cond, {
+        let queue = DoubleQueue::new(clock.clock(), |cond, val: &i32| val % 2 == *cond, {
             let cond_value = cond_value.clone();
             let cond_value_query_count = cond_value_query_count.clone();
             Arc::new(move || {
@@ -852,7 +852,7 @@ mod tests {
         let clock = FakeClock::default();
         let cond_value = Arc::new(AtomicI32::new(0));
         let cond_value_query_count = Arc::new(AtomicUsize::new(0));
-        let queue = DoubleQueue::new(clock.clock(), |cond, val| val % 2 == *cond, {
+        let queue = DoubleQueue::new(clock.clock(), |cond, val: &i32| val % 2 == *cond, {
             let cond_value = cond_value.clone();
             let cond_value_query_count = cond_value_query_count.clone();
             Arc::new(move || {
@@ -1614,7 +1614,11 @@ mod tests {
     fn take_owned__should_wake_when_matching_take_drains_incompatible_asset() {
         // Given
         let clock = FakeClock::default();
-        let queue = DoubleQueue::new(clock.clock(), |cond, val| val % 2 == *cond, Arc::new(|| 0));
+        let queue = DoubleQueue::new(
+            clock.clock(),
+            |cond, val: &i32| val % 2 == *cond,
+            Arc::new(|| 0),
+        );
         let MaybeReady::Future(take_owned) = async_testing::run_future_once(queue.take_owned())
         else {
             panic!("take_owned should park on an empty queue");
@@ -1642,7 +1646,11 @@ mod tests {
     fn take_owned__should_wake_when_parked_matching_take_receives_incompatible_asset() {
         // Given
         let clock = FakeClock::default();
-        let queue = DoubleQueue::new(clock.clock(), |cond, val| val % 2 == *cond, Arc::new(|| 0));
+        let queue = DoubleQueue::new(
+            clock.clock(),
+            |cond, val: &i32| val % 2 == *cond,
+            Arc::new(|| 0),
+        );
         let MaybeReady::Future(take_owned) = async_testing::run_future_once(queue.take_owned())
         else {
             panic!("take_owned should park on an empty queue");

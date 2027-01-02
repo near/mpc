@@ -32,6 +32,11 @@ pub fn backup_encryption_key_file(home_dir: &Path) -> PathBuf {
     home_dir.join("backup_encryption_key.hex")
 }
 
+/// Collateral of the evidence that the node shows its peers.
+pub fn evidence_collateral_file(home_dir: &Path) -> PathBuf {
+    home_dir.join("evidence_collateral")
+}
+
 #[cfg(test)]
 #[expect(non_snake_case)]
 mod tests {

@@ -398,9 +398,11 @@ impl TeeAuthority {
         }
     }
 
+    /// Fetches the collateral, unless the caller has some to reuse.
     pub async fn generate_attestation(
         &self,
         report_data: ReportData,
+        collateral: Option<Collateral>,
     ) -> Result<Attestation, AttestationError> {
         match self {
             TeeAuthority::Local(config) => {
@@ -415,7 +417,8 @@ impl TeeAuthority {
                 Ok(Attestation::Mock(attestation))
             }
             TeeAuthority::Dstack(config) => {
-                self.generate_dstack_attestation(config, report_data).await
+                self.generate_dstack_attestation(config, report_data, collateral)
+                    .await
             }
         }
     }
@@ -424,6 +427,7 @@ impl TeeAuthority {
         &self,
         config: &DstackTeeAuthorityConfig,
         report_data: ReportData,
+        collateral: Option<Collateral>,
     ) -> Result<Attestation, AttestationError> {
         let endpoint = config
             .dstack_endpoint
@@ -455,9 +459,12 @@ impl TeeAuthority {
         let quote_bytes: Vec<u8> =
             hex::decode(&quote).map_err(|e| AttestationError::QuoteDecode(e.into()))?;
 
-        let collateral = Self::fetch_collateral(&config.pccs_endpoints, &quote_bytes)
-            .await
-            .map_err(AttestationError::CollateralFetch)?;
+        let collateral = match collateral {
+            Some(collateral) => collateral,
+            None => Self::fetch_collateral(&config.pccs_endpoints, &quote_bytes)
+                .await
+                .map_err(AttestationError::CollateralFetch)?,
+        };
 
         Ok(Attestation::Dstack(DstackAttestation::new(
             quote_bytes.into(),
@@ -770,11 +777,15 @@ where
 #[expect(non_snake_case)]
 mod tests {
     use super::*;
+    use axum::{Json, Router, routing};
     use mpc_attestation::report_data::ReportDataV1;
     use rstest::rstest;
+    use serde_json::json;
     use std::{
         assert_matches,
         cell::RefCell,
+        fs,
+        path::Path,
         rc::Rc,
         sync::{
             Arc,
@@ -782,7 +793,8 @@ mod tests {
         },
     };
 
-    use test_utils::attestation;
+    use test_utils::attestation::{self, LATEST};
+    use tokio::net::UnixListener;
 
     extern crate std;
 
@@ -798,7 +810,7 @@ mod tests {
         let authority =
             TeeAuthority::Local(LocalTeeAuthorityConfig::new(quote_verification_result));
         let attestation = authority
-            .generate_attestation(report_data.clone())
+            .generate_attestation(report_data.clone(), None)
             .await
             .unwrap();
         let timestamp_s = 0u64;
@@ -821,7 +833,7 @@ mod tests {
             ReportDataV1::new(attestation::p2p_tls_key(), attestation::account_key()).into();
 
         // When
-        let result = authority.generate_attestation(report_data).await;
+        let result = authority.generate_attestation(report_data, None).await;
 
         // Then
         assert_matches!(result, Err(AttestationError::DstackClientInfo(_)));
@@ -843,7 +855,7 @@ mod tests {
 
         // When
         let error = authority
-            .generate_attestation(report_data)
+            .generate_attestation(report_data, None)
             .await
             .unwrap_err();
 
@@ -863,6 +875,51 @@ mod tests {
             elapsed < all_timeouts + MAX_BACKOFF_DURATION,
             "the backoff between attempts should stay below the max backoff delay, got {elapsed:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn generate_attestation__should_ask_no_pccs_when_given_collateral() {
+        // Given
+        let socket_dir = tempfile::tempdir().unwrap();
+        let socket_path = socket_dir.path().join("dstack.sock");
+        serve_dstack(&socket_path);
+        let authority = TeeAuthority::Dstack(DstackTeeAuthorityConfig::new(
+            socket_path,
+            endpoints(&["https://unused.example/"]),
+        ));
+        let report_data = ReportDataV1::new(LATEST.p2p_tls_key(), LATEST.account_key()).into();
+
+        // When
+        let attestation = authority
+            .generate_attestation(report_data, Some(LATEST.collateral()))
+            .await
+            .unwrap();
+
+        // Then
+        assert_eq!(
+            serde_json::to_value(attestation).unwrap(),
+            serde_json::to_value(LATEST.dstack_attestation()).unwrap()
+        );
+    }
+
+    /// Answers the calls that a node makes to get a quote, with the quote of [`LATEST`].
+    fn serve_dstack(socket_path: &Path) {
+        let info = json!({
+            "tcb_info": fs::read_to_string(LATEST.asset_path("tcb_info.json")).unwrap(),
+            "app_id": "",
+            "instance_id": "",
+            "app_cert": "",
+            "app_name": "",
+            "device_id": "",
+            "key_provider_info": "",
+            "compose_hash": "",
+        });
+        let quote = json!({ "quote": hex::encode(Vec::from(LATEST.quote())), "event_log": "" });
+        let dstack = Router::new()
+            .route("/Info", routing::post(Json(info)))
+            .route("/GetQuote", routing::post(Json(quote)));
+        let listener = UnixListener::bind(socket_path).unwrap();
+        tokio::spawn(axum::serve(listener, dstack).into_future());
     }
 
     #[tokio::test]

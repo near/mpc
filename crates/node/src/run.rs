@@ -153,7 +153,7 @@ pub async fn run_mpc_node(mut config: StartConfig) -> anyhow::Result<()> {
     )
     .into();
 
-    let attestation = match tee_authority.generate_attestation(report_data).await {
+    let attestation = match tee_authority.generate_attestation(report_data, None).await {
         Ok(att) => {
             crate::metrics::MPC_TEE_ATTESTATION_ATTEMPTS_TOTAL
                 .with_label_values(&[crate::metrics::MPC_TEE_ATTESTATION_OUTCOME_SUCCESS])
@@ -398,6 +398,7 @@ where
     )
     .await?;
 
+    let accepted_tee_authority = tee_authority.kind();
     #[cfg(feature = "test-utils")]
     let tee_authority = if home_dir.join("invalid_evidence.flag").exists() {
         tracing::warn!("showing peers invalid evidence");
@@ -406,9 +407,11 @@ where
         tee_authority
     };
     let connection_attestor = ConnectionAttestor::start(
+        accepted_tee_authority,
         tee_authority,
         &secrets.persistent_secrets.p2p_private_key.verifying_key(),
         indexer_api.allowlists_receiver.clone(),
+        &home_dir,
     )
     .await
     .into();
