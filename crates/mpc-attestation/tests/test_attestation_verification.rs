@@ -114,17 +114,21 @@ fn validated_dstack_attestation_fails_reverification_when_expired(
         .attestation;
 
     // when
+    let expiry_time = fixture.collateral_dates().earliest_expiration_date;
     let re_verification_result = validated.re_verify(
-        fixture.collateral_dates().earliest_expiration_date + 1,
+        expiry_time + 1,
         &allowed_mpc_hashes,
         &allowed_launcher_hashes,
         &[fixture.measurements],
     );
 
     // then
-    assert_matches!(
+    assert_eq!(
         re_verification_result,
-        Err(VerificationError::Custom(msg)) if msg.contains("The attestation expired")
+        Err(VerificationError::ExpiredCertificate {
+            attestation_time: expiry_time + 1,
+            expiry_time,
+        })
     );
 }
 

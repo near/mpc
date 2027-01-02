@@ -301,10 +301,10 @@ impl VerifiedAttestation {
                 if UnixSeconds(*expiration_timestamp_seconds)
                     .has_expired_at(UnixSeconds(timestamp_seconds))
                 {
-                    return Err(VerificationError::Custom(format!(
-                        "The attestation expired at t = {:?}, time_now = {:?}",
-                        expiration_timestamp_seconds, timestamp_seconds
-                    )));
+                    return Err(VerificationError::ExpiredCertificate {
+                        attestation_time: timestamp_seconds,
+                        expiry_time: *expiration_timestamp_seconds,
+                    });
                 }
 
                 let () = verify_mpc_hash(mpc_image_hash, allowed_mpc_docker_image_hashes)?;

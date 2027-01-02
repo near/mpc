@@ -40,7 +40,7 @@ impl ReportDataVersion {
 }
 
 /// Binds the keys that a node keeps on disk, for the attestation it submits to the contract.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReportDataV1 {
     tls_public_key: Ed25519PublicKey,
     account_public_key: Ed25519PublicKey,
@@ -49,7 +49,7 @@ pub struct ReportDataV1 {
 /// Binds the TLS key to a boot key, which exists only in the memory of one node process, for the
 /// evidence that nodes send each other. It has a version of its own so that a quote over
 /// [`ReportDataV1`] can't pass for one over a boot key.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReportDataV2 {
     tls_public_key: Ed25519PublicKey,
     boot_public_key: Ed25519PublicKey,
@@ -158,7 +158,7 @@ fn lay_out(
     report_data
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReportData {
     V1(ReportDataV1),
     V2(ReportDataV2),

@@ -11,6 +11,7 @@ pub(crate) const OUTGOING_CONNECTION: &str = "outgoing";
 pub(crate) const PING_MESSAGE: &str = "ping";
 pub(crate) const INDEXER_HEIGHT_MESSAGE: &str = "indexer_height";
 pub(crate) const CONNECTED_PEERS_MESSAGE: &str = "connected_peers";
+pub(crate) const RENEWED_ATTESTATION_MESSAGE: &str = "renewed_attestation";
 pub(crate) const MPC_START_MESSAGE: &str = "mpc_start";
 pub(crate) const MPC_COMPUTATION_MESSAGE: &str = "mpc_computation";
 pub(crate) const MPC_ABORT_MESSAGE: &str = "mpc_abort";
@@ -111,7 +112,7 @@ pub(crate) static OWN_EVIDENCE_RENEWALS: LazyLock<IntCounterVec> = LazyLock::new
 pub(crate) static EVIDENCE_CHECKS: LazyLock<IntCounterVec> = LazyLock::new(|| {
     register_int_counter_vec!(
         "mpc_p2p_evidence_checks_total",
-        "Checks of the evidence that the two ends of a new P2P connection send each other",
+        "Checks of the evidence that the two ends of a P2P connection send each other",
         &[LABEL_PEER_PARTICIPANT_ID, LABEL_EVIDENCE, LABEL_RESULT],
     )
     .unwrap()

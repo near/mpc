@@ -10,7 +10,7 @@ use crate::primitives::{
 use crate::protocol_version::NetworkProtocolVersion;
 use borsh::{BorshDeserialize, BorshSerialize};
 use derive_more::Display;
-use mpc_attestation::connection_evidence::EvidenceError;
+use mpc_attestation::{attestation::Attestation, connection_evidence::EvidenceError};
 use near_indexer_primitives::CryptoHash;
 use near_mpc_contract_interface::types::KeyEventId;
 use std::fmt::Debug;
@@ -23,6 +23,7 @@ pub enum Packet {
     MpcMessage(MpcMessage) = 1,
     IndexerHeight(IndexerHeightMessage) = 2,
     ConnectedPeersInfo(ConnectedPeersInfo) = 3,
+    RenewedAttestation(Box<Attestation>) = 4,
 }
 
 impl Packet {
@@ -33,6 +34,7 @@ impl Packet {
                 NetworkProtocolVersion::Dec2025
             }
             Packet::ConnectedPeersInfo(_) => NetworkProtocolVersion::Oct2026,
+            Packet::RenewedAttestation(_) => NetworkProtocolVersion::Feb2027,
         }
     }
 }
@@ -224,6 +226,7 @@ mod tests {
         ParticipantId, UniqueId,
     };
     use borsh::BorshSerialize;
+    use mpc_attestation::attestation::{Attestation, MockAttestation};
     use mpc_primitives::domain::DomainId;
     use mpc_primitives::{AttemptId, EpochId};
     use near_indexer_primitives::CryptoHash;
@@ -279,6 +282,7 @@ mod tests {
                         (ParticipantId::from_raw(7), 20),
                     ]),
                 }),
+                Packet::RenewedAttestation(Attestation::Mock(MockAttestation::Valid).into()),
             ]),
             rows(&[
                 MpcMessageKind::Start(MpcStartMessage {

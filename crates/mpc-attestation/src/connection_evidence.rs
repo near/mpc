@@ -61,16 +61,10 @@ impl ConnectionEvidence {
         exporter_value: &ExporterValue,
         tee_authority: TeeAuthorityKind,
         allowlists: &AllowlistsAtBlock,
-    ) -> Result<VerifiedAttestation, EvidenceError> {
-        if let (TeeAuthorityKind::Dstack, Attestation::Mock(_)) = (tee_authority, &self.attestation)
-        {
-            return Err(EvidenceError::MockUnderDstack);
-        }
-
-        let verified = allowlists.verify(
-            &self.attestation,
-            self.expected_report_data(peer_tls_public_key),
-        )?;
+    ) -> Result<AttestedPeer, EvidenceError> {
+        let report_data = self.expected_report_data(peer_tls_public_key);
+        let attestation =
+            tee_authority.verify(&self.attestation, report_data.clone(), allowlists)?;
 
         VerifyingKey::from_bytes(&self.boot_public_key)
             .and_then(|boot_public_key| {
@@ -81,11 +75,54 @@ impl ConnectionEvidence {
             })
             .map_err(|_| EvidenceError::InvalidSignature)?;
 
-        Ok(verified)
+        Ok(AttestedPeer {
+            report_data,
+            tee_authority,
+            attestation,
+        })
     }
 
     fn expected_report_data(&self, tls_public_key: Ed25519PublicKey) -> ReportData {
         ReportDataV2::new(tls_public_key, self.boot_public_key).into()
+    }
+}
+
+/// The peer of a connection whose evidence passed. Only [`ConnectionEvidence::verify`] makes one,
+/// so nothing that the peer sends later can make up for evidence that failed.
+#[derive(Debug, PartialEq, Eq)]
+pub struct AttestedPeer {
+    /// Binds the TLS key and the boot key that the peer opened the connection with.
+    report_data: ReportData,
+    tee_authority: TeeAuthorityKind,
+    attestation: VerifiedAttestation,
+}
+
+impl AttestedPeer {
+    /// Checks that the attestation has not expired and that its code is still allowed.
+    pub fn recheck(&self, allowlists: &AllowlistsAtBlock) -> Result<(), EvidenceError> {
+        self.attestation.re_verify(
+            allowlists.block_time.0,
+            &allowlists.node_image_hashes,
+            &allowlists.launcher_compose_hashes,
+            &allowlists.os_measurements,
+        )?;
+        Ok(())
+    }
+
+    /// Goes by the renewed [`Attestation`] from now on if it passes for the same keys and expires
+    /// later. Otherwise nothing changes.
+    pub fn refresh(
+        &mut self,
+        attestation: &Attestation,
+        allowlists: &AllowlistsAtBlock,
+    ) -> Result<(), EvidenceError> {
+        let renewed =
+            self.tee_authority
+                .verify(attestation, self.report_data.clone(), allowlists)?;
+        if renewed.expiry() > self.attestation.expiry() {
+            self.attestation = renewed;
+        }
+        Ok(())
     }
 }
 
@@ -125,6 +162,20 @@ pub enum TeeAuthorityKind {
     Dstack,
     /// Tests and localnet, where mock evidence passes too.
     Local,
+}
+
+impl TeeAuthorityKind {
+    fn verify(
+        self,
+        attestation: &Attestation,
+        expected_report_data: ReportData,
+        allowlists: &AllowlistsAtBlock,
+    ) -> Result<VerifiedAttestation, EvidenceError> {
+        match (self, attestation) {
+            (Self::Dstack, Attestation::Mock(_)) => Err(EvidenceError::MockUnderDstack),
+            _ => Ok(allowlists.verify(attestation, expected_report_data)?),
+        }
+    }
 }
 
 /// What the contract allowed at one final block. Evidence is judged at the time of that block,
@@ -245,9 +296,13 @@ mod tests {
         let expiry = allowlists.block_time.0 + MOCK_EXPIRATION_DURATION_SECONDS;
         assert_eq!(
             result,
-            Ok(VerifiedAttestation::Mock(
-                MockAttestation::Valid.with_expiry_capped_at(expiry)
-            ))
+            Ok(AttestedPeer {
+                report_data: v2(TLS_KEY, boot_key()),
+                tee_authority: TeeAuthorityKind::Local,
+                attestation: VerifiedAttestation::Mock(
+                    MockAttestation::Valid.with_expiry_capped_at(expiry)
+                ),
+            })
         );
     }
 
@@ -344,10 +399,7 @@ mod tests {
     #[rstest]
     #[case::version_1_report_data(allowlists(), EvidenceError::WrongReportData)]
     #[case::expired_collateral(
-        AllowlistsAtBlock {
-            block_time: UnixSeconds(LATEST.collateral_dates().earliest_expiration_date + 1),
-            ..allowlists()
-        },
+        allowlists_at(fixture_expiry() + 1),
         EvidenceError::InvalidQuote,
     )]
     fn verify__should_reject_tdx_evidence(
@@ -410,23 +462,17 @@ mod tests {
     )]
     #[case::other_node_image(
         report_over(v2(TLS_KEY, boot_key())),
-        AllowlistsAtBlock { node_image_hashes: vec![[0; 32].into()], ..allowlists() },
+        other_node_image(),
         Err(EvidenceError::CodeNotAllowed)
     )]
     #[case::other_launcher_compose(
         report_over(v2(TLS_KEY, boot_key())),
-        AllowlistsAtBlock { launcher_compose_hashes: vec![[0; 32].into()], ..allowlists() },
+        other_launcher_compose(),
         Err(EvidenceError::CodeNotAllowed)
     )]
     #[case::other_os(
         report_over(v2(TLS_KEY, boot_key())),
-        AllowlistsAtBlock {
-            os_measurements: vec![ExpectedMeasurements {
-                key_provider_event_digest: [0; 48],
-                ..LATEST.measurements
-            }],
-            ..allowlists()
-        },
+        other_os(),
         Err(EvidenceError::CodeNotAllowed)
     )]
     fn tdx_evidence__should_pass_only_for_allowed_code_with_both_keys_of_the_peer(
@@ -435,10 +481,7 @@ mod tests {
         #[case] expected: Result<VerifiedAttestation, EvidenceError>,
     ) {
         // Given
-        let evidence = evidence(
-            Attestation::Dstack(LATEST.dstack_attestation_inner()),
-            ConnectionRole::Dialer,
-        );
+        let evidence = evidence(fixture_attestation(), ConnectionRole::Dialer);
 
         // When
         let result = LATEST.tcb_info().verify(
@@ -487,18 +530,81 @@ mod tests {
         assert_eq!(accepted, 0);
     }
 
+    #[rstest]
+    #[case::still_allowed(allowlists(), Ok(()))]
+    #[case::last_valid_second(allowlists_at(fixture_expiry()), Ok(()))]
+    #[case::expired(allowlists_at(fixture_expiry() + 1), Err(EvidenceError::InvalidQuote))]
+    #[case::other_node_image(other_node_image(), Err(EvidenceError::CodeNotAllowed))]
+    #[case::other_launcher_compose(other_launcher_compose(), Err(EvidenceError::CodeNotAllowed))]
+    #[case::other_os(other_os(), Err(EvidenceError::CodeNotAllowed))]
+    fn recheck__should_go_by_the_current_allowlists_and_time(
+        #[case] allowlists: AllowlistsAtBlock,
+        #[case] expected: Result<(), EvidenceError>,
+        #[values(accepted_fixture(), accepted_mock())] attestation: VerifiedAttestation,
+    ) {
+        // Given
+        let peer = AttestedPeer {
+            attestation,
+            ..fixture_peer(fixture_expiry())
+        };
+
+        // When
+        let result = peer.recheck(&allowlists);
+
+        // Then
+        assert_eq!(result, expected);
+    }
+
+    #[rstest]
+    #[case::expires_later(
+        fixture_peer(LATEST.valid_timestamp),
+        fixture_attestation(),
+        Ok(()),
+        fixture_peer(fixture_expiry())
+    )]
+    #[case::expires_sooner(
+        fixture_peer(u64::MAX),
+        fixture_attestation(),
+        Ok(()),
+        fixture_peer(u64::MAX)
+    )]
+    #[case::binds_other_keys(
+        AttestedPeer { report_data: v2(TLS_KEY, boot_key()), ..fixture_peer(0) },
+        fixture_attestation(),
+        Err(EvidenceError::WrongReportData),
+        AttestedPeer { report_data: v2(TLS_KEY, boot_key()), ..fixture_peer(0) }
+    )]
+    #[case::invalid(
+        AttestedPeer { tee_authority: TeeAuthorityKind::Local, ..fixture_peer(0) },
+        Attestation::Mock(MockAttestation::Invalid),
+        Err(EvidenceError::CodeNotAllowed),
+        AttestedPeer { tee_authority: TeeAuthorityKind::Local, ..fixture_peer(0) }
+    )]
+    #[case::mock_under_dstack(
+        fixture_peer(0),
+        Attestation::Mock(MockAttestation::Valid),
+        Err(EvidenceError::MockUnderDstack),
+        fixture_peer(0)
+    )]
+    fn refresh__should_only_extend_the_evidence(
+        #[case] mut peer: AttestedPeer,
+        #[case] renewed: Attestation,
+        #[case] expected: Result<(), EvidenceError>,
+        #[case] expected_peer: AttestedPeer,
+    ) {
+        // When
+        let result = peer.refresh(&renewed, &allowlists());
+
+        // Then
+        assert_eq!((result, peer), (expected, expected_peer));
+    }
+
     /// Expects the version 1 report data that the quote is over, to reach the checks behind it.
     #[rstest]
     #[case::one_bit_flipped(
-        with_one_bit_flipped(
-            &evidence(
-                Attestation::Dstack(LATEST.dstack_attestation_inner()),
-                ConnectionRole::Dialer,
-            ),
-            101,
-        )
-        .map(|evidence| evidence.attestation)
-        .collect()
+        with_one_bit_flipped(&evidence(fixture_attestation(), ConnectionRole::Dialer), 101)
+            .map(|evidence| evidence.attestation)
+            .collect()
     )]
     #[case::one_field_cut_short(with_one_field_cut_short())]
     fn allowlists_at_block__should_not_accept_anything_else_after_a_change(
@@ -567,20 +673,74 @@ mod tests {
     }
 
     fn allowlists() -> AllowlistsAtBlock {
+        allowlists_at(LATEST.valid_timestamp)
+    }
+
+    fn allowlists_at(block_time: u64) -> AllowlistsAtBlock {
         AllowlistsAtBlock {
-            block_time: UnixSeconds(LATEST.valid_timestamp),
+            block_time: UnixSeconds(block_time),
             node_image_hashes: vec![LATEST.image_digest()],
             launcher_compose_hashes: vec![LATEST.launcher_compose_digest()],
             os_measurements: vec![LATEST.measurements],
         }
     }
 
+    fn other_node_image() -> AllowlistsAtBlock {
+        AllowlistsAtBlock {
+            node_image_hashes: vec![[0; 32].into()],
+            ..allowlists()
+        }
+    }
+
+    fn other_launcher_compose() -> AllowlistsAtBlock {
+        AllowlistsAtBlock {
+            launcher_compose_hashes: vec![[0; 32].into()],
+            ..allowlists()
+        }
+    }
+
+    fn other_os() -> AllowlistsAtBlock {
+        AllowlistsAtBlock {
+            os_measurements: vec![ExpectedMeasurements {
+                key_provider_event_digest: [0; 48],
+                ..LATEST.measurements
+            }],
+            ..allowlists()
+        }
+    }
+
+    fn fixture_attestation() -> Attestation {
+        Attestation::Dstack(LATEST.dstack_attestation_inner())
+    }
+
+    fn fixture_expiry() -> u64 {
+        LATEST.collateral_dates().earliest_expiration_date
+    }
+
+    /// Goes by version 1 report data, which the quote of [`fixture_attestation`] is over.
+    fn fixture_peer(expiry_timestamp_seconds: u64) -> AttestedPeer {
+        AttestedPeer {
+            report_data: ReportDataV1::new(LATEST.p2p_tls_key(), LATEST.account_key()).into(),
+            tee_authority: TeeAuthorityKind::Dstack,
+            attestation: VerifiedAttestation::Dstack(ValidatedDstackAttestation {
+                mpc_image_hash: LATEST.image_digest(),
+                launcher_compose_hash: LATEST.launcher_compose_digest(),
+                expiry_timestamp_seconds,
+                measurements: LATEST.measurements,
+            }),
+        }
+    }
+
     fn accepted_fixture() -> VerifiedAttestation {
-        VerifiedAttestation::Dstack(ValidatedDstackAttestation {
-            mpc_image_hash: LATEST.image_digest(),
-            launcher_compose_hash: LATEST.launcher_compose_digest(),
-            expiry_timestamp_seconds: LATEST.collateral_dates().earliest_expiration_date,
-            measurements: LATEST.measurements,
+        fixture_peer(fixture_expiry()).attestation
+    }
+
+    fn accepted_mock() -> VerifiedAttestation {
+        VerifiedAttestation::Mock(MockAttestation::WithConstraints {
+            mpc_docker_image_hash: Some(LATEST.image_digest()),
+            launcher_docker_compose_hash: Some(LATEST.launcher_compose_digest()),
+            expiry_timestamp_seconds: Some(fixture_expiry()),
+            expected_measurements: Some(LATEST.measurements),
         })
     }
 

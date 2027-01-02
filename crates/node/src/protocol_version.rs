@@ -2,7 +2,7 @@ use derive_more::Display;
 use num_enum::{FromPrimitive, IntoPrimitive};
 
 /// the current protocol version
-pub const CURRENT_PROTOCOL_VERSION: NetworkProtocolVersion = NetworkProtocolVersion::Jan2027;
+pub const CURRENT_PROTOCOL_VERSION: NetworkProtocolVersion = NetworkProtocolVersion::Feb2027;
 
 /// This must be extended every time we introduce an incompatible protocol
 /// change.
@@ -24,6 +24,8 @@ pub enum NetworkProtocolVersion {
     /// [`ConnectionEvidence`](mpc_attestation::connection_evidence::ConnectionEvidence) after the
     /// handshake, and tell each other how its check went.
     Jan2027 = 11,
+    /// Adds [`Packet::RenewedAttestation`](crate::network::wire_format::Packet::RenewedAttestation)
+    Feb2027 = 12,
     #[num_enum(catch_all)]
     Unknown(u32),
 }

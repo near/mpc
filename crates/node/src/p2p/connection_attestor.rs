@@ -1,6 +1,10 @@
-//! The exchange of [`ConnectionEvidence`] that opens a P2P connection.
+//! The exchange of [`ConnectionEvidence`] that opens a P2P connection, and the checks that follow
+//! while it stays open.
 
+mod open_connections;
 mod own_attestation;
+
+pub(super) use open_connections::OpenConnection;
 
 use crate::{
     home_paths,
@@ -16,16 +20,17 @@ use ed25519_dalek::VerifyingKey;
 use mpc_attestation::{
     attestation::Attestation,
     connection_evidence::{
-        AllowlistsAtBlock, BootKey, ConnectionEvidence, ConnectionRole, EXPORTER_LABEL,
-        ExporterValue, TeeAuthorityKind,
+        AllowlistsAtBlock, AttestedPeer, BootKey, ConnectionEvidence, ConnectionRole,
+        EXPORTER_LABEL, ExporterValue, TeeAuthorityKind,
     },
     report_data::{Ed25519PublicKey, ReportDataV2},
 };
 use mpc_tls::tls;
+use open_connections::OpenConnections;
 use own_attestation::OwnAttestation;
 use rand::{rand_core::UnwrapErr, rngs::SysRng};
 use rustls::ConnectionCommon;
-use std::{io, path::Path, time::Duration};
+use std::{io, path::Path, sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     sync::watch,
@@ -37,14 +42,15 @@ const EXCHANGE_TIMEOUT: Duration = Duration::from_secs(10);
 /// Evidence from a CVM takes up about 30 KB.
 const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
 
-/// Shows peers what code this process runs, and checks what code they run, when a connection
-/// opens.
+/// Shows peers what code this process runs, and checks what code they run, from the moment a
+/// connection opens until it closes.
 pub struct ConnectionAttestor {
     boot_key: BootKey,
     tee_authority: TeeAuthorityKind,
     /// Binds the boot key. [`None`] until the node gets one.
     attestation: watch::Receiver<Option<Attestation>>,
     allowlists: watch::Receiver<AllowlistsAtBlock>,
+    open_connections: Arc<OpenConnections>,
 }
 
 impl ConnectionAttestor {
@@ -59,33 +65,61 @@ impl ConnectionAttestor {
     ) -> Self {
         let boot_key = BootKey::generate(&mut UnwrapErr(SysRng));
         let report_data = ReportDataV2::new(tls_public_key.to_bytes(), boot_key.public_key());
+        let attestation = OwnAttestation::keep(
+            generator,
+            report_data.into(),
+            allowlists.clone(),
+            home_paths::evidence_collateral_file(home_dir),
+        )
+        .await;
+        Self::new(boot_key, tee_authority, attestation, allowlists)
+    }
+
+    fn new(
+        boot_key: BootKey,
+        tee_authority: TeeAuthorityKind,
+        attestation: watch::Receiver<Option<Attestation>>,
+        allowlists: watch::Receiver<AllowlistsAtBlock>,
+    ) -> Self {
+        let open_connections = Arc::<OpenConnections>::default();
+        tokio::spawn(open_connections.clone().keep_rechecking(allowlists.clone()));
         Self {
             boot_key,
             tee_authority,
-            attestation: OwnAttestation::keep(
-                generator,
-                report_data.into(),
-                allowlists.clone(),
-                home_paths::evidence_collateral_file(home_dir),
-            )
-            .await,
+            attestation,
             allowlists,
+            open_connections,
         }
+    }
+
+    /// Changes each time this node's attestation is renewed from now on.
+    pub(super) fn renewals(&self) -> watch::Receiver<Option<Attestation>> {
+        let mut renewals = self.attestation.clone();
+        renewals.mark_unchanged();
+        renewals
+    }
+
+    /// Takes over the renewed [`Attestation`] that the peer sent over this [`OpenConnection`].
+    pub(super) fn refresh(&self, connection: &OpenConnection, attestation: &Attestation) {
+        let allowlists = self.allowlists.borrow().clone();
+        self.open_connections
+            .refresh(connection, attestation, &allowlists);
     }
 
     /// Exchanges evidence with the peer over a new connection, and records how the check went at
     /// both ends. Evidence that fails its check is only reported. The call fails if the peer
-    /// doesn't complete the exchange, since the stream can't carry anything else after that.
+    /// doesn't complete the exchange, since the stream can't carry anything else after that. Keep
+    /// the result for as long as the connection is open.
     pub(super) async fn exchange_evidence(
         &self,
         stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
         session: &TlsSession,
         peer_id: ParticipantId,
         peer_version: NetworkProtocolVersion,
-    ) -> Result<(), ExchangeError> {
+    ) -> Result<Arc<OpenConnection>, ExchangeError> {
         if !peer_version.supports(NetworkProtocolVersion::Jan2027) {
             record(peer_id, PEER_EVIDENCE, CheckResult::OldVersion);
-            return Ok(());
+            return Ok(self.open_connections.add(peer_id, peer_version, None));
         }
         let result = self
             .exchange(stream, session, peer_id)
@@ -95,9 +129,12 @@ impl ConnectionAttestor {
         match result {
             Err(ExchangeError::TimedOut) => record(peer_id, PEER_EVIDENCE, CheckResult::TimedOut),
             Err(ExchangeError::Oversized) => record(peer_id, PEER_EVIDENCE, CheckResult::Oversized),
-            Ok(()) | Err(ExchangeError::Io(_)) => {}
+            Ok(_) | Err(ExchangeError::Io(_)) => {}
         }
-        result
+        let connection = self.open_connections.add(peer_id, peer_version, result?);
+        // The allowlists may have changed between the check and the line above
+        connection.recheck(&self.allowlists.borrow());
+        Ok(connection)
     }
 
     async fn exchange(
@@ -105,7 +142,7 @@ impl ConnectionAttestor {
         stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
         session: &TlsSession,
         peer_id: ParticipantId,
-    ) -> Result<(), ExchangeError> {
+    ) -> Result<Option<AttestedPeer>, ExchangeError> {
         let own_evidence = self.attestation.borrow().clone().map(|attestation| {
             ConnectionEvidence::new(
                 attestation,
@@ -118,7 +155,8 @@ impl ConnectionAttestor {
 
         let ((), peer_evidence) =
             tokio::try_join!(send(&mut writer, &own_evidence), receive(&mut reader))?;
-        let peer_verdict = self.check(peer_evidence, session);
+        let checked = self.check(peer_evidence, session);
+        let peer_verdict = checked.as_ref().map(|_| ()).map_err(|failure| *failure);
         record(peer_id, PEER_EVIDENCE, peer_verdict.into());
 
         let ((), own_verdict) =
@@ -129,21 +167,21 @@ impl ConnectionAttestor {
             let own_result = own_verdict.map_or(CheckResult::Unknown, EvidenceVerdict::into);
             record(peer_id, OWN_EVIDENCE, own_result);
         }
-        Ok(())
+        Ok(checked.ok())
     }
 
     fn check(
         &self,
         evidence: Option<Option<ConnectionEvidence>>,
         session: &TlsSession,
-    ) -> EvidenceVerdict {
+    ) -> Result<AttestedPeer, EvidenceFailure> {
         let peer_role = match session.own_role {
             ConnectionRole::Dialer => ConnectionRole::Listener,
             ConnectionRole::Listener => ConnectionRole::Dialer,
         };
         // A borrow would block the next update of the allowlists for as long as the check takes
         let allowlists = self.allowlists.borrow().clone();
-        evidence
+        let attested_peer = evidence
             .ok_or(EvidenceFailure::Malformed)?
             .ok_or(EvidenceFailure::Missing)?
             .verify(
@@ -153,7 +191,7 @@ impl ConnectionAttestor {
                 self.tee_authority,
                 &allowlists,
             )?;
-        Ok(())
+        Ok(attested_peer)
     }
 }
 
@@ -259,7 +297,7 @@ async fn receive<T: BorshDeserialize>(
 
 #[cfg(test)]
 #[expect(non_snake_case)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::protocol_version::CURRENT_PROTOCOL_VERSION;
     use ed25519_dalek::SigningKey;
@@ -274,7 +312,7 @@ mod tests {
         assert_matches,
         collections::BTreeMap,
         sync::{
-            Arc, Mutex,
+            Mutex,
             atomic::{AtomicU32, Ordering},
         },
     };
@@ -284,6 +322,7 @@ mod tests {
 
     const DIALER_KEY: [u8; 32] = [1; 32];
     const LISTENER_KEY: [u8; 32] = [2; 32];
+    pub const BLOCK_TIME: u64 = 1_800_000_000;
     /// Smaller than any evidence, so that an end can't send its own without reading the peer's.
     const STREAM_BUFFER_BYTES: usize = 64;
 
@@ -301,13 +340,14 @@ mod tests {
         let home_dir = tempfile::tempdir().unwrap();
         let tls_public_key = SigningKey::from(DIALER_KEY).verifying_key();
         let generator = RecordingGenerator::default();
+        let (_, allowlists) = watch::channel(allowlists_at(BLOCK_TIME));
 
         // When
         let attestor = ConnectionAttestor::start(
             TeeAuthorityKind::Local,
             generator.clone(),
             &tls_public_key,
-            allowlists(),
+            allowlists,
             home_dir.path(),
         )
         .await;
@@ -374,7 +414,7 @@ mod tests {
         );
 
         // Then
-        assert_matches!((dialer_result, listener_result), (Ok(()), Ok(())));
+        assert_matches!((dialer_result, listener_result), (Ok(_), Ok(_)));
         assert_eq!(recorded(listener_id), expected_record(recorded_by_dialer));
         assert_eq!(
             recorded(dialer_id),
@@ -434,7 +474,7 @@ mod tests {
         );
 
         // Then
-        assert_matches!(result, Ok(()));
+        assert_matches!(result, Ok(_));
         assert_eq!(received_by_peer, Some(told_to_peer));
         assert_eq!(recorded(peer_id), expected_record(expected));
     }
@@ -493,7 +533,7 @@ mod tests {
         dialer.stream.shutdown().await.unwrap();
         let mut sent = vec![];
         listener.stream.read_to_end(&mut sent).await.unwrap();
-        assert_matches!(result, Ok(()));
+        assert_matches!(result, Ok(_));
         assert_eq!(sent, Vec::<u8>::new());
         assert_eq!(
             recorded(peer_id),
@@ -512,12 +552,35 @@ mod tests {
             attestation: Option<MockAttestation>,
         ) -> Self {
             let (_, attestation) = watch::channel(attestation.map(Attestation::Mock));
-            Self {
-                boot_key: BootKey::generate(&mut UnwrapErr(SysRng)),
-                tee_authority,
-                attestation,
-                allowlists: allowlists(),
-            }
+            let (_, allowlists) = watch::channel(allowlists_at(BLOCK_TIME));
+            let boot_key = BootKey::generate(&mut UnwrapErr(SysRng));
+            Self::new(boot_key, tee_authority, attestation, allowlists)
+        }
+
+        /// Like [`Self::local`], with an attestation and allowlists that a test can change.
+        pub fn local_with_inputs() -> (
+            Self,
+            watch::Sender<Option<Attestation>>,
+            watch::Sender<AllowlistsAtBlock>,
+        ) {
+            let (attestation_sender, attestation) =
+                watch::channel(Some(Attestation::Mock(MockAttestation::Valid)));
+            let (allowlists_sender, allowlists) = watch::channel(allowlists_at(BLOCK_TIME));
+            let boot_key = BootKey::generate(&mut UnwrapErr(SysRng));
+            (
+                Self::new(boot_key, TeeAuthorityKind::Local, attestation, allowlists),
+                attestation_sender,
+                allowlists_sender,
+            )
+        }
+    }
+
+    pub fn allowlists_at(block_time: u64) -> AllowlistsAtBlock {
+        AllowlistsAtBlock {
+            block_time: UnixSeconds(block_time),
+            node_image_hashes: vec![],
+            launcher_compose_hashes: vec![],
+            os_measurements: vec![],
         }
     }
 
@@ -534,16 +597,6 @@ mod tests {
             self.0.lock().unwrap().push(report_data.to_bytes());
             Ok(Attestation::Mock(MockAttestation::Valid))
         }
-    }
-
-    fn allowlists() -> watch::Receiver<AllowlistsAtBlock> {
-        let (_, allowlists) = watch::channel(AllowlistsAtBlock {
-            block_time: UnixSeconds(1_800_000_000),
-            node_image_hashes: vec![],
-            launcher_compose_hashes: vec![],
-            os_measurements: vec![],
-        });
-        allowlists
     }
 
     async fn connect() -> (DialerEnd, ListenerEnd) {
@@ -605,13 +658,13 @@ mod tests {
     }
 
     /// Metrics are global to the process, so every test counts under a peer of its own.
-    fn unique_peer_id() -> ParticipantId {
+    pub fn unique_peer_id() -> ParticipantId {
         static NEXT: AtomicU32 = AtomicU32::new(1_000_000);
         ParticipantId::from_raw(NEXT.fetch_add(1, Ordering::Relaxed))
     }
 
     /// The counts of [`EVIDENCE_CHECKS`] for a peer, by evidence and result.
-    fn recorded(peer_id: ParticipantId) -> BTreeMap<(String, String), f64> {
+    pub fn recorded(peer_id: ParticipantId) -> BTreeMap<(String, String), f64> {
         EVIDENCE_CHECKS
             .collect()
             .iter()
@@ -630,10 +683,13 @@ mod tests {
             .collect()
     }
 
-    fn expected_record(results: &[(&str, &str)]) -> BTreeMap<(String, String), f64> {
-        results
-            .iter()
-            .map(|(evidence, result)| ((evidence.to_string(), result.to_string()), 1.0))
-            .collect()
+    pub fn expected_record(results: &[(&str, &str)]) -> BTreeMap<(String, String), f64> {
+        let mut counts = BTreeMap::new();
+        for (evidence, result) in results {
+            *counts
+                .entry((evidence.to_string(), result.to_string()))
+                .or_default() += 1.0;
+        }
+        counts
     }
 }
